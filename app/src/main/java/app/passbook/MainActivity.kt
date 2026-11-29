@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -194,7 +195,23 @@ fun AppRoot(
     fun go(to: String) { if (nav.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) nav.navigate(to) }
 
     Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
-        NavHost(nav, startDestination = start) {
+        // Tabs are peers, so one fades through to the next. Everything else is a step deeper: it slides in a short way from the
+        // trailing edge while fading, and going back plays the same move in reverse. Short distances keep it quick and calm.
+        val tabs = remember { Tab.entries.map { it.route }.toSet() }
+        val fade = androidx.compose.animation.core.tween<Float>(220, easing = app.passbook.ui.PbMotion.standard)
+        val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
+        NavHost(nav, startDestination = start,
+            enterTransition = {
+                if (targetState.destination.route in tabs && initialState.destination.route in tabs) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
+                else androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.slideInHorizontally(slide) { it / 8 }
+            },
+            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
+            popEnterTransition = { androidx.compose.animation.fadeIn(fade) },
+            popExitTransition = {
+                if (initialState.destination.route in tabs) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutHorizontally(slide) { it / 8 }
+            },
+        ) {
             composable(Tab.Home.route) {
                 HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
@@ -258,6 +275,7 @@ fun AppRoot(
             composable("emails/{sender}") { e -> EmailsScreen(dao, e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }
         }
         if (Tab.entries.any { it.route == route }) {
+            app.passbook.ui.BarScrim(Modifier.align(Alignment.BottomCenter))
             app.passbook.ui.SyncPill(pillShown && route != Tab.Sources.route, dao, onSync,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
             BottomBar(

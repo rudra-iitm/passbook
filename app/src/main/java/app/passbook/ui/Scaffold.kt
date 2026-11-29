@@ -57,15 +57,7 @@ fun Screen(
     trailing: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit,
 ) {
     val c = LocalPb.current
-    Box(
-        Modifier.fillMaxSize().background(c.bg).drawBehind {
-            val end = 600.dp.toPx()
-            drawRect(
-                Brush.verticalGradient(0f to tone, (200f / 600f) to lerp(c.bg, tone, 0.55f), 1f to c.bg, startY = 0f, endY = end),
-                size = size.copy(height = minOf(size.height, end)),
-            )
-        }
-    ) {
+    Box(Modifier.fillMaxSize().background(c.bg).backdrop(tone, c)) {
         LazyColumn(
             // imePadding keeps a field being typed in above the keyboard; the bottom clearance is the floating bar plus the system's own bar.
             Modifier.fillMaxSize().statusBarsPadding().imePadding(),
@@ -89,6 +81,17 @@ fun Screen(
     }
 }
 
+/**
+ * The light behind a page: the page's own tone glowing from the top-left corner and a cooler companion from the top-right, both gone
+ * within a screen-height. Two soft sources read as atmosphere; a flat band of colour reads as a header.
+ */
+internal fun Modifier.backdrop(tone: Color, c: PbColors): Modifier = drawBehind {
+    val h = minOf(size.height, 560.dp.toPx())
+    drawRect(Brush.verticalGradient(0f to lerp(c.bg, tone, 0.55f), 1f to c.bg, startY = 0f, endY = h), size = size.copy(height = h))
+    drawRect(Brush.radialGradient(listOf(tone.copy(alpha = 0.95f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.12f, -h * 0.08f), radius = size.width * 0.95f), size = size.copy(height = h))
+    drawRect(Brush.radialGradient(listOf(lerp(tone, c.accent, 0.45f).copy(alpha = 0.34f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 1.02f, h * 0.10f), radius = size.width * 0.70f), size = size.copy(height = h))
+}
+
 fun LazyListScope.section(title: String) = item(key = "sec-$title") {
     T(title, PbType.section, modifier = Modifier.padding(top = PbSpace.s3).semantics { heading() })
 }
@@ -100,20 +103,40 @@ enum class Tab(val route: String, val label: String, val glyph: Glyph) {
     Invest("invest", "Investments", Glyph.Chart), Sources("sources", "Sources", Glyph.Mail),
 }
 
+/**
+ * The floating bar. The tab you are on widens to carry its name, so the bar says where you are in words as well as by position;
+ * the others stay as icons. Widths and fills move on springs, so a quick change of mind mid-animation is followed, not queued.
+ */
 @Composable
 fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalPb.current
-    // The bar as it was first drawn: a floating pill with a full-height rounded highlight behind the active icon.
-    // Each item is a selectable tab with its name for screen readers and Material's ripple on press.
-    Row(modifier.clip(CircleShape).background(c.bar).padding(PbSpace.s2).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+    Row(
+        modifier.clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
+            .padding(6.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Tab.entries.forEach { tab ->
             val on = tab.route == current
-            Box(
-                Modifier.size(64.dp, PbSpace.s8).clip(CircleShape).background(if (on) c.surfaceRaised else Color.Transparent)
+            val fill by androidx.compose.animation.animateColorAsState(if (on) c.accentSoft else Color.Transparent, PbMotion.effects(), label = "tab-fill")
+            val ink by androidx.compose.animation.animateColorAsState(if (on) c.accent else c.inkMuted, PbMotion.effects(), label = "tab-ink")
+            Row(
+                Modifier.height(PbSpace.s8).clip(CircleShape).background(fill)
                     .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab, onClick = { onSelect(tab) })
-                    .semantics { contentDescription = tab.label },
-                contentAlignment = Alignment.Center,
-            ) { LineIcon(tab.glyph, if (on) c.ink else c.inkMuted) }
+                    .semantics { contentDescription = tab.label }
+                    .animateContentSizeSpring()
+                    .padding(horizontal = if (on) 18.dp else 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LineIcon(tab.glyph, ink)
+                if (on) T(tab.label, PbType.control, ink, Modifier.padding(start = PbSpace.s2), maxLines = 1)
+            }
         }
     }
+}
+
+/** Under the floating bar: the page fades into the ground, so rows scrolling beneath the bar dim out instead of colliding with it. */
+@Composable
+fun BarScrim(modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    Box(modifier.fillMaxWidth().height(148.dp).background(Brush.verticalGradient(0f to c.bg.copy(alpha = 0f), 0.55f to c.bg.copy(alpha = 0.86f), 1f to c.bg)))
 }

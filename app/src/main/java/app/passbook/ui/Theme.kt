@@ -44,34 +44,59 @@ val PaperColors = PbColors(
     toneInvest = Color(0xFFE3D3EE), toneSources = Color(0xFFCDE6E8), toneWarn = Color(0xFFF3E3C0),
 )
 
-/** Type styles, named as in the design system. Roboto is the platform default family. */
+/**
+ * The family every style uses. Pixel phones carry Google Sans as a system family, so there the app is set in the same face as the
+ * rest of the phone; anywhere else the name is unknown, the system answers with its default (Roboto), and nothing is bundled or downloaded.
+ */
+object PbFont {
+    val sans: FontFamily by lazy {
+        runCatching {
+            val wanted = android.graphics.Typeface.create("google-sans", android.graphics.Typeface.NORMAL)
+            if (wanted != null && wanted != android.graphics.Typeface.DEFAULT) FontFamily(wanted) else FontFamily.Default
+        }.getOrDefault(FontFamily.Default)   // plain unit tests have no Typeface
+    }
+}
+
+/**
+ * Type styles, named as in the design system. Weight carries hierarchy sparingly: figures and titles are medium to semibold and
+ * get their presence from size and tight tracking, so a page of money does not read as a page of bold.
+ */
 object PbType {
-    private val sans = FontFamily.Default
-    val amountHero = TextStyle(fontFamily = sans, fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em)
-    val amountLg = TextStyle(fontFamily = sans, fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
-    val titleRoot = TextStyle(fontFamily = sans, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
-    val title = TextStyle(fontFamily = sans, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
-    val section = TextStyle(fontFamily = sans, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
-    val heading = TextStyle(fontFamily = sans, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
-    val body = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal)
-    val bodyStrong = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
-    val control = TextStyle(fontFamily = sans, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-    val caption = TextStyle(fontFamily = sans, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
-    val label = TextStyle(fontFamily = sans, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.06.em)
-    val rowAmount = TextStyle(fontFamily = sans, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
-    val source = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
+    private val sans get() = PbFont.sans
+    val amountHero get() = TextStyle(fontFamily = sans, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.03).em)
+    val amountLg get() = TextStyle(fontFamily = sans, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.02).em)
+    val titleRoot get() = TextStyle(fontFamily = sans, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.02).em)
+    val title get() = TextStyle(fontFamily = sans, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.01).em)
+    val section get() = TextStyle(fontFamily = sans, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.01).em)
+    val heading get() = TextStyle(fontFamily = sans, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+    val body get() = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal)
+    val bodyStrong get() = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+    val control get() = TextStyle(fontFamily = sans, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.01.em)
+    val caption get() = TextStyle(fontFamily = sans, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.01.em)
+    val label get() = TextStyle(fontFamily = sans, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.08.em)
+    val rowAmount get() = TextStyle(fontFamily = sans, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+    val source get() = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
 }
 
 object PbSpace { val s1 = 4.dp; val s2 = 8.dp; val s3 = 12.dp; val s4 = 16.dp; val s5 = 24.dp; val s6 = 32.dp; val s8 = 48.dp }
-object PbRadius { val sm = 8.dp; val md = 12.dp; val lg = 20.dp }
+/** Corners: sm for small fills inside a row, md for controls and inset blocks, lg for cards, xl for sheets and the hero surface. */
+object PbRadius { val sm = 8.dp; val md = 12.dp; val lg = 22.dp; val xl = 28.dp }
 
-/** Motion and elevation tokens. Durations follow Material 3's short / medium / long steps. */
+/**
+ * Motion tokens. Things that move or resize use a spring (they can be interrupted and keep their speed); things that only fade use a
+ * short tween. The values follow Material 3 Expressive's standard scheme: spatial springs overshoot slightly, effects never do.
+ */
 object PbMotion {
     const val short = 150          // ms: presses, selection
     const val medium = 300         // ms: content changing size, things appearing
     const val long = 460           // ms: a workflow stage entering
     val standard = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val sceneCorner = 28.dp
+    /** Position and size: a tab indicator, a pressed card, a sheet. */
+    fun <T> spatial() = androidx.compose.animation.core.spring<T>(dampingRatio = 0.9f, stiffness = 700f)
+    fun <T> spatialFast() = androidx.compose.animation.core.spring<T>(dampingRatio = 0.9f, stiffness = 1400f)
+    /** Colour and opacity: never overshoots. */
+    fun <T> effects() = androidx.compose.animation.core.spring<T>(dampingRatio = 1f, stiffness = 1600f)
 }
 object PbElevation { val flat = 0.dp; val bar = 3.dp }
 
@@ -94,10 +119,10 @@ private fun scheme(c: PbColors, dark: Boolean): androidx.compose.material3.Color
 private val shapes = androidx.compose.material3.Shapes(
     extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm), small = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm),
     medium = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md), large = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.xl),
 )
 
-private val typography = androidx.compose.material3.Typography(
+private val typography get() = androidx.compose.material3.Typography(
     displaySmall = PbType.amountHero, headlineLarge = PbType.titleRoot, headlineMedium = PbType.title, headlineSmall = PbType.section,
     titleLarge = PbType.section, titleMedium = PbType.heading, titleSmall = PbType.bodyStrong,
     bodyLarge = PbType.body, bodyMedium = PbType.body, bodySmall = PbType.caption,

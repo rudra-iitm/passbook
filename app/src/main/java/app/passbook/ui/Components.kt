@@ -2,6 +2,8 @@ package app.passbook.ui
 
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,13 +102,54 @@ fun PendingAmount(minor: Long?, style: TextStyle, modifier: Modifier = Modifier,
 @Composable
 fun Card(modifier: Modifier = Modifier, padded: Boolean = true, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPb.current
-    // Material 3 card: same shape, fill and padding as before, plus Material's pressed, focused and hovered states when tappable.
+    // Material 3 card: tonal fill, no outline, no shadow. A tappable card also gives a little under the finger, which says
+    // "this whole surface is the button" better than a ripple alone.
     val colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = c.glass, contentColor = c.ink)
     val shape = RoundedCornerShape(PbRadius.lg)
     val inner: @Composable ColumnScope.() -> Unit = { Column(if (padded) Modifier.padding(PbSpace.s4) else Modifier, content = content) }
-    if (onClick != null) androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
-    else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
+    if (onClick != null) {
+        val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source), shape = shape, colors = colors, interactionSource = source, content = inner)
+    } else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
 }
+
+/** Shrinks a surface a touch while it is held and springs it back on release. Skipped when the phone asks for less motion. */
+@Composable
+fun Modifier.pressScale(source: androidx.compose.foundation.interaction.InteractionSource, pressed: Float = 0.975f): Modifier {
+    val down = source.collectIsPressedAsStateCompat()
+    val calm = reducedMotion()
+    val scale = androidx.compose.animation.core.animateFloatAsState(if (down && !calm) pressed else 1f, PbMotion.spatialFast(), label = "press")
+    return this.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+}
+
+@Composable
+private fun androidx.compose.foundation.interaction.InteractionSource.collectIsPressedAsStateCompat(): Boolean {
+    val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(this) {
+        val live = HashSet<androidx.compose.foundation.interaction.PressInteraction.Press>()
+        interactions.collect { i ->
+            when (i) {
+                is androidx.compose.foundation.interaction.PressInteraction.Press -> live += i
+                is androidx.compose.foundation.interaction.PressInteraction.Release -> live -= i.press
+                is androidx.compose.foundation.interaction.PressInteraction.Cancel -> live -= i.press
+            }
+            state.value = live.isNotEmpty()
+        }
+    }
+    return state.value
+}
+
+/** True when the phone's "remove animations" setting is on (animator duration scale 0). Decorative motion checks this and stays still. */
+@Composable
+fun reducedMotion(): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return androidx.compose.runtime.remember(context) {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+}
+
+/** Size changes on a spring rather than a fixed-length tween. */
+fun Modifier.animateContentSizeSpring(): Modifier = animateContentSize(PbMotion.spatial())
 
 @Composable
 fun Rule(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.dp).background(LocalPb.current.hairline))
