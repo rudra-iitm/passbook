@@ -60,6 +60,20 @@ fun balanceSeries(a: Account, newestFirst: List<TxnRow>): List<TrendPoint> {
     return out.asReversed()
 }
 
+/**
+ * One point per calendar day: the last value that day reached. A transfer between two of your own accounts leaves one a minute
+ * before it lands in the other, and at full resolution that minute shows as a spike in the total; a day's closing value does not.
+ */
+fun dailyClose(points: List<TrendPoint>, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<TrendPoint> {
+    val out = ArrayList<TrendPoint>()
+    var lastDay: java.time.LocalDate? = null
+    for (p in points) {
+        val day = java.time.Instant.ofEpochMilli(p.at).atZone(zone).toLocalDate()
+        if (day == lastDay) out[out.lastIndex] = p else { out += p; lastDay = day }
+    }
+    return out
+}
+
 private fun DrawScope.trend(points: List<TrendPoint>, color: Color, top: Float, bottom: Float, stroke: Float, fill: Boolean, solid: Boolean = false, right: Float = size.width): List<Offset> {
     if (points.isEmpty()) return emptyList()
     val t0 = points.first().at; val span = (points.last().at - t0).coerceAtLeast(1L).toFloat()
@@ -79,8 +93,13 @@ private fun DrawScope.trend(points: List<TrendPoint>, color: Color, top: Float, 
 
 /** A small trend with no axes, drawn edge to edge. It shows the shape of an account at a glance; the figures are beside it. */
 @Composable
-fun Sparkline(points: List<TrendPoint>, modifier: Modifier = Modifier, color: Color = LocalPb.current.accent, solid: Boolean = false, fill: Boolean = true) {
-    Canvas(modifier.clearAndSetSemantics { }) { trend(points, color, 6.dp.toPx(), size.height - 10.dp.toPx(), 2.dp.toPx(), fill = fill, solid = solid) }
+fun Sparkline(points: List<TrendPoint>, modifier: Modifier = Modifier, color: Color = LocalPb.current.accent, solid: Boolean = false, fill: Boolean = true, endDot: Boolean = false) {
+    val ground = LocalPb.current.bg
+    Canvas(modifier.clearAndSetSemantics { }) {
+        // With an end dot the line stops short of the edge, so the newest value is a visible point and not a line running off the card.
+        val at = trend(points, color, 6.dp.toPx(), size.height - 10.dp.toPx(), 2.dp.toPx(), fill = fill, solid = solid, right = if (endDot) size.width - 6.dp.toPx() else size.width)
+        if (endDot && at.size > 1) { drawCircle(ground, 6.dp.toPx(), at.last()); drawCircle(color, 4.dp.toPx(), at.last()) }
+    }
 }
 
 /**

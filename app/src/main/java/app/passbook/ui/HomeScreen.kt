@@ -155,6 +155,14 @@ fun HomeScreen(
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
     val holdingNames by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
     val fundPrices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle(emptyList())
+    // The summary always describes the open month against the one before, whatever period the cards below are showing.
+    val briefMonths = remember(now) { listOf(Dates.monthKey(now.minusMonths(1)), Dates.monthKey(now)) }
+    val spendRows by remember(briefMonths) { homeDao.spendRows(briefMonths) }.collectAsStateWithLifecycle(null)
+    val briefFacts = remember(spendRows, earliest) {
+        val zone = ZoneId.systemDefault()
+        spendRows?.let { app.passbook.ai.BriefFacts.of(it, LocalDate.now(zone), zone, earliest?.let { e -> Instant.ofEpochMilli(e).atZone(zone).toLocalDate() }) }
+    }
+    val breakdown by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())
     val syncStep by app.passbook.sync.SyncState.step.collectAsStateWithLifecycle()
     val syncing = syncStep != app.passbook.sync.SyncStep.Idle
 
@@ -167,6 +175,7 @@ fun HomeScreen(
             Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
         }
         if (accounts.isNotEmpty()) item(key = "networth") { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) }
+        if (accounts.isNotEmpty()) item(key = "brief") { BriefCard(briefFacts, "${Dates.monthName(now)} so far") }
         item(key = "period") { PeriodChips(period) { periodKey = it.key } }
         item(key = "flow") {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
@@ -195,22 +204,41 @@ fun HomeScreen(
                 )
                 if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
                 Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
-                // Three tiles, one question each: what came in, what went out, what was put away.
-                Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    FlowTile("Incoming", flow.inMinor.takeIf { flowRows != null }, incoming = true, Modifier.weight(1f))
-                    FlowTile("Outgoing", flow.outMinor.takeIf { flowRows != null }, incoming = false, Modifier.weight(1f))
-                    FlowTile("Invested", investedMinor, incoming = null, Modifier.weight(1f))
+                // Three figures, one question each: what came in, what went out, what was put away.
+                Row {
+                    Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f), tint = c.gain)
+                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f))
+                    Stat(investedMinor, "Invested", Modifier.weight(1f))
                 }
             }
         }
         item(key = "figure") {
-            Card(onClick = { openBreakdown(period.key) }) {
+            Card(Modifier.animateContentSize(), onClick = { openBreakdown(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Spent in $name", Modifier.weight(1f))
-                    LineIcon(Glyph.Chevron, c.accent, 20.dp)
+                    LineIcon(Glyph.Chevron, c.inkMuted, 20.dp)
                 }
-                PendingAmount(spend, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
-                T("${period.span(now)} · by category", PbType.caption, c.inkMuted)
+                PendingAmount(spend, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showPaise = false)
+                // Where it went: one bar split by category, largest first, and the names of the three largest beneath it.
+                val total = spend ?: 0L
+                if (total > 0 && breakdown.isNotEmpty()) {
+                    val shades = listOf(c.accent, c.gain, c.stale, c.inkFaint)
+                    val top = breakdown.take(3)
+                    val rest = total - top.sumOf { it.totalMinor }
+                    Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3).height(8.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.01f)).fillMaxHeight().background(shades[i])) }
+                        if (rest > 0) Box(Modifier.weight((rest.toFloat() / total).coerceAtLeast(0.01f)).fillMaxHeight().background(c.surfaceRaised))
+                    }
+                    Column(Modifier.padding(top = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        top.forEachIndexed { i, r ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(shades[i]))
+                                T(r.name ?: "Uncategorised", PbType.body, if (r.name == null) c.inkMuted else c.ink, Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
+                                T(Money.plain(r.totalMinor), PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+                            }
+                        }
+                    }
+                } else T(period.span(now), PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
             }
         }
         if (attention > 0) item(key = "rows") {
@@ -241,20 +269,6 @@ fun HomeScreen(
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         }
-    }
-}
-
-/** A small bordered tile inside the cash-flow card: a direction mark and word, then the figure. */
-@Composable
-private fun FlowTile(label: String, minor: Long?, incoming: Boolean?, modifier: Modifier = Modifier) {
-    val c = LocalPb.current
-    Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).background(c.surfaceRaised).padding(horizontal = PbSpace.s3, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-            if (incoming != null) FlowArrow(incoming, if (incoming) c.gain else c.inkMuted, size = 12.dp) else LineIcon(Glyph.Chart, c.inkMuted, 14.dp)
-            androidx.compose.foundation.text.BasicText(label, style = PbType.caption.copy(color = if (incoming == true) c.gain else c.inkMuted), maxLines = 1,
-                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = PbType.caption.fontSize * 0.6f, maxFontSize = PbType.caption.fontSize, stepSize = 1.sp))
-        }
-        PendingAmount(minor, PbType.heading, Modifier.padding(top = 2.dp), showPaise = false)
     }
 }
 

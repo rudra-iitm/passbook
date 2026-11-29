@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,38 +63,41 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
     }
 }
 
-/** A figure with its label beneath, for a strip of supporting numbers. */
+/** A figure with its label above, for a strip of supporting numbers. */
 @Composable
-private fun Stat(value: Long, label: String, modifier: Modifier = Modifier) {
+internal fun Stat(value: Long?, label: String, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null) {
     Column(modifier) {
-        Amount(value, PbType.bodyStrong, showPaise = false)
-        T(label.uppercase(), PbType.label, LocalPb.current.inkMuted, maxLines = 1)
+        T(label, PbType.caption, tint ?: LocalPb.current.inkMuted, maxLines = 1)
+        PendingAmount(value, PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), Modifier.padding(top = 2.dp), showPaise = false)
     }
 }
 
-/** The first thing on Home: net worth, the bank side's recent shape, and what it is made of. Opens the net worth page. */
+/**
+ * The first thing on Home, set straight on the page rather than in a card: net worth, how the bank side closed each day lately,
+ * and what the figure is made of. The whole block opens the net worth page.
+ */
 @Composable
 fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
     val c = LocalPb.current
-    val recent = n.history.lastOrNull()?.let { last -> n.history.filter { it.at >= last.at - 90L * 86_400_000L } }.orEmpty()
-    Card(padded = false, onClick = onClick) {
-        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s4), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Label("Net worth")
-                T("Bank, investments, less cards", PbType.caption, c.inkMuted, maxLines = 2)
-            }
-            Amount(n.totalMinor, PbType.amountLg, showPaise = false)
+    val recent = androidx.compose.runtime.remember(n.history) { dailyClose(n.history).let { h -> h.lastOrNull()?.let { last -> h.filter { it.at >= last.at - 90L * 86_400_000L } }.orEmpty() } }
+    val change = if (recent.size > 1) recent.last().value - recent.first().value else null
+    Column(
+        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open net worth", onClick = onClick).padding(horizontal = PbSpace.s1, vertical = PbSpace.s2),
+    ) {
+        T("Net worth", PbType.control, c.inkMuted)
+        Amount(n.totalMinor, PbType.amountHero, Modifier.padding(top = 2.dp), showPaise = false)
+        if (change != null) Row(Modifier.padding(top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+            val up = change >= 0
+            T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontFeatureSettings = "tnum"), if (up) c.gain else c.loss, maxLines = 1)
+            T("  in bank since ${Dates.dayMonth(recent.first().at)}", PbType.caption, c.inkMuted, maxLines = 1)
         }
-        if (recent.size > 1) Sparkline(recent, Modifier.fillMaxWidth().height(112.dp).padding(top = PbSpace.s2), color = c.gain, fill = false)
+        if (recent.size > 1) Sparkline(recent, Modifier.fillMaxWidth().height(96.dp).padding(top = PbSpace.s3), color = c.gain, endDot = true)
         else Gap(PbSpace.s4)
-        if (recent.size > 1) T("Bank balance · last ${((recent.last().at - recent.first().at) / 86_400_000L).coerceAtLeast(1)} days", PbType.caption, c.inkFaint, Modifier.fillMaxWidth().padding(horizontal = PbSpace.s4), maxLines = 1)
-        Gap(PbSpace.s3); Rule()
-        Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
-            Stat(n.bankMinor, "Balance", Modifier.weight(1f))
-            Box(Modifier.width(1.dp).height(28.dp).background(c.hairline))
-            Stat(n.investedMinor, "Invested", Modifier.weight(1f).padding(start = PbSpace.s4))
-            Box(Modifier.width(1.dp).height(28.dp).background(c.hairline))
-            Stat(n.owedMinor, "Owed", Modifier.weight(1f).padding(start = PbSpace.s4))
+        Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+            Stat(n.bankMinor, "In bank", Modifier.weight(1f))
+            Stat(n.investedMinor, "Invested", Modifier.weight(1f))
+            Stat(n.owedMinor, "Owed on cards", Modifier.weight(1f))
         }
     }
 }

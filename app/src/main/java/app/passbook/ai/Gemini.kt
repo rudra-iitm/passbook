@@ -1,8 +1,6 @@
 package app.passbook.ai
 
 import app.passbook.data.Email
-import com.google.mlkit.genai.common.FeatureStatus
-import com.google.mlkit.genai.prompt.Generation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -100,13 +98,19 @@ object GeminiCloud {
 
 /** Gemini Nano on the phone: the fallback when the cloud reader is unavailable. Nothing leaves the device. */
 object GeminiNano {
-    suspend fun ready(): Boolean = runCatching { Generation.getClient().checkStatus() == FeatureStatus.AVAILABLE }.getOrDefault(false)
+    /** Why the phone's model gave no answer; [OnDevice.worthRetrying] says whether the next email is worth a try. */
+    class Refused(val why: OnDevice.Why, detail: String) : Exception(detail.ifEmpty { why.name })
 
-    /** One email per prompt; the small model answers as JSON for a single object. */
+    suspend fun ready(): Boolean = OnDevice.usable()
+
+    /** One email per prompt; the small model answers as JSON for a single object. Null when it answered but not usably. */
     suspend fun extract(email: Email): Extracted? {
-        val prompt = "You read one bank or investment email from India and return what it says as one JSON object.\n" + rules() +
-            "\n\nThe object has: " + FIELDS + ".\nAnswer with the JSON object only.\n\nEMAIL (received " + receivedText(email.receivedAt) + ", from " + email.sender + "):\n" + emailText(email).take(1000)
-        val answer = Generation.getClient().generateContent(prompt).candidates.firstOrNull()?.text.orEmpty()
+        val system = "You read one bank or investment email from India and return what it says as one JSON object.\n" + rules()
+        val prompt = "## Fields\n" + FIELDS + "\n\n## Email (received " + receivedText(email.receivedAt) + ", from " + email.sender + ")\n" + emailText(email).take(1000) + "\n\n## JSON object\n"
+        val answer = when (val a = OnDevice.ask(system, prompt, maxOutputTokens = 400, timeoutMs = 45_000)) {
+            is OnDevice.Text -> a.text
+            is OnDevice.Refused -> throw Refused(a.why, a.detail)
+        }
         val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: return null
         return runCatching { toExtracted(JSONObject(json)) }.getOrNull()
     }

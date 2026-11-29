@@ -94,6 +94,19 @@ object Pipeline {
                 if (reading == null && device) {
                     reading = try { GeminiNano.extract(email)?.let { Verify.toReading(it, email, "device") }.also { deviceErrors = 0 } }
                     catch (e: CancellationException) { throw e }
+                    catch (e: GeminiNano.Refused) {
+                        // The system has said no for a reason that will not change during this run: stop asking, and say which reason.
+                        if (!OnDevice.worthRetrying(e.why)) {
+                            device = false
+                            if (e.why != OnDevice.Why.Background) notes += when (e.why) {
+                                OnDevice.Why.Quota -> "On-device Gemini has used its battery allowance for now; the exact rules read the rest."
+                                OnDevice.Why.TooLarge -> "An email was too long for on-device Gemini; the exact rules read the rest."
+                                else -> "On-device Gemini is not available on this phone right now; the exact rules read the rest."
+                            }
+                        } else if (++deviceErrors >= 3) { device = false; notes += "On-device Gemini stopped answering (${e.message?.take(90)}); the exact rules read the rest." }
+                        else delay(if (e.why == OnDevice.Why.Busy) 1500L * (1 shl (deviceErrors - 1)) else 1500L)
+                        null
+                    }
                     catch (e: Exception) {
                         if (++deviceErrors >= 3) { device = false; notes += "On-device Gemini stopped answering (${e.message?.take(90) ?: e.javaClass.simpleName}); the exact rules read the rest." }
                         delay(1500); null

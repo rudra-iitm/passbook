@@ -34,3 +34,13 @@ class PolishRegressionTest {
         assertEquals("minus 1,379 rupees", Money.spoken(-137900, paise = true))
     }
 }
+
+class DailyCloseTest {
+    @Test fun `a day keeps only its last value`() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        fun at(day: Int, hour: Int, minute: Int = 0) = java.time.LocalDateTime.of(2026, 11, day, hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val points = listOf(TrendPoint(at(1, 9), 100), TrendPoint(at(2, 11, 0), 60), TrendPoint(at(2, 11, 1), 100), TrendPoint(at(4, 8), 90))
+        assertEquals(listOf(100L, 100L, 90L), dailyClose(points, zone).map { it.value })
+        assertEquals(emptyList<TrendPoint>(), dailyClose(emptyList(), zone))
+    }
+}

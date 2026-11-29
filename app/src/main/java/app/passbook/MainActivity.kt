@@ -79,6 +79,17 @@ class PassbookApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Gemini Nano answers only for the app in front; this is how the rest of the app knows whether that is us.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var resumed = 0
+            override fun onActivityResumed(a: android.app.Activity) { resumed++; app.passbook.ai.OnDevice.foreground = true }
+            override fun onActivityPaused(a: android.app.Activity) { resumed = (resumed - 1).coerceAtLeast(0); app.passbook.ai.OnDevice.foreground = resumed > 0 }
+            override fun onActivityCreated(a: android.app.Activity, b: Bundle?) {}
+            override fun onActivityStarted(a: android.app.Activity) {}
+            override fun onActivityStopped(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
         loadSyncState(this)
         app.passbook.statements.HoldingNames.load(this)
         app.passbook.ui.Profile.load(this)

@@ -41,6 +41,10 @@ interface HomeDao {
 
     @Query("SELECT MIN(postedAt) FROM Txn") fun earliestTxnAt(): Flow<Long?>
 
+    /** Every payment that counts as spending in the months given, for the Home summary. Amounts are positive. */
+    @Query("SELECT t.postedAt AS postedAt, -t.amountMinor AS amountMinor, t.payee AS payee, c.name AS category $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_SPEND ORDER BY t.postedAt")
+    fun spendRows(months: List<String>): Flow<List<app.passbook.ai.Spend>>
+
     /** Money moved into investments in the period: outgoing rows categorised as Investment. */
     @Query("SELECT COALESCE(SUM(-t.amountMinor), 0) $JOINED WHERE t.cashflowMonth IN (:months) AND t.amountMinor < 0 AND t.excluded = 0 AND c.name = 'Investment'")
     fun invested(months: List<String>): Flow<Long>
