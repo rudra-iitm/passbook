@@ -182,6 +182,12 @@ fun BackupScreen(onBack: () -> Unit) {
                             context.startActivity(restart)
                             Runtime.getRuntime().exit(0)
                         } catch (e: CancellationException) { throw e }
+                        catch (e: BackupRunner.RolledBack) {
+                            // The data from before the restore is back in place, but the app's databases were closed on the way: restart on them.
+                            android.widget.Toast.makeText(context, "Restore failed. Your earlier data was put back.", android.widget.Toast.LENGTH_LONG).show()
+                            context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                            Runtime.getRuntime().exit(0)
+                        }
                         catch (e: Exception) { restoreError = reason(e) + " Nothing on the phone was changed."; chosen = null; restoring = false }
                     }
                 })

@@ -34,6 +34,8 @@ object BackupFormat {
     const val CSV_DIR = "csv/"
     /** No single entry of a real backup comes near this; a file claiming more is refused rather than filling the phone. */
     const val MAX_ENTRY_BYTES = 512L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
+    const val MAX_FILES = 20_000
 
     class BadBackup(message: String) : IOException(message)
 
@@ -81,6 +83,8 @@ object BackupFormat {
         m.format > FORMAT -> "This backup was made by a newer version of Passbook. Update the app, then restore."
         m.ledgerVersion > ledgerVersion || m.statementsVersion > statementsVersion -> "This backup was made by a newer version of Passbook. Update the app, then restore."
         m.ledgerVersion < 1 || m.statementsVersion < 1 -> "The backup's description is not valid."
+        // Older than the oldest version the app can bring forward: opening it would start from an empty ledger.
+        m.ledgerVersion < app.passbook.data.PassbookDb.FIRST_KEPT -> "This backup was made by a version of Passbook too old for this one to read."
         else -> null
     }
 
@@ -99,6 +103,7 @@ object BackupFormat {
         dest.mkdirs()
         val root = dest.canonicalFile
         var manifest: Manifest? = null
+        var all = 0L; var files = 0
         ZipInputStream(input).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
@@ -110,13 +115,14 @@ object BackupFormat {
                 if (e.isDirectory || !wanted) continue
                 val target = File(root, name).canonicalFile
                 if (!target.path.startsWith(root.path + File.separator)) throw BadBackup("The backup contains a file name that is not allowed.")
+                if (++files > MAX_FILES) throw BadBackup("The backup holds more files than a Passbook backup can.")
                 target.parentFile?.mkdirs()
                 target.outputStream().use { out ->
                     val buffer = ByteArray(64 * 1024); var total = 0L
                     while (true) {
                         val n = zip.read(buffer); if (n < 0) break
-                        total += n
-                        if (total > MAX_ENTRY_BYTES) throw BadBackup("The backup is larger than a Passbook backup can be.")
+                        total += n; all += n
+                        if (total > MAX_ENTRY_BYTES || all > MAX_TOTAL_BYTES) throw BadBackup("The backup is larger than a Passbook backup can be.")
                         out.write(buffer, 0, n)
                     }
                 }

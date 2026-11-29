@@ -23,6 +23,7 @@ object Gmail {
 
     /** Upper bound on message ids listed in one sync: far above four months of bank mail, there so a paging fault cannot loop forever. */
     private const val LIST_CAP = 5000
+    private const val MAX_PDF_BYTES = 12L * 1024 * 1024
 
     class ApiError(val code: Int, message: String) : Exception(message)
 
@@ -53,6 +54,9 @@ object Gmail {
         throw last!!
     }
 
+    /** One small request that only a working token can make. Throws [ApiError] with the answer's code otherwise. */
+    suspend fun check(token: String) { withContext(Dispatchers.IO) { getOnce(token, "/profile") } }
+
     /** Fetches mail from the hinted senders within [days], skipping what is already stored. */
     suspend fun sync(token: String, dao: PassbookDao, days: Int = 120, max: Int = 400, onProgress: (Int, Int) -> Unit = { _, _ -> }): SyncResult =
         withContext(Dispatchers.IO) {
@@ -60,7 +64,7 @@ object Gmail {
             val ids = mutableListOf<String>()
             var page: String? = null
             do {
-                val r = get(token, "/messages?maxResults=100&q=$q" + (page?.let { "&pageToken=$it" } ?: ""))
+                val r = get(token, "/messages?maxResults=100&q=$q" + (page?.let { "&pageToken=" + URLEncoder.encode(it, "UTF-8") } ?: ""))
                 r.optJSONArray("messages")?.let { a -> for (i in 0 until a.length()) ids += a.getJSONObject(i).getString("id") }
                 page = r.optString("nextPageToken").ifEmpty { null }
             } while (page != null && ids.size < LIST_CAP)   // list the whole window; [max] limits what is downloaded per run, not what is known about
@@ -72,7 +76,8 @@ object Gmail {
             for (group in fresh.chunked(2)) {
                 // A message in a shape this app cannot take apart is skipped; it must not end the sync for every other email.
                 val emails = coroutineScope { group.map { id -> async { val m = get(token, "/messages/$id?format=full"); try { toEmail(m) } catch (e: org.json.JSONException) { null } } }.awaitAll() }
-                dao.insertEmails(emails.filterNotNull())
+                // Gmail's search matches fragments of an address. Only mail whose full sender domain is a known institution's is kept.
+                dao.insertEmails(emails.filterNotNull().filter { Institutions.of(it.sender) != null })
                 done += group.size
                 onProgress(done, fresh.size)
             }
@@ -95,7 +100,7 @@ object Gmail {
         val ids = mutableListOf<String>()
         var page: String? = null
         do {
-            val r = get(token, "/messages?maxResults=100&q=$q" + (page?.let { "&pageToken=$it" } ?: ""))
+            val r = get(token, "/messages?maxResults=100&q=$q" + (page?.let { "&pageToken=" + URLEncoder.encode(it, "UTF-8") } ?: ""))
             r.optJSONArray("messages")?.let { a -> for (i in 0 until a.length()) ids += a.getJSONObject(i).getString("id") }
             page = r.optString("nextPageToken").ifEmpty { null }
         } while (page != null && ids.size < 200)
@@ -105,12 +110,14 @@ object Gmail {
             fun walk(part: JSONObject) {
                 val name = part.optString("filename")
                 val att = part.optJSONObject("body")?.optString("attachmentId").orEmpty()
-                if (att.isNotEmpty() && (name.endsWith(".pdf", ignoreCase = true) || part.optString("mimeType") == "application/pdf")) pdfs += name.ifEmpty { "statement.pdf" } to att
+                // A statement PDF is a few hundred kilobytes. Anything far larger is not one, and is held in memory three times over while it is decoded.
+                val small = (part.optJSONObject("body")?.optLong("size") ?: 0L) <= MAX_PDF_BYTES
+                if (small && att.isNotEmpty() && (name.endsWith(".pdf", ignoreCase = true) || part.optString("mimeType") == "application/pdf")) pdfs += name.ifEmpty { "statement.pdf" } to att
                 part.optJSONArray("parts")?.let { for (i in 0 until it.length()) walk(it.getJSONObject(i)) }
             }
             walk(m.getJSONObject("payload"))
             StatementMail(toEmail(m), pdfs)
-        }
+        }.filter { Institutions.of(it.email.sender) != null }
     }
 
     suspend fun attachment(token: String, messageId: String, attachmentId: String): ByteArray = withContext(Dispatchers.IO) {

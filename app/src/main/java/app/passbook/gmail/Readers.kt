@@ -10,7 +10,21 @@ import java.util.Locale
 /** One name per institution, taken from the sender's address, so a model's wording ("Axis Bank Ltd.") cannot split an account in two. */
 object Institutions {
     private val known = listOf("axis" to "Axis Bank", "hdfc" to "HDFC Bank", "bankofbaroda" to "Bank of Baroda", "bobcard" to "Bank of Baroda", "icici" to "ICICI Bank", "groww" to "Groww")
-    fun of(sender: String): String? = sender.substringAfter("@").lowercase().let { d -> known.firstOrNull { d.contains(it.first) }?.second }
+    /** Domains banks used before the move to .bank.in, and Groww's. A sender matches one of these exactly or as a subdomain. */
+    private val domains = listOf("axisbank.com" to "Axis Bank", "hdfcbank.com" to "HDFC Bank", "hdfcbank.net" to "HDFC Bank", "icicibank.com" to "ICICI Bank",
+        "bankofbaroda.com" to "Bank of Baroda", "bankofbaroda.co.in" to "Bank of Baroda", "bobcard.co.in" to "Bank of Baroda", "groww.in" to "Groww")
+
+    /**
+     * The institution a sender's address belongs to, or null when the address is not one of theirs. The whole domain is checked, not a
+     * fragment of it: "hdfcbank@anything.example" and "hdfcbank.example.com" are nobody. Under .bank.in, a registry only regulated
+     * banks can register in, the bank's name within the domain is enough; everywhere else the domain must be one listed above.
+     */
+    fun of(sender: String): String? {
+        if (sender.count { it == '@' } != 1) return null
+        val d = sender.substringAfter("@").lowercase().trim().trimEnd('.')
+        if (d.endsWith(".bank.in")) return d.removeSuffix(".bank.in").let { name -> known.firstOrNull { it.first != "groww" && name.contains(it.first) }?.second }
+        return domains.firstOrNull { d == it.first || d.endsWith("." + it.first) }?.second
+    }
 }
 
 /**
@@ -37,10 +51,8 @@ object Readers {
     fun read(sender: String, subject: String, body: String): Reading? {
         val text = body.replace(Regex("[\\s\\u00A0\\u200B\\u200C\\uFEFF]+"), " ").trim()
         return when {
-            sender.endsWith("@axis.bank.in") || sender.contains("axisbank") -> axis(text)
-            sender.contains("hdfcbank") -> hdfc(text)
-            sender.endsWith("@groww.in") -> groww(subject, text)
-            else -> null
+            // Who sent it is decided by the full sender domain; mail that only mentions a bank in its address is not read at all.
+            else -> when (Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); else -> null }
         }
     }
 

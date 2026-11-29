@@ -28,6 +28,8 @@ object BackupRunner {
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     class Busy : Exception("A sync is running. Try again when it has finished.")
+    /** The restore failed after the app's databases were closed, and the earlier data was put back. The app must still be restarted. */
+    class RolledBack(cause: Exception) : Exception("The backup could not be put in place (${cause.message ?: cause.javaClass.simpleName}).", cause)
 
     fun lastBackupAt(context: Context): Long? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("lastBackupAt", 0L).takeIf { it > 0 }
 
@@ -139,26 +141,46 @@ object BackupRunner {
             val keep = File(app.filesDir, "backups/before-restore")
             DbFiles.copyInto(ledgerPath, keep); DbFiles.copyInto(statementsPath, keep)
 
-            app.db.close(); app.statements.close()
+            // From here the running app's databases are closed, so this stretch runs to its end even if the screen that started it goes
+            // away, and it ends in one of two states only: the backup in place, or the data that was there before put back.
             swapped = true
-            for ((from, to) in listOf(ledger to ledgerPath, statements to statementsPath)) {
-                DbFiles.family(to).forEach { it.delete() }
-                from.copyTo(to, overwrite = true)
-            }
-            File(work, BackupFormat.PDF_DIR).listFiles().orEmpty().forEach { it.copyTo(File(File(app.filesDir, "statements").apply { mkdirs() }, it.name), overwrite = true) }
-            // The restored database lists exactly the documents in the backup, so the folder is made to match it.
-            val docs = DocumentFiles.dir(app)
-            // What was there is set aside with the pre-restore copy of the databases, not deleted.
-            val aside = File(keep, "documents").apply { deleteRecursively(); mkdirs() }
-            docs.listFiles().orEmpty().forEach { if (!it.renameTo(File(aside, it.name))) it.delete() }
-            File(work, BackupFormat.DOC_DIR).listFiles().orEmpty().forEach { it.copyTo(File(docs, it.name), overwrite = true) }
-            for ((file, prefs) in listOf("profile.properties" to PROFILE_PREFS, "holding-names.properties" to NAMES_PREFS)) {
-                val f = File(work, BackupFormat.PREFS_DIR + file)
-                if (!f.isFile) continue
-                val p = Properties().apply { f.inputStream().use { load(it) } }
-                val e = app.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear()
-                p.stringPropertyNames().forEach { e.putString(it, p.getProperty(it)) }
-                e.commit()
+            withContext(kotlinx.coroutines.NonCancellable) {
+                app.db.close(); app.statements.close()
+                val pairs = listOf(ledger to ledgerPath, statements to statementsPath)
+                try {
+                    // Each new database is first copied whole next to its destination, so the swap itself is a rename, not a long copy.
+                    val staged = pairs.map { (from, to) -> File(to.parentFile, to.name + ".restoring").also { from.copyTo(it, overwrite = true) } to to }
+                    for ((tmp, to) in staged) {
+                        DbFiles.family(to).forEach { it.delete() }
+                        if (!tmp.renameTo(to)) throw java.io.IOException("The restored data could not be put in place.")
+                    }
+                } catch (e: Exception) {
+                    for ((_, to) in pairs) {
+                        File(to.parentFile, to.name + ".restoring").delete()
+                        DbFiles.family(to).forEach { it.delete() }
+                        DbFiles.copyInto(File(keep, to.name), to.parentFile!!)
+                    }
+                    throw RolledBack(e)
+                }
+                // Past this point the restored databases are in place. The files around them are brought in line one by one; a file
+                // that cannot be copied is skipped rather than undoing a restore that has otherwise worked.
+                File(work, BackupFormat.PDF_DIR).listFiles().orEmpty().forEach { f -> runCatching { f.copyTo(File(File(app.filesDir, "statements").apply { mkdirs() }, f.name), overwrite = true) } }
+                // The restored database lists exactly the documents in the backup, so the folder is made to match it.
+                val docs = DocumentFiles.dir(app)
+                // What was there is set aside with the pre-restore copy of the databases, not deleted.
+                val aside = File(keep, "documents").apply { deleteRecursively(); mkdirs() }
+                docs.listFiles().orEmpty().forEach { if (!it.renameTo(File(aside, it.name))) it.delete() }
+                File(work, BackupFormat.DOC_DIR).listFiles().orEmpty().forEach { f -> runCatching { f.copyTo(File(docs, f.name), overwrite = true) } }
+                for ((file, prefs) in listOf("profile.properties" to PROFILE_PREFS, "holding-names.properties" to NAMES_PREFS)) {
+                    val f = File(work, BackupFormat.PREFS_DIR + file)
+                    if (!f.isFile) continue
+                    runCatching {
+                        val p = Properties().apply { f.inputStream().use { load(it) } }
+                        val e = app.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear()
+                        p.stringPropertyNames().forEach { e.putString(it, p.getProperty(it)) }
+                        e.commit()
+                    }
+                }
             }
             m
         } finally {

@@ -71,3 +71,29 @@ class ReadersTest {
         }
     }
 }
+
+class SenderTrustTest {
+    @org.junit.Test fun `only an institution's own domains count as that institution`() {
+        org.junit.Assert.assertEquals("Axis Bank", Institutions.of("alerts@axis.bank.in"))
+        org.junit.Assert.assertEquals("Axis Bank", Institutions.of("alerts@alerts.axisbankmail.bank.in"))
+        org.junit.Assert.assertEquals("HDFC Bank", Institutions.of("alerts@hdfcbank.bank.in"))
+        org.junit.Assert.assertEquals("HDFC Bank", Institutions.of("info@mailers.hdfcbank.net"))
+        org.junit.Assert.assertEquals("ICICI Bank", Institutions.of("credit_cards@icici.bank.in"))
+        org.junit.Assert.assertEquals("Bank of Baroda", Institutions.of("noreply@bankofbaroda.bank.in"))
+        org.junit.Assert.assertEquals("Groww", Institutions.of("noreply@groww.in"))
+        org.junit.Assert.assertEquals("Groww", Institutions.of("NoReply@Digest.Groww.in"))
+    }
+
+    @org.junit.Test fun `an address that only mentions a bank is nobody`() {
+        for (spoof in listOf("hdfcbank@evil.example", "alerts@hdfcbank.evil.example", "alerts@hdfcbank.com.evil.example", "alerts@nothdfcbank.com", "alerts@axisbank.co",
+            "x@groww.in.evil.example", "alerts@groww.bank.in", "a@b@axis.bank.in", "axis.bank.in", "")) {
+            org.junit.Assert.assertNull(spoof, Institutions.of(spoof))
+        }
+    }
+
+    @org.junit.Test fun `mail from an unknown sender is never read as a transaction`() {
+        val body = "Amount Debited: INR 500.00 Account Number: XX1234 Date & Time: 12-11-26, 10:00:00 IST Transaction Info: UPI/P2A/123456789012/SHOP If this transaction was not done by you"
+        org.junit.Assert.assertNotNull(Readers.read("alerts@axis.bank.in", "Debit", body))
+        org.junit.Assert.assertNull(Readers.read("axisbank@evil.example", "Debit", body))
+    }
+}

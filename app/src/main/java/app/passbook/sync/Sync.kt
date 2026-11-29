@@ -334,20 +334,38 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Say so at once when the phone is offline, rather than after a round of slow retries.
         if (!online()) return failed("No internet connection.", "Nothing was fetched or read. Connect the phone and try again.", stop = true)
         // Access granted earlier is reused without any screen. If Google wants approval again, only the app can ask.
-        val token = try {
-            val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).build()
-            Identity.getAuthorizationClient(applicationContext).authorize(request).await().takeUnless { it.hasResolution() }?.accessToken
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        // Three different answers, kept apart: a token; "the owner must approve again" (only then is approval asked for); or Google
+        // could not be asked at all (no Play services connection), which is a passing failure and must not be reported as lost access.
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).build()
+        suspend fun authorize(): String? = Identity.getAuthorizationClient(applicationContext).authorize(request).await().takeUnless { it.hasResolution() }?.accessToken
+        var token = try { authorize() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            android.util.Log.w("Passbook", "Gmail authorisation could not be asked for: ${e.javaClass.simpleName}")
+            return if (periodic) { SyncState.gmail.value = GmailStatus.Idle; Fetched(quiet = true) }
+            else failed("Google sign-in could not be reached.", "Nothing was fetched. Emails already stored were still read. Try again in a few minutes.")
+        }
         if (token == null) {
             SyncState.needsApproval.value = true
             prefs.edit().putBoolean("needsApproval", true).apply()
             return failed("Google needs you to approve Gmail access again.", "Until then no new email is read.")
         }
+        // A token Google handed out can still be refused by Gmail (revoked, or expired in the cache). It is thrown away and asked for once more.
+        try { Gmail.check(token) } catch (e: Gmail.ApiError) {
+            if (e.code == 401) {
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.google.android.gms.auth.GoogleAuthUtil.clearToken(applicationContext, token!!) } }
+                token = try { authorize() } catch (e2: CancellationException) { throw e2 } catch (e2: Exception) { null }
+                if (token == null) {
+                    SyncState.needsApproval.value = true
+                    prefs.edit().putBoolean("needsApproval", true).apply()
+                    return failed("Google needs you to approve Gmail access again.", "Until then no new email is read.")
+                }
+            }
+        } catch (e: java.io.IOException) { /* the sync below reports a dropped connection in its own words */ }
+        val live: String = token
         return try {
-            val r = Gmail.sync(token, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
+            val r = Gmail.sync(live, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
             // Statement PDFs are a bonus on top of the alerts: a failure here never fails the sync.
             SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding)
-            try { Statements.fetch(applicationContext, token, (applicationContext as PassbookApp).statements.dao()) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
+            try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao()) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Statement fetch stopped: ${e.javaClass.simpleName}") }
             finally { SyncState.phase.value = null }
             val now = System.currentTimeMillis()

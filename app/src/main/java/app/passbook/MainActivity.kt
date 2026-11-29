@@ -65,20 +65,39 @@ import app.passbook.ui.PassbookTheme
 import app.passbook.ui.Tab
 import app.passbook.ui.TransactionScreen
 
+private const val APP_PREFS = "passbook-app"
+
 class PassbookApp : Application() {
     /**
      * Demo mode opens a separate database filled with generated data, leaving the real one untouched.
      * It is chosen at launch (`am start -n app.passbook/.MainActivity --ez demo true`) and lasts for the life of the process.
      */
     @Volatile var demo: Boolean = false
+        private set
+    /** Set the moment either database is opened. From then on [demo] cannot change, so the two files in use can never be swapped under a running app. */
+    @Volatile private var opened = false
     val ledgerFile: String get() = if (demo) "passbook-demo.db" else "passbook.db"
     val statementsFile: String get() = if (demo) "statements-demo.db" else "statements.db"
-    val db: PassbookDb by lazy { PassbookDb.open(this, ledgerFile) }
+    val db: PassbookDb by lazy { synchronized(this) { opened = true }; PassbookDb.open(this, ledgerFile) }
     /** Statement PDFs and their rows, in a file of their own. */
-    val statements: app.passbook.statements.StatementDb by lazy { app.passbook.statements.StatementDb.open(this, statementsFile) }
+    val statements: app.passbook.statements.StatementDb by lazy { synchronized(this) { opened = true }; app.passbook.statements.StatementDb.open(this, statementsFile) }
+
+    /** Switches to sample data for this run, if no database is open yet. Returns whether sample data is now in use. */
+    @Synchronized fun useDemo(): Boolean { if (!opened) demo = true; return demo }
+
+    /**
+     * Sample data is entered and left from inside the app: the choice is written down and the process restarted, so it starts on the
+     * right pair of files. The real data is never touched by either move.
+     */
+    fun restartWithDemo(on: Boolean) {
+        getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit()
+        startActivity(packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        Runtime.getRuntime().exit(0)
+    }
 
     override fun onCreate() {
         super.onCreate()
+        demo = getSharedPreferences(APP_PREFS, MODE_PRIVATE).getBoolean("demo", false)
         // Gemini Nano answers only for the app in front; this is how the rest of the app knows whether that is us.
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var resumed = 0
@@ -120,7 +139,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra("demo", false) == true) (application as PassbookApp).demo = true
+        // The launch flag is a developer's tool (screenshots, checks). In a build that is not debuggable it is ignored, so no other app
+        // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
+        val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (debuggable && intent?.getBooleanExtra("demo", false) == true) (application as PassbookApp).useDemo()
         hasKey = secrets.geminiKey != null
         setContent {
             val gmail by SyncState.gmail.collectAsState()
@@ -139,7 +161,8 @@ class MainActivity : ComponentActivity() {
         // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.
         lifecycleScope.launch {
             // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
-            (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
+            // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
+            if ((application as PassbookApp).demo) (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
             if (dao.emailCountNow() > 0) SyncWork.now(this@MainActivity, fetch = false)
             // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
             app.passbook.prices.Prices.refresh(priceDao)
@@ -226,7 +249,8 @@ fun AppRoot(
             composable(Tab.Home.route) {
                 HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
-                    openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } })
+                    openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } },
+                    openSources = { nav.navigate(Tab.Sources.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }, onAdd = { go("manual/0") })
             }
             composable("profile") {
                 val tab = { t: Tab -> nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }

@@ -43,7 +43,9 @@ object Ingest {
     )
 
     private fun bank(sender: String, said: String?, kind: String?): String? =
-        (Institutions.of(sender) ?: said?.trim()?.removeSuffix(".")?.removeSuffix(" Ltd")?.removeSuffix(" Limited"))?.let { if (kind == "card" && !it.endsWith("Card")) "$it Card" else it }
+        // Only the sender's address names the institution. A reader's own idea of the bank ([said]) is not used: it comes from the
+        // email's text, which anyone can write, and an unknown sender must never be able to open an account in the ledger.
+        Institutions.of(sender)?.let { if (kind == "card" && !it.endsWith("Card")) "$it Card" else it }
 
     suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null): Result? {
         val emails = dao.allEmails()

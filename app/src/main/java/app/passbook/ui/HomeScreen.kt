@@ -116,7 +116,7 @@ private var lastHomeRows: List<TxnRow> = emptyList()
 fun HomeScreen(
     dao: PassbookDao, homeDao: HomeDao, openBreakdown: (periodKey: String) -> Unit, openLedger: () -> Unit, openBills: () -> Unit,
     billsDao: app.passbook.bills.BillsDao? = null, openFlow: (periodKey: String) -> Unit = {}, openAccount: (Long) -> Unit = {}, openCards: () -> Unit = {}, openInvest: () -> Unit = {},
-    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {},
+    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, onAdd: () -> Unit = {},
 ) {
     val c = LocalPb.current
     val now = remember { Dates.currentMonth() }
@@ -170,7 +170,13 @@ fun HomeScreen(
         // Freshness lives in the status pill above the navigation bar; this corner is for you. Opens the profile page.
         Avatar(onClick = openProfile)
     }) {
-        if (emails == 0) item(key = "demo") { Banner("Demo data.", "Everything shown is generated. Connect Gmail in Sources to read your own.") }
+        // A new install has nothing to show yet. It gets one page that says what the app does and offers the two ways in, rather
+        // than a dashboard of empty cards.
+        if (!host.demo && emails == 0 && accounts.isEmpty() && allRows.isEmpty()) {
+            item(key = "welcome") { Welcome(onConnect = openSources, onSample = { host.restartWithDemo(true) }, onAdd = onAdd) }
+            return@Screen
+        }
+        if (host.demo) item(key = "demo") { DemoBanner(onLeave = { host.restartWithDemo(false) }) }
         else if (daysQuiet != null && daysQuiet >= 3) item(key = "stale") {
             Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
         }
@@ -268,6 +274,49 @@ fun HomeScreen(
                 InvestWidget("Purchases read from email", p.valueMinor, "${Money.plain(p.investedCountedMinor)} invested",
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
+        }
+    }
+}
+
+/** Says the figures are generated, and offers the way back to your own. */
+@Composable
+private fun DemoBanner(onLeave: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).background(c.staleSoft).padding(start = PbSpace.s4, end = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+        T("Sample data. Nothing here is yours.", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.stale, Modifier.weight(1f).padding(vertical = PbSpace.s3))
+        androidx.compose.material3.TextButton(onClick = onLeave, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = c.stale), modifier = Modifier.heightIn(min = PbSpace.s8)) {
+            androidx.compose.material3.Text("Leave", style = PbType.control)
+        }
+    }
+}
+
+/** The first page of a new install: what Passbook does, what it touches, and the ways to begin. */
+@Composable
+private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Unit) {
+    val c = LocalPb.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s1)) {
+        Gap(PbSpace.s5)
+        T("Your money, read from your own inbox.", PbType.titleRoot)
+        Gap(PbSpace.s3)
+        T("Your banks already email you every payment and statement. Passbook reads those and keeps one ledger of it all, on this phone.", PbType.lead, c.inkMuted)
+        Gap(PbSpace.s6)
+        listOf(
+            Triple(Glyph.Mail, "Reads bank mail only", "Read-only access, and only messages from your banks and Groww. Nothing is sent, moved or deleted."),
+            Triple(Glyph.Doc, "Checked against statements", "Every amount must be printed in the email or statement it came from, and statements must add up."),
+            Triple(Glyph.Bank, "Stays on this phone", "No account, no server. Your ledger lives here and in the backups you choose to make."),
+        ).forEach { (glyph, title, text) ->
+            Row(Modifier.padding(bottom = PbSpace.s5), horizontalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) { LineIcon(glyph, c.ink, 20.dp) }
+                Column(Modifier.weight(1f)) { T(title, PbType.bodyStrong); T(text, PbType.body, c.inkMuted) }
+            }
+        }
+        Gap(PbSpace.s2)
+        PrimaryButton("Connect Gmail", onConnect)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            QuietButton("Look around with sample data", onSample)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            QuietButton("Add a transaction by hand", onAdd)
         }
     }
 }
