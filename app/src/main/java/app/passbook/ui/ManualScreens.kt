@@ -91,7 +91,7 @@ private fun DateRow(label: String, date: LocalDate, onPick: (LocalDate) -> Unit,
     val c = LocalPb.current
     var open by remember { mutableStateOf(false) }
     Card(padded = false) {
-        ValueRow(label, date.format(dateShown), onClick = { open = true }, leading = { LineIcon(Glyph.Clock, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+        ValueRow(label, date.format(dateShown), onClick = { open = true }, leading = { LineIcon(Glyph.Clock, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
     }
     if (open) {
         val limit = upTo?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()

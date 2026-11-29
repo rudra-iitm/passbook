@@ -27,41 +27,33 @@ private fun WidgetHeader(title: String, trailing: String? = null) {
     Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
         Label(title, Modifier.weight(1f))
         if (trailing != null) T(trailing, PbType.caption, c.inkMuted, maxLines = 1)
-        LineIcon(Glyph.Chevron, c.accent, 20.dp, Modifier.padding(start = PbSpace.s1))
+        LineIcon(Glyph.Chevron, c.inkFaint, 20.dp, Modifier.padding(start = PbSpace.s1))
     }
 }
 
 /**
- * A bank account at a glance: whose, which, how much, how fresh, and the shape of the last weeks running
- * edge to edge along the bottom. The whole card opens the account.
+ * Bank accounts together: one row each with its balance and the day that balance is from. A balance more than a few days old says
+ * so in the caution colour. Each row opens its account, where the balance over time is drawn.
  */
 @Composable
-fun AccountWidget(a: Account, rows: List<TxnRow>, onClick: () -> Unit) {
+fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
     val c = LocalPb.current
-    val series = remember(a, rows) { balanceSeries(a, rows).let { s -> s.lastOrNull()?.let { last -> s.filter { it.at >= last.at - 45L * 86_400_000L } } ?: s } }
-    val stale = a.balanceAsOf?.let { Dates.daysOld(it) >= 3 } == true
-    Card(padded = false, onClick = onClick) {
-        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Logo(Brands.bank(a.name), a.name)
-            Column(Modifier.weight(1f)) {
-                T(bankOf(a).uppercase(), PbType.bodyStrong.copy(letterSpacing = PbType.label.letterSpacing), maxLines = 1)
-                T(if (a.masked.isNotEmpty()) "•••• ${a.masked}" else "Account", PbType.caption, c.inkMuted, maxLines = 1)
-            }
-            LineIcon(Glyph.Chevron, c.accent, 20.dp)
+    Card(padded = false) {
+        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+            Label("Accounts", Modifier.weight(1f))
+            accounts.mapNotNull { it.balanceMinor }.takeIf { it.size == accounts.size && it.size > 1 }?.let { T(Money.plain(it.sum()) + " in all", PbType.caption, c.inkMuted, maxLines = 1) }
         }
-        Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s3)) {
-            // The date is part of the label, so the figure is never read as "now" when it is not.
-            T(a.balanceAsOf?.let { "Balance on ${Dates.dayMonth(it)}" } ?: "Balance needs a statement", PbType.caption, if (stale) c.stale else c.inkMuted, maxLines = 1)
-            Gap(PbSpace.s2); Rule(); Gap(PbSpace.s2)
-            if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.amountLg, showPaise = true) else T("—", PbType.amountLg, c.inkFaint)
+        accounts.forEachIndexed { i, a ->
+            if (i > 0) Rule(Modifier.padding(start = 68.dp))
+            val stale = a.balanceAsOf?.let { Dates.daysOld(it) >= 3 } == true
+            ValueRow(bankOf(a), if (a.masked.isNotEmpty()) "Account ··${a.masked}" else "Account", onClick = { onOpen(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+                Column(horizontalAlignment = Alignment.End) {
+                    if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
+                    // The date is beside the figure, so it is never read as "now" when it is not.
+                    T(a.balanceAsOf?.let { Dates.dayMonth(it) } ?: "needs a statement", PbType.caption, if (stale) c.stale else c.inkMuted, maxLines = 1)
+                }
+            })
         }
-        if (series.size > 1) {
-            Sparkline(series, Modifier.fillMaxWidth().height(104.dp).padding(top = PbSpace.s2), color = c.gain, solid = true)
-            Row(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s4, vertical = PbSpace.s2)) {
-                T(Dates.dayMonth(series.first().at).uppercase(), PbType.label, c.inkMuted, Modifier.weight(1f))
-                T(Dates.dayMonth(series.last().at).uppercase(), PbType.label, c.inkMuted)
-            }
-        } else Gap(PbSpace.s4)
     }
 }
 
@@ -130,15 +122,15 @@ fun InvestWidget(title: String, totalMinor: Long?, caption: String, lines: List<
                 Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                 Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
                     T("Top holdings", PbType.caption, c.inkMuted, Modifier.weight(1f)); T("Value", PbType.caption, c.inkMuted)
-                    if (lines.any { it.gainPct != null }) T("Rtn.", PbType.caption, c.inkMuted, Modifier.width(64.dp).padding(start = PbSpace.s3))
+                    if (lines.any { it.gainPct != null }) T("Return", PbType.caption, c.inkMuted, Modifier.width(76.dp).padding(start = PbSpace.s3))
                 }
                 lines.take(5).forEach { l ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         T(l.name, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
                         T(Money.plain(l.valueMinor), PbType.body.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
-                        if (l.gainPct != null) androidx.compose.foundation.layout.Box(Modifier.width(64.dp).padding(start = PbSpace.s3), contentAlignment = Alignment.CenterEnd) {
-                            T(l.gainPct, PbType.caption.copy(fontFeatureSettings = "tnum"), if (l.up) c.gain else c.loss,
-                                Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(if (l.up) c.gainSoft else c.lossSoft).padding(horizontal = 6.dp, vertical = 1.dp), maxLines = 1)
+                        // The sign and the colour both say which way; no pill, so a long percentage is never cut.
+                        if (l.gainPct != null) androidx.compose.foundation.layout.Box(Modifier.width(76.dp).padding(start = PbSpace.s3), contentAlignment = Alignment.CenterEnd) {
+                            T(l.gainPct, PbType.body.copy(fontFeatureSettings = "tnum"), if (l.up) c.gain else c.loss, maxLines = 1)
                         }
                     }
                 }

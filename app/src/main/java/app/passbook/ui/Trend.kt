@@ -84,8 +84,8 @@ private fun DrawScope.trend(points: List<TrendPoint>, color: Color, top: Float, 
     val line = Path().apply { moveTo(at[0].x, at[0].y); at.drop(1).forEach { lineTo(it.x, it.y) } }
     if (fill) {
         val area = Path().apply { addPath(line); lineTo(at.last().x, size.height); lineTo(at[0].x, size.height); close() }
-        // Solid: the area itself is the picture of the account, bright at the line and fading to the floor.
-        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = if (solid) 0.78f else 0.26f), color.copy(alpha = if (solid) 0.10f else 0f)), startY = top, endY = size.height))
+        // A wash under the line, strongest at the line and gone at the floor: it gives the line weight without becoming a block of colour.
+        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = if (solid) 0.34f else 0.20f), color.copy(alpha = 0f)), startY = top, endY = size.height))
     }
     drawPath(line, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
     return at

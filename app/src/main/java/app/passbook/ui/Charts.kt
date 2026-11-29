@@ -83,11 +83,11 @@ fun LineChart(
                     if (at.size > 1) {
                         val line = Path().apply { moveTo(at[0].x, at[0].y); at.drop(1).forEach { lineTo(it.x, it.y) } }
                         val area = Path().apply { addPath(line); lineTo(at.last().x, zeroY); lineTo(at[0].x, zeroY); close() }
-                        drawPath(area, c.accent.copy(alpha = 0.16f))
+                        drawPath(area, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.accent.copy(alpha = 0.22f), c.accent.copy(alpha = 0.03f)), startY = at.minOf { it.y }, endY = zeroY.coerceAtLeast(at.minOf { it.y } + 1f)))
                         drawPath(line, c.accent, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        if (at.size <= 45) at.dropLast(1).forEach { drawCircle(c.accent, 2.dp.toPx(), it) }
+
                     }
-                    drawCircle(c.accent, dotR, at.last())
+                    drawCircle(c.bg, dotR + 2.dp.toPx(), at.last()); drawCircle(c.accent, dotR, at.last())
                 }
             }
             if (emptyText != null && points.isEmpty()) {

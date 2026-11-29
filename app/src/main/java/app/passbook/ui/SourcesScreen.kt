@@ -224,14 +224,14 @@ fun SourcesScreen(
             val locked = readDocs.count { it.status == app.passbook.statements.StatementDoc.LOCKED || it.status == app.passbook.statements.StatementDoc.WRONG }
             Card(padded = false) {
                 ValueRow("Statements", if (readDocs.isEmpty()) "None yet" else "${readDocs.count { it.status == app.passbook.statements.StatementDoc.READ }} of ${readDocs.size} read · ${readDocs.count { it.balanced == true }} add up",
-                    onClick = openStatements, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    onClick = openStatements, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
-                    leading = { LineIcon(Glyph.Search, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    leading = { LineIcon(Glyph.Search, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 if (senders.isNotEmpty()) {
                     Rule()
                     ValueRow("Senders", "${plural(senders.size, "sender")} · ${plural(count, "email")}", onClick = openSenders,
-                        leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                        leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
             }
         }
@@ -292,7 +292,7 @@ private fun SenderRow(s: SenderSummary, onClick: () -> Unit) {
             T(became, PbType.caption, c.inkMuted)
             T("${s.sender} · newest ${Dates.dayMonth(s.latest)}", PbType.caption, c.inkMuted, maxLines = 1)
         }
-        LineIcon(Glyph.Chevron, c.accent, 20.dp)
+        LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
     }
 }
 

@@ -236,7 +236,7 @@ fun ListRow(title: String, modifier: Modifier = Modifier, caption: String? = nul
             if (caption != null) T(caption, PbType.caption, LocalPb.current.inkMuted)
         }
         trailing()
-        if (onClick != null) LineIcon(Glyph.Chevron, LocalPb.current.accent, 20.dp)
+        if (onClick != null) LineIcon(Glyph.Chevron, LocalPb.current.inkFaint, 20.dp)
     }
 }
 

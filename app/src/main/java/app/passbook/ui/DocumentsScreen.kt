@@ -131,7 +131,7 @@ fun DocumentsScreen(onBack: () -> Unit) {
                 shown.forEachIndexed { i, d ->
                     if (i > 0) Rule()
                     ValueRow(d.title, documentLine(d, showKind = filter == null) + if (d.txnKey != null) " · attached to a transaction" else "",
-                        onClick = { editing = d }, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                        onClick = { editing = d }, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
             }
         }
@@ -208,7 +208,7 @@ fun TxnAttachments(txnKey: String) {
 
     Card(padded = false) {
         docs.forEach { d ->
-            ValueRow(d.title, documentLine(d), onClick = { editing = d }, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+            ValueRow(d.title, documentLine(d), onClick = { editing = d }, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             Rule()
         }
         Row(Modifier.padding(horizontal = PbSpace.s2)) {

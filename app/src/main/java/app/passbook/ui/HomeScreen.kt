@@ -255,10 +255,7 @@ fun HomeScreen(
         // Home answers the standing questions in order: what do I have, what do I owe, what is due, what is invested.
         val banks = accounts.filter { it.kind == "bank" }   // cash entries sit under an account of their own, which has no balance to show
         val cards = accounts.filter { it.kind == "card" }
-        if (banks.isNotEmpty()) {
-            section("Accounts")
-            items(banks, key = { "acc-${it.id}" }) { a -> AccountWidget(a, rowsByAccount[a.name to a.masked].orEmpty()) { openAccount(a.id) } }
-        }
+        if (banks.isNotEmpty()) item(key = "accounts") { AccountsWidget(banks, openAccount) }
         if (cards.isNotEmpty()) item(key = "cards") { CardsWidget(cards, openCards) }
         item(key = "bills") { BillsWidget(billsUi, openBills) }
         if (held.isNotEmpty() || buys.isNotEmpty()) item(key = "invest") {

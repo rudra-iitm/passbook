@@ -89,11 +89,11 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                     Rule()
                     // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
                     ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> "Matched to a fund purchase"; "rule" -> "Recognised as an investment payment"; else -> null }, onClick = { choosing = true },
-                        trailing = { if (t.categoryName != null) Chip(t.categoryName) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                        trailing = { if (t.categoryName != null) Chip(t.categoryName) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
                 Rule()
                 if (app.passbook.data.Manual.isManual(t.id)) ValueRow("Record", "Typed in by you; not in any email or statement",
-                    onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 else ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
                     trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
             }

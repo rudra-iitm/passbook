@@ -147,7 +147,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val gmail by SyncState.gmail.collectAsState()
             val reader by SyncState.reader.collectAsState()
-            PassbookTheme(dark = true) {
+            val themeChoice by app.passbook.ui.Profile.theme.collectAsState()
+            val dark = when (themeChoice) { "light" -> false; "dark" -> true; else -> androidx.compose.foundation.isSystemInDarkTheme() }
+            // The status and navigation bar icons follow the theme, so they stay readable over either ground.
+            androidx.compose.runtime.LaunchedEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear), if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear))
+            }
+            PassbookTheme(dark = dark) {
                 AppRoot(dao, homeDao, billsDao, gmail, ::connectAndSync, reader, hasKey,
                     onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; SyncWork.now(this, fetch = false, again = true) },
                     onForgetKey = { secrets.geminiKey = null; hasKey = false },

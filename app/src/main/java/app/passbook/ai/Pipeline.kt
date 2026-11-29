@@ -88,7 +88,10 @@ object Pipeline {
                 // The cloud sees only the head of a long email. If it finds nothing where the exact rules, which read all of it,
                 // found a transaction, the rules are right.
                 if (reading?.kind == "none" && rules != null) reading = null
-                val cloudUnusable = said != null && reading == null
+                // The cloud was asked about this email and gave nothing usable: an answer that failed the checks, or no answer for it at
+                // all (left out of the batch, or the batch could not be parsed). Either way it is marked as asked, so the same email is
+                // not sent again on every sync; "Read again" clears the mark.
+                val cloudUnusable = fromCloud != null && reading == null
                 // An earlier fallback reading is kept as it is while the cloud is away; there is no point redoing it on the phone.
                 if (reading == null) reading = existing[email.id]
                 if (reading == null && device) {

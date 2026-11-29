@@ -150,7 +150,7 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
             Card(padded = false, onClick = { openCard(v.account.id) }) {
                 ValueRow(v.name, "•• ${v.account.masked}", leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
                     if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
-                    LineIcon(Glyph.Chevron, c.accent, 20.dp)
+                    LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
                 Row(Modifier.fillMaxWidth().background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
                     T(v.sentence, PbType.body, if (v.standing == CardStanding.Overdue) c.stale else c.inkMuted, Modifier.weight(1f), maxLines = 1)

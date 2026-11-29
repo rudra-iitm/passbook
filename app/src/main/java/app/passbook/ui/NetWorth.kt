@@ -151,19 +151,19 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
             Card(padded = false, onClick = { openAccount(a.id) }) {
                 ValueRow(bankOf(a), accountLine(a), leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
                     if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("Not known", PbType.caption, c.inkMuted)
-                    LineIcon(Glyph.Chevron, c.accent, 20.dp)
+                    LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
             }
         }
         item(key = "inv") {
             Card(padded = false, onClick = openInvest) {
-                ValueRow("Investments", "From the ${n.investedFrom}", trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                ValueRow("Investments", "From the ${n.investedFrom}", trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             }
         }
         item(key = "cards") {
             Card(padded = false, onClick = openCards) {
                 ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", trailing = {
-                    Amount(-n.owedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.accent, 20.dp)
+                    Amount(-n.owedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
             }
         }

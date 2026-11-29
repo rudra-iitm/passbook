@@ -65,6 +65,8 @@ object FakeData {
             if (lastDay >= 5) add(dao, 3, ym.atDay(5).atTime(7, 30), -19900, "Streamly", 7, "CARD", ref(rnd), inStatement, "STREAMLY SUBSCRIPTION")
             if (lastDay >= 12) add(dao, 1, ym.atDay(12).atTime(9, 15), -99900, "FibreNet Broadband", 12, "UPI", ref(rnd), inStatement, "VPA fibrenet.bills@kvb")
             if (lastDay >= 18) add(dao, 1, ym.atDay(18).atTime(18, 40), -(64000L + back * 2300), "City Power Supply", 12, "UPI", ref(rnd), inStatement, "VPA citypower@syb")
+            // The two fund purchases below leave the bank the same morning, so "Invested" on Home matches what Investments holds.
+            add(dao, 1, ym.atDay(minOf(7, lastDay)).atTime(10, 55), -800000, "Groww", 15, "MANDATE", ref(rnd), inStatement, "ACH D- GROWW INVEST TECH")
             dao.insertFundBuys(listOf(
                 FundBuy("DEMO-${ym}-1", "Parag Parikh Flexi Cap Fund Direct Growth", 500000, "58.214", "85.8900", ym.atDay(minOf(7, lastDay)).atTime(11, 0).ms(), "SCHEME NAME Parag Parikh Flexi Cap Fund Direct Growth SIP AMOUNT ₹5,000.00 UNITS ALLOCATED 58.214 NAV 85.8900"),
                 FundBuy("DEMO-${ym}-2", "UTI Nifty 50 Index Fund Direct Growth", 300000, "17.305", "173.3600", ym.atDay(minOf(7, lastDay)).atTime(11, 5).ms(), "SCHEME NAME UTI Nifty 50 Index Fund Direct Growth SIP AMOUNT ₹3,000.00 UNITS ALLOCATED 17.305 NAV 173.3600"),

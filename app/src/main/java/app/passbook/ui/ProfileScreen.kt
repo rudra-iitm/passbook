@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -49,7 +50,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object Profile {
     private const val PREFS = "passbook-profile"
     val name = MutableStateFlow("")
-    fun load(context: Context) { name.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("name", "").orEmpty() }
+    /** "system", "light" or "dark". Follows the phone until the owner picks one. */
+    val theme = MutableStateFlow("system")
+    fun load(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        name.value = p.getString("name", "").orEmpty()
+        theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
+    }
+    fun setTheme(context: Context, value: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("theme", value).apply()
+        theme.value = value
+    }
     fun setName(context: Context, value: String) {
         val v = value.trim().take(40)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("name", v).apply()
@@ -145,20 +156,20 @@ fun ProfileScreen(
         item(key = "options") {
             Card(padded = false) {
                 ValueRow("Sources", if (emails == 0) "Gmail is not connected" else "Gmail · " + (lastSync?.let { "checked ${Dates.shortDateTime(it)}" } ?: "connected"),
-                    onClick = openSources, leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    onClick = openSources, leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone",
-                    onClick = openSources, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { Pill(if (hasKey) "On" else "Off", if (hasKey) PillTone.Ok else PillTone.Neutral); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    onClick = openSources, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { Pill(if (hasKey) "On" else "Off", if (hasKey) PillTone.Ok else PillTone.Neutral); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
-                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { LineIcon(Glyph.Bell, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { LineIcon(Glyph.Bell, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Documents", if (documentCount == 0) "Payslips, statements, receipts" else "$documentCount ${if (documentCount == 1) "file" else "files"} kept",
-                    onClick = openDocuments, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    onClick = openDocuments, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Backup", backupLine, subtitleColor = if (backupAt == null) c.stale else null,
-                    onClick = openBackup, leading = { LineIcon(Glyph.Copy, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                    onClick = openBackup, leading = { LineIcon(Glyph.Copy, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
-                ValueRow("Workflow preview", "The sync stages, with sample data", onClick = openPreview, leading = { LineIcon(Glyph.Hourglass, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                ValueRow("Workflow preview", "The sync stages, with sample data", onClick = openPreview, leading = { LineIcon(Glyph.Hourglass, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             }
         }
         item(key = "grid") {
@@ -198,7 +209,7 @@ fun ProfileScreen(
                     )
                     stats.forEachIndexed { i, (f, label, go) ->
                         if (i > 0) Rule()
-                        ValueRow("${(f * 100).toInt()}%", label, onClick = go, leading = { Ring(f) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                        ValueRow("${(f * 100).toInt()}%", label, onClick = go, leading = { Ring(f) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                     }
                 }
             }
@@ -212,6 +223,12 @@ fun ProfileScreen(
             EntryField(draft, { draft = it }, "Your name")
             T("Shown on the profile and as your initials on Home. It stays on this phone.", PbType.caption, c.inkMuted)
             PrimaryButton("Save", { Profile.setName(context, draft); settings = false })
+            Rule()
+            T("Appearance", PbType.bodyStrong)
+            val theme by Profile.theme.collectAsStateWithLifecycle()
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                listOf("system" to "Same as phone", "light" to "Light", "dark" to "Dark").forEach { (key, label) -> ChoiceChip(label, selected = theme == key, onClick = { Profile.setTheme(context, key) }) }
+            }
             Rule()
             T("Your mail, transactions, statements and keys are stored only on this phone. Email and statement text is sent to Gemini to be read when a key is saved; merchant logos are fetched from Google's icon service by the merchant's web address. Nothing else leaves the device.", PbType.caption, c.inkMuted)
             T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(), PbType.caption, c.inkFaint)

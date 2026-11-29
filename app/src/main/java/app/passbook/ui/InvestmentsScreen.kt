@@ -136,10 +136,11 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
         T(if (!loaded) " " else "${Money.plain(p.investedCountedMinor + p.investedExcludedMinor)} invested · ${buys.size} purchase${plural(buys.size)}" + if (p.excluded > 0) " · ${p.excluded} not priced (${Money.plain(p.investedExcludedMinor)})" else "",
             PbType.caption, if (p.excluded > 0) c.stale else c.inkMuted, maxLines = 1)
         // What has gone in, purchase by purchase, added up: every point is a confirmed purchase.
-        val steps = remember(buys) { var run = 0L; buys.sortedBy { it.at }.map { run += it.amountMinor; TrendPoint(it.at, run) } }
+        // Drawn as a staircase: the amount invested stays where it is until the next purchase, so nothing between purchases is implied.
+        val steps = remember(buys) { var run = 0L; buys.sortedBy { it.at }.flatMap { val before = run; run += it.amountMinor; listOf(TrendPoint(it.at - 1, before), TrendPoint(it.at, run)) } }
         if (steps.size > 1) {
             Gap(PbSpace.s3)
-            TrendChart(steps, "Amount invested over ${steps.size} purchases", height = 130.dp, color = c.accent, solid = true)
+            TrendChart(steps, "Amount invested over ${buys.size} purchases", height = 130.dp, color = c.accent, solid = true)
             T("Invested, purchase by purchase", PbType.caption, c.inkFaint)
         }
         // Shown only when there is something to say: a check in progress, or one that failed.
