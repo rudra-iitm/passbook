@@ -16,12 +16,15 @@ Screenshots: `docs/sprint/before/`, `docs/sprint/after/`.
 - `ai/OnDevice.kt`: single gateway to Gemini Nano (foreground check, mutex, timeout, error-code mapping, quota latch).
 - `ai/Brief.kt`: Home summary facts + exact wording + model prompt + validator.
 
-## In progress / next
-1. Brief card on Home (UI + cache), tests for Brief and OnDevice policy.
-2. Home restructure: net worth hero with daily closes, flat stat rows, spending by category strip.
-3. Pipeline: use OnDevice (no Nano in background, branch on refusal reason).
-4. Engine fixes from the review below, most severe first.
-5. Light theme + theme setting, large text, QA passes, report.
+- Home restructure, brief card, welcome page, sample-data isolation, light theme + appearance setting, compact accounts card.
+- Engine fixes: review items 1, 2, 3, 4 (partly), 8, 10, 12, 15, 16, 17, 18, and data extraction rules from 21.
+- Second (independent) review of the sprint diff: all ten findings fixed.
+- 181 unit tests pass; lint 0 errors.
+
+## Open (see OVERNIGHT_REPORT.md for the full list)
+- Review items 5, 6, 7, 9, 11 and the favicon part of 21 are not done.
+- Final build was only partly seen on the emulator (host under load); real device untested.
+- Older screens (Bills, Documents, Backup, Statements) not restyled beyond shared tokens.
 
 ## Research findings (agents, 30 Nov)
 ### On-device AI
