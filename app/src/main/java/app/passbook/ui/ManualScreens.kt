@@ -1,0 +1,280 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.room.withTransaction
+import app.passbook.PassbookApp
+import app.passbook.bills.Bill
+import app.passbook.bills.BillTxn
+import app.passbook.bills.BillsDao
+import app.passbook.bills.Cadence
+import app.passbook.data.Manual
+import app.passbook.data.ManualTxn
+import app.passbook.data.PassbookDao
+import app.passbook.data.Seed
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** The rules of the two entry forms, kept apart from the screens so they can be tested. */
+object ManualForm {
+    /** An account an entry can sit under: cash, or one the app already knows. */
+    data class Where(val name: String, val kind: String, val masked: String) {
+        val label: String get() = if (masked.isEmpty()) name else "$name ··$masked"
+        companion object { val Cash = Where(Manual.CASH, Manual.KIND_CASH, "") }
+    }
+
+    /** What is wrong with a transaction as typed, in words for the form; null when it can be saved. */
+    fun problem(amount: String, payee: String, date: LocalDate, today: LocalDate): String? = when {
+        amount.isBlank() -> "Enter the amount."
+        Money.parse(amount) == null -> "The amount should be a number above zero, like 480 or 1,250.50."
+        payee.isBlank() -> "Say who it was paid to or received from."
+        date.isAfter(today) -> "The date is in the future."
+        else -> null
+    }
+
+    /** Today's entries are stamped with the time they are typed; earlier days sit at noon, like statement rows. */
+    fun postedAt(date: LocalDate, now: Instant, zone: ZoneId): Long =
+        if (date == now.atZone(zone).toLocalDate()) now.toEpochMilli() else date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+
+    fun transaction(
+        id: Long, amount: String, outgoing: Boolean, payee: String, date: LocalDate, where: Where, categoryId: Long?, note: String,
+        now: Instant, zone: ZoneId, keepTime: Long? = null,
+    ): ManualTxn {
+        val minor = Money.parse(amount)!!
+        // Editing something else about an entry must not move it to noon: the time is kept while the day is unchanged.
+        val at = keepTime?.takeIf { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == date } ?: postedAt(date, now, zone)
+        return ManualTxn(id, where.name, where.kind, where.masked, at, if (outgoing) -minor else minor, payee.trim().take(60), categoryId, note.trim().take(200).ifEmpty { null }, now.toEpochMilli())
+    }
+
+    fun billProblem(name: String, amount: String): String? = when {
+        name.isBlank() -> "Give the bill a name."
+        amount.isBlank() -> "Enter the usual amount."
+        Money.parse(amount) == null -> "The amount should be a number above zero, like 999 or 1,250.50."
+        else -> null
+    }
+
+    /** A bill the owner set up. Payments are matched to it by payee, so the name doubles as the payee to look for. */
+    fun bill(name: String, amount: String, cadence: Cadence, due: LocalDate, now: Long): Bill {
+        val shown = name.trim().take(60)
+        return Bill(name = shown, payeeKey = BillTxn.keyOf(shown) ?: shown.lowercase(), expectedAmountMinor = Money.parse(amount)!!, cadence = cadence.key,
+            anchorEpochDay = due.toEpochDay(), status = Bill.ACTIVE, createdFrom = Bill.MANUAL, createdAt = now)
+    }
+}
+
+private val dateShown = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
+
+/** A row that shows the chosen date and opens Material's date picker. [upTo] is the last day that can be chosen, when there is one. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DateRow(label: String, date: LocalDate, onPick: (LocalDate) -> Unit, upTo: LocalDate? = null) {
+    val c = LocalPb.current
+    var open by remember { mutableStateOf(false) }
+    Card(padded = false) {
+        ValueRow(label, date.format(dateShown), onClick = { open = true }, leading = { LineIcon(Glyph.Clock, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+    }
+    if (open) {
+        val limit = upTo?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        val state = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : androidx.compose.material3.SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = limit == null || utcTimeMillis <= limit
+            },
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = { QuietButton("Choose", { state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }; open = false }) },
+            dismissButton = { QuietButton("Cancel", { open = false }) },
+        ) { androidx.compose.material3.DatePicker(state) }
+    }
+}
+
+/**
+ * Adds a transaction nothing else reports (cash, mostly), or changes one typed in earlier ([editId]).
+ * Nothing is saved until Save; Back leaves without saving.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit, onDeleted: () -> Unit = onDone) {
+    val c = LocalPb.current
+    val app = LocalContext.current.applicationContext as PassbookApp
+    val scope = rememberCoroutineScope()
+    val zone = remember { ZoneId.systemDefault() }
+    val today = remember { LocalDate.now(zone) }
+    val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
+    val places = remember(accounts) { listOf(ManualForm.Where.Cash) + accounts.filter { it.kind != Manual.KIND_CASH }.map { ManualForm.Where(it.name, it.kind, it.masked) } }
+
+    var outgoing by rememberSaveable { mutableStateOf(true) }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var payee by rememberSaveable { mutableStateOf("") }
+    var day by rememberSaveable { mutableStateOf(today.toEpochDay()) }
+    var whereLabel by rememberSaveable { mutableStateOf(ManualForm.Where.Cash.label) }
+    var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var keepTime by rememberSaveable { mutableStateOf<Long?>(null) }
+    var kept by remember { mutableStateOf<ManualForm.Where?>(null) }   // the entry's own account, in case the ledger no longer lists it
+    var loaded by rememberSaveable { mutableStateOf(editId == null) }
+    var missing by remember { mutableStateOf(false) }
+    var tried by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    // Editing: the form starts from the saved entry, once.
+    LaunchedEffect(editId) {
+        if (editId == null || loaded) return@LaunchedEffect
+        val m = app.db.manualDao().get(editId)
+        if (m == null) { missing = true; return@LaunchedEffect }
+        outgoing = m.amountMinor < 0
+        amount = java.math.BigDecimal(kotlin.math.abs(m.amountMinor)).movePointLeft(2).stripTrailingZeros().toPlainString()
+        payee = m.payee; note = m.note.orEmpty(); categoryId = m.categoryId; keepTime = m.postedAt
+        day = Instant.ofEpochMilli(m.postedAt).atZone(zone).toLocalDate().toEpochDay()
+        kept = ManualForm.Where(m.accountName, m.accountKind, m.masked); whereLabel = kept!!.label
+        loaded = true
+    }
+    val choices = remember(places, kept) { (places + listOfNotNull(kept)).distinctBy { it.label } }
+    val where = choices.firstOrNull { it.label == whereLabel } ?: ManualForm.Where.Cash
+    val date = LocalDate.ofEpochDay(day)
+    val problem = ManualForm.problem(amount, payee, date, today)
+
+    fun save() {
+        tried = true
+        if (problem != null || saving) return
+        saving = true
+        scope.launch {
+            val entry = ManualForm.transaction(editId ?: 0, amount, outgoing, payee, date, where, categoryId, note, Instant.now(), zone, keepTime)
+            app.db.withTransaction {
+                if (editId == null) app.db.manualDao().insert(entry) else app.db.manualDao().update(entry)
+                Manual.apply(dao, app.db.manualDao())
+            }
+            onDone()
+        }
+    }
+
+    if (confirmDelete && editId != null) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmDelete = false }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+        title = { androidx.compose.material3.Text("Delete this transaction?", style = PbType.heading) },
+        text = { androidx.compose.material3.Text("It was typed in by you, so it is not in any email or statement and cannot be brought back.", style = PbType.body) },
+        confirmButton = { QuietButton("Delete", danger = true, onClick = {
+            confirmDelete = false; saving = true
+            scope.launch { app.db.withTransaction { app.db.manualDao().delete(editId); Manual.apply(dao, app.db.manualDao()) }; onDeleted() }
+        }) },
+        dismissButton = { QuietButton("Keep it", { confirmDelete = false }) },
+    )
+
+    Screen(c.toneTxn, if (editId == null) "Add transaction" else "Edit transaction", root = false, onBack = onDone) {
+        if (missing) { item(key = "gone") { GoneCard("transaction") }; return@Screen }
+        if (!loaded) return@Screen
+        item(key = "direction") {
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                ChoiceChip("Money out", outgoing, { if (!outgoing) { outgoing = true; categoryId = null } })
+                ChoiceChip("Money in", !outgoing, { if (outgoing) { outgoing = false; categoryId = null } })
+            }
+        }
+        item(key = "what") {
+            Card {
+                EntryField(amount, { amount = it.take(14) }, "Amount in rupees", number = true)
+                Gap(PbSpace.s3)
+                EntryField(payee, { payee = it.take(60) }, if (outgoing) "Paid to" else "Received from")
+            }
+        }
+        item(key = "date") { DateRow("Date", date, { day = it.toEpochDay() }, upTo = today) }
+        item(key = "where") {
+            Card {
+                Label(if (outgoing) "Paid from" else "Received in")
+                Gap(PbSpace.s2)
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    choices.forEach { p -> ChoiceChip(p.label, p.label == where.label, { whereLabel = p.label }) }
+                }
+                if (where.kind != Manual.KIND_CASH) {
+                    Gap(PbSpace.s3)
+                    T("Balances come from the bank's own figures and are not changed by this entry. If the bank later reports the same payment, both will show; delete this one then.", PbType.caption, c.inkMuted)
+                }
+            }
+        }
+        item(key = "category") {
+            Card {
+                Label("Category (optional)")
+                Gap(PbSpace.s2)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    Seed.categories.filter { if (outgoing) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
+                        ChoiceChip(cat.name, cat.id == categoryId, { categoryId = if (categoryId == cat.id) null else cat.id })
+                    }
+                }
+                if (categoryId == null) { Gap(PbSpace.s3); T("Left empty, it waits in Review until you file it.", PbType.caption, c.inkMuted) }
+            }
+        }
+        item(key = "note") { Card { EntryField(note, { note = it.take(200) }, "Note (optional)") } }
+        // The reason sits beside the button that was pressed, not at the top of a form that has scrolled away.
+        if (tried && problem != null) item(key = "problem") { Banner("Not saved yet.", problem, PillTone.Error) }
+        item(key = "save") { PrimaryButton(if (saving) "Saving" else if (editId == null) "Save transaction" else "Save changes", ::save, enabled = !saving, loading = saving) }
+        if (editId != null) item(key = "delete") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { QuietButton("Delete this transaction", { confirmDelete = true }, enabled = !saving, danger = true) } }
+    }
+}
+
+/** Sets up a bill the detector has not found: something new, yearly-ish, or paid in cash. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManualBillScreen(billsDao: BillsDao, onDone: () -> Unit) {
+    val c = LocalPb.current
+    val scope = rememberCoroutineScope()
+    val today = remember { LocalDate.now(ZoneId.systemDefault()) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var cadence by rememberSaveable { mutableStateOf(Cadence.Monthly) }
+    var day by rememberSaveable { mutableStateOf(today.toEpochDay()) }
+    var tried by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val problem = ManualForm.billProblem(name, amount)
+
+    Screen(c.toneNeutral, "Add a bill", root = false, onBack = onDone) {
+        item(key = "what") {
+            Card {
+                EntryField(name, { name = it.take(60) }, "Who it is paid to")
+                Gap(PbSpace.s1)
+                T("Use the name as it shows on the payment (for example \"FibreNet Broadband\"), so payments are matched to the bill.", PbType.caption, c.inkMuted)
+                Gap(PbSpace.s3)
+                EntryField(amount, { amount = it.take(14) }, "Usual amount in rupees", number = true)
+            }
+        }
+        item(key = "cadence") {
+            Card {
+                Label("How often")
+                Gap(PbSpace.s2)
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    Cadence.entries.forEach { k -> ChoiceChip(k.label, k == cadence, { cadence = k }) }
+                }
+            }
+        }
+        item(key = "due") { DateRow("Next due", LocalDate.ofEpochDay(day), { day = it.toEpochDay() }) }
+        if (tried && problem != null) item(key = "problem") { Banner("Not saved yet.", problem, PillTone.Error) }
+        item(key = "save") {
+            PrimaryButton(if (saving) "Saving" else "Save bill", {
+                tried = true
+                if (problem == null && !saving) {
+                    saving = true
+                    scope.launch { billsDao.insert(ManualForm.bill(name, amount, cadence, LocalDate.ofEpochDay(day), System.currentTimeMillis())); onDone() }
+                }
+            }, enabled = !saving, loading = saving)
+        }
+    }
+}

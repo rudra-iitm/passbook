@@ -1,0 +1,129 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import app.passbook.statements.Holding
+import app.passbook.statements.StatementDoc
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+private fun day(s: String?): LocalDate? = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+/** What one statement line is worth now: at the latest NAV when AMFI lists the ISIN and the NAV is newer than the statement, else at the statement's own rate. */
+internal class HoldingValue(val h: Holding, asOn: LocalDate?) {
+    private val navDay = day(h.navDate)
+    val live: Boolean = h.navText != null && navDay != null && (asOn == null || navDay >= asOn)
+    val valueMinor: Long = if (live) BigDecimal(h.quantity).multiply(BigDecimal(h.navText)).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong() else h.valueMinor
+    val priceLine: String = if (live) "NAV ₹${h.navText} · ${navDay!!.format(dayMonth)}" else "₹${h.rate} on statement"
+}
+
+/** Holdings as the newest Groww statement states them. Nothing is shown until one has been read. */
+fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList()) {
+    if (holdings.isEmpty() || doc == null) return
+    val asOn = day(doc.periodTo)
+    val values = holdings.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
+    val live = values.count { it.live }
+    item(key = "held-figure") {
+        val c = LocalPb.current
+        Card {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Label("Holdings · Groww statement", Modifier.weight(1f))
+                InfoButton("Holdings", listOfNotNull(
+                    "What you held on ${asOn?.format(dayMonthYear) ?: "the statement date"}, as the Groww statement states it. Anything bought or sold since is not included until the next statement.",
+                    "The statement valued them at ${Money.plain(doc.closingMinor ?: holdings.sumOf { it.valueMinor }, true)}" + when (doc.balanced) { true -> "; its lines add up to its printed total."; false -> "; its lines do not add up to its printed total."; else -> "." },
+                    if (live == values.size) "All ${values.size} are valued here at the latest AMFI NAV." else "$live of ${values.size} are valued here at the latest AMFI NAV; the rest at the statement's own rate.",
+                ))
+            }
+            val total = values.sumOf { it.valueMinor }
+            // The line is each statement's own total, then today's value: real points only, a few months apart.
+            // Remembered: built afresh on each recomposition, the list restarted the chart's touch handling and left the headline on a stale figure.
+            val points = androidx.compose.runtime.remember(history, total) { val now = System.currentTimeMillis(); (history.filter { it.at < now - 86_400_000L } + TrendPoint(now, total)).sortedBy { it.at } }
+            var held by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<TrendPoint?>(null) }
+            Amount(held?.value ?: total, PbType.amountHero, Modifier.padding(bottom = PbSpace.s1), showPaise = false)
+            T(held?.let { "Statement value on ${Dates.dayMonth(it.at)}" } ?: "As on ${asOn?.format(dayMonth) ?: "the statement date"} · $live of ${values.size} at the latest NAV", PbType.caption, c.inkMuted, maxLines = 1)
+            if (points.size > 1) {
+                Gap(PbSpace.s3)
+                TrendChart(points, "Value of holdings over ${points.size} points", height = 150.dp, color = c.gain, solid = true, onSelect = { held = it })
+                T("${points.size - 1} statement${if (points.size == 2) "" else "s"} and today", PbType.caption, c.inkFaint)
+            }
+        }
+    }
+    item(key = "held-mix") {
+        val c = LocalPb.current
+        val names by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
+        val total = values.sumOf { it.valueMinor }.coerceAtLeast(1)
+        // Largest four by name, the rest together, so the bar and its key stay readable.
+        val top = values.take(4).map { app.passbook.statements.HoldingNames.of(it.h, names) to it.valueMinor }
+        val parts = top + if (values.size > 4) listOf("${values.size - 4} others" to values.drop(4).sumOf { it.valueMinor }) else emptyList()
+        val tones = listOf(c.accent, c.gain, c.stale, c.loss, c.inkMuted)
+        Card {
+            Label("Where it is")
+            Gap(PbSpace.s3)
+            Row(Modifier.fillMaxWidth().height(14.dp).clip(androidx.compose.foundation.shape.CircleShape), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp)) {
+                parts.forEachIndexed { i, (_, v) -> androidx.compose.foundation.layout.Box(Modifier.weight((v.toFloat() / total).coerceAtLeast(0.01f)).height(14.dp).background(tones[i % tones.size])) }
+            }
+            Gap(PbSpace.s3)
+            parts.forEachIndexed { i, (name, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tones[i % tones.size]))
+                    T(name, PbType.body, modifier = Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
+                    T("${(v * 1000 / total) / 10.0}%", PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+                }
+            }
+        }
+    }
+    // Fund units and exchange-traded securities are different things and are listed apart, each with its own subtotal.
+    val names = app.passbook.statements.HoldingNames.names.value
+    for (kind in HoldingKind.entries) {
+        val group = values.filter { HoldingKind.of(it.h, names) == kind }
+        if (group.isEmpty()) continue
+        item(key = "held-head-${kind.name}") {
+            val c = LocalPb.current
+            Row(Modifier.padding(top = PbSpace.s3), verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
+                T(kind.title, PbType.section, modifier = Modifier.weight(1f))
+                T("${group.size} · ${Money.plain(group.sumOf { it.valueMinor })}", PbType.caption, c.inkMuted)
+            }
+        }
+        item(key = "held-rows-${kind.name}") {
+            val live by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
+            Card(padded = false) {
+                group.forEachIndexed { i, v ->
+                    if (i > 0) Rule()
+                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false) })
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What a holding is. An ISIN beginning INF is a fund unit; INE is a company's share. A fund that trades on an exchange
+ * (an ETF) is held and priced like a share, so it is listed with the shares.
+ */
+enum class HoldingKind(val title: String, val unit: String) {
+    Fund("Mutual funds", "units"), Listed("Stocks and ETFs", "shares");
+
+    companion object {
+        fun of(h: Holding, names: Map<String, String> = emptyMap()): HoldingKind {
+            val name = (names[h.isin] ?: "") + " " + h.name
+            return if (h.isin.startsWith("INF") && !Regex("(?i)\\bETF\\b").containsMatchIn(name)) Fund else Listed
+        }
+    }
+}

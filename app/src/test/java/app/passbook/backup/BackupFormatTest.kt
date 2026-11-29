@@ -1,0 +1,116 @@
+package app.passbook.backup
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class BackupFormatTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val manifest = BackupFormat.Manifest(BackupFormat.FORMAT, 1_794_000_000_000L, "0.1", 6, 5, false, sortedMapOf("transactions" to 304, "rules" to 12))
+
+    /** A file with a SQLite header whose user_version is [version]. */
+    private fun fakeDb(version: Int, body: String = "rows"): ByteArray {
+        val head = ByteArray(100)
+        "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII).copyInto(head)
+        head[60] = (version ushr 24).toByte(); head[61] = (version ushr 16).toByte(); head[62] = (version ushr 8).toByte(); head[63] = version.toByte()
+        return head + body.toByteArray()
+    }
+
+    private fun backup(m: BackupFormat.Manifest = manifest, extra: List<BackupFormat.Entry> = emptyList()): ByteArray = ByteArrayOutputStream().also { out ->
+        BackupFormat.write(out, m, listOf(
+            BackupFormat.Entry(BackupFormat.LEDGER) { it.write(fakeDb(6, "ledger")) },
+            BackupFormat.Entry(BackupFormat.STATEMENTS) { it.write(fakeDb(5, "statements")) },
+            BackupFormat.Entry(BackupFormat.PDF_DIR + "abc_0.pdf", "%PDF"),
+            BackupFormat.Entry(BackupFormat.PREFS_DIR + "profile.properties", BackupFormat.propertiesText(mapOf("name" to "Asha"))),
+            BackupFormat.Entry(BackupFormat.CSV_DIR + "transactions.csv", "date,amount\r\n"),
+        ) + extra)
+    }.toByteArray()
+
+    @Test fun `a backup comes back as it went in`() {
+        val bytes = backup()
+        assertEquals(manifest, BackupFormat.readManifest(ByteArrayInputStream(bytes)))
+        val dest = tmp.newFolder("in")
+        assertEquals(manifest, BackupFormat.extract(ByteArrayInputStream(bytes), dest))
+        assertArrayEquals(fakeDb(6, "ledger"), File(dest, BackupFormat.LEDGER).readBytes())
+        assertEquals(6, DbFiles.userVersion(File(dest, BackupFormat.LEDGER)))
+        assertEquals(5, DbFiles.userVersion(File(dest, BackupFormat.STATEMENTS)))
+        assertEquals("%PDF", File(dest, "statements/abc_0.pdf").readText())
+        assertTrue(File(dest, "prefs/profile.properties").readText().contains("name=Asha"))
+        assertFalse("spreadsheets are for reading elsewhere, not for restoring", File(dest, "csv").exists())
+    }
+
+    @Test fun `a file that is not a backup is refused before anything is written`() {
+        val notOurs = ByteArrayOutputStream().also { out -> ZipOutputStream(out).use { z -> z.putNextEntry(ZipEntry("ledger.db")); z.write(fakeDb(6)); z.closeEntry() } }.toByteArray()
+        val dest = tmp.newFolder("bad")
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.extract(ByteArrayInputStream(notOurs), dest) }
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.readManifest(ByteArrayInputStream(notOurs)) }
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.readManifest(ByteArrayInputStream("hello".toByteArray())) }
+        assertEquals(0, dest.listFiles()!!.size)
+    }
+
+    @Test fun `an entry that would land outside the folder is refused`() {
+        val dest = tmp.newFolder("slip")
+        val evil = backup(extra = listOf(BackupFormat.Entry("statements/../../escaped.pdf", "x")))
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.extract(ByteArrayInputStream(evil), dest) }
+        assertFalse(File(dest.parentFile, "escaped.pdf").exists())
+    }
+
+    @Test fun `a backup without its databases is refused`() {
+        val empty = ByteArrayOutputStream().also { BackupFormat.write(it, manifest, emptyList()) }.toByteArray()
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.extract(ByteArrayInputStream(empty), tmp.newFolder("empty")) }
+    }
+
+    @Test fun `a backup from a newer app is refused, an older one is accepted`() {
+        assertNull(BackupFormat.refusal(manifest, ledgerVersion = 6, statementsVersion = 5))
+        assertNull("older data is migrated forward on first open", BackupFormat.refusal(manifest, ledgerVersion = 8, statementsVersion = 6))
+        assertNotNull(BackupFormat.refusal(manifest.copy(ledgerVersion = 7), 6, 5))
+        assertNotNull(BackupFormat.refusal(manifest.copy(statementsVersion = 6), 6, 5))
+        assertNotNull(BackupFormat.refusal(manifest.copy(format = BackupFormat.FORMAT + 1), 6, 5))
+    }
+
+    @Test fun `spreadsheet cells are quoted and cannot run as formulas`() {
+        val csv = BackupFormat.csv(listOf("payee", "amount_rupees", "note"), listOf(
+            listOf("Cafe, Aroma", "-480.00", null),
+            listOf("He said \"hi\"", "1050.00", "two\nlines"),
+            listOf("=HYPERLINK(\"x\")", 12L, "+91 98"),
+        ))
+        assertEquals(
+            "payee,amount_rupees,note\r\n" +
+                "\"Cafe, Aroma\",-480.00,\r\n" +
+                "\"He said \"\"hi\"\"\",1050.00,\"two\nlines\"\r\n" +
+                "\"'=HYPERLINK(\"\"x\"\")\",12,'+91 98\r\n", csv)
+    }
+
+    @Test fun `the schema version is read from the file header`() {
+        val db = tmp.newFile("x.db").apply { writeBytes(fakeDb(6)) }
+        assertEquals(6, DbFiles.userVersion(db))
+        assertNull(DbFiles.userVersion(tmp.newFile("short.db").apply { writeText("nope") }))
+        assertNull(DbFiles.userVersion(tmp.newFile("other.db").apply { writeBytes(ByteArray(200)) }))
+        assertNull(DbFiles.userVersion(File(tmp.root, "missing.db")))
+    }
+
+    @Test fun `a copy is kept before an upgrade and only then`() {
+        val db = tmp.newFile("passbook.db").apply { writeBytes(fakeDb(6)) }
+        File(db.path + "-wal").writeText("wal")
+        val keep = File(tmp.root, "backups/before-upgrade")
+        assertNull("same version: nothing to keep", DbFiles.keepCopyBeforeUpgrade(db, 6, keep))
+        assertNull("no file yet: a first install", DbFiles.keepCopyBeforeUpgrade(File(tmp.root, "none.db"), 6, keep))
+        val copy = DbFiles.keepCopyBeforeUpgrade(db, 7, keep)!!
+        assertEquals("passbook.db.v6", copy.name)
+        assertArrayEquals(db.readBytes(), copy.readBytes())
+        assertEquals("wal", File(copy.path + "-wal").readText())
+    }
+}

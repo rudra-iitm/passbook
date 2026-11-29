@@ -1,0 +1,280 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.PassbookApp
+import app.passbook.data.Account
+import app.passbook.data.PassbookDao
+import app.passbook.data.TxnRow
+import app.passbook.statements.CardFacts
+import app.passbook.statements.StatementDoc
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+
+private val dm = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+enum class CardStanding { NoStatement, NothingDue, Paid, Due, Overdue }
+
+/**
+ * One credit card with everything known about it: the account, its transactions, and what its statements say.
+ * All figures come from statements and transactions that were read; nothing is projected.
+ */
+class CardView(
+    val account: Account, val rows: List<TxnRow>, val statements: List<Pair<StatementDoc, CardFacts>>, today: LocalDate, private val zone: ZoneId,
+    /** Card-bill payments seen on a bank account and not on the card itself, which still count towards the bill. */
+    private val bankPayments: List<TxnRow> = emptyList(),
+) {
+    val latest: CardFacts? = statements.firstOrNull()?.second
+    val name: String = latest?.product ?: (bankOf(account) + " card")
+    val owedMinor: Long? = account.balanceMinor?.let(::abs)
+    private fun after(day: LocalDate?) = if (day == null) emptyList() else rows.filter { it.postedAt >= day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }
+    /** Spending since the last statement closed, less refunds: on the card but not yet on a statement. */
+    val unbilledMinor: Long = after(latest?.to).filter { !(it.amountMinor > 0 && it.isOwnTransfer) && it.categoryName != "Card payment" }.sumOf { -it.amountMinor }.coerceAtLeast(0)
+    /** Payments into the card since the last statement was issued. */
+    val paidSinceMinor: Long = (latest?.generated ?: latest?.to).let { from ->
+        after(from).filter { it.amountMinor > 0 && it.categoryName != "Refund" }.sumOf { it.amountMinor } +
+            (if (from == null) 0L else bankPayments.filter { it.postedAt >= from.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }.sumOf { -it.amountMinor })
+    }
+    val remainingDueMinor: Long = ((latest?.totalDueMinor ?: 0L) - paidSinceMinor).coerceAtLeast(0)
+    val standing: CardStanding = when {
+        latest?.totalDueMinor == null -> CardStanding.NoStatement
+        latest.totalDueMinor == 0L -> CardStanding.NothingDue
+        remainingDueMinor == 0L -> CardStanding.Paid
+        latest.dueDate != null && today.isAfter(latest.dueDate) -> CardStanding.Overdue
+        else -> CardStanding.Due
+    }
+    val sentence: String = when (standing) {
+        CardStanding.NoStatement -> "Waiting for a statement to be read"
+        CardStanding.NothingDue -> "Nothing due on the ${latest?.to?.format(dm) ?: "last"} statement"
+        CardStanding.Paid -> "Statement of ${latest?.to?.format(dm) ?: "last month"} paid" + if (paidSinceMinor > 0) " · ${Money.plain(paidSinceMinor)}" else ""
+        CardStanding.Due -> "${Money.plain(remainingDueMinor)} due" + (latest?.dueDate?.let { " by ${it.format(dm)}" } ?: "")
+        CardStanding.Overdue -> "${Money.plain(remainingDueMinor)} overdue since ${latest?.dueDate?.format(dm)}"
+    }
+    /** Share of the credit limit in use, 0..1, when the statement prints a limit. */
+    val utilisation: Float? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> ((owedMinor ?: 0L).toFloat() / limit).coerceAtLeast(0f) }   // can pass 1: over the limit is said as it is
+}
+
+@Composable
+fun rememberCards(dao: PassbookDao): List<CardView> {
+    val host = LocalContext.current.applicationContext as PassbookApp
+    val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
+    val all by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
+    return remember(accounts, all, docs) {
+        val cards = accounts.filter { it.kind == "card" }
+        val cardDocs = docs.filter { it.accountKind == "card" && it.status == StatementDoc.READ }
+        val zone = ZoneId.systemDefault()
+        cards.map { a ->
+            val mine = cardDocs.filter { d -> d.last4?.let { a.masked.endsWith(it) || it.endsWith(a.masked) } ?: (cards.size == 1) }
+                .map { it to CardFacts.of(it) }.sortedByDescending { it.second.to ?: LocalDate.MIN }
+            // Same rule as the ledger: a bank-side "Card payment" belongs to this card when it is the bank's only card (or the only card at all).
+            val fromBank = all.filter { r -> r.amountMinor < 0 && r.categoryName == "Card payment" && !r.isOwnTransfer &&
+                (r.accountName == a.name.removeSuffix(" Card") && cards.count { it.name == a.name } == 1 || cards.size == 1) }
+            CardView(a, all.filter { it.accountName == a.name && it.masked == a.masked }, mine, LocalDate.now(zone), zone, fromBank)
+        }
+    }
+}
+
+/** Three figures to swipe between, with dots: what is owed in all, what is due now, and what is not yet billed. */
+@Composable
+private fun CardsSummary(cards: List<CardView>) {
+    val c = LocalPb.current
+    val pages = listOf(
+        "Total outstanding" to cards.sumOf { it.owedMinor ?: 0L },
+        "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor },
+        "Unbilled" to cards.sumOf { it.unbilledMinor },
+    )
+    val state = rememberPagerState { pages.size }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        HorizontalPager(state, Modifier.fillMaxWidth()) { i ->
+            Column(Modifier.fillMaxWidth().padding(vertical = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
+                T(pages[i].first, PbType.body, c.inkMuted)
+                Amount(pages[i].second, PbType.amountHero, Modifier.padding(top = PbSpace.s1))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.clearAndSetSemantics { }) {
+            repeat(pages.size) { i -> Box(Modifier.size(6.dp).clip(CircleShape).background(if (i == state.currentPage) c.ink else c.borderControl.copy(alpha = 0.5f))) }
+        }
+    }
+}
+
+/** The Cards page: the summary to swipe through, then each card as a row with where its statement stands beneath. */
+@Composable
+fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) {
+    val c = LocalPb.current
+    val cards = rememberCards(dao)
+    Screen(c.toneInvest, "Cards", root = false, onBack = onBack) {
+        if (cards.isEmpty()) {
+            item(key = "none") { Card { T("No cards yet", PbType.heading); Gap(PbSpace.s2); T("A credit card appears here once one of its alerts or statements has been read.", PbType.body, c.inkMuted) } }
+            return@Screen
+        }
+        item(key = "summary") { CardsSummary(cards) }
+        items(cards.size, key = { "card-${cards[it].account.id}" }) { i ->
+            val v = cards[i]
+            Card(padded = false, onClick = { openCard(v.account.id) }) {
+                ValueRow(v.name, "•• ${v.account.masked}", leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
+                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
+                    LineIcon(Glyph.Chevron, c.accent, 20.dp)
+                })
+                Row(Modifier.fillMaxWidth().background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+                    T(v.sentence, PbType.body, if (v.standing == CardStanding.Overdue) c.stale else c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                    LineIcon(Glyph.Clock, if (v.standing == CardStanding.Overdue) c.stale else c.inkMuted, 20.dp)
+                }
+            }
+        }
+    }
+}
+
+/** One bar per statement, oldest first, the newest picked out: how the bill has moved from month to month. */
+@Composable
+private fun StatementBars(totals: List<Long>, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    Canvas(modifier.size(width = (totals.size.coerceAtLeast(1) * 14).dp, height = 36.dp).clearAndSetSemantics { }) {
+        val peak = totals.maxOrNull()?.coerceAtLeast(1L)?.toFloat() ?: 1f
+        val slot = size.width / totals.size.coerceAtLeast(1)
+        totals.forEachIndexed { i, v ->
+            val h = (v / peak * size.height).coerceAtLeast(4.dp.toPx())
+            drawRoundRect(if (i == totals.lastIndex) c.ink else c.borderControl.copy(alpha = 0.7f), Offset(slot * i + slot * 0.2f, size.height - h), Size(slot * 0.6f, h), CornerRadius(slot * 0.2f))
+        }
+    }
+}
+
+/**
+ * One card in full, opened from the Cards page: the card with what is outstanding, how much of the limit is in use,
+ * where the latest statement stands with its figures, what is not yet billed, and the card's transactions with a search box.
+ * The clock opens the statement history.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+    val c = LocalPb.current
+    val v = rememberCards(dao).firstOrNull { it.account.id == id }
+    var text by rememberSaveable { mutableStateOf("") }
+    var history by remember { mutableStateOf(false) }
+
+    val missing = rememberMissing(v != null)
+    Screen(c.toneInvest, v?.name ?: if (missing) "Card" else " ", root = false, onBack = onBack, trailing = {
+        if (v != null && v.statements.isNotEmpty()) androidx.compose.material3.FilledTonalIconButton(onClick = { history = true }, modifier = Modifier.semantics { contentDescription = "Statement history" },
+            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.surfaceRaised)) { LineIcon(Glyph.Clock, c.ink, 22.dp) }
+    }) {
+        if (v == null) { if (missing) item(key = "gone") { GoneCard("card") }; return@Screen }
+        val f = v.latest
+        item(key = "tile") {
+            // The card itself: bank mark and digits along the top, the outstanding figure at the bottom.
+            Box(Modifier.fillMaxWidth().heightIn(min = 204.dp).clip(RoundedCornerShape(24.dp)).background(c.surface).border(1.dp, c.hairline, RoundedCornerShape(24.dp)).padding(PbSpace.s5)) {
+                Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    Logo(Brands.bank(v.account.name), v.account.name, size = 30.dp)
+                    T(bankOf(v.account).uppercase(), PbType.label, c.inkMuted)
+                }
+                T("•• ${v.account.masked}", PbType.bodyStrong, c.ink, Modifier.align(Alignment.TopEnd))
+                Column(Modifier.align(Alignment.BottomStart)) {
+                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero) else T("—", PbType.amountHero, c.inkFaint)
+                    T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.body, c.inkMuted)
+                }
+            }
+        }
+        val used = v.utilisation
+        if (used != null && f?.limitMinor != null) item(key = "used") {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T("${(used * 100).toInt()}% utilised", PbType.bodyStrong, modifier = Modifier.weight(1f))
+                    InfoButton("Credit limit", listOf(
+                        "Credit limit ${Money.plain(f.limitMinor)}" + (f.availableMinor?.let { ", of which ${Money.plain(it)} was available" } ?: "") + ", as printed on the statement of ${f.to?.format(dm) ?: "last month"}.",
+                        "Utilised is what is outstanding now as a share of that limit.",
+                    ))
+                }
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(c.surfaceRaised)) {
+                    Box(Modifier.fillMaxWidth(used.coerceIn(0.02f, 1f)).height(6.dp).clip(CircleShape).background(if (used > 0.6f) c.stale else c.gain))
+                }
+            }
+        }
+        item(key = "statement") {
+            Card {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val totals = v.statements.take(6).mapNotNull { it.second.totalDueMinor }.asReversed()
+                    if (totals.isNotEmpty()) { StatementBars(totals); Gap(PbSpace.s2) }
+                    T(v.sentence, PbType.bodyStrong, if (v.standing == CardStanding.Overdue) c.stale else c.ink, maxLines = 2)
+                }
+                if (f?.totalDueMinor != null) {
+                    Gap(PbSpace.s3); Rule(); Gap(PbSpace.s2)
+                    @Composable fun line(label: String, value: String) = Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+                        T(label.uppercase(), PbType.label, c.inkMuted, Modifier.weight(1f), maxLines = 1); T(value, PbType.bodyStrong, maxLines = 1)
+                    }
+                    line("Total due", Money.plain(f.totalDueMinor, true))
+                    f.minDueMinor?.let { line("Minimum due", Money.plain(it, true)) }
+                    f.dueDate?.let { line("Due date", it.format(dm)) }
+                    if (f.from != null && f.to != null) line("Statement period", "${f.from.format(dm)} – ${f.to.format(dm)}")
+                    if (v.paidSinceMinor > 0) line("Paid since", Money.plain(v.paidSinceMinor, true))
+                }
+            }
+        }
+        item(key = "unbilled") {
+            Card(padded = false) {
+                ValueRow("Unbilled", f?.to?.let { "Spent since ${it.format(dm)}, not on a statement yet" } ?: "No statement read yet", trailing = { Amount(v.unbilledMinor, PbType.rowAmount, showPaise = false) })
+            }
+        }
+        if (v.rows.isNotEmpty()) {
+            item(key = "search") { SearchField(text, { text = it }) }
+            val found = v.rows.filter(LedgerQuery(text)::matches)
+            val zone = ZoneId.systemDefault()
+            if (found.isEmpty()) item(key = "nothing") { T("Nothing matches.", PbType.caption, c.inkMuted) }
+            found.take(80).groupBy { java.time.Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }.forEach { (day, list) ->
+                item(key = "d-$day") { T(Dates.longDate(list.first().postedAt).substringBeforeLast(" "), PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1)) }
+                item(key = "dc-$day") { Card(padded = false) { list.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }) } } }
+            }
+        }
+    }
+
+    if (history && v != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { history = false }, containerColor = c.surface, contentColor = c.ink) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
+            T("Statements", PbType.section)
+            Gap(PbSpace.s3)
+            v.statements.forEachIndexed { i, (doc, facts) ->
+                if (i > 0) Rule()
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T(if (facts.from != null && facts.to != null) "${facts.from.format(dm)} – ${facts.to.format(dm)}" else doc.subject, PbType.bodyStrong, maxLines = 1)
+                        T((facts.dueDate?.let { "Due ${it.format(dm)}" } ?: "Due date not printed") + if (doc.balanced == true) " · adds up" else if (doc.balanced == false) " · does not add up" else "", PbType.caption, c.inkMuted, maxLines = 1)
+                    }
+                    if (facts.totalDueMinor != null) Amount(facts.totalDueMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
+                }
+            }
+        }
+    }
+}

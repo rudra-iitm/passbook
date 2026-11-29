@@ -1,0 +1,190 @@
+package app.passbook.gmail
+
+import android.util.Base64
+import app.passbook.data.Email
+import app.passbook.data.PassbookDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** Read-only Gmail access over the REST API. Nothing is sent anywhere except Google. */
+object Gmail {
+    const val SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+    private const val BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+
+    /** Senders to look for. Matching is by address fragment, so new domains of the same institution are caught. */
+    val senderHints = listOf("bankofbaroda", "bobcard", "hdfcbank", "hdfc.bank", "axisbank", "axis.bank", "icicibank", "icici.bank", "groww")
+
+    /** Upper bound on message ids listed in one sync: far above four months of bank mail, there so a paging fault cannot loop forever. */
+    private const val LIST_CAP = 5000
+
+    class ApiError(val code: Int, message: String) : Exception(message)
+
+    data class SyncResult(val found: Int, val added: Int)
+
+    private fun getOnce(token: String, path: String): JSONObject {
+        val c = URL(BASE + path).openConnection() as HttpURLConnection
+        c.setRequestProperty("Authorization", "Bearer $token")
+        c.connectTimeout = 20000; c.readTimeout = 30000
+        try {
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw ApiError(code, "Gmail answered $code")
+            return try { JSONObject(text) } catch (e: org.json.JSONException) { throw ApiError(502, "Gmail sent an unreadable answer") }
+        } finally { c.disconnect() }
+    }
+
+    /** Gmail limits how fast one user may be read. A "slow down" answer or a dropped connection is retried after a pause. */
+    private suspend fun get(token: String, path: String): JSONObject {
+        var last: Exception? = null
+        for (pause in listOf(0L, 2000L, 8000L, 20000L, 40000L)) {
+            if (pause > 0) kotlinx.coroutines.delay(pause)
+            try { return getOnce(token, path) }
+            catch (e: ApiError) { if (e.code == 429 || e.code == 403 || e.code >= 500) last = e else throw e }   // Gmail reports its per-user rate limit as 403
+            catch (e: java.io.IOException) { last = e }
+            android.util.Log.w("Passbook", "Gmail request will be retried: ${last?.message}")
+        }
+        throw last!!
+    }
+
+    /** Fetches mail from the hinted senders within [days], skipping what is already stored. */
+    suspend fun sync(token: String, dao: PassbookDao, days: Int = 120, max: Int = 400, onProgress: (Int, Int) -> Unit = { _, _ -> }): SyncResult =
+        withContext(Dispatchers.IO) {
+            val q = URLEncoder.encode("from:(${senderHints.joinToString(" OR ")}) newer_than:${days}d", "UTF-8")
+            val ids = mutableListOf<String>()
+            var page: String? = null
+            do {
+                val r = get(token, "/messages?maxResults=100&q=$q" + (page?.let { "&pageToken=$it" } ?: ""))
+                r.optJSONArray("messages")?.let { a -> for (i in 0 until a.length()) ids += a.getJSONObject(i).getString("id") }
+                page = r.optString("nextPageToken").ifEmpty { null }
+            } while (page != null && ids.size < LIST_CAP)   // list the whole window; [max] limits what is downloaded per run, not what is known about
+
+            val known = dao.emailIds().toHashSet()
+            val fresh = ids.filter { it !in known }.take(max)
+            var done = 0
+            // Two at a time: quick enough to finish in a short background window, gentle on Gmail's limits.
+            for (group in fresh.chunked(2)) {
+                // A message in a shape this app cannot take apart is skipped; it must not end the sync for every other email.
+                val emails = coroutineScope { group.map { id -> async { val m = get(token, "/messages/$id?format=full"); try { toEmail(m) } catch (e: org.json.JSONException) { null } } }.awaitAll() }
+                dao.insertEmails(emails.filterNotNull())
+                done += group.size
+                onProgress(done, fresh.size)
+            }
+            SyncResult(ids.size, fresh.size)
+        }
+
+    /** A statement email and its PDF attachments (file name to Gmail attachment id). */
+    class StatementMail(val email: Email, val pdfs: List<Pair<String, String>>)
+
+    /** Bank and card statement emails with a PDF attached, newest first, skipping messages in [known]. */
+    suspend fun statementMails(token: String, known: Set<String>, days: Int = 400, max: Int = 40): List<StatementMail> =
+        mailsWithPdf(token, "from:(${senderHints.filter { it != "groww" }.joinToString(" OR ")}) has:attachment filename:pdf subject:statement newer_than:${days}d", known, max)
+
+    /** Groww's monthly statement of what is held (units and shares). Its weekly ledgers, contract notes and margin reports are left alone. */
+    suspend fun holdingMails(token: String, known: Set<String>, days: Int = 200, max: Int = 8): List<StatementMail> =
+        mailsWithPdf(token, "from:groww has:attachment filename:pdf subject:\"Transaction and Holding Statement\" newer_than:${days}d", known, max)
+
+    private suspend fun mailsWithPdf(token: String, query: String, known: Set<String>, max: Int): List<StatementMail> = withContext(Dispatchers.IO) {
+        val q = URLEncoder.encode(query, "UTF-8")
+        val ids = mutableListOf<String>()
+        var page: String? = null
+        do {
+            val r = get(token, "/messages?maxResults=100&q=$q" + (page?.let { "&pageToken=$it" } ?: ""))
+            r.optJSONArray("messages")?.let { a -> for (i in 0 until a.length()) ids += a.getJSONObject(i).getString("id") }
+            page = r.optString("nextPageToken").ifEmpty { null }
+        } while (page != null && ids.size < 200)
+        ids.filter { it !in known }.take(max).map { id ->
+            val m = get(token, "/messages/$id?format=full")
+            val pdfs = mutableListOf<Pair<String, String>>()
+            fun walk(part: JSONObject) {
+                val name = part.optString("filename")
+                val att = part.optJSONObject("body")?.optString("attachmentId").orEmpty()
+                if (att.isNotEmpty() && (name.endsWith(".pdf", ignoreCase = true) || part.optString("mimeType") == "application/pdf")) pdfs += name.ifEmpty { "statement.pdf" } to att
+                part.optJSONArray("parts")?.let { for (i in 0 until it.length()) walk(it.getJSONObject(i)) }
+            }
+            walk(m.getJSONObject("payload"))
+            StatementMail(toEmail(m), pdfs)
+        }
+    }
+
+    suspend fun attachment(token: String, messageId: String, attachmentId: String): ByteArray = withContext(Dispatchers.IO) {
+        Base64.decode(get(token, "/messages/$messageId/attachments/$attachmentId").getString("data"), Base64.URL_SAFE or Base64.NO_WRAP)
+    }
+
+    private fun toEmail(m: JSONObject): Email {
+        val payload = m.getJSONObject("payload")
+        val headers = payload.optJSONArray("headers")
+        fun header(name: String): String {
+            if (headers != null) for (i in 0 until headers.length()) {
+                val h = headers.getJSONObject(i)
+                if (h.getString("name").equals(name, ignoreCase = true)) return h.getString("value")
+            }
+            return ""
+        }
+        val from = header("From")
+        val address = Regex("<([^>]+)>").find(from)?.groupValues?.get(1) ?: from.trim()
+        val name = from.substringBefore("<").trim().trim('"').ifEmpty { address }
+        val plain = StringBuilder(); val html = StringBuilder(); var attachment = false
+        fun walk(part: JSONObject) {
+            val mime = part.optString("mimeType")
+            val body = part.optJSONObject("body")
+            if (part.optString("filename").isNotEmpty()) attachment = true
+            val data = body?.optString("data").orEmpty()
+            if (data.isNotEmpty() && part.optString("filename").isEmpty()) {
+                val text = String(Base64.decode(data, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
+                if (mime == "text/plain") plain.append(text) else if (mime == "text/html") html.append(text)
+            }
+            part.optJSONArray("parts")?.let { for (i in 0 until it.length()) walk(it.getJSONObject(i)) }
+        }
+        walk(payload)
+        val body = (if (plain.isNotBlank()) plain.toString() else Extract.htmlToText(html.toString())).trim().take(20000)
+        val subject = header("Subject")
+        val read = Extract.read(subject, body, attachment)
+        return Email(
+            id = m.getString("id"), sender = address.lowercase(), senderName = name, subject = subject,
+            receivedAt = m.optString("internalDate").toLongOrNull() ?: 0L, body = body, hasAttachment = attachment,
+            kind = read.kind, amountMinor = read.amountMinor, accountLast4 = read.last4,
+        )
+    }
+}
+
+/**
+ * A first, bank-neutral reading of an email. It decides only whether a message looks like a
+ * transaction alert and pulls out the obvious fields. It does not create transactions; the
+ * per-bank readers do that once their wording has been checked against real messages.
+ */
+object Extract {
+    data class Reading(val kind: String, val amountMinor: Long?, val last4: String?)
+
+    private val amount = Regex("""(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
+    private val outWords = Regex("""\b(debited|spent|withdrawn|paid|purchase|payment of|sent)\b""", RegexOption.IGNORE_CASE)
+    private val inWords = Regex("""\b(credited|received|deposited|refund(ed)?)\b""", RegexOption.IGNORE_CASE)
+    private val account = Regex("""(?:a/c|acct|account|card)[^0-9\n]{0,24}?(?:[xX*]+\s*|ending\s+(?:with\s+|in\s+)?)([0-9]{3,4})\b""", RegexOption.IGNORE_CASE)
+    private val notAlert = Regex("""\b(otp|one time password|offer|pre-?approved|cashback up to|webinar|newsletter)\b""", RegexOption.IGNORE_CASE)
+    private val statementWords = Regex("""\b(statement|contract note|account summary|cas)\b""", RegexOption.IGNORE_CASE)
+
+    fun read(subject: String, body: String, hasAttachment: Boolean): Reading {
+        val text = "$subject\n$body"
+        if (hasAttachment && statementWords.containsMatchIn(subject)) return Reading("statement", null, null)
+        val a = amount.find(text)?.groupValues?.get(1)?.replace(",", "")?.toBigDecimalOrNull()
+        val out = outWords.containsMatchIn(text); val inn = inWords.containsMatchIn(text)
+        if (a == null || (!out && !inn) || notAlert.containsMatchIn(subject)) return Reading("other", null, null)
+        val minor = a.movePointRight(2).toLong()
+        // When both directions appear, the earlier word wins.
+        val isOut = out && (!inn || (outWords.find(text)!!.range.first < inWords.find(text)!!.range.first))
+        return Reading("candidate", if (isOut) -minor else minor, account.find(text)?.groupValues?.get(1))
+    }
+
+    fun htmlToText(html: String): String = html
+        .replace(Regex("(?is)<(script|style|head)[^>]*>.*?</\\1>"), " ")
+        .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</tr>|</h[1-6]>"), "\n")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&#8377;", "₹").replace("&quot;", "\"")
+        .replace(Regex("[ \\t\\x0B\\f\\r]+"), " ").replace(Regex("\\n\\s*\\n+"), "\n").trim()
+}

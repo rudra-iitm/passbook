@@ -1,0 +1,461 @@
+package app.passbook.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.PassbookApp
+import app.passbook.ai.Pipeline
+import app.passbook.ui.workflow.WorkflowStatusCard
+import app.passbook.ui.workflow.OpState
+import app.passbook.ui.workflow.liveWorkflowStatus
+import app.passbook.data.EmailWithReading
+import app.passbook.data.PassbookDao
+import app.passbook.data.SenderSummary
+import app.passbook.data.SourcesDao
+import app.passbook.sync.SyncOutcome
+import app.passbook.sync.SyncState
+import app.passbook.sync.SyncStep
+import app.passbook.sync.headline
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+// ---- Sources ----
+
+/** What the Gmail connection is doing right now. Held by the activity, shown by SourcesScreen. */
+sealed interface GmailStatus {
+    data object Idle : GmailStatus
+    data object Connecting : GmailStatus
+    data class Syncing(val done: Int, val total: Int) : GmailStatus
+    data class Done(val found: Int, val added: Int) : GmailStatus
+    data class Failed(val what: String, val detail: String) : GmailStatus
+}
+
+/** The part of the Gmail card that changes: work in progress, the last failure, or the last result. */
+private sealed interface SyncView {
+    /** [fraction] is null while the amount of work is not known yet. */
+    data class Working(val text: String, val fraction: Float?) : SyncView
+    data class Failed(val what: String, val detail: String, val at: Long?) : SyncView
+    data class Result(val outcome: SyncOutcome) : SyncView
+    data object Nothing : SyncView
+}
+
+private fun plural(n: Int, one: String, many: String = one + "s") = if (n == 1) "1 $one" else "$n $many"
+
+private fun readerName(readBy: String?) = when (readBy) {
+    "cloud" -> "Gemini cloud"; "device" -> "on-device Gemini"; "rules" -> "the exact rules"; else -> "a reader"
+}
+
+/** "today, 9:40 pm", "yesterday, 9:40 pm" or "12 Nov, 9:40 pm". */
+private fun whenText(ms: Long): String {
+    val full = Dates.shortDateTime(ms)
+    return when (Dates.daysOld(ms)) { 0L -> "today, " + full.substringAfter(", "); 1L -> "yesterday, " + full.substringAfter(", "); else -> full }
+}
+
+private fun syncView(gmail: GmailStatus, reader: Pipeline.Status, step: SyncStep, starting: Boolean, outcome: SyncOutcome?): SyncView = when {
+    step == SyncStep.Fetching -> when {
+        gmail is GmailStatus.Syncing && gmail.total > 0 -> SyncView.Working("Fetched ${gmail.done} of ${plural(gmail.total, "new email")} from Gmail", gmail.done.toFloat() / gmail.total)
+        else -> SyncView.Working("Checking Gmail for new email", null)
+    }
+    step == SyncStep.Reading -> when {
+        reader is Pipeline.Status.Working && reader.total > 0 -> {
+            val at = minOf(reader.done + 1, reader.total)
+            val how = when (reader.using) {
+                "Gemini cloud", "on-device Gemini" -> "with ${reader.using}"
+                "rules" -> "with the exact rules"
+                else -> "· ${reader.using}"   // a pause while the cloud reader is busy
+            }
+            SyncView.Working("Reading $at of ${reader.total} $how", reader.done.toFloat() / reader.total)
+        }
+        reader is Pipeline.Status.Working && reader.using != "starting" -> SyncView.Working(reader.using, null)   // statements report their own wording
+        else -> SyncView.Working("Looking for emails that still need reading", null)
+    }
+    step == SyncStep.Updating -> SyncView.Working("Updating the ledger", 1f)
+    gmail is GmailStatus.Connecting -> SyncView.Working("Asking Google for read-only access", null)
+    starting -> SyncView.Working("Starting…", null)
+    gmail is GmailStatus.Failed -> SyncView.Failed(gmail.what, gmail.detail, null)
+    outcome == null -> SyncView.Nothing
+    !outcome.ok -> SyncView.Failed(outcome.failure.orEmpty(), outcome.failureDetail.orEmpty(), outcome.at)
+    else -> SyncView.Result(outcome)
+}
+
+/** The one-line answer to "is everything all right?". */
+private fun statusLine(view: SyncView, connected: Boolean, needsApproval: Boolean, lastSync: Long?, now: Long): Pair<String, PillTone> = when {
+    view is SyncView.Working -> (if (view.text == "Starting…") "Starting…" else "Syncing…") to PillTone.Neutral
+    needsApproval -> "Needs attention: Google approval" to PillTone.Stale
+    view is SyncView.Failed -> "Needs attention: the last sync failed" to PillTone.Error
+    !connected -> "Gmail is not connected" to PillTone.Neutral
+    lastSync == null -> "Connected · not checked yet" to PillTone.Neutral
+    now - lastSync > 24 * 3600_000L -> "Needs attention: not checked since ${whenText(lastSync)}" to PillTone.Stale
+    now - lastSync <= 2 * 3600_000L -> "Up to date · checked ${Dates.shortDateTime(lastSync).substringAfter(", ")}" to PillTone.Ok
+    else -> "Checked ${whenText(lastSync)}" to PillTone.Neutral
+}
+
+@Composable
+private fun rememberSourcesDao(): SourcesDao {
+    val app = LocalContext.current.applicationContext as PassbookApp
+    return remember(app) { app.db.sourcesDao() }
+}
+
+@Composable
+fun SourcesScreen(
+    dao: PassbookDao, status: GmailStatus, onSync: () -> Unit, openSender: (String) -> Unit,
+    reader: Pipeline.Status, hasKey: Boolean, onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit,
+    openPreview: () -> Unit = {}, openStatements: () -> Unit = {}, openReader: () -> Unit = {}, openSenders: () -> Unit = {},
+) {
+    val c = LocalPb.current
+    val sources = rememberSourcesDao()
+    val count by androidx.compose.runtime.remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(0)
+    val latest by androidx.compose.runtime.remember(dao) { dao.latestEmailAt() }.collectAsStateWithLifecycle(null)
+    val senders by sources.senderSummaries().collectAsStateWithLifecycle(emptyList())
+    val lastSync by SyncState.lastSyncAt.collectAsStateWithLifecycle()
+    val needsApproval by SyncState.needsApproval.collectAsStateWithLifecycle()
+    val step by SyncState.step.collectAsStateWithLifecycle()
+    val requested by SyncState.requested.collectAsStateWithLifecycle()
+    val queued by SyncState.queued.collectAsStateWithLifecycle()
+    val outcome by SyncState.outcome.collectAsStateWithLifecycle()
+    val phase by SyncState.phase.collectAsStateWithLifecycle()
+    val statementDocs by (LocalContext.current.applicationContext as PassbookApp).let { app -> remember(app) { app.statements.dao().docs() } }.collectAsStateWithLifecycle(emptyList())
+
+    // A tap shows at once, before the activity or the system has answered. The flag lives only until real state takes over.
+    var tapped by remember { mutableStateOf(false) }
+    val engaged = step != SyncStep.Idle || status is GmailStatus.Connecting || requested > 0 || queued?.fetch == true || queued?.running == true
+    val engagedNow by rememberUpdatedState(engaged)
+    LaunchedEffect(tapped) {
+        if (tapped) { withTimeoutOrNull(8_000) { snapshotFlow { engagedNow }.first { it } }; tapped = false }
+    }
+    val busy = tapped || engaged
+    val view = syncView(status, reader, step, starting = busy, outcome = outcome)
+    val sync = { if (!busy) { tapped = true; onSync() } }
+    val readAgain = { if (!busy) { tapped = true; onReadAgain() } }
+
+    Screen(c.toneSources, "Sources", root = true) {
+        item(key = "status") {
+            val (text, tone) = statusLine(view, count > 0, needsApproval, lastSync, System.currentTimeMillis())
+            val dot = when (tone) { PillTone.Ok -> c.gain; PillTone.Stale -> c.stale; PillTone.Error -> c.loss; PillTone.Neutral -> c.inkMuted }
+            Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                // The one place this screen says a sync is running.
+                if (view is SyncView.Working) Loader(20.dp, c.ink) else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+                T(if (view is SyncView.Working) "Syncing" else text, PbType.bodyStrong, maxLines = 2)
+            }
+        }
+        item(key = "gmail") {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                    Logo(Brands.gmail, "Gmail")
+                    Column(Modifier.weight(1f)) {
+                        T("Gmail", PbType.heading)
+                        T(if (count > 0) "Connected · read-only" else "Not connected", PbType.caption, c.inkMuted, maxLines = 1)
+                    }
+                    // Only a problem earns a badge; the line under the name already says the normal state.
+                    if (needsApproval) Pill("Needs approval", PillTone.Stale) else if (view is SyncView.Failed) Pill("Sync failed", PillTone.Error)
+                    if (count > 0) InfoButton("Gmail", listOf(
+                        "Read-only access to mail from your banks and Groww. Nothing is sent, changed or deleted.",
+                        "${plural(count, "email")} stored on this phone. Newest: ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}.",
+                        "Last checked ${lastSync?.let { whenText(it) } ?: "not yet"}. Checked in the background about every 30 minutes while there is a network.",
+                    ))
+                }
+                Gap(PbSpace.s4)
+                // The illustration belongs to the work: it is shown while a run is going and when one needs you, not as decoration afterwards.
+                val workflow = liveWorkflowStatus(status, reader, step, phase, starting = busy, outcome = outcome, connected = count > 0, needsApproval = needsApproval, docs = statementDocs)
+                when {
+                    workflow != null && (busy || workflow.state == OpState.Failed || workflow.state == OpState.Empty) -> WorkflowStatusCard(workflow, panel = false)
+                    view is SyncView.Result -> Row {
+                        Field("Last sync", whenText(view.outcome.at).replaceFirstChar { it.uppercase() }, Modifier.weight(1f))
+                        Field("Result", view.outcome.headline(), Modifier.weight(1f))
+                    }
+                    count > 0 -> T("Connected. Mail is checked about every 30 minutes.", PbType.caption, c.inkMuted)
+                    else -> T("Passbook reads mail only from your banks and Groww, and keeps it on this phone.", PbType.caption, c.inkMuted)
+                }
+                // While a run is going there is nothing to press, so there is no button; the block above shows the work.
+                if (view !is SyncView.Working) {
+                    Gap(PbSpace.s4)
+                    PrimaryButton(when { needsApproval -> "Approve Gmail access"; view is SyncView.Failed -> "Retry"; count > 0 -> "Sync now"; else -> "Connect Gmail" }, sync, enabled = !busy)
+                }
+            }
+        }
+        // Everything else about where the data comes from is one tap away, not stacked on this page.
+        item(key = "more") {
+            val readDocs = statementDocs.filter { it.filename.isNotEmpty() }
+            val locked = readDocs.count { it.status == app.passbook.statements.StatementDoc.LOCKED || it.status == app.passbook.statements.StatementDoc.WRONG }
+            Card(padded = false) {
+                ValueRow("Statements", if (readDocs.isEmpty()) "None yet" else "${readDocs.count { it.status == app.passbook.statements.StatementDoc.READ }} of ${readDocs.size} read · ${readDocs.count { it.balanced == true }} add up",
+                    onClick = openStatements, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                Rule()
+                ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
+                    leading = { LineIcon(Glyph.Search, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                if (senders.isNotEmpty()) {
+                    Rule()
+                    ValueRow("Senders", "${plural(senders.size, "sender")} · ${plural(count, "email")}", onClick = openSenders,
+                        leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                }
+            }
+        }
+    }
+}
+
+/** Every statement found in the mail, with password entry where one is still locked. */
+@Composable
+fun StatementsScreen(onBack: () -> Unit) {
+    val c = LocalPb.current
+    val step by SyncState.step.collectAsStateWithLifecycle()
+    Screen(c.toneSources, "Statements", root = false, onBack = onBack) { item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true) } }
+}
+
+/** How emails are read, the Gemini key, and reading everything again. */
+@Composable
+fun ReaderScreen(dao: PassbookDao, reader: Pipeline.Status, hasKey: Boolean, onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit, onBack: () -> Unit) {
+    val c = LocalPb.current
+    val step by SyncState.step.collectAsStateWithLifecycle()
+    val outcome by SyncState.outcome.collectAsStateWithLifecycle()
+    val queued by SyncState.queued.collectAsStateWithLifecycle()
+    // A request to read stored emails that the system is holding until the phone is online. The card says so, where the unread count is.
+    val waitingForNetwork = step == SyncStep.Idle && queued?.let { !it.running && !it.fetch } == true
+    Screen(c.toneSources, "Email reader", root = false, onBack = onBack) {
+        item(key = "reader") { ReaderCard(dao, reader, outcome?.note, hasKey, step != SyncStep.Idle, waitingForNetwork, onSaveKey, onForgetKey, onReadAgain) }
+    }
+}
+
+/** Who the stored emails came from. Each sender opens its emails and what was read from them. */
+@Composable
+fun SendersScreen(dao: PassbookDao, onBack: () -> Unit, openSender: (String) -> Unit) {
+    val c = LocalPb.current
+    val sources = rememberSourcesDao()
+    val senders by sources.senderSummaries().collectAsStateWithLifecycle(emptyList())
+    Screen(c.toneSources, "Senders", root = false, onBack = onBack) {
+        item(key = "senders") { Card(padded = false) { senders.forEachIndexed { i, s -> if (i > 0) Rule(); SenderRow(s) { openSender(s.sender) } } } }
+        item(key = "note") { T("Emails are stored as received. A reading becomes a transaction only when its amount, account digits and reference are found in the email itself.", PbType.caption, c.inkMuted) }
+    }
+}
+
+@Composable
+private fun SenderRow(s: SenderSummary, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val became = listOfNotNull(
+        plural(s.total, "email"),
+        if (s.txns > 0) plural(s.txns, "transaction") else "no transactions",
+        if (s.balances > 0) plural(s.balances, "balance") else null,
+        if (s.funds > 0) plural(s.funds, "fund purchase") else null,
+        if (s.unread > 0) "${s.unread} not read yet" else null,
+    ).joinToString(" · ")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
+    ) {
+        Logo(Brands.bank(s.senderName) ?: Brands.bank(s.sender), s.senderName)
+        Column(Modifier.weight(1f)) {
+            T(s.senderName, PbType.bodyStrong, maxLines = 1)
+            T(became, PbType.caption, c.inkMuted)
+            T("${s.sender} · newest ${Dates.dayMonth(s.latest)}", PbType.caption, c.inkMuted, maxLines = 1)
+        }
+        LineIcon(Glyph.Chevron, c.accent, 20.dp)
+    }
+}
+
+// ---- One sender's emails ----
+
+@Suppress("UNUSED_PARAMETER")
+@Composable
+fun EmailsScreen(dao: PassbookDao, sender: String, onBack: () -> Unit) {
+    val c = LocalPb.current
+    val sources = rememberSourcesDao()
+    val emails by sources.emailsWithReadings(sender).collectAsStateWithLifecycle(emptyList())
+    val name = emails.firstOrNull()?.email?.senderName
+    Screen(c.toneSources, name ?: "Emails", root = false, onBack = onBack) {
+        item(key = "sum") {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                    Logo(Brands.bank(name) ?: Brands.bank(sender), name ?: sender)
+                    Column(Modifier.weight(1f)) {
+                        T(sender, PbType.bodyStrong, maxLines = 1)
+                        T(if (emails.size >= 200) "Showing the newest 200 emails" else "${plural(emails.size, "email")}, newest first", PbType.caption, c.inkMuted)
+                    }
+                }
+                Gap(PbSpace.s4)
+                Row {
+                    Field("Transactions", emails.count { it.readKind == "txn" }.toString(), Modifier.weight(1f))
+                    Field("Balances, funds", emails.count { it.readKind == "balance" || it.readKind == "fund" }.toString(), Modifier.weight(1f))
+                    Field("Not transactions", emails.count { it.readKind == "none" }.toString(), Modifier.weight(1f))
+                }
+                val waiting = emails.count { it.readKind == null }
+                if (waiting > 0) { Gap(PbSpace.s3); T("${plural(waiting, "email is", "emails are")} waiting to be read at the next sync.", PbType.caption, c.stale) }
+            }
+        }
+        items(emails, key = { "e-${it.email.id}" }) { EmailCard(it) }
+    }
+}
+
+@Composable
+private fun EmailCard(row: EmailWithReading) {
+    val c = LocalPb.current
+    val e = row.email
+    var whole by rememberSaveable(e.id) { mutableStateOf(false) }
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T(Dates.shortDateTime(e.receivedAt), PbType.caption, c.inkMuted, Modifier.weight(1f))
+            when (row.readKind) {
+                "txn" -> Pill("Transaction", PillTone.Ok)
+                "balance" -> Pill("Balance", PillTone.Ok)
+                "fund" -> Pill("Fund purchase", PillTone.Ok)
+                "none" -> Pill("Not a transaction", PillTone.Neutral)
+                else -> Pill("Not read yet", PillTone.Stale)
+            }
+        }
+        Gap(PbSpace.s2)
+        T(e.subject, PbType.bodyStrong)
+        if (row.readKind != null && row.readKind != "none" && row.readAmountMinor != null) {
+            Gap(PbSpace.s3)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Amount(row.readAmountMinor, PbType.amountLg, Modifier.weight(1f), showSign = row.readKind == "txn")
+                if (!row.readLast4.isNullOrEmpty()) T("··${row.readLast4}", PbType.bodyStrong, c.inkMuted)
+            }
+            val what = when (row.readKind) { "txn" -> row.readPayee; "fund" -> row.readScheme; else -> "Balance stated in the email" }
+            if (!what.isNullOrBlank()) T(what, PbType.body, c.inkMuted, maxLines = 2)
+        }
+        Gap(PbSpace.s2)
+        T(
+            when (row.readKind) {
+                null -> "Waiting to be read at the next sync."
+                "none" -> "Read by ${readerName(row.readBy)} · nothing to record."
+                else -> "Read by ${readerName(row.readBy)}."
+            }, PbType.caption, c.inkMuted,
+        )
+        if (row.readAgrees == false) T("Differs from what the exact rules read. Check it against the text below.", PbType.caption, c.stale)
+        Gap(PbSpace.s3)
+        val long = e.body.length > 600
+        Column(Modifier.animateContentSize()) {
+            SourceBlock(e.sender, if (whole || !long) e.body else e.body.take(600) + " …")
+        }
+        if (long) {
+            Box(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).clip(RoundedCornerShape(PbRadius.md)).clickable(role = Role.Button) { whole = !whole }, contentAlignment = Alignment.CenterStart) {
+                T(if (whole) "Show less" else "Show the whole email", PbType.control, c.accent)
+            }
+        }
+    }
+}
+
+// ---- Reader ----
+
+@Composable
+private fun ReaderCard(
+    dao: PassbookDao, status: Pipeline.Status, lastNote: String?, hasKey: Boolean, syncBusy: Boolean, waitingForNetwork: Boolean,
+    onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit,
+) {
+    val c = LocalPb.current
+    val counts by androidx.compose.runtime.remember(dao) { dao.readerCounts() }.collectAsStateWithLifecycle(emptyList())
+    val unread by androidx.compose.runtime.remember(dao) { dao.unreadCount() }.collectAsStateWithLifecycle(0)
+    val disputes by androidx.compose.runtime.remember(dao) { dao.disagreements() }.collectAsStateWithLifecycle(0)
+    fun by(reader: String) = counts.filter { it.readBy == reader && it.kind != "none" }.sumOf { it.n }
+    fun kind(k: String) = counts.filter { it.kind == k }.sumOf { it.n }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    val working = status is Pipeline.Status.Working
+    // The note from a run that just finished, or the one saved with the last result.
+    val note = (status as? Pipeline.Status.Finished)?.note ?: if (status is Pipeline.Status.Idle) lastNote else null
+
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T("Email reader", PbType.heading)
+                T(if (working) "Reading" else if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", PbType.caption, c.inkMuted)
+            }
+            InfoButton("Email reader", listOf(
+                "Readings kept: ${by("cloud")} by Gemini cloud, ${by("device")} by on-device Gemini, ${by("rules")} by the exact rules.",
+                "${plural(kind("txn"), "transaction")}, ${plural(kind("balance"), "balance")} and ${plural(kind("fund"), "fund purchase")}. ${plural(kind("none"), "email was", "emails were")} not transactions" + if (unread > 0) "; $unread waiting to be read." else ".",
+                "A reading becomes a transaction only when its amount, account digits and reference are found in the email itself.",
+            ))
+        }
+        if (waitingForNetwork && unread > 0) { Gap(PbSpace.s3); Banner("Waiting for a network connection.", "The $unread unread emails are read as soon as the phone is online.") }
+        if (disputes > 0) { Gap(PbSpace.s3); Banner("${plural(disputes, "reading differs", "readings differ")} from the exact rules.", "Gemini's reading is used. Check those transactions against their source text.") }
+        if (note != null) { Gap(PbSpace.s3); Banner("Fallback used.", note) }
+
+        Gap(PbSpace.s3); Rule()
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { settings = !settings }.semantics { contentDescription = if (settings) "Hide reader settings" else "Show reader settings" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                T("Reader settings", PbType.control, c.accent)
+                T(if (hasKey) "Gemini key saved · read again · remove key" else "Add a Gemini API key", PbType.caption, c.inkMuted)
+            }
+            T(if (settings) "Hide" else "Show", PbType.control, c.accent)
+        }
+        AnimatedVisibility(settings) { ReaderSettings(hasKey, syncBusy, onSaveKey, onForgetKey, onReadAgain) }
+    }
+}
+
+@Composable
+private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit) {
+    val c = LocalPb.current
+    var draft by remember { mutableStateOf("") }
+    var confirmRemove by remember(hasKey) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2)) {
+        if (hasKey) {
+            T("A Gemini API key is saved on this phone, encrypted. Email text is sent to Google's Gemini API to be read.", PbType.caption, c.inkMuted)
+            Gap(PbSpace.s3)
+            PrimaryButton(if (syncBusy) "Sync in progress" else "Read all again", onReadAgain, enabled = !syncBusy)
+            Gap(PbSpace.s2)
+            T("Reading again throws away every stored reading and reads all stored emails afresh. Your category choices are kept.", PbType.caption, c.inkMuted)
+            Gap(PbSpace.s2)
+            QuietButton("Remove key", { confirmRemove = true }, Modifier.fillMaxWidth(), danger = true)
+            if (confirmRemove) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmRemove = false },
+                title = { androidx.compose.material3.Text("Remove the Gemini key?") },
+                text = { androidx.compose.material3.Text("Emails and statements will no longer be read by Gemini cloud. Stored readings and your category choices are kept.") },
+                confirmButton = { QuietButton("Remove", { confirmRemove = false; onForgetKey() }, danger = true) },
+                dismissButton = { QuietButton("Keep", { confirmRemove = false }) },
+            )
+        } else {
+            T("Paste a Gemini API key to use Gemini cloud as the main reader. Without one, emails are read on the phone.", PbType.caption, c.inkMuted)
+            Gap(PbSpace.s3)
+            EntryField(draft, { draft = it }, "Gemini API key", secret = true)
+            Gap(PbSpace.s3)
+            // Saving a key is always allowed: it stops any reading in progress and starts again with Gemini cloud.
+            PrimaryButton("Save key and read emails", { onSaveKey(draft); draft = "" }, enabled = draft.trim().length >= 20)
+            if (draft.isNotEmpty() && draft.trim().length < 20) { Gap(PbSpace.s2); T("That looks too short to be an API key.", PbType.caption, c.stale) }
+        }
+    }
+}

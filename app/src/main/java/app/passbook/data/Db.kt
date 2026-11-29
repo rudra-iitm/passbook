@@ -1,0 +1,316 @@
+package app.passbook.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
+
+/** Money is stored as integer paise. Times are epoch milliseconds. */
+
+@Entity
+data class Account(
+    @PrimaryKey val id: Long,
+    val name: String,
+    val kind: String,            // bank | card
+    val masked: String,
+    val balanceMinor: Long?,     // null until an email or statement states it
+    val balanceAsOf: Long?,
+    val balanceSource: String?,  // "alert email" | "statement"
+    val reconciledTo: Long?,
+    val countInSpend: Boolean = true,
+)
+
+@Entity
+data class Category(
+    @PrimaryKey val id: Long,
+    val name: String,
+    val kind: String,            // expense | income | transfer
+)
+
+@Entity
+data class Txn(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: Long,
+    val postedAt: Long,
+    val amountMinor: Long,       // negative = outgoing
+    val payee: String?,          // null = unknown, shown as a prompt
+    val categoryId: Long?,       // null = uncategorised, shown as a prompt
+    val mode: String,
+    val reference: String?,
+    val inStatement: Boolean,
+    val cashflowMonth: String,   // yyyy-MM
+    val excluded: Boolean = false,
+    val note: String? = null,
+    val payeeRaw: String? = null,        // the payee as the reader extracted it, before any relabelling
+    val categorySource: String? = null,  // transfer | ai | you
+)
+
+/** A remembered decision about one payee: its display name and category, and who decided. */
+@Entity
+data class PayeeRule(
+    @PrimaryKey val key: String,         // "out|<payee text lowercased>" or "in|…"
+    val displayName: String,
+    val categoryId: Long?,
+    val origin: String,                  // ai | you
+)
+
+
+/**
+ * What a reader made of one email. Kept separately from the email so emails can be re-read
+ * by a better reader without fetching them again. Every value here was checked against the email text.
+ */
+@Entity
+data class EmailReading(
+    @PrimaryKey val emailId: String,
+    val readBy: String,                  // cloud | device | rules
+    val kind: String,                    // txn | balance | fund | none
+    val institution: String? = null,
+    val accountKind: String? = null,     // bank | card
+    val last4: String? = null,
+    val amountMinor: Long? = null,       // signed for txn
+    val day: String? = null,             // yyyy-MM-dd
+    val atMs: Long? = null,
+    val payee: String? = null,           // display name
+    val payeeRaw: String? = null,        // as written in the email
+    val mode: String? = null,
+    val reference: String? = null,
+    val category: String? = null,
+    val scheme: String? = null,
+    val units: String? = null,
+    val nav: String? = null,
+    val orderId: String? = null,
+    val source: String? = null,          // the quoted part of the email
+    val agreesWithRules: Boolean? = null,
+)
+
+data class ReaderCount(val readBy: String, val kind: String, val n: Int)
+
+@Entity
+data class RawRecord(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val txnId: Long,
+    val kind: String,            // email | statement
+    val origin: String,          // sender or file name
+    val receivedAt: Long,
+    val locator: String?,        // e.g. "October 2026 · row 41"
+    val rawText: String,
+)
+
+/** One email as received. The text is kept unedited; extracted fields are a first reading, not yet a transaction. */
+@Entity
+data class Email(
+    @PrimaryKey val id: String,          // Gmail message id
+    val sender: String,                  // address only
+    val senderName: String,
+    val subject: String,
+    val receivedAt: Long,
+    val body: String,
+    val hasAttachment: Boolean,
+    val kind: String,                    // candidate | statement | other
+    val amountMinor: Long?,              // signed; null when no amount was read
+    val accountLast4: String?,
+)
+
+/** One mutual fund purchase, as confirmed by email. */
+@Entity
+data class FundBuy(
+    @PrimaryKey val orderId: String,
+    val scheme: String,
+    val amountMinor: Long,
+    val units: String,                   // decimal text, to keep full precision
+    val nav: String,
+    val at: Long,
+    val rawText: String,
+)
+
+/** Keys of [PayeeRule]. Built here and matched in SQL by [PassbookDao.applyRules] and [PassbookDao.applyTxnChoices], so both sides must agree. */
+object RuleKeys {
+    /** SQLite's lower() folds ASCII letters only; the key is folded the same way so a payee with other capitals still matches its rule. */
+    private fun asciiLower(s: String) = buildString(s.length) { for (ch in s) append(if (ch in 'A'..'Z') ch + 32 else ch) }
+    fun payee(outgoing: Boolean, payeeRaw: String): String = (if (outgoing) "out|" else "in|") + asciiLower(payeeRaw)
+    fun txn(accountName: String, masked: String, postedAt: Long, amountMinor: Long): String = "txn|$accountName|$masked|$postedAt|$amountMinor"
+}
+
+/**
+ * Records the owner's decision about a transaction and applies it.
+ *  - [applyToSimilar] with a payee the bank named: a rule for that payee, so every payment to it, past and future, follows.
+ *  - otherwise: a decision for this one transaction, with [name] as its payee when the bank gave none.
+ */
+suspend fun PassbookDao.decide(t: TxnRow, categoryId: Long, applyToSimilar: Boolean = true, name: String? = null) {
+    val raw = t.payeeRaw
+    val single = RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor)
+    if (raw != null && applyToSimilar) {
+        deleteRule(single)   // an earlier one-off decision would otherwise still win over the rule being set now
+        upsertRule(PayeeRule(RuleKeys.payee(t.amountMinor < 0, raw), t.payee ?: raw, categoryId, "you"))
+    } else {
+        upsertRule(PayeeRule(single, if (t.payee == null) name?.trim()?.take(40).orEmpty() else "", categoryId, "you"))
+    }
+    applyRules(); applyTxnChoices()
+}
+
+data class SenderCount(val sender: String, val senderName: String, val total: Int, val candidates: Int, val latest: Long)
+
+data class CategoryTotal(val categoryId: Long?, val name: String?, val totalMinor: Long, val count: Int)
+data class TxnRow(
+    val id: Long, val postedAt: Long, val amountMinor: Long, val payee: String?,
+    val categoryId: Long?, val categoryName: String?, val categoryKind: String?,
+    val accountName: String, val masked: String, val inStatement: Boolean, val cashflowMonth: String,
+    val payeeRaw: String?, val categorySource: String?,
+)
+
+private const val TXN_ROW = """
+    SELECT t.id, t.postedAt, t.amountMinor, t.payee, t.categoryId, c.name AS categoryName, c.kind AS categoryKind,
+           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource
+    FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId
+"""
+
+/** A row counts as spending when it is outgoing, not excluded, on a counted account, and not a transfer. */
+private const val IS_SPEND = """
+    t.amountMinor < 0 AND t.excluded = 0 AND a.countInSpend = 1 AND (c.kind IS NULL OR c.kind = 'expense')
+"""
+
+@Dao
+interface PassbookDao {
+    @Query("SELECT * FROM Account ORDER BY id") fun accounts(): Flow<List<Account>>
+    @Query("SELECT * FROM Category ORDER BY name") fun categories(): Flow<List<Category>>
+    @Query("SELECT COUNT(*) FROM Txn") suspend fun txnCount(): Int
+
+    @Query("SELECT COALESCE(SUM(-t.amountMinor), 0) FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId WHERE t.cashflowMonth = :month AND $IS_SPEND")
+    fun monthSpend(month: String): Flow<Long>
+
+    @Query("SELECT t.categoryId AS categoryId, c.name AS name, SUM(-t.amountMinor) AS totalMinor, COUNT(*) AS count FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId WHERE t.cashflowMonth = :month AND $IS_SPEND GROUP BY t.categoryId ORDER BY totalMinor DESC")
+    fun breakdown(month: String): Flow<List<CategoryTotal>>
+
+    @Query("$TXN_ROW ORDER BY t.postedAt DESC") fun allTxns(): Flow<List<TxnRow>>
+
+    @Query("$TXN_ROW WHERE t.cashflowMonth = :month AND $IS_SPEND AND ((:categoryId IS NULL AND t.categoryId IS NULL) OR t.categoryId = :categoryId) ORDER BY t.postedAt DESC")
+    fun spendTxns(month: String, categoryId: Long?): Flow<List<TxnRow>>
+
+    @Query("$TXN_ROW WHERE t.id = :id") fun txn(id: Long): Flow<TxnRow?>
+    @Query("SELECT note FROM Txn WHERE id = :id") fun txnNote(id: Long): Flow<String?>
+    @Query("$TXN_ROW WHERE t.accountId = :accountId ORDER BY t.postedAt DESC") fun accountTxns(accountId: Long): Flow<List<TxnRow>>
+    @Query("SELECT * FROM Account WHERE id = :id") fun account(id: Long): Flow<Account?>
+    @Query("SELECT * FROM RawRecord WHERE txnId = :id ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
+
+    /** The same rule as `TxnRow.needsAttention`: no category, or no payee on anything but an own transfer. Home's count and the filtered list must agree. */
+    @Query("SELECT COUNT(*) FROM Txn WHERE categoryId IS NULL OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you') AND categoryId != ${Seed.OWN_TRANSFER})") fun attentionCount(): Flow<Int>
+    @Query("SELECT MAX(postedAt) FROM Txn") fun latestTxnAt(): Flow<Long?>
+    @Query("SELECT COUNT(*) FROM Account WHERE countInSpend = 1") fun countedAccounts(): Flow<Int>
+
+    @Query("UPDATE Txn SET categoryId = :categoryId WHERE id = :id") suspend fun setCategory(id: Long, categoryId: Long?)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE) suspend fun insertEmails(items: List<Email>)
+    @Query("SELECT id FROM Email") suspend fun emailIds(): List<String>
+    @Query("SELECT COUNT(*) FROM Email") fun emailCount(): Flow<Int>
+    @Query("SELECT MAX(receivedAt) FROM Email") fun latestEmailAt(): Flow<Long?>
+    @Query("SELECT sender, MAX(senderName) AS senderName, COUNT(*) AS total, SUM(CASE WHEN kind = 'candidate' THEN 1 ELSE 0 END) AS candidates, MAX(receivedAt) AS latest FROM Email GROUP BY sender ORDER BY total DESC")
+    fun senders(): Flow<List<SenderCount>>
+    @Query("SELECT * FROM Email WHERE sender = :sender ORDER BY receivedAt DESC LIMIT 200") fun emailsFrom(sender: String): Flow<List<Email>>
+
+    @Query("SELECT * FROM Email ORDER BY receivedAt") suspend fun allEmails(): List<Email>
+    @Query("SELECT COUNT(*) FROM Email") suspend fun emailCountNow(): Int
+    @Query("DELETE FROM Txn") suspend fun clearTxns()
+    @Query("DELETE FROM RawRecord") suspend fun clearRecords()
+    @Query("DELETE FROM Account") suspend fun clearAccounts()
+    @Query("DELETE FROM Category") suspend fun clearCategories()
+    @Query("DELETE FROM FundBuy") suspend fun clearFundBuys()
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun insertFundBuys(items: List<FundBuy>)
+    @Query("SELECT * FROM FundBuy ORDER BY at DESC") fun fundBuys(): Flow<List<FundBuy>>
+    @Query("SELECT COUNT(*) FROM Txn") fun txnCountFlow(): Flow<Int>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun upsertRule(rule: PayeeRule)
+    @Query("SELECT * FROM PayeeRule ORDER BY `key`") suspend fun rules(): List<PayeeRule>
+    /** Rules never touch amounts or own transfers; they set the display name and category only. */
+    @Query("""
+        UPDATE Txn SET
+          payee = (SELECT p.displayName FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)),
+          categoryId = (SELECT p.categoryId FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)),
+          categorySource = (SELECT p.origin FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
+        WHERE payeeRaw IS NOT NULL AND (categorySource IS NULL OR categorySource != 'transfer')
+          AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
+    """)
+    suspend fun applyRules()
+
+    /**
+     * A decision made about one transaction rather than about its payee: a category, and a name where the bank gave none.
+     * It is kept as a [PayeeRule] under [RuleKeys.txn] and put back after every rebuild. Run after [applyRules], so the single
+     * decision wins over the payee's rule; it is the owner's own choice, so it also applies to transfers.
+     */
+    @Query("""
+        UPDATE Txn SET
+          categoryId = (SELECT p.categoryId FROM PayeeRule p WHERE p.key = 'txn|' || (SELECT a.name || '|' || a.masked FROM Account a WHERE a.id = Txn.accountId) || '|' || Txn.postedAt || '|' || Txn.amountMinor),
+          payee = COALESCE((SELECT NULLIF(p.displayName, '') FROM PayeeRule p WHERE p.key = 'txn|' || (SELECT a.name || '|' || a.masked FROM Account a WHERE a.id = Txn.accountId) || '|' || Txn.postedAt || '|' || Txn.amountMinor), payee),
+          categorySource = 'you'
+        WHERE EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = 'txn|' || (SELECT a.name || '|' || a.masked FROM Account a WHERE a.id = Txn.accountId) || '|' || Txn.postedAt || '|' || Txn.amountMinor)
+    """)
+    suspend fun applyTxnChoices()
+
+    @Query("DELETE FROM PayeeRule WHERE `key` = :key") suspend fun deleteRule(key: String)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun insertReadings(items: List<EmailReading>)
+    @Query("SELECT * FROM Email WHERE id NOT IN (SELECT emailId FROM EmailReading) ORDER BY receivedAt DESC") suspend fun emailsWithoutReading(): List<Email>
+    @Query("SELECT * FROM EmailReading") suspend fun allReadings(): List<EmailReading>
+    @Query("DELETE FROM EmailReading") suspend fun clearReadings()
+    @Query("SELECT readBy, kind, COUNT(*) AS n FROM EmailReading GROUP BY readBy, kind") fun readerCounts(): Flow<List<ReaderCount>>
+    /** Cloud or on-device readings that differ from the exact rules. A rules reading marked false only records that the cloud's answer was unusable. */
+    @Query("SELECT COUNT(*) FROM EmailReading WHERE agreesWithRules = 0 AND readBy != 'rules'") fun disagreements(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM Email WHERE id NOT IN (SELECT emailId FROM EmailReading)") fun unreadCount(): Flow<Int>
+    @Query("UPDATE Txn SET categoryId = :categoryId, categorySource = 'you' WHERE id = :id") suspend fun setCategoryByYou(id: Long, categoryId: Long?)
+
+    @Insert suspend fun insertAccounts(items: List<Account>)
+    @Insert suspend fun insertCategories(items: List<Category>)
+    @Insert suspend fun insertTxn(item: Txn): Long
+    @Insert suspend fun insertRecords(items: List<RawRecord>)
+}
+
+@Database(entities = [Account::class, Category::class, Txn::class, RawRecord::class, Email::class, FundBuy::class, PayeeRule::class, EmailReading::class, app.passbook.bills.Bill::class, app.passbook.prices.FundPrice::class, ManualTxn::class, Document::class], version = PassbookDb.VERSION, exportSchema = true)
+abstract class PassbookDb : RoomDatabase() {
+    abstract fun dao(): PassbookDao
+    abstract fun homeDao(): HomeDao
+    abstract fun priceDao(): app.passbook.prices.PriceDao
+    abstract fun sourcesDao(): SourcesDao
+    abstract fun billsDao(): app.passbook.bills.BillsDao
+    abstract fun manualDao(): ManualDao
+    abstract fun documentDao(): DocumentDao
+
+    companion object {
+        /**
+         * The schema version. Its exact shape is recorded in `app/schemas/app.passbook.data.PassbookDb/<version>.json`.
+         * To change the schema: raise this by one, add the step to [MIGRATIONS], and build (which writes the new JSON).
+         * `SchemaGuardTest` fails until all three are done, because a missing step would stop the app from opening.
+         */
+        const val VERSION = 8
+        /** The first version whose data is carried forward. Anything older was a development build and is rebuilt from the emails. */
+        const val FIRST_KEPT = 6
+        /** One step per version after [FIRST_KEPT], each `Migration(n, n + 1)`. Rules, bills and stored emails survive only through these. */
+        val MIGRATIONS: Array<androidx.room.migration.Migration> = arrayOf(
+            // 7: transactions typed in by the owner. A new table; nothing existing is touched.
+            object : androidx.room.migration.Migration(6, 7) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `ManualTxn` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountName` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `masked` TEXT NOT NULL, `postedAt` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, `payee` TEXT NOT NULL, `categoryId` INTEGER, `note` TEXT, `createdAt` INTEGER NOT NULL)")
+                }
+            },
+            // 8: documents the owner adds (payslips, statements, receipts). A new table and its index; nothing existing is touched.
+            object : androidx.room.migration.Migration(7, 8) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `Document` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `kind` TEXT NOT NULL, `mime` TEXT NOT NULL, `fileName` TEXT NOT NULL, `sizeBytes` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, `forMonth` TEXT, `txnKey` TEXT, `note` TEXT)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_Document_txnKey` ON `Document` (`txnKey`)")
+                }
+            },
+        )
+
+        fun open(context: Context, name: String = "passbook.db"): PassbookDb {
+            app.passbook.backup.DbFiles.keepCopyBeforeUpgrade(context.getDatabasePath(name), VERSION, java.io.File(context.filesDir, "backups/before-upgrade"))
+            return Room.databaseBuilder(context, PassbookDb::class.java, name)
+                .addMigrations(*MIGRATIONS)
+                .fallbackToDestructiveMigrationFrom(true, *(1 until FIRST_KEPT).toList().toIntArray())
+                .build()
+        }
+    }
+}

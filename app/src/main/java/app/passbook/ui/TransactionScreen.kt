@@ -1,0 +1,176 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.data.PassbookDao
+import app.passbook.data.Seed
+import app.passbook.data.TxnRow
+
+// ---- Transaction detail ----
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCategory: (TxnRow, Long) -> Unit, onEdit: (Long) -> Unit = {}) {
+    val c = LocalPb.current
+    val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(null)
+    val records by androidx.compose.runtime.remember(dao, id) { dao.records(id) }.collectAsStateWithLifecycle(emptyList())
+    val note by androidx.compose.runtime.remember(dao, id) { dao.txnNote(id) }.collectAsStateWithLifecycle(null)
+    val all by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    val t = row
+    val transfer = t?.isOwnTransfer == true
+    val other = remember(all, id, transfer) { if (transfer) Transfers.counterparts(all)[id] else null }
+
+    // The chip you tap is marked at once; the saved value takes over when the database answers.
+    var picked by remember(t?.categoryId) { mutableStateOf(t?.categoryId) }
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing && t != null) CategorySheet(t, picked, onPick = { picked = it; onPickCategory(t, it); choosing = false }, onDismiss = { choosing = false })
+
+    val missing = rememberMissing(t != null)
+    Screen(c.toneTxn, "Transaction", root = false, onBack = onBack) {
+        if (t == null) {
+            item(key = "facts") { if (missing) GoneCard("transaction") else FactsSkeleton() }
+            return@Screen
+        }
+        val out = t.amountMinor < 0
+        item(key = "facts") {
+            Card(padded = false) {
+                // Who
+                Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                    if (transfer) TransferTile(48.dp) else Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?", size = 48.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+                        Label(when { transfer -> "Between your accounts"; t.isRefund -> "Refund from"; out -> "Paid to"; else -> "Received from" })
+                        when {
+                            transfer -> T("Own transfer", PbType.heading, maxLines = 2)
+                            t.payee != null -> { val alias = brandAlias(t.payee); T(alias ?: t.payee, PbType.heading, maxLines = 2); if (alias != null) T("Written by the bank as ${t.payee}", PbType.caption, c.inkMuted, maxLines = 2) }
+                            else -> T(if (out) "Paid to?" else "Received from?", PbType.heading.copy(fontWeight = PbType.body.fontWeight), c.inkFaint)
+                        }
+                    }
+                }
+                Rule()
+                // How much
+                Column(Modifier.padding(PbSpace.s4)) {
+                    Label(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" })
+                    Amount(t.amountMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showSign = true)
+                }
+                Rule()
+                // Which account, and for a transfer, both ends
+                if (transfer) {
+                    val from = if (out) t else other
+                    val to = if (out) other else t
+                    AccountLine("From", from, if (out) "" else "The sending account was not seen")
+                    Rule()
+                    AccountLine("To", to, if (out) "The receiving account was not seen" else "")
+                } else {
+                    AccountLine(if (out) "From" else "To", t, "")
+                }
+                Rule()
+                Field("On", Dates.shortDateTime(t.postedAt), Modifier.padding(PbSpace.s4))
+                if (t.categorySource != "transfer") {
+                    Rule()
+                    // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
+                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> "Matched to a fund purchase"; "rule" -> "Recognised as an investment payment"; else -> null }, onClick = { choosing = true },
+                        trailing = { if (t.categoryName != null) Chip(t.categoryName) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                }
+                Rule()
+                if (app.passbook.data.Manual.isManual(t.id)) ValueRow("Record", "Typed in by you; not in any email or statement",
+                    onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.accent, 20.dp) })
+                else ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
+                    trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
+            }
+        }
+        section("Attachments")
+        item(key = "attachments") { TxnAttachments(app.passbook.data.RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor)) }
+        section(if (records.size == 1) "Source" else "Sources")
+        items(records, key = { "r-${it.id}" }) { r ->
+            Card {
+                Row {
+                    T(when (r.kind) { "email" -> "Alert email"; "manual" -> "Typed in"; else -> "Statement row" }, PbType.bodyStrong, modifier = Modifier.weight(1f).padding(end = PbSpace.s2))
+                    T(r.locator ?: Dates.shortDateTime(r.receivedAt), PbType.caption, c.inkMuted)
+                }
+                Gap(PbSpace.s3)
+                SourceBlock(r.origin, r.rawText)
+            }
+        }
+        // The Record row above already says where the transaction stands; only a warning is repeated here.
+        // A warning is amber; a plain fact about what the money paid for is not.
+        if (note != null) item(key = "match") { T(note!!, PbType.caption, if (note!!.startsWith("No matching")) c.stale else c.inkMuted) }
+    }
+}
+
+/** One account with its bank's logo. [missing] is said in its place when that end was never seen. */
+@Composable
+private fun AccountLine(label: String, row: TxnRow?, missing: String) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        Logo(row?.let { Brands.bank(it.accountName) }, fallback = row?.accountName ?: "?", size = 32.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+            Label(label)
+            if (row != null) T(row.accountLabel, PbType.bodyStrong, maxLines = 1) else T(missing, PbType.body, c.inkFaint, maxLines = 1)
+        }
+    }
+}
+
+/** The shape of the facts card while the transaction loads. */
+@Composable
+private fun FactsSkeleton() {
+    Card(Modifier.clearAndSetSemantics { }, padded = false) {
+        Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Bone(48.dp, 48.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) { Bone(72.dp, 10.dp); Bone(160.dp, 16.dp) }
+        }
+        Rule()
+        Column(Modifier.padding(PbSpace.s4)) {
+            Bone(56.dp, 10.dp)
+            Box(Modifier.padding(vertical = PbSpace.s2).height(48.dp), contentAlignment = Alignment.CenterStart) { Bone(200.dp, 36.dp) }
+            Bone(96.dp, 36.dp)
+        }
+        Rule()
+        Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Bone(32.dp, 32.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) { Bone(40.dp, 10.dp); Bone(144.dp, 14.dp) }
+        }
+        Rule()
+        Column(Modifier.padding(PbSpace.s4), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) { Bone(24.dp, 10.dp); Bone(120.dp, 14.dp) }
+    }
+}
+
+
+/** The category choices in a Material bottom sheet. One tap picks and closes; the choice is remembered for the payee. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+    val c = LocalPb.current
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6)) {
+            T("Category", PbType.section)
+            Gap(PbSpace.s1)
+            T(if (t.payeeRaw != null) "Your choice is remembered for this payee." else "No payee is named, so your choice is kept for this transaction only.", PbType.caption, c.inkMuted)
+            Gap(PbSpace.s4)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                Seed.categories.filter { if (t.amountMinor < 0) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
+                    ChoiceChip(cat.name, selected = cat.id == picked, onClick = { onPick(cat.id) })
+                }
+            }
+        }
+    }
+}

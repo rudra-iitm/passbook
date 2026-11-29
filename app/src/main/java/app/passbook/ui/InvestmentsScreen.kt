@@ -1,0 +1,218 @@
+package app.passbook.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.data.FundBuy
+import app.passbook.data.PassbookDao
+import app.passbook.prices.FundPrice
+import app.passbook.prices.PriceDao
+import app.passbook.prices.Prices
+import app.passbook.prices.RefreshState
+import app.passbook.prices.Valuation
+import kotlinx.coroutines.delay
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// ---- Investments ----
+// Scope, stated on the screen too: only fund units bought in emails that were read. Prices are AMFI NAVs in rupees.
+
+/**
+ * @param onRefreshPrices start a forced price check (the caller launches `Prices.refresh(priceDao, force = true)`).
+ *   Progress and the result are read here from [Prices.state] and from the stored prices.
+ */
+@Composable
+fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () -> Unit) {
+    val c = LocalPb.current
+    // null = not loaded yet, so the first frame holds the final layout instead of flashing "nothing here".
+    val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(initialValue = null as List<FundBuy>?)
+    val priceRows by remember(prices) { prices.prices() }.collectAsStateWithLifecycle(initialValue = null as List<FundPrice>?)
+    val refresh by Prices.state.collectAsStateWithLifecycle()
+    val sdao = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp).let { app -> remember(app) { app.statements.dao() } }
+    val held by remember(sdao) { sdao.latestHoldings() }.collectAsStateWithLifecycle(emptyList())
+    val heldDoc by remember(sdao) { sdao.latestHoldingsDoc() }.collectAsStateWithLifecycle(null)
+    val allDocs by remember(sdao) { sdao.docs() }.collectAsStateWithLifecycle(emptyList())
+    // One point per holdings statement that was read: the day it is for and the total it printed.
+    val heldHistory = remember(allDocs) {
+        allDocs.filter { it.accountKind == app.passbook.statements.Statements.HOLDINGS && it.status == app.passbook.statements.StatementDoc.READ && it.rows > 0 }.mapNotNull { d ->
+            val day = d.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
+            TrendPoint(day.atTime(18, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), d.closingMinor ?: return@mapNotNull null)
+        }
+    }
+
+    // The tap shows at once; it is cleared when the refresh reports back (or after a minute, whatever happens).
+    var requested by remember { mutableStateOf(false) }
+    LaunchedEffect(refresh) { if (refresh is RefreshState.Finished) requested = false }
+    LaunchedEffect(requested) { if (requested) { delay(60_000); requested = false } }
+    val busy = requested || refresh is RefreshState.Working
+
+    val today = remember { LocalDate.now() }
+    val loaded = buys != null && priceRows != null
+    val portfolio = remember(buys, priceRows, today) { Valuation.portfolio(buys.orEmpty(), priceRows.orEmpty(), today) }
+
+    Screen(
+        c.toneInvest, "Investments", root = true,
+        trailing = { if (!loaded || portfolio.holdings.isNotEmpty()) RefreshControl(busy, enabled = loaded) { requested = true; onRefreshPrices() } },
+    ) {
+        holdingsSection(held, heldDoc, heldHistory)
+        if (loaded && portfolio.holdings.isEmpty() && held.isNotEmpty()) return@Screen
+        if (loaded && portfolio.holdings.isEmpty()) {
+            item(key = "empty") {
+                Card {
+                    T("No fund purchases read yet", PbType.heading)
+                    Gap(PbSpace.s2)
+                    T("Purchase confirmations from Groww appear here after a sync. Holdings bought before the emails that were read need a statement.", PbType.body, c.inkMuted)
+                }
+            }
+            return@Screen
+        }
+        item(key = "figure") { Headline(portfolio, buys.orEmpty(), loaded, busy, today) }
+        if (!loaded) return@Screen
+        item(key = "funds") { Card(padded = false) { portfolio.holdings.forEachIndexed { i, h -> if (i > 0) Rule(); FundRow(h, today) } } }
+    }
+}
+
+@Composable
+private fun RefreshControl(busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val active = enabled && !busy
+    // Material 3 text button; while a check runs it shows a small circular indicator in place and cannot be pressed again.
+    Row(Modifier.widthIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+        if (busy) { Loader(22.dp, c.inkMuted, Modifier.semantics { contentDescription = "Checking prices" }); GapW(PbSpace.s2) }
+        QuietButton(if (busy) "Checking" else "Refresh", onClick, enabled = active, modifier = Modifier.semantics { contentDescription = if (busy) "Checking prices" else "Refresh prices" })
+    }
+}
+
+@Composable
+private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolean, busy: Boolean, today: LocalDate) {
+    val c = LocalPb.current
+    val funds = p.holdings.size
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Purchases read from email", Modifier.weight(1f))
+            InfoButton("Purchases read from email", listOfNotNull(
+                "Only units bought in the Groww emails read so far. Units bought earlier or elsewhere are not here, and units sold are not subtracted.",
+                "Prices are AMFI daily NAVs in rupees" + (p.navTo?.let { ", dated ${dayRange(p.navFrom ?: it, it, today)}" } ?: "") + (p.lastAttemptAt?.let { ". Last checked ${Dates.shortDateTime(it)}" } ?: "") + ".",
+                if (p.excluded > 0) "${p.excluded} of $funds fund${plural(funds)} ${if (p.excluded == 1) "has" else "have"} no current price and ${if (p.excluded == 1) "is" else "are"} left out of the value; ${Money.plain(p.investedExcludedMinor, paise = true)} was invested there." else null,
+            ))
+        }
+        if (p.valueMinor != null) Amount(p.valueMinor, PbType.amountHero, Modifier.padding(bottom = PbSpace.s1), showPaise = false)
+        else T("—", PbType.amountHero, c.inkFaint, Modifier.padding(bottom = PbSpace.s1).semantics { contentDescription = "No value yet" })
+        GainLine(p.gainMinor, p.gainPct, if (!loaded) " " else "No current price yet")
+        Gap(PbSpace.s1)
+        T(if (!loaded) " " else "${Money.plain(p.investedCountedMinor + p.investedExcludedMinor)} invested · ${buys.size} purchase${plural(buys.size)}" + if (p.excluded > 0) " · ${p.excluded} not priced (${Money.plain(p.investedExcludedMinor)})" else "",
+            PbType.caption, if (p.excluded > 0) c.stale else c.inkMuted, maxLines = 1)
+        // What has gone in, purchase by purchase, added up: every point is a confirmed purchase.
+        val steps = remember(buys) { var run = 0L; buys.sortedBy { it.at }.map { run += it.amountMinor; TrendPoint(it.at, run) } }
+        if (steps.size > 1) {
+            Gap(PbSpace.s3)
+            TrendChart(steps, "Amount invested over ${steps.size} purchases", height = 130.dp, color = c.accent, solid = true)
+            T("Invested, purchase by purchase", PbType.caption, c.inkFaint)
+        }
+        // Shown only when there is something to say: a check in progress, or one that failed.
+        if (busy || p.lastError != null) { Gap(PbSpace.s2); StatusLine(p, loaded, busy) }
+    }
+}
+
+/** One line, always present, so the card does not move when a check starts or ends. */
+@Composable
+private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
+    val c = LocalPb.current
+    val failed = p.lastError != null
+    val (text, color) = when {
+        busy -> "Checking AMFI for the latest NAVs…" to c.ink
+        !loaded -> " " to c.inkMuted
+        failed -> "Last check failed${p.lastAttemptAt?.let { " (${Dates.shortDateTime(it)})" } ?: ""}: ${p.lastError}. ${if (p.valueMinor != null) "Showing the last prices read." else "Tap Refresh to try again."}" to c.stale
+        p.lastAttemptAt != null -> "Prices last checked ${Dates.shortDateTime(p.lastAttemptAt)} · ${p.counted} of ${p.holdings.size} priced" to c.inkMuted
+        else -> "Prices not checked yet. Tap Refresh." to c.inkMuted
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+        val dot = when { busy -> c.accent; failed -> c.stale; else -> c.inkFaint }
+        if (busy) {
+            val pulse by rememberInfiniteTransition(label = "checking").animateFloat(0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse")
+            Box(Modifier.size(8.dp).alpha(pulse).clip(CircleShape).background(dot))
+        } else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+        T(text, PbType.caption, color, Modifier.weight(1f))
+    }
+}
+
+/** Direction is always said three ways: arrow, sign and colour. */
+@Composable
+private fun GainLine(gainMinor: Long?, pct: BigDecimal?, placeholder: String, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    if (gainMinor == null) { T(placeholder, PbType.bodyStrong, c.inkMuted, modifier, maxLines = 1); return }
+    val amount = Money.plain(kotlin.math.abs(gainMinor), paise = true)
+    val pctText = pct?.let { " (${if (gainMinor > 0) "+" else if (gainMinor < 0) "−" else ""}${it.abs().toPlainString()}%)" } ?: ""
+    val (text, color, spoken) = when {
+        gainMinor > 0 -> Triple("▲ +$amount$pctText", c.gain, "Gain of ")
+        gainMinor < 0 -> Triple("▼ −$amount$pctText", c.loss, "Loss of ")
+        else -> Triple("No gain or loss$pctText", c.inkMuted, "No gain or loss, ")
+    }
+    T(text, PbType.bodyStrong, color, modifier.semantics { contentDescription = spoken + Money.spoken(kotlin.math.abs(gainMinor)) + (pct?.let { ", ${it.abs().toPlainString()} percent" } ?: "") }, maxLines = 1)
+}
+
+/** One fund on one row: what it is, how much of it at what price, and what it is worth with the gain beneath. */
+@Composable
+private fun FundRow(h: Valuation.Holding, today: LocalDate) {
+    val c = LocalPb.current
+    val priced = h.valueMinor != null && h.state != Valuation.State.NO_PRICE
+    val units = h.units?.stripTrailingZeros()?.toPlainString()?.let { "$it units" } ?: "Units not read"
+    val sub = when (h.state) {
+        Valuation.State.PRICED -> "$units · NAV ₹${h.nav?.toPlainString()} · ${h.navDate?.let { day(it, today) }}"
+        Valuation.State.STALE -> "$units · NAV is ${h.navAgeDays} days old"
+        Valuation.State.NO_PRICE -> "$units · ${h.reason ?: "no price yet"}"
+    }
+    ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, trailing = {
+        Column(horizontalAlignment = Alignment.End) {
+            if (priced) {
+                Amount(h.valueMinor!!, PbType.rowAmount, showPaise = false)
+                val pct = h.gainPct
+                if (pct != null && h.gainMinor != null) T((if (h.gainMinor > 0) "+" else if (h.gainMinor < 0) "−" else "") + pct.abs().toPlainString() + "%", PbType.caption, if (h.gainMinor > 0) c.gain else if (h.gainMinor < 0) c.loss else c.inkMuted, maxLines = 1)
+            } else {
+                T("—", PbType.rowAmount, c.inkFaint)
+                T(Money.plain(h.investedMinor) + " in", PbType.caption, c.inkMuted, maxLines = 1)
+            }
+        }
+    })
+}
+
+private fun plural(n: Int) = if (n == 1) "" else "s"
+
+private val dayFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+private val dayYearFmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+private fun day(d: LocalDate, today: LocalDate): String = d.format(if (d.year == today.year) dayFmt else dayYearFmt)
+private fun dayRange(from: LocalDate, to: LocalDate, today: LocalDate): String = if (from == to) day(to, today) else "${day(from, today)} to ${day(to, today)}"
+

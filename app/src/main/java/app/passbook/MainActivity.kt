@@ -1,0 +1,276 @@
+package app.passbook
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
+import app.passbook.ai.Pipeline
+import app.passbook.ai.Secrets
+import app.passbook.gmail.Gmail
+import app.passbook.sync.SyncState
+import app.passbook.sync.SyncWork
+import app.passbook.sync.loadSyncState
+import androidx.compose.runtime.collectAsState
+import app.passbook.gmail.Ingest
+import app.passbook.ui.InvestmentsScreen
+import app.passbook.ui.EmailsScreen
+import app.passbook.ui.GmailStatus
+import app.passbook.ui.SourcesScreen
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import app.passbook.data.FakeData
+import app.passbook.data.decide
+import app.passbook.data.PassbookDao
+import app.passbook.data.PassbookDb
+import app.passbook.ui.BottomBar
+import app.passbook.ui.BreakdownScreen
+import app.passbook.ui.CategoryScreen
+import app.passbook.ui.HomeScreen
+import app.passbook.ui.LedgerScreen
+import app.passbook.ui.LocalPb
+import app.passbook.ui.PassbookTheme
+import app.passbook.ui.Tab
+import app.passbook.ui.TransactionScreen
+
+class PassbookApp : Application() {
+    /**
+     * Demo mode opens a separate database filled with generated data, leaving the real one untouched.
+     * It is chosen at launch (`am start -n app.passbook/.MainActivity --ez demo true`) and lasts for the life of the process.
+     */
+    @Volatile var demo: Boolean = false
+    val ledgerFile: String get() = if (demo) "passbook-demo.db" else "passbook.db"
+    val statementsFile: String get() = if (demo) "statements-demo.db" else "statements.db"
+    val db: PassbookDb by lazy { PassbookDb.open(this, ledgerFile) }
+    /** Statement PDFs and their rows, in a file of their own. */
+    val statements: app.passbook.statements.StatementDb by lazy { app.passbook.statements.StatementDb.open(this, statementsFile) }
+
+    override fun onCreate() {
+        super.onCreate()
+        loadSyncState(this)
+        app.passbook.statements.HoldingNames.load(this)
+        app.passbook.ui.Profile.load(this)
+        SyncWork.schedule(this)
+        app.passbook.backup.DriveBackup.schedule(this)
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val dao by lazy { (application as PassbookApp).db.dao() }
+    private val homeDao by lazy { (application as PassbookApp).db.homeDao() }
+    private val priceDao by lazy { (application as PassbookApp).db.priceDao() }
+    private val billsDao by lazy { (application as PassbookApp).db.billsDao() }
+    private val secrets by lazy { Secrets(this) }
+    private var hasKey by mutableStateOf(false)
+
+    /** Shown by Google when it needs the user to approve read-only Gmail access. */
+    private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        try {
+            val token = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data).accessToken
+            if (token != null) SyncWork.now(this, fetch = true)
+            else SyncState.gmail.value = GmailStatus.Failed("Access was not granted.", "Gmail stays unread until you allow it.")
+        } catch (e: ApiException) {
+            SyncState.gmail.value = failure(e)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("demo", false) == true) (application as PassbookApp).demo = true
+        hasKey = secrets.geminiKey != null
+        setContent {
+            val gmail by SyncState.gmail.collectAsState()
+            val reader by SyncState.reader.collectAsState()
+            PassbookTheme(dark = true) {
+                AppRoot(dao, homeDao, billsDao, gmail, ::connectAndSync, reader, hasKey,
+                    onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; SyncWork.now(this, fetch = false, again = true) },
+                    onForgetKey = { secrets.geminiKey = null; hasKey = false },
+                    onReadAgain = { SyncWork.now(this, fetch = false, again = true) }, onPickCategory = ::pickCategory,
+                    onDecide = { t, id, similar, name -> lifecycleScope.launch { (application as PassbookApp).db.withTransaction { dao.decide(t, id, similar, name) } } },
+                    priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
+                    // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") } ?: Tab.Home.route)
+            }
+        }
+        // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.
+        lifecycleScope.launch {
+            // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
+            (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
+            if (dao.emailCountNow() > 0) SyncWork.now(this@MainActivity, fetch = false)
+            // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
+            app.passbook.prices.Prices.refresh(priceDao)
+        }
+    }
+
+    /** The button in Sources. Asks Google here, because only a screen can show its approval prompt; the work itself runs in the background. */
+    private fun connectAndSync() {
+        SyncState.gmail.value = GmailStatus.Connecting
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).build()
+        Identity.getAuthorizationClient(this).authorize(request)
+            .addOnSuccessListener { r ->
+                val pending = r.pendingIntent
+                when {
+                    r.hasResolution() && pending != null -> consent.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                    r.accessToken != null -> SyncWork.now(this, fetch = true)
+                    else -> SyncState.gmail.value = GmailStatus.Failed("Google gave no access token.", "Try again.")
+                }
+            }
+            .addOnFailureListener { e -> SyncState.gmail.value = failure(e) }
+    }
+
+    private fun pickCategory(t: app.passbook.data.TxnRow, categoryId: Long) {
+        lifecycleScope.launch {
+            (application as PassbookApp).db.withTransaction { dao.decide(t, categoryId) }
+        }
+    }
+
+    private fun failure(e: Exception): GmailStatus {
+        val code = (e as? ApiException)?.statusCode
+        return if (code == 10) GmailStatus.Failed("Google sign-in is not set up for this app yet (code 10).", "The app's package and signing fingerprint must be registered in Google Cloud.")
+        else GmailStatus.Failed("Google sign-in failed${code?.let { " (code $it)" } ?: ""}.", e.message ?: "")
+    }
+}
+
+@Composable
+fun AppRoot(
+    dao: PassbookDao, homeDao: app.passbook.data.HomeDao, billsDao: app.passbook.bills.BillsDao, gmail: GmailStatus, onSync: () -> Unit, reader: Pipeline.Status, hasKey: Boolean,
+    onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit, onPickCategory: (app.passbook.data.TxnRow, Long) -> Unit,
+    onDecide: (app.passbook.data.TxnRow, Long, Boolean, String?) -> Unit = { t, id, _, _ -> onPickCategory(t, id) },
+    priceDao: app.passbook.prices.PriceDao, onRefreshPrices: () -> Unit, start: String = Tab.Home.route,
+) {
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    val c = LocalPb.current
+
+    // Until a real source is connected, an empty database is filled with generated data.
+
+    // The status pill above the bar hides while a page is being scrolled into and returns on the way back up.
+    var pillShown by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+    val watchScroll = androidx.compose.runtime.remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y < -6f) pillShown = false else if (available.y > 6f) pillShown = true
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(route) { pillShown = true }
+
+    // Opens a page from the page that is on screen. A second tap that lands while the first page is still opening comes from
+    // an entry that is no longer resumed and is dropped, so a quick double tap cannot stack the same page twice.
+    fun go(to: String) { if (nav.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) nav.navigate(to) }
+
+    Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
+        NavHost(nav, startDestination = start) {
+            composable(Tab.Home.route) {
+                HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") },
+                    billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
+                    openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } })
+            }
+            composable("profile") {
+                val tab = { t: Tab -> nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }
+                app.passbook.ui.ProfileScreen(dao, billsDao, onClose = { nav.popBackStack() }, openSources = { tab(Tab.Sources) }, openInvest = { tab(Tab.Invest) }, openLedger = { tab(Tab.Ledger) },
+                    openCards = { go("cards") }, openNetWorth = { go("networth") }, openBills = { go("bills") }, openPreview = { go("workflow") }, openBackup = { go("backup") }, openDocuments = { go("documents") })
+            }
+            composable("review") {
+                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") },
+                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true } })
+            }
+            composable("documents") { app.passbook.ui.DocumentsScreen(onBack = { nav.popBackStack() }) }
+            composable("backup") { app.passbook.ui.BackupScreen(onBack = { nav.popBackStack() }) }
+            composable("networth") {
+                app.passbook.ui.NetWorthScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }, openCards = { go("cards") },
+                    openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } })
+            }
+            composable("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
+            composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.AccountScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            }
+            composable("cards") {
+                app.passbook.ui.CardsScreen(dao, onBack = { nav.popBackStack() }, openCard = { go("card/$it") })
+            }
+            composable("card/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.CardDetailScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            }
+            composable("breakdown/{period}") { e ->
+                val period = e.arguments?.getString("period") ?: "this"
+                BreakdownScreen(dao, homeDao, period, onBack = { nav.popBackStack() }, openCategory = { id -> go("category/$period/${id ?: -1}") })
+            }
+            composable("category/{period}/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                val id = e.arguments?.getLong("id") ?: -1L
+                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            }
+            composable("bills") { app.passbook.ui.BillsScreen(billsDao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }) }
+            composable("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.BillDetailScreen(billsDao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            }
+            composable(Tab.Ledger.route) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) }
+            // 0 adds a new entry; any other id edits the entry typed in earlier.
+            composable("manual/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onDone = { nav.popBackStack() },
+                    // The entry is gone, so its own page has nothing to show: leave both the form and that page.
+                    onDeleted = { nav.popBackStack(); if (nav.currentBackStackEntry?.destination?.route == "txn/{id}") nav.popBackStack() })
+            }
+            composable("add-bill") { app.passbook.ui.ManualBillScreen(billsDao, onDone = { nav.popBackStack() }) }
+            composable("txn/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") })
+            }
+            composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
+            composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, openSender = { go("emails/" + android.net.Uri.encode(it)) }, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, openPreview = { go("workflow") },
+                openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") }) }
+            composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }) }
+            composable("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { nav.popBackStack() }) }
+            composable("senders") { app.passbook.ui.SendersScreen(dao, onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
+            composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }
+            composable("emails/{sender}") { e -> EmailsScreen(dao, e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }
+        }
+        if (Tab.entries.any { it.route == route }) {
+            app.passbook.ui.SyncPill(pillShown && route != Tab.Sources.route, dao, onSync,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
+            BottomBar(
+                current = route,
+                onSelect = { tab ->
+                    nav.navigate(tab.route) {
+                        popUpTo(Tab.Home.route) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+            )
+        }
+    }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the documents folder can be handed to a viewer app, one file at a time, read-only. -->
+<paths>
+    <files-path name="documents" path="documents/" />
+</paths>

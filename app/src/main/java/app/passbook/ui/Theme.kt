@@ -1,0 +1,118 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+
+/** Colour tokens from the Passbook design system (tokens.json v2). Names match the token names. */
+data class PbColors(
+    val bg: Color, val surface: Color, val glass: Color, val bar: Color, val surfaceRaised: Color, val hairline: Color,
+    val borderControl: Color, val ink: Color, val inkMuted: Color, val inkFaint: Color,
+    val accent: Color, val onAccent: Color, val accentSoft: Color,
+    val gain: Color, val gainSoft: Color, val loss: Color, val lossSoft: Color, val stale: Color, val staleSoft: Color,
+    val scrim: Color,
+    val toneNeutral: Color, val toneHome: Color, val toneTxn: Color, val toneInvest: Color, val toneSources: Color, val toneWarn: Color,
+)
+
+val InkColors = PbColors(
+    bg = Color(0xFF000000), surface = Color(0xFF1A1A1C), glass = Color(0x14FFFFFF), bar = Color(0xFF1C1C1E),
+    surfaceRaised = Color(0x1AFFFFFF), hairline = Color(0x1AFFFFFF), borderControl = Color(0xFF8A8F9A),
+    ink = Color(0xFFF4F5F7), inkMuted = Color(0xFFB9BDC5), inkFaint = Color(0xFFA6ABB4),
+    accent = Color(0xFF6EA8FF), onAccent = Color(0xFF00122E), accentSoft = Color(0xFF0F2444),
+    gain = Color(0xFF4CC9B0), gainSoft = Color(0xFF10302B), loss = Color(0xFFFF8F6B), lossSoft = Color(0xFF3A1E16),
+    stale = Color(0xFFF0B354), staleSoft = Color(0xFF33270F), scrim = Color(0x99000000),
+    toneNeutral = Color(0xFF2A2D36), toneHome = Color(0xFF173A2D), toneTxn = Color(0xFF15294D),
+    toneInvest = Color(0xFF35204A), toneSources = Color(0xFF0E3840), toneWarn = Color(0xFF43310F),
+)
+
+val PaperColors = PbColors(
+    bg = Color(0xFFF5F5F3), surface = Color(0xFFFFFFFF), glass = Color(0xB8FFFFFF), bar = Color(0xFFFFFFFF),
+    surfaceRaised = Color(0x0F000000), hairline = Color(0x1A000000), borderControl = Color(0xFF7A7A76),
+    ink = Color(0xFF131416), inkMuted = Color(0xFF595B61), inkFaint = Color(0xFF5F6167),
+    accent = Color(0xFF1F5FD0), onAccent = Color(0xFFFFFFFF), accentSoft = Color(0xFFE2ECFC),
+    gain = Color(0xFF0B7A6B), gainSoft = Color(0xFFDDF3EE), loss = Color(0xFFB8401A), lossSoft = Color(0xFFFBE6DE),
+    stale = Color(0xFF8A5A00), staleSoft = Color(0xFFF8ECD2), scrim = Color(0x6616171C),
+    toneNeutral = Color(0xFFDFE0DC), toneHome = Color(0xFFCFE6D8), toneTxn = Color(0xFFCFDCF3),
+    toneInvest = Color(0xFFE3D3EE), toneSources = Color(0xFFCDE6E8), toneWarn = Color(0xFFF3E3C0),
+)
+
+/** Type styles, named as in the design system. Roboto is the platform default family. */
+object PbType {
+    private val sans = FontFamily.Default
+    val amountHero = TextStyle(fontFamily = sans, fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em)
+    val amountLg = TextStyle(fontFamily = sans, fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
+    val titleRoot = TextStyle(fontFamily = sans, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
+    val title = TextStyle(fontFamily = sans, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
+    val section = TextStyle(fontFamily = sans, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+    val heading = TextStyle(fontFamily = sans, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
+    val body = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal)
+    val bodyStrong = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+    val control = TextStyle(fontFamily = sans, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    val caption = TextStyle(fontFamily = sans, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
+    val label = TextStyle(fontFamily = sans, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.06.em)
+    val rowAmount = TextStyle(fontFamily = sans, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+    val source = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
+}
+
+object PbSpace { val s1 = 4.dp; val s2 = 8.dp; val s3 = 12.dp; val s4 = 16.dp; val s5 = 24.dp; val s6 = 32.dp; val s8 = 48.dp }
+object PbRadius { val sm = 8.dp; val md = 12.dp; val lg = 20.dp }
+
+/** Motion and elevation tokens. Durations follow Material 3's short / medium / long steps. */
+object PbMotion {
+    const val short = 150          // ms: presses, selection
+    const val medium = 300         // ms: content changing size, things appearing
+    const val long = 460           // ms: a workflow stage entering
+    val standard = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val sceneCorner = 28.dp
+}
+object PbElevation { val flat = 0.dp; val bar = 3.dp }
+
+val LocalPb = staticCompositionLocalOf { InkColors }
+
+/** The Passbook tokens expressed as a Material 3 colour scheme, so every Material component picks them up without per-call colours. */
+private fun scheme(c: PbColors, dark: Boolean): androidx.compose.material3.ColorScheme {
+    val base = if (dark) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
+    return base.copy(
+        primary = c.accent, onPrimary = c.onAccent, primaryContainer = c.accentSoft, onPrimaryContainer = c.accent,
+        secondary = c.gain, onSecondary = c.bg, secondaryContainer = c.surfaceRaised, onSecondaryContainer = c.ink,
+        tertiary = c.stale, onTertiary = c.bg, tertiaryContainer = c.staleSoft, onTertiaryContainer = c.stale,
+        error = c.loss, onError = c.bg, errorContainer = c.lossSoft, onErrorContainer = c.loss,
+        background = c.bg, onBackground = c.ink, surface = c.surface, onSurface = c.ink, surfaceVariant = c.surfaceRaised, onSurfaceVariant = c.inkMuted,
+        surfaceContainerLowest = c.bg, surfaceContainerLow = c.surface, surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.surface,
+        outline = c.borderControl, outlineVariant = c.hairline, scrim = c.scrim, inverseSurface = c.ink, inverseOnSurface = c.bg, inversePrimary = c.accentSoft,
+    )
+}
+
+private val shapes = androidx.compose.material3.Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm), small = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md), large = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+)
+
+private val typography = androidx.compose.material3.Typography(
+    displaySmall = PbType.amountHero, headlineLarge = PbType.titleRoot, headlineMedium = PbType.title, headlineSmall = PbType.section,
+    titleLarge = PbType.section, titleMedium = PbType.heading, titleSmall = PbType.bodyStrong,
+    bodyLarge = PbType.body, bodyMedium = PbType.body, bodySmall = PbType.caption,
+    labelLarge = PbType.control, labelMedium = PbType.caption, labelSmall = PbType.label,
+)
+
+/** Dark ("ink") is the default; "paper" is used only when the phone is set to light. Material 3 is themed from the same tokens. */
+@Composable
+fun PassbookTheme(dark: Boolean = true, content: @Composable () -> Unit) {
+    val c = if (dark) InkColors else PaperColors
+    CompositionLocalProvider(LocalPb provides c) {
+        androidx.compose.material3.MaterialTheme(colorScheme = scheme(c, dark), shapes = shapes, typography = typography, content = content)
+    }
+}
+
+@Suppress("unused")
+@Composable
+fun systemPrefersDark(): Boolean = isSystemInDarkTheme()

@@ -1,0 +1,353 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import app.passbook.data.CashFlow
+import app.passbook.data.HomeDao
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.ai.Pipeline
+import app.passbook.data.Account
+import app.passbook.data.Seed
+import app.passbook.data.PassbookDao
+import app.passbook.data.TxnRow
+
+
+// ---- Period ----
+
+/** The stretch of time Home, the breakdown and the category list all describe. [key] travels in routes. */
+enum class Period(val key: String, val chip: String, private val back: Long, private val count: Long) {
+    ThisMonth("this", "This month", 0, 1), LastMonth("last", "Last month", 1, 1), ThreeMonths("3m", "3 months", 2, 3);
+
+    /** Calendar months covered, oldest first. Three months means this month and the two before it. */
+    fun months(now: YearMonth): List<YearMonth> = (0 until count).map { now.minusMonths(back - it) }
+    fun monthKeys(now: YearMonth): List<String> = months(now).map { Dates.monthKey(it) }
+
+    /** "November", or "Sep–Nov" for a run of months. */
+    fun title(now: YearMonth): String = months(now).let { m ->
+        if (m.size == 1) Dates.monthName(m[0]) else "${m.first().format(shortMonth)}–${m.last().format(shortMonth)}"
+    }
+
+    /** "1–14 Nov", "1–31 Oct" or "1 Sep – 14 Nov": the days the figures cover, ending today when the period is open. */
+    fun span(now: YearMonth): String = months(now).let { m ->
+        if (m.size == 1) Dates.span(m[0]) else "1 ${m.first().format(shortMonth)} – ${Dates.span(m.last()).substringAfter('–')}"
+    }
+
+    fun start(now: YearMonth): LocalDate = months(now).first().atDay(1)
+
+    companion object {
+        private val shortMonth = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
+        fun of(key: String?): Period = entries.firstOrNull { it.key == key } ?: ThisMonth
+    }
+}
+
+private val dayMonthFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+internal fun LocalDate.short(): String = format(dayMonthFmt)
+private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
+
+/** Said wherever a period reaches back past the first transaction on record, so a short history is not read as a quiet month. */
+private fun historyNote(earliestMs: Long?, period: Period, now: YearMonth): String? {
+    val first = earliestMs?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() } ?: return null
+    return if (first.isAfter(period.start(now))) "Transactions on record start on ${first.short()}. Earlier days in this period are not included." else null
+}
+
+@Composable
+private fun PeriodChips(selected: Period, onSelect: (Period) -> Unit) {
+    // Material 3 single-select: one chip is always selected, and the group is announced as a set of exclusive choices.
+    // Scrolls sideways rather than cutting the last chip off when the text is large or the screen narrow.
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+        Period.entries.forEach { p -> ChoiceChip(p.chip, selected = p == selected, onClick = { onSelect(p) }) }
+    }
+}
+
+// ---- Home ----
+
+/** What Home last showed, kept for the life of the process (the same idea as the Transactions list). The database replaces it as usual. */
+private var lastAccounts: List<Account> = emptyList()
+private var lastHomeRows: List<TxnRow> = emptyList()
+
+@Composable
+fun HomeScreen(
+    dao: PassbookDao, homeDao: HomeDao, openBreakdown: (periodKey: String) -> Unit, openLedger: () -> Unit, openBills: () -> Unit,
+    billsDao: app.passbook.bills.BillsDao? = null, openFlow: (periodKey: String) -> Unit = {}, openAccount: (Long) -> Unit = {}, openCards: () -> Unit = {}, openInvest: () -> Unit = {},
+    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {},
+) {
+    val c = LocalPb.current
+    val now = remember { Dates.currentMonth() }
+    var periodKey by rememberSaveable { mutableStateOf(Period.ThisMonth.key) }
+    val period = Period.of(periodKey)
+    val months = remember(period, now) { period.monthKeys(now) }
+    val name = period.title(now)
+
+    val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle<Long?>(null)
+    val flowRows by remember(months) { homeDao.flowRows(months) }.collectAsStateWithLifecycle(null)
+    val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it, ZoneId.systemDefault()) } ?: CashFlow.Empty }
+    val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
+    val investedMinor by remember(months) { homeDao.invested(months) }.collectAsStateWithLifecycle<Long?>(null)
+    // Coming back to Home, the first frame is drawn with what was last shown, so the page is as tall as it was and the saved scroll position still fits.
+    val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(lastAccounts)
+    lastAccounts = accounts
+    val attention by androidx.compose.runtime.remember(dao) { dao.attentionCount() }.collectAsStateWithLifecycle(0)
+    val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
+    val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
+    val emails by androidx.compose.runtime.remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(-1)   // -1: not read yet, so the demo banner does not flash for someone with real mail
+    val newestEmail by androidx.compose.runtime.remember(dao) { dao.latestEmailAt() }.collectAsStateWithLifecycle(null)
+    val daysQuiet = newestEmail?.let { Dates.daysOld(it) }
+    val asOf = "data to ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}"
+    val note = historyNote(earliest, period, now)
+    val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
+    lastHomeRows = allRows
+    val rowsByAccount = remember(allRows) { allRows.groupBy { it.accountName to it.masked } }
+    val billsUi: app.passbook.bills.BillsUi? = if (billsDao == null) null else {
+        val vm: app.passbook.bills.BillsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = app.passbook.bills.BillsViewModel.factory(billsDao))
+        vm.ui.collectAsStateWithLifecycle().value
+    }
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp
+    val sdao = remember(host) { host.statements.dao() }
+    val held by remember(sdao) { sdao.latestHoldings() }.collectAsStateWithLifecycle(emptyList())
+    val heldDoc by remember(sdao) { sdao.latestHoldingsDoc() }.collectAsStateWithLifecycle(null)
+    val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
+    val holdingNames by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
+    val fundPrices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle(emptyList())
+    val syncStep by app.passbook.sync.SyncState.step.collectAsStateWithLifecycle()
+    val syncing = syncStep != app.passbook.sync.SyncStep.Idle
+
+    Screen(c.toneHome, "Home", root = true, trailing = {
+        // Freshness lives in the status pill above the navigation bar; this corner is for you. Opens the profile page.
+        Avatar(onClick = openProfile)
+    }) {
+        if (emails == 0) item(key = "demo") { Banner("Demo data.", "Everything shown is generated. Connect Gmail in Sources to read your own.") }
+        else if (daysQuiet != null && daysQuiet >= 3) item(key = "stale") {
+            Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
+        }
+        if (accounts.isNotEmpty()) item(key = "networth") { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) }
+        item(key = "period") { PeriodChips(period) { periodKey = it.key } }
+        item(key = "flow") {
+            Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label("Net cash flow · $name")
+                        PendingAmount(flow.netMinor.takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                    }
+                    InfoButton("Net cash flow", listOf(
+                        "Money in minus money out, added up day by day, for ${period.span(now)}.",
+                        "Covers $counted accounts, with $asOf.",
+                        "Transfers between your own accounts and card payments are left out on both sides.",
+                    ))
+                }
+                Gap(PbSpace.s3)
+                val days = flow.days
+                val spanDays = if (days.size > 1) ChronoUnit.DAYS.between(days.first().day, days.last().day).toFloat() else 0f
+                val points = remember(days) {
+                    days.map { ChartPoint(if (spanDays > 0f) ChronoUnit.DAYS.between(days.first().day, it.day) / spanDays else 0.5f, it.runningMinor) }
+                }
+                LineChart(
+                    points, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(),
+                    description = if (days.isEmpty()) "Net cash flow chart, no transactions in $name"
+                    else "Net cash flow chart, ${days.first().day.short()} to ${days.last().day.short()}, one point for each of ${plural(days.size, "day")} with transactions, ending at ${Money.spoken(flow.netMinor)}",
+                    emptyText = if (flowRows != null) "No transactions in this period" else null,
+                )
+                if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
+                Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
+                // Three tiles, one question each: what came in, what went out, what was put away.
+                Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    FlowTile("Incoming", flow.inMinor.takeIf { flowRows != null }, incoming = true, Modifier.weight(1f))
+                    FlowTile("Outgoing", flow.outMinor.takeIf { flowRows != null }, incoming = false, Modifier.weight(1f))
+                    FlowTile("Invested", investedMinor, incoming = null, Modifier.weight(1f))
+                }
+            }
+        }
+        item(key = "figure") {
+            Card(onClick = { openBreakdown(period.key) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Spent in $name", Modifier.weight(1f))
+                    LineIcon(Glyph.Chevron, c.accent, 20.dp)
+                }
+                PendingAmount(spend, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
+                T("${period.span(now)} · by category", PbType.caption, c.inkMuted)
+            }
+        }
+        if (attention > 0) item(key = "rows") {
+            Card(padded = false) {
+                ListRow("To review", caption = "Transactions with no category or no payee", onClick = openLedger, trailing = { T(attention.toString(), PbType.bodyStrong, c.inkMuted) })
+            }
+        }
+        // Home answers the standing questions in order: what do I have, what do I owe, what is due, what is invested.
+        val banks = accounts.filter { it.kind == "bank" }   // cash entries sit under an account of their own, which has no balance to show
+        val cards = accounts.filter { it.kind == "card" }
+        if (banks.isNotEmpty()) {
+            section("Accounts")
+            items(banks, key = { "acc-${it.id}" }) { a -> AccountWidget(a, rowsByAccount[a.name to a.masked].orEmpty()) { openAccount(a.id) } }
+        }
+        if (cards.isNotEmpty()) item(key = "cards") { CardsWidget(cards, openCards) }
+        item(key = "bills") { BillsWidget(billsUi, openBills) }
+        if (held.isNotEmpty() || buys.isNotEmpty()) item(key = "invest") {
+            val asOn = heldDoc?.periodTo?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+            if (held.isNotEmpty()) {
+                val values = held.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
+                val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
+                InvestWidget("Holdings", values.sumOf { it.valueMinor },
+                    if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: ""),
+                    values.map { InvestLine(app.passbook.statements.HoldingNames.of(it.h, holdingNames), it.valueMinor, null, true) }, openInvest)
+            } else {
+                val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, java.time.LocalDate.now())
+                InvestWidget("Purchases read from email", p.valueMinor, "${Money.plain(p.investedCountedMinor)} invested",
+                    p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
+            }
+        }
+    }
+}
+
+/** A small bordered tile inside the cash-flow card: a direction mark and word, then the figure. */
+@Composable
+private fun FlowTile(label: String, minor: Long?, incoming: Boolean?, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).background(c.surfaceRaised).padding(horizontal = PbSpace.s3, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+            if (incoming != null) FlowArrow(incoming, if (incoming) c.gain else c.inkMuted, size = 12.dp) else LineIcon(Glyph.Chart, c.inkMuted, 14.dp)
+            androidx.compose.foundation.text.BasicText(label, style = PbType.caption.copy(color = if (incoming == true) c.gain else c.inkMuted), maxLines = 1,
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = PbType.caption.fontSize * 0.6f, maxFontSize = PbType.caption.fontSize, stepSize = 1.sp))
+        }
+        PendingAmount(minor, PbType.heading, Modifier.padding(top = 2.dp), showPaise = false)
+    }
+}
+
+// ---- Breakdown ----
+
+@Composable
+fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openCategory: (Long?) -> Unit) {
+    val c = LocalPb.current
+    val now = remember { Dates.currentMonth() }
+    val period = Period.of(periodKey)
+    val months = remember(period, now) { period.monthKeys(now) }
+    val name = period.title(now)
+    val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle(0L)
+    val rows by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())
+    val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
+    val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
+    val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
+    val note = historyNote(earliest, period, now)
+
+    Screen(c.toneHome, "$name spend", root = false, onBack = onBack) {
+        item(key = "figure") {
+            Card(Modifier.animateContentSize()) {
+                Label("Spent in $name")
+                Amount(spend, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
+                T("${period.span(now)} · $counted accounts · data to ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}", PbType.caption, c.inkMuted)
+                if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
+            }
+        }
+        section("By category")
+        item(key = "rows") {
+            Card(padded = false) {
+                if (rows.isEmpty()) T("No spending recorded in this period.", PbType.body, c.inkMuted, Modifier.padding(PbSpace.s4))
+                rows.forEachIndexed { i, r ->
+                    if (i > 0) Rule()
+                    val share = if (spend > 0) r.totalMinor.toFloat() / spend else 0f
+                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show transactions") { openCategory(r.categoryId) }.padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            T(r.name ?: "Uncategorised", PbType.bodyStrong, if (r.name == null) c.inkFaint else c.ink, Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1)
+                            Amount(r.totalMinor, PbType.bodyStrong, showPaise = false)
+                        }
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(c.surfaceRaised)) {
+                            Box(Modifier.fillMaxWidth(share.coerceIn(0.01f, 1f)).fillMaxHeight().clip(CircleShape).background(c.accent))
+                        }
+                        Row {
+                            T(plural(r.count, "transaction"), PbType.caption, c.inkMuted, Modifier.weight(1f))
+                            T("${Math.round(share * 100)}%", PbType.caption, c.inkMuted)
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "closing") {
+            // Proof that the rows add up to the figure above; if they ever do not, say so rather than hide it.
+            val sum = rows.sumOf { it.totalMinor }
+            val text = if (sum == spend) "${rows.size} ${if (rows.size == 1) "category" else "categories"} · rows add up to ${Money.plain(sum, paise = true)}, the figure above"
+            else "Rows add up to ${Money.plain(sum, paise = true)}; the figure above is ${Money.plain(spend, paise = true)}"
+            T(text, PbType.caption, c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
+        }
+    }
+}
+
+// ---- Category transactions ----
+
+@Composable
+fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, categoryId: Long?, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+    val c = LocalPb.current
+    val now = remember { Dates.currentMonth() }
+    val period = Period.of(periodKey)
+    val months = remember(period, now) { period.monthKeys(now) }
+    val rows by remember(months, categoryId) { homeDao.spendTxns(months, categoryId) }.collectAsStateWithLifecycle(emptyList())
+    val categories by androidx.compose.runtime.remember(dao) { dao.categories() }.collectAsStateWithLifecycle(emptyList())
+    val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
+    val name = if (categoryId == null) "Uncategorised" else rows.firstOrNull()?.categoryName ?: categories.firstOrNull { it.id == categoryId }?.name ?: ""
+
+    Screen(c.toneHome, name, root = false, onBack = onBack) {
+        item(key = "chips") {
+            Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                Chip(period.title(now), selected = true); Chip("$counted accounts", selected = true)
+            }
+        }
+        item(key = "summary") {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T(plural(rows.size, "transaction"), PbType.bodyStrong)
+                        T("${period.span(now)} · $counted accounts", PbType.caption, c.inkMuted)
+                    }
+                    Amount(rows.sumOf { it.amountMinor }, PbType.amountLg, showPaise = false)
+                }
+                Gap(PbSpace.s2)
+                T("The rows below add up to this amount.", PbType.caption, c.inkMuted)
+            }
+        }
+        items(rows, key = { "t-${it.id}" }) { r -> TxnCard(r, onClick = { openTxn(r.id) }) }
+    }
+}

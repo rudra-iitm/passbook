@@ -1,0 +1,113 @@
+package app.passbook.ai
+
+import app.passbook.data.Email
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.Generation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val FIELDS = """type (transaction | balance | fund_purchase | none), direction (out | in), amount (digits with decimals, no commas or symbol), last4 (last digits of the account or card as shown), account_kind (bank | card), institution (the bank's name, e.g. "Axis Bank"), date (YYYY-MM-DD), time (HH:MM:SS or empty), payee_raw (the other party exactly as written in the email, or empty), payee (a clean display name for payee_raw: fix capitals and truncation, keep people's names unchanged), mode (UPI | CARD | NEFT | IMPS | MANDATE | ATM | OTHER), reference (the transaction reference exactly as written, or empty), category, scheme, units, nav, order_id"""
+
+private fun rules(): String = """
+A transaction is money that has actually moved in or out of the reader's own account or card. A balance is a statement of available balance. A fund_purchase is a confirmation that mutual fund units were allocated. Everything else (offers, OTPs, set-up confirmations, notices, reports, failed or declined payments) is none.
+Copy numbers exactly as they appear. Never calculate, round or guess a number. If a field is not in the email, leave it empty.
+For an outgoing transaction choose category from: ${Categories.outgoing.joinToString(", ")}. For an incoming one choose from: ${Categories.incoming.joinToString(", ")}. Leave category empty if unsure. Money sent to a person is "Family and friends".
+""".trim()
+
+private fun emailText(e: Email): String = Verify.normalise(e).take(1400)
+
+private fun JSONObject.s(k: String): String = if (isNull(k)) "" else optString(k, "")
+private fun toExtracted(o: JSONObject) = Extracted(
+    o.s("type"), o.s("direction"), o.s("amount"), o.s("last4"), o.s("account_kind"), o.s("institution"), o.s("date"), o.s("time"),
+    o.s("payee"), o.s("payee_raw"), o.s("mode"), o.s("reference"), o.s("category"), o.s("scheme"), o.s("units"), o.s("nav"), o.s("order_id"),
+)
+
+/** When the email arrived, in Indian time: the dates inside these emails are Indian dates, so a UTC stamp would be a day behind before 5:30 am. */
+private val IST = java.time.ZoneId.of("Asia/Kolkata")
+internal fun receivedText(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(IST).toLocalDateTime().withNano(0).toString() + " IST"
+
+/** Gemini over the network: the primary reader. Email text is sent to Google's API with the user's own key. */
+object GeminiCloud {
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    /** Tried in order when a model is overloaded or unknown. */
+    val FALLBACK_MODELS = listOf("gemini-3.6-flash", "gemini-3.1-flash-lite")
+
+    class Failed(val code: Int, val quota: Boolean, message: String) : Exception(message)
+
+    /** A 200 answer that is not JSON (a proxy page, a cut-off body) is treated like a busy server, so it is retried instead of ending the sync. */
+    private fun envelope(text: String): JSONObject = try { JSONObject(text) } catch (e: org.json.JSONException) { throw Failed(502, false, "Gemini sent an unreadable answer") }
+
+    /** One prompt, one JSON answer as text. Used for statements, where the caller checks every value against the document. */
+    suspend fun ask(key: String, model: String, prompt: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0).put("maxOutputTokens", 32000))
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20000; c.readTimeout = 180000
+            c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-goog-api-key", key)
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull().orEmpty().take(120)
+                throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
+            }
+            val parts = envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            buildString { if (parts != null) for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
+                .trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        } finally { c.disconnect() }
+    }
+
+    /** Reads several emails in one request. The result has one entry per email, null where the model gave nothing usable. */
+    suspend fun extract(key: String, model: String, emails: List<Email>): List<Extracted?> = withContext(Dispatchers.IO) {
+        val prompt = buildString {
+            append("You read bank and investment emails from India and return what each one says as JSON.\n")
+            append(rules()).append("\n\n")
+            append("Return a JSON array with exactly one object per email, in order. Each object has: i (the email number), ").append(FIELDS).append(".\n\n")
+            emails.forEachIndexed { i, e -> append("EMAIL ").append(i).append(" (received ").append(receivedText(e.receivedAt)).append(", from ").append(e.sender).append("):\n").append(emailText(e)).append("\n\n") }
+        }
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0))
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20000; c.readTimeout = 90000
+            c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-goog-api-key", key)
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull().orEmpty().take(120)
+                throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
+            }
+            val answer = envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
+            val array = runCatching { JSONArray(answer.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }.getOrNull() ?: return@withContext List(emails.size) { null }
+            val out = arrayOfNulls<Extracted>(emails.size)
+            for (j in 0 until array.length()) {
+                val o = array.optJSONObject(j) ?: continue
+                val i = o.optInt("i", j)
+                if (i in emails.indices) out[i] = toExtracted(o)
+            }
+            out.toList()
+        } finally { c.disconnect() }
+    }
+}
+
+/** Gemini Nano on the phone: the fallback when the cloud reader is unavailable. Nothing leaves the device. */
+object GeminiNano {
+    suspend fun ready(): Boolean = runCatching { Generation.getClient().checkStatus() == FeatureStatus.AVAILABLE }.getOrDefault(false)
+
+    /** One email per prompt; the small model answers as JSON for a single object. */
+    suspend fun extract(email: Email): Extracted? {
+        val prompt = "You read one bank or investment email from India and return what it says as one JSON object.\n" + rules() +
+            "\n\nThe object has: " + FIELDS + ".\nAnswer with the JSON object only.\n\nEMAIL (received " + receivedText(email.receivedAt) + ", from " + email.sender + "):\n" + emailText(email).take(1000)
+        val answer = Generation.getClient().generateContent(prompt).candidates.firstOrNull()?.text.orEmpty()
+        val json = Regex("\\{[\\s\\S]*\\}").find(answer)?.value ?: return null
+        return runCatching { toExtracted(JSONObject(json)) }.getOrNull()
+    }
+}

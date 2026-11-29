@@ -1,0 +1,169 @@
+package app.passbook.backup
+
+import android.content.Context
+import android.net.Uri
+import app.passbook.PassbookApp
+import app.passbook.data.DocumentFiles
+import app.passbook.data.PassbookDb
+import app.passbook.statements.StatementDb
+import app.passbook.sync.SyncState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Properties
+
+/**
+ * Saves everything the app holds into one file the owner chooses, and puts such a file back.
+ * Both run while holding the sync lock, so the databases are not being written to while they are copied or replaced.
+ */
+object BackupRunner {
+    internal const val PREFS = "passbook-backup"
+    private const val PROFILE_PREFS = "passbook-profile"
+    private const val NAMES_PREFS = "passbook-holding-names"
+    private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+    class Busy : Exception("A sync is running. Try again when it has finished.")
+
+    fun lastBackupAt(context: Context): Long? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("lastBackupAt", 0L).takeIf { it > 0 }
+
+    /** "passbook-backup-2026-11-14.zip" */
+    fun suggestedName(now: Long = System.currentTimeMillis()): String =
+        "passbook-backup-" + Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate() + ".zip"
+
+    private fun rupees(minor: Long): String = BigDecimal(minor).movePointLeft(2).toPlainString()
+    private fun time(ms: Long?): String = ms?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(stamp) }.orEmpty()
+
+    private fun checkpoint(db: androidx.room.RoomDatabase) {
+        // Moves everything from the write-ahead log into the main file, so the file alone is the whole database.
+        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+    }
+
+    private fun prefsText(context: Context, name: String): String =
+        BackupFormat.propertiesText(context.getSharedPreferences(name, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+
+    /** Writes a backup to [uri] (a file the owner picked) and returns what went into it. */
+    suspend fun export(app: PassbookApp, uri: Uri): BackupFormat.Manifest =
+        export(app, record = true) { app.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The chosen file could not be opened for writing.") }
+
+    /** Writes a backup to a file in the app's own storage, on its way to somewhere else (Google Drive). */
+    suspend fun exportTo(app: PassbookApp, file: File): BackupFormat.Manifest = export(app, record = false) { file.outputStream() }
+
+    private suspend fun export(app: PassbookApp, record: Boolean, open: () -> java.io.OutputStream): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+        if (!SyncState.lock.tryLock()) throw Busy()
+        val work = File(app.cacheDir, "backup-out").apply { deleteRecursively(); mkdirs() }
+        try {
+            val dao = app.db.dao(); val sdao = app.statements.dao()
+            val txns = dao.allTxns().first()
+            val accounts = dao.accounts().first()
+            val rules = dao.rules()
+            val bills = app.db.billsDao().bills().first()
+            val buys = dao.fundBuys().first()
+            val holdings = sdao.latestHoldingsNow()
+            val documents = app.db.documentDao().allNow().map { DocumentFiles.file(app, it) }.filter { it.isFile }
+            val pdfs = File(app.filesDir, "statements").listFiles { f -> f.isFile && f.name.endsWith(".pdf") }.orEmpty().sortedBy { it.name }
+
+            // The databases are copied first, as one quick step; the slow part (writing the zip to wherever the owner chose) then reads the copies.
+            checkpoint(app.db); checkpoint(app.statements)
+            val ledger = app.getDatabasePath(app.ledgerFile).copyTo(File(work, BackupFormat.LEDGER), overwrite = true)
+            val statements = app.getDatabasePath(app.statementsFile).copyTo(File(work, BackupFormat.STATEMENTS), overwrite = true)
+
+            val manifest = BackupFormat.Manifest(
+                BackupFormat.FORMAT, System.currentTimeMillis(), app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty(),
+                PassbookDb.VERSION, StatementDb.VERSION, app.demo,
+                mapOf("transactions" to txns.size, "accounts" to accounts.size, "emails" to dao.emailCountNow(), "rules" to rules.size,
+                    "bills" to bills.size, "statements" to sdao.emailIds().size, "pdfs" to pdfs.size, "documents" to documents.size),
+            )
+            val entries = buildList {
+                add(BackupFormat.Entry(BackupFormat.LEDGER, ledger))
+                add(BackupFormat.Entry(BackupFormat.STATEMENTS, statements))
+                pdfs.forEach { add(BackupFormat.Entry(BackupFormat.PDF_DIR + it.name, it)) }
+                documents.forEach { add(BackupFormat.Entry(BackupFormat.DOC_DIR + it.name, it)) }
+                add(BackupFormat.Entry(BackupFormat.PREFS_DIR + "profile.properties", prefsText(app, PROFILE_PREFS)))
+                add(BackupFormat.Entry(BackupFormat.PREFS_DIR + "holding-names.properties", prefsText(app, NAMES_PREFS)))
+                add(BackupFormat.Entry(BackupFormat.CSV_DIR + "transactions.csv", BackupFormat.csv(
+                    listOf("date", "account", "account_ending", "amount_rupees", "payee", "payee_as_written", "category", "category_set_by", "in_statement", "month"),
+                    txns.map { listOf(time(it.postedAt), it.accountName, it.masked, rupees(it.amountMinor), it.payee, it.payeeRaw, it.categoryName, it.categorySource, if (it.inStatement) "yes" else "no", it.cashflowMonth) })))
+                add(BackupFormat.Entry(BackupFormat.CSV_DIR + "accounts.csv", BackupFormat.csv(
+                    listOf("name", "kind", "ending", "balance_rupees", "balance_as_of", "balance_from", "statement_to"),
+                    accounts.map { listOf(it.name, it.kind, it.masked, it.balanceMinor?.let(::rupees), time(it.balanceAsOf), it.balanceSource, time(it.reconciledTo)) })))
+                add(BackupFormat.Entry(BackupFormat.CSV_DIR + "rules.csv", BackupFormat.csv(
+                    listOf("key", "shown_as", "category_id", "set_by"), rules.map { listOf(it.key, it.displayName, it.categoryId, it.origin) })))
+                add(BackupFormat.Entry(BackupFormat.CSV_DIR + "bills.csv", BackupFormat.csv(
+                    listOf("name", "expected_rupees", "cadence", "status", "added", "last_paid"),
+                    bills.map { listOf(it.name, rupees(it.expectedAmountMinor), it.cadence, it.status, time(it.createdAt), time(it.lastPaidAt)) })))
+                add(BackupFormat.Entry(BackupFormat.CSV_DIR + "fund-purchases.csv", BackupFormat.csv(
+                    listOf("date", "scheme", "amount_rupees", "units", "nav", "order_id"), buys.map { listOf(time(it.at), it.scheme, rupees(it.amountMinor), it.units, it.nav, it.orderId) })))
+                if (holdings.isNotEmpty()) add(BackupFormat.Entry(BackupFormat.CSV_DIR + "holdings.csv", BackupFormat.csv(
+                    listOf("isin", "name", "quantity", "value_rupees"), holdings.map { listOf(it.isin, it.name, it.quantity, rupees(it.valueMinor)) })))
+            }
+            open().use { BackupFormat.write(it, manifest, entries) }
+            if (record) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("lastBackupAt", manifest.createdAt).apply()
+            manifest
+        } finally {
+            work.deleteRecursively()
+            SyncState.lock.unlock()
+        }
+    }
+
+    /** What a chosen file says about itself, and why it cannot be restored (null when it can). Changes nothing. */
+    suspend fun inspect(app: PassbookApp, uri: Uri): Pair<BackupFormat.Manifest, String?> = withContext(Dispatchers.IO) {
+        val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
+        val m = input.use { BackupFormat.readManifest(it) }
+        m to BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)
+    }
+
+    /**
+     * Replaces what is on the phone with the backup at [uri]. The file is unpacked and checked in full before anything is touched,
+     * and the data being replaced is first copied to `files/backups/before-restore`. On success the databases have been swapped under
+     * the running app, so the caller must restart the process straight away; the sync lock is deliberately left held until it does.
+     */
+    suspend fun restore(app: PassbookApp, uri: Uri): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+        if (!SyncState.lock.tryLock()) throw Busy()
+        val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
+        var swapped = false
+        try {
+            val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
+            val m = input.use { BackupFormat.extract(it, work) }
+            BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)?.let { throw BackupFormat.BadBackup(it) }
+            val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
+            // The files must be what the description says they are: real databases, at the versions it names.
+            if (DbFiles.userVersion(ledger) != m.ledgerVersion || DbFiles.userVersion(statements) != m.statementsVersion) throw BackupFormat.BadBackup("The backup's data files are damaged.")
+
+            val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)
+            checkpoint(app.db); checkpoint(app.statements)
+            val keep = File(app.filesDir, "backups/before-restore")
+            DbFiles.copyInto(ledgerPath, keep); DbFiles.copyInto(statementsPath, keep)
+
+            app.db.close(); app.statements.close()
+            swapped = true
+            for ((from, to) in listOf(ledger to ledgerPath, statements to statementsPath)) {
+                DbFiles.family(to).forEach { it.delete() }
+                from.copyTo(to, overwrite = true)
+            }
+            File(work, BackupFormat.PDF_DIR).listFiles().orEmpty().forEach { it.copyTo(File(File(app.filesDir, "statements").apply { mkdirs() }, it.name), overwrite = true) }
+            // The restored database lists exactly the documents in the backup, so the folder is made to match it.
+            val docs = DocumentFiles.dir(app)
+            // What was there is set aside with the pre-restore copy of the databases, not deleted.
+            val aside = File(keep, "documents").apply { deleteRecursively(); mkdirs() }
+            docs.listFiles().orEmpty().forEach { if (!it.renameTo(File(aside, it.name))) it.delete() }
+            File(work, BackupFormat.DOC_DIR).listFiles().orEmpty().forEach { it.copyTo(File(docs, it.name), overwrite = true) }
+            for ((file, prefs) in listOf("profile.properties" to PROFILE_PREFS, "holding-names.properties" to NAMES_PREFS)) {
+                val f = File(work, BackupFormat.PREFS_DIR + file)
+                if (!f.isFile) continue
+                val p = Properties().apply { f.inputStream().use { load(it) } }
+                val e = app.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear()
+                p.stringPropertyNames().forEach { e.putString(it, p.getProperty(it)) }
+                e.commit()
+            }
+            m
+        } finally {
+            work.deleteRecursively()
+            if (!swapped) SyncState.lock.unlock()
+        }
+    }
+}

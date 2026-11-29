@@ -1,0 +1,182 @@
+package app.passbook.backup
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * The backup file: an ordinary zip. Plain Kotlin with no Android in it, so it can be tested on its own.
+ *
+ *  - `manifest.properties`  what the file is, when it was made, and which database versions it holds (always the first entry)
+ *  - `ledger.db`            emails, readings, rules, bills, prices and the ledger built from them
+ *  - `statements.db`        statement text, rows and holdings
+ *  - `statements/…pdf`      the statement PDFs as downloaded
+ *  - `documents/…`          the files the owner added (payslips, statements, receipts)
+ *  - `prefs/….properties`   your name and the holding names
+ *  - `csv/….csv`            the same data as spreadsheets, for reading elsewhere; never read back on restore
+ *
+ * Not in it: the Gemini key and PDF passwords. They are encrypted by this phone's own hardware key and would be unreadable anywhere else.
+ */
+object BackupFormat {
+    const val FORMAT = 1
+    const val MANIFEST = "manifest.properties"
+    const val LEDGER = "ledger.db"
+    const val STATEMENTS = "statements.db"
+    const val PDF_DIR = "statements/"
+    const val DOC_DIR = "documents/"
+    const val PREFS_DIR = "prefs/"
+    const val CSV_DIR = "csv/"
+    /** No single entry of a real backup comes near this; a file claiming more is refused rather than filling the phone. */
+    const val MAX_ENTRY_BYTES = 512L * 1024 * 1024
+
+    class BadBackup(message: String) : IOException(message)
+
+    data class Manifest(
+        val format: Int, val createdAt: Long, val appVersion: String, val ledgerVersion: Int, val statementsVersion: Int,
+        val demo: Boolean, val counts: Map<String, Int>,
+    ) {
+        fun toProperties(): Properties = Properties().apply {
+            setProperty("app", APP); setProperty("format", format.toString()); setProperty("createdAt", createdAt.toString()); setProperty("appVersion", appVersion)
+            setProperty("ledgerVersion", ledgerVersion.toString()); setProperty("statementsVersion", statementsVersion.toString()); setProperty("demo", demo.toString())
+            counts.forEach { (k, v) -> setProperty("count.$k", v.toString()) }
+        }
+
+        companion object {
+            const val APP = "app.passbook"
+            fun from(p: Properties): Manifest {
+                if (p.getProperty("app") != APP) throw BadBackup("This is not a Passbook backup.")
+                fun int(k: String) = p.getProperty(k)?.toIntOrNull() ?: throw BadBackup("The backup's description is incomplete ($k).")
+                return Manifest(
+                    int("format"), p.getProperty("createdAt")?.toLongOrNull() ?: throw BadBackup("The backup's description is incomplete (createdAt)."),
+                    p.getProperty("appVersion").orEmpty(), int("ledgerVersion"), int("statementsVersion"), p.getProperty("demo") == "true",
+                    p.stringPropertyNames().filter { it.startsWith("count.") }.associate { it.removePrefix("count.") to (p.getProperty(it).toIntOrNull() ?: 0) }.toSortedMap(),
+                )
+            }
+        }
+    }
+
+    /** One file in the backup: its name and something that writes its bytes. */
+    class Entry(val name: String, val write: (OutputStream) -> Unit) {
+        constructor(name: String, file: File) : this(name, { out -> file.inputStream().use { it.copyTo(out) } })
+        constructor(name: String, text: String) : this(name, { out -> out.write(text.toByteArray(Charsets.UTF_8)) })
+    }
+
+    fun write(out: OutputStream, manifest: Manifest, entries: List<Entry>) {
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry(MANIFEST))
+            manifest.toProperties().store(zip, "Passbook backup")
+            zip.closeEntry()
+            for (e in entries) { zip.putNextEntry(ZipEntry(e.name)); e.write(zip); zip.closeEntry() }
+        }
+    }
+
+    /** Why this backup cannot be restored by this version of the app, or null when it can. */
+    fun refusal(m: Manifest, ledgerVersion: Int, statementsVersion: Int): String? = when {
+        m.format > FORMAT -> "This backup was made by a newer version of Passbook. Update the app, then restore."
+        m.ledgerVersion > ledgerVersion || m.statementsVersion > statementsVersion -> "This backup was made by a newer version of Passbook. Update the app, then restore."
+        m.ledgerVersion < 1 || m.statementsVersion < 1 -> "The backup's description is not valid."
+        else -> null
+    }
+
+    /** Reads only the description, which is the first entry. */
+    fun readManifest(input: InputStream): Manifest = ZipInputStream(input).use { zip ->
+        val first = zip.nextEntry ?: throw BadBackup("This file is not a Passbook backup.")
+        if (first.name != MANIFEST) throw BadBackup("This file is not a Passbook backup.")
+        Manifest.from(Properties().apply { load(zip) })
+    }
+
+    /**
+     * Unpacks a backup into [dest] and returns its description. Only the entries a restore uses are written; a name that
+     * would land outside [dest] is refused. Nothing outside [dest] is touched, so a bad file changes nothing.
+     */
+    fun extract(input: InputStream, dest: File): Manifest {
+        dest.mkdirs()
+        val root = dest.canonicalFile
+        var manifest: Manifest? = null
+        ZipInputStream(input).use { zip ->
+            while (true) {
+                val e = zip.nextEntry ?: break
+                val name = e.name
+                if (name == MANIFEST) { manifest = Manifest.from(Properties().apply { load(zip) }); continue }
+                if (manifest == null) throw BadBackup("This file is not a Passbook backup.")
+                val wanted = name == LEDGER || name == STATEMENTS || (name.startsWith(PDF_DIR) && name.endsWith(".pdf")) || (name.startsWith(PREFS_DIR) && name.endsWith(".properties")) ||
+                    (name.startsWith(DOC_DIR) && name.length > DOC_DIR.length && '/' !in name.removePrefix(DOC_DIR))
+                if (e.isDirectory || !wanted) continue
+                val target = File(root, name).canonicalFile
+                if (!target.path.startsWith(root.path + File.separator)) throw BadBackup("The backup contains a file name that is not allowed.")
+                target.parentFile?.mkdirs()
+                target.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024); var total = 0L
+                    while (true) {
+                        val n = zip.read(buffer); if (n < 0) break
+                        total += n
+                        if (total > MAX_ENTRY_BYTES) throw BadBackup("The backup is larger than a Passbook backup can be.")
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+        }
+        val m = manifest ?: throw BadBackup("This file is not a Passbook backup.")
+        if (!File(root, LEDGER).isFile || !File(root, STATEMENTS).isFile) throw BadBackup("The backup is missing its data files.")
+        return m
+    }
+
+    /** A spreadsheet-safe CSV: every field that needs it is quoted, and a leading = + - @ is defused so no cell runs as a formula. */
+    fun csv(header: List<String>, rows: List<List<Any?>>): String = buildString {
+        fun cell(v: Any?): String {
+            var s = v?.toString().orEmpty()
+            if (v is String && s.isNotEmpty() && s[0] in "=+-@" && !plainNumber.matches(s)) s = "'$s"   // "-480.00" stays a number
+            return if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
+        }
+        append(header.joinToString(",") { cell(it) }).append("\r\n")
+        for (r in rows) append(r.joinToString(",") { cell(it) }).append("\r\n")
+    }
+
+    fun propertiesText(values: Map<String, String>): String =
+        ByteArrayOutputStream().also { out -> Properties().apply { values.forEach { (k, v) -> setProperty(k, v) } }.store(out, null) }.toString("ISO-8859-1")
+}
+
+private val plainNumber = Regex("[+-]?[0-9]+(\\.[0-9]+)?")
+
+/** What can be told about a SQLite file without opening it as a database. */
+object DbFiles {
+    private val MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+
+    /** The schema version Room wrote (`PRAGMA user_version`, bytes 60–63 of the header); null when the file is not a SQLite database. */
+    fun userVersion(file: File): Int? {
+        if (!file.isFile || file.length() < 100) return null
+        val head = ByteArray(100)
+        file.inputStream().use { if (it.read(head) < 100) return null }
+        if (!head.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) return null
+        return ((head[60].toInt() and 0xFF) shl 24) or ((head[61].toInt() and 0xFF) shl 16) or ((head[62].toInt() and 0xFF) shl 8) or (head[63].toInt() and 0xFF)
+    }
+
+    /** The database file and the two files SQLite keeps beside it. */
+    fun family(db: File): List<File> = listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))
+
+    /** Copies a database (with its side files) into [dir], replacing an earlier copy of the same name. Returns the copy, or null when there was nothing to copy. */
+    fun copyInto(db: File, dir: File, name: String = db.name): File? {
+        if (!db.isFile) return null
+        dir.mkdirs()
+        val copy = File(dir, name)
+        family(copy).forEach { it.delete() }
+        family(db).zip(family(copy)).forEach { (from, to) -> if (from.isFile) from.copyTo(to, overwrite = true) }
+        return copy
+    }
+
+    /**
+     * Called before a database is opened. If the file on disk is from an older schema version, the app is about to migrate it:
+     * a copy is kept first, so a migration that goes wrong can be undone by hand. One copy per database and version.
+     */
+    fun keepCopyBeforeUpgrade(db: File, currentVersion: Int, dir: File): File? {
+        val onDisk = userVersion(db) ?: return null
+        if (onDisk <= 0 || onDisk >= currentVersion) return null
+        return try { copyInto(db, dir, "${db.name}.v$onDisk") } catch (e: IOException) { null }   // a full disk must not stop the app opening
+    }
+}

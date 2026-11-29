@@ -1,0 +1,69 @@
+package app.passbook.gmail
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+/**
+ * The rules that tie separate records of the same money together. Pure Kotlin, so each rule is tested on its own.
+ *  - Who the owner is, from how the banks address them, so money to or from that name is known to be their own.
+ *  - Which bank debit paid for which fund purchase, allowing for one debit covering several purchases and for stamp duty.
+ *  - Which payees are investment rails (the clearing corporations mutual fund money is paid through).
+ */
+object Reconcile {
+    private val greeting = Regex("""Dear\s+(?:Mr\.?|Mrs\.?|Ms\.?|Shri|Smt\.?)?\s*([A-Za-z][A-Za-z .]{3,40}?)\s*,""")
+    private val generic = setOf("customer", "card holder", "cardholder", "sir", "madam", "investor", "user", "member", "valued customer", "sir madam", "account holder")
+
+    private fun words(s: String): List<String> = s.lowercase().split(Regex("[^a-z]+")).filter { it.length >= 2 && it !in setOf("mr", "mrs", "ms", "shri", "smt") }
+
+    /** The names banks greet the owner by, as word sets. A name counts once it has been used in at least five emails. */
+    fun ownerNames(bodies: Sequence<String>): Set<Set<String>> {
+        val seen = HashMap<Set<String>, Int>()
+        for (b in bodies) greeting.find(b)?.groupValues?.get(1)?.let { n ->
+            val w = words(n)
+            if (w.size >= 2 && w.joinToString(" ") !in generic) seen.merge(w.toSet(), 1, Int::plus)
+        }
+        return seen.filter { it.value >= 5 }.keys
+    }
+
+    /**
+     * True when [payee] is the owner's own name: the same words, or at least two of them with nothing foreign
+     * ("Rudra P Singh" would not pass; "RUDRA PRATAP SINGH" and "Mr Rudra Pratap Singh" do).
+     */
+    fun isOwner(payee: String?, owners: Set<Set<String>>): Boolean {
+        val w = words(payee ?: return false).toSet()
+        if (w.size < 2) return false
+        return owners.any { o -> w == o || (w.size >= 2 && o.containsAll(w)) || (o.size >= 2 && w.containsAll(o) && w.size <= o.size + 1) }
+    }
+
+    private val rail = Regex("""(?i)\b(clearing corporation|iccl|nse clearing|ncl|bse star|mutual funds?|amc|asset management|groww|zerodha|kuvera|coin by zerodha|indmoney|et money)\b""")
+    /** Money to a clearing corporation or a fund house is an investment, whatever else is known about it. */
+    fun isInvestmentRail(payee: String?): Boolean = payee != null && rail.containsMatchIn(payee) &&
+        (payee.contains("clearing", true) || payee.contains("mutual", true) || payee.contains("iccl", true) || payee.contains("asset management", true) || payee.contains("groww", true) || payee.contains("zerodha", true) || payee.contains("kuvera", true))
+
+    class Buy(val id: String, val scheme: String, val amountMinor: Long, val day: LocalDate)
+    class Debit(val key: Int, val amountMinor: Long, val day: LocalDate)   // amountMinor is positive: what left the account
+
+    /**
+     * Pairs each debit with the purchase or purchases it paid for. A debit is paid a few days before units are allotted
+     * and is a few rupees more than the amount invested (stamp duty), and one debit may cover up to three purchases made together.
+     * Returns debit key to the purchases it covers. Each purchase is used once.
+     */
+    fun matchBuys(debits: List<Debit>, buys: List<Buy>): Map<Int, List<Buy>> {
+        val free = buys.toMutableList()
+        val out = LinkedHashMap<Int, List<Buy>>()
+        fun fits(debit: Long, sum: Long) = debit >= sum && debit - sum <= maxOf(500L, sum / 500)   // up to ₹5 or 0.2%
+        // Exact one-to-one pairs first, so a combined debit cannot take a purchase that has its own debit.
+        for (pass in 1..3) for (d in debits.sortedBy { it.day }) {
+            if (d.key in out) continue
+            val near = free.filter { val gap = ChronoUnit.DAYS.between(d.day, it.day); gap in -1..8 }
+            val pick: List<Buy>? = when (pass) {
+                1 -> near.filter { fits(d.amountMinor, it.amountMinor) }.minByOrNull { ChronoUnit.DAYS.between(d.day, it.day) }?.let { listOf(it) }
+                2 -> near.indices.firstNotNullOfOrNull { i -> (i + 1 until near.size).firstOrNull { j -> near[i].day == near[j].day && fits(d.amountMinor, near[i].amountMinor + near[j].amountMinor) }?.let { j -> listOf(near[i], near[j]) } }
+                else -> near.indices.firstNotNullOfOrNull { i -> (i + 1 until near.size).firstNotNullOfOrNull { j -> (j + 1 until near.size).firstOrNull { k ->
+                    near[i].day == near[j].day && near[j].day == near[k].day && fits(d.amountMinor, near[i].amountMinor + near[j].amountMinor + near[k].amountMinor) }?.let { k -> listOf(near[i], near[j], near[k]) } } }
+            }
+            if (pick != null) { out[d.key] = pick; free.removeAll(pick) }
+        }
+        return out
+    }
+}

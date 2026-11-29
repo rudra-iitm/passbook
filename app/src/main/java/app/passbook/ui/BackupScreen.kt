@@ -1,0 +1,271 @@
+package app.passbook.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import app.passbook.PassbookApp
+import app.passbook.backup.BackupFormat
+import app.passbook.backup.BackupRunner
+import app.passbook.backup.DriveApi
+import app.passbook.backup.DriveBackup
+import app.passbook.backup.DrivePolicy
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
+
+/** "304 transactions, 400 emails, 12 rules, 3 bills, 11 statements": what a backup holds, from its own description. */
+internal fun backupContents(m: BackupFormat.Manifest): String = listOfNotNull(
+    m.counts["transactions"]?.let { plural(it, "transaction") }, m.counts["emails"]?.let { plural(it, "email") },
+    m.counts["rules"]?.let { plural(it, "rule") }, m.counts["bills"]?.let { plural(it, "bill") },
+    m.counts["statements"]?.takeIf { it > 0 }?.let { plural(it, "statement") },
+    m.counts["documents"]?.takeIf { it > 0 }?.let { plural(it, "document") },
+).joinToString(", ")
+
+/** What went wrong, in words for the owner. Never the raw exception text of something unexpected. */
+private fun reason(e: Exception): String = when (e) {
+    is BackupRunner.Busy, is BackupFormat.BadBackup -> e.message.orEmpty()
+    is java.util.zip.ZipException -> "This file is not a Passbook backup."
+    is java.io.IOException -> "The file could not be read or written. Check that it is still there and that there is space."
+    else -> "Something unexpected stopped it (${e.javaClass.simpleName})."
+}
+
+/**
+ * Backup and restore. Saving writes one zip to a place the owner picks; restoring reads one back, shows what is in it,
+ * and replaces what is on the phone only after a second, explicit confirmation.
+ */
+@Composable
+fun BackupScreen(onBack: () -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val app = context.applicationContext as PassbookApp
+    val scope = rememberCoroutineScope()
+
+    var lastAt by remember { mutableStateOf(BackupRunner.lastBackupAt(context)) }
+    var saving by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf<BackupFormat.Manifest?>(null) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
+    var reading by remember { mutableStateOf(false) }
+    var chosen by remember { mutableStateOf<Pair<Uri, BackupFormat.Manifest>?>(null) }   // read and restorable; waiting for the owner's yes
+    var restoring by remember { mutableStateOf(false) }
+    var restoreError by remember { mutableStateOf<String?>(null) }
+    val busy = saving || reading || restoring
+
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult   // the owner backed out of the file picker: nothing happened, nothing to say
+        saving = true; saved = null; saveError = null
+        scope.launch {
+            try { saved = BackupRunner.export(app, uri); lastAt = BackupRunner.lastBackupAt(context) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { saveError = reason(e) }
+            finally { saving = false }
+        }
+    }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        reading = true; chosen = null; restoreError = null
+        scope.launch {
+            try {
+                val (m, refusal) = BackupRunner.inspect(app, uri)
+                if (refusal != null) restoreError = refusal else chosen = uri to m
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { restoreError = reason(e) }
+            finally { reading = false }
+        }
+    }
+
+    // ---- Google Drive ----
+    var driveAt by remember { mutableStateOf(DriveBackup.lastAt(context)) }
+    var driveError by remember { mutableStateOf(DriveBackup.lastError(context)) }
+    var driveAuto by remember { mutableStateOf(DriveBackup.auto(context)) }
+    var driveBusy by remember { mutableStateOf<String?>(null) }           // what is being done, for the button
+    var driveSaved by remember { mutableStateOf<DriveApi.Remote?>(null) }
+    var driveList by remember { mutableStateOf<List<DriveApi.Remote>?>(null) }   // shown in a sheet when not null
+    var afterApproval by remember { mutableStateOf<(suspend (String) -> Unit)?>(null) }
+
+    fun driveRun(what: String, action: suspend () -> Unit) {
+        if (driveBusy != null) return
+        driveBusy = what; driveError = null; driveSaved = null
+        scope.launch {
+            try { action() } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { driveError = DrivePolicy.explain(e) }
+            finally { driveBusy = null; driveAt = DriveBackup.lastAt(context) }
+        }
+    }
+    val approve = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val next = afterApproval; afterApproval = null
+        val token = try { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(result.data).accessToken } catch (e: Exception) { null }
+        if (token == null || next == null) { driveBusy = null; driveError = "Drive access was not granted, so nothing was sent." }
+        else { driveBusy = null; driveRun("Working") { next(token) } }
+    }
+    /** Runs [action] with Drive access, first showing Google's approval screen when it asks for one. */
+    fun withDrive(what: String, action: suspend (String) -> Unit) {
+        if (driveBusy != null) return
+        driveBusy = what; driveError = null; driveSaved = null
+        scope.launch {
+            try {
+                when (val a = DriveBackup.access(context)) {
+                    is DriveBackup.Access.Granted -> { driveBusy = null; driveRun(what) { action(a.token) } }
+                    is DriveBackup.Access.NeedsApproval -> { afterApproval = action; approve.launch(androidx.activity.result.IntentSenderRequest.Builder(a.prompt.intentSender).build()) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                driveBusy = null
+                val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
+                driveError = if (code != null) "Google sign-in failed (code $code)." + (if (code == 10) " The app's package and signing fingerprint must be registered in Google Cloud." else "") else DrivePolicy.explain(e)
+            }
+        }
+    }
+
+    driveList?.let { files ->
+        @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { driveList = null }, containerColor = c.surface, contentColor = c.ink) {
+            androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
+                T("Backups in Google Drive", PbType.section)
+                Gap(PbSpace.s1)
+                T(if (files.isEmpty()) "There are none in the \"${DriveApi.FOLDER}\" folder yet." else "Choose one to see what is in it. Nothing changes until you confirm.", PbType.caption, c.inkMuted)
+                Gap(PbSpace.s3)
+                files.forEachIndexed { i, f ->
+                    if (i > 0) Rule()
+                    ListRow(Dates.shortDateTime(f.createdAt), caption = f.name + " · " + DrivePolicy.size(f.sizeBytes), modifier = Modifier.padding(horizontal = 0.dp), onClick = {
+                        driveList = null
+                        withDrive("Downloading") { token ->
+                            val uri = DriveBackup.fetch(app, token, f)
+                            val (m, refusal) = BackupRunner.inspect(app, uri)
+                            if (refusal != null) restoreError = refusal else chosen = uri to m
+                        }
+                    })
+                }
+            }
+        }
+    }
+
+    chosen?.let { (uri, m) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!restoring) chosen = null },
+            containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+            title = { androidx.compose.material3.Text("Replace what is on this phone?", style = PbType.heading) },
+            text = {
+                androidx.compose.material3.Text(
+                    "The backup from ${Dates.shortDateTime(m.createdAt)} holds ${backupContents(m)}." +
+                        (if (m.demo != app.demo) (if (m.demo) " It was made from demo data." else " It was made from your real data, and this is the demo copy.") else "") +
+                        "\n\nEverything now in the app is replaced by it. A copy of the current data is kept on the phone first. Passbook then restarts.",
+                    style = PbType.body)
+            },
+            confirmButton = {
+                QuietButton(if (restoring) "Restoring…" else "Replace and restart", enabled = !restoring, danger = true, onClick = {
+                    restoring = true
+                    scope.launch {
+                        try {
+                            BackupRunner.restore(app, uri)
+                            // The databases were swapped under the running app: start it afresh on the restored files.
+                            val restart = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("demo", app.demo)
+                            context.startActivity(restart)
+                            Runtime.getRuntime().exit(0)
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { restoreError = reason(e) + " Nothing on the phone was changed."; chosen = null; restoring = false }
+                    }
+                })
+            },
+            dismissButton = { QuietButton("Cancel", enabled = !restoring, onClick = { chosen = null }) },
+        )
+    }
+
+    Screen(c.toneNeutral, "Backup", root = false, onBack = onBack) {
+        item(key = "save") {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Last backup", Modifier.weight(1f))
+                    InfoButton("What a backup holds", listOf(
+                        "One zip file with everything the app has read: your emails and what was read from them, your category rules, bills, statements and their PDFs, the documents you added, fund purchases and prices.",
+                        "It also holds the same data as spreadsheets (CSV), so it can be opened without Passbook.",
+                        "Not included: the Gemini key and statement passwords. They are locked to this phone's hardware and would not open anywhere else; enter them again after restoring on another phone.",
+                        "The file is not encrypted. It contains bank email text and statement text, so keep it somewhere only you can reach.",
+                    ))
+                }
+                T(lastAt?.let { Dates.shortDateTime(it) } ?: "Never", PbType.amountLg, if (lastAt == null) c.inkFaint else c.ink)
+                Gap(PbSpace.s1)
+                T(when {
+                    lastAt == null -> "Nothing has been saved outside the app yet. If the phone is lost or the app is removed, the data goes with it."
+                    Dates.daysOld(lastAt!!) >= 30 -> "That was ${Dates.daysOld(lastAt!!)} days ago. Rules, bills and anything read since are not in it."
+                    else -> "Saved to the place you chose. Passbook does not keep track of that file; keep it somewhere safe."
+                }, PbType.caption, if (lastAt == null || Dates.daysOld(lastAt!!) >= 30) c.stale else c.inkMuted)
+                Gap(PbSpace.s4)
+                PrimaryButton(if (saving) "Saving backup" else "Save a backup file", { create.launch(BackupRunner.suggestedName()) }, enabled = !busy, loading = saving)
+                saved?.let { Gap(PbSpace.s3); Banner("Backup saved.", "It holds ${backupContents(it)}.", PillTone.Ok) }
+                saveError?.let { Gap(PbSpace.s3); Banner("The backup was not saved.", it, PillTone.Error) }
+            }
+        }
+        item(key = "drive") {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Google Drive", Modifier.weight(1f))
+                    InfoButton("Backups in Google Drive", listOf(
+                        "The same backup file, sent to a folder called \"${DriveApi.FOLDER}\" in your own Google Drive. You can see and download it there.",
+                        "Passbook asks only for access to the files it puts there itself. It cannot see anything else in your Drive.",
+                        "The newest ${DrivePolicy.KEEP} are kept; older ones the app made are removed after each new backup.",
+                        "The file is not encrypted. It contains bank email text and statement text, and anyone who can open your Google Drive can read it.",
+                        "The Gemini key and statement passwords are not included.",
+                    ))
+                }
+                T(driveAt?.let { Dates.shortDateTime(it) } ?: "Not backed up here yet", PbType.heading, if (driveAt == null) c.inkFaint else c.ink)
+                Gap(PbSpace.s3)
+                PrimaryButton(driveBusy?.let { if (it == "Working") "Backing up" else it } ?: "Back up to Google Drive now", {
+                    withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAt = DriveBackup.lastAt(context) }
+                }, enabled = !busy && driveBusy == null, loading = driveBusy != null)
+                driveSaved?.let { Gap(PbSpace.s3); Banner("Saved to Google Drive.", it.name + (if (it.sizeBytes > 0) ", " + DrivePolicy.size(it.sizeBytes) else "") + ", in \"${DriveApi.FOLDER}\".", PillTone.Ok) }
+                driveError?.let { Gap(PbSpace.s3); Banner("Google Drive backup did not finish.", it, PillTone.Error) }
+                Gap(PbSpace.s2); Rule(); Gap(PbSpace.s1)
+                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(driveAuto, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = { on ->
+                    // Turning it on means little until Drive access exists, so the first backup is made now; it stays off if that fails.
+                    if (!on) { driveAuto = false; DriveBackup.setAuto(context, false) }
+                    else withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAuto = true; DriveBackup.setAuto(context, true) }
+                }), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
+                        T("Back up every day", PbType.body)
+                        T(if (driveAuto) "About once a day, when online and the battery is not low." else "Off. Backups are made only when you tap the button.", PbType.caption, c.inkMuted)
+                    }
+                    androidx.compose.material3.Switch(checked = driveAuto, onCheckedChange = null,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+                }
+                Rule(); Gap(PbSpace.s1)
+                Row { QuietButton("Restore from Google Drive", enabled = !busy && driveBusy == null, onClick = { withDrive("Looking in Drive") { token -> driveList = DriveBackup.list(token) } }) }
+            }
+        }
+        item(key = "restore") {
+            Card {
+                T("Restore from a file", PbType.heading)
+                Gap(PbSpace.s1)
+                T("Choose a backup file to see what is in it. Nothing changes until you confirm.", PbType.body, c.inkMuted)
+                Gap(PbSpace.s3)
+                Row {
+                    QuietButton(if (reading) "Reading the file…" else "Choose a backup file", enabled = !busy,
+                        onClick = { open.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) })
+                }
+                restoreError?.let { Gap(PbSpace.s2); Banner("Not restored.", it, PillTone.Error) }
+            }
+        }
+        item(key = "note") {
+            T("Before the app updates its database, and before any restore, it also keeps a copy of the data it is about to change in its own storage.", PbType.caption, c.inkMuted)
+        }
+    }
+}

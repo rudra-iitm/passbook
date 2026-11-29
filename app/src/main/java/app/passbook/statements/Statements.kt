@@ -1,0 +1,339 @@
+package app.passbook.statements
+
+import android.content.Context
+import app.passbook.ai.Categories
+import app.passbook.ai.GeminiCloud
+import app.passbook.ai.Secrets
+import app.passbook.gmail.Gmail
+import app.passbook.gmail.Ingest
+import app.passbook.gmail.Institutions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * Statements that arrive by email: fetched from Gmail, opened on the phone, read by Gemini, checked, then handed to the ledger.
+ * Each step leaves the document in a state the next run can pick up from, so nothing is fetched or read twice.
+ */
+object Statements {
+    private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
+    /** A statement of what is held rather than of what moved; it goes to its own reader. */
+    const val HOLDINGS = "holdings"
+    /** Raised when the reading or checking rules change, so statements already opened are read again with the new rules. */
+    const val READER = 2
+    private fun dir(context: Context) = File(context.filesDir, "statements").apply { mkdirs() }
+    private fun file(context: Context, id: String) = File(dir(context), id.replace(':', '_') + ".pdf")
+
+    /** What the email says about the PDF's password, so the owner knows what to type. */
+    internal fun passwordHint(body: String): String? {
+        val flat = body.replace(Regex("\\s+"), " ")
+        Regex("(?i)how (do i|to) (access|open|view)").find(flat)?.let { return flat.substring(it.range.first, minOf(flat.length, it.range.first + 520)).trim() }
+        val at = Regex("(?i)password").find(flat)?.range?.first ?: return null
+        val start = flat.lastIndexOfAny(charArrayOf('.', ':'), at).let { if (it < 0 || at - it > 160) maxOf(0, at - 60) else it + 1 }
+        return flat.substring(start, minOf(flat.length, start + 520)).trim()
+    }
+
+    /** Downloads statement PDFs not seen before. Returns how many were added. */
+    suspend fun fetch(context: Context, token: String, dao: StatementDao, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
+        val known = dao.emailIds().toSet()
+        var added = 0
+        val mails = Gmail.statementMails(token, known).map { it to false } + Gmail.holdingMails(token, known).map { it to true }
+        val total = mails.sumOf { it.first.pdfs.size }
+        for ((m, holdings) in mails) {
+            val e = m.email
+            if (m.pdfs.isEmpty()) {
+                // Remembered, so the message is not fetched again on every sync.
+                dao.upsert(StatementDoc("${e.id}:0", e.id, e.sender, e.subject, "", e.receivedAt, null, StatementDoc.FAILED, note = "The email has no PDF attached."))
+                continue
+            }
+            m.pdfs.forEachIndexed { i, (name, attachmentId) ->
+                val id = "${e.id}:$i"
+                withContext(Dispatchers.IO) { file(context, id).writeBytes(Gmail.attachment(token, e.id, attachmentId)) }
+                dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, name, e.receivedAt, passwordHint(e.body), StatementDoc.LOCKED, accountKind = if (holdings) HOLDINGS else null))
+                added++
+                onProgress(added, total)
+            }
+        }
+        return added
+    }
+
+    /** Opens every PDF still waiting, with no password first and then the saved one. */
+    suspend fun unlock(context: Context, dao: StatementDao, secrets: Secrets, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) = withContext(Dispatchers.IO) {
+        val waiting = dao.allDocs().filter { it.status == StatementDoc.LOCKED }
+        for ((n, doc) in waiting.withIndex()) {
+            onProgress(n, waiting.size)
+            val f = file(context, doc.id)
+            if (!f.exists()) { dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "The downloaded file is missing.")); continue }
+            // One sender can use more than one password (a monthly statement and one asked for on demand), so every saved one is tried.
+            val saved = secrets.statementPasswords(doc.sender)
+            var r = PdfText.extract(context, f, null)
+            if (r is PdfText.Result.NeedsPassword && saved.isNotEmpty()) {
+                // Banks differ on capitals; the same letters are tried in the three usual shapes.
+                for (p in saved.flatMap { listOf(it, it.uppercase(), it.lowercase()) }.distinct()) { r = PdfText.extract(context, f, p); if (r !is PdfText.Result.NeedsPassword) break }
+                if (r is PdfText.Result.NeedsPassword) { dao.upsert(doc.copy(status = StatementDoc.WRONG, note = "The saved password did not open this file.")); continue }
+            }
+            when (r) {
+                is PdfText.Result.NeedsPassword -> Unit   // stays locked until a password is saved
+                is PdfText.Result.Failed -> dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "Could not open the PDF: ${r.why}"))
+                is PdfText.Result.Pages -> dao.upsert(doc.copy(status = StatementDoc.TEXT, pages = r.pages.size, text = r.pages.joinToString("\u000C"), note = null))
+            }
+        }
+    }
+
+    /** A new password for [sender]: every file from that sender that is still shut is tried again on the next run. */
+    suspend fun passwordSaved(dao: StatementDao, sender: String) {
+        dao.allDocs().filter { it.sender == sender && it.status == StatementDoc.WRONG }.forEach { dao.upsert(it.copy(status = StatementDoc.LOCKED, note = null)) }
+    }
+
+    private fun prompt(part: String, n: Int, of: Int) = """
+You read part $n of $of of a bank account or credit card statement from India (text taken from a PDF, columns may run together) and return what it says as one JSON object.
+The object has: institution (the bank's name), account_kind (bank | card), last4 (the last four digits of the account or card number), period_from and period_to (YYYY-MM-DD), opening_balance (for a card: the previous balance or previous amount due), closing_balance (for a card: the total amount due), rows.
+rows is an array with one object per transaction line, in the order printed: date (YYYY-MM-DD), description (the line's narration exactly as written, joined onto one line), amount (digits and decimals as printed, no commas), direction (out = debit, withdrawal, purchase, fee or interest charged; in = credit, deposit, payment received, refund), balance (the running balance printed on that line, or empty), reference (a cheque, UPI or transaction reference printed on the line, or empty), payee (a clean display name for the other party taken from the narration, or empty), mode (UPI | CARD | NEFT | IMPS | MANDATE | ATM | OTHER), category.
+Only real transaction lines are rows. Opening and closing balance lines, totals, summaries, reward points, limits and notices are not rows.
+A number followed by [withdrawal], [deposit] or [balance] was printed in that column: [withdrawal] is out, [deposit] is in, [balance] is the running balance. Do not include the tag in any field.
+Copy every number exactly as printed. Never calculate, round or guess. Leave a field empty if this part does not print it.
+For an out row choose category from: ${Categories.outgoing.joinToString(", ")}. For an in row choose from: ${Categories.incoming.joinToString(", ")}. Leave it empty if unsure. Money sent to a person is "Family and friends".
+
+STATEMENT TEXT:
+$part
+""".trim()
+
+    private fun JSONObject.s(k: String): String = if (isNull(k)) "" else optString(k, "")
+    internal fun parse(answer: String): ParsedPart? = runCatching {
+        val o = JSONObject(answer)
+        val a = o.optJSONArray("rows")
+        val rows = buildList { if (a != null) for (i in 0 until a.length()) a.optJSONObject(i)?.let { r ->
+            add(ParsedRow(r.s("date"), r.s("description"), r.s("amount"), r.s("direction"), r.s("balance"), r.s("reference"), r.s("payee"), r.s("mode"), r.s("category")))
+        } }
+        ParsedPart(o.s("institution"), o.s("account_kind"), o.s("last4"), o.s("period_from"), o.s("period_to"), o.s("opening_balance"), o.s("closing_balance"), rows)
+    }.getOrNull()
+
+    private class CloudDown(val why: String) : Exception(why)
+
+    private suspend fun ask(key: String, models: MutableList<String>, prompt: String, onWait: (String) -> Unit): String {
+        var last = ""
+        while (models.isNotEmpty()) {
+            val model = models.first()
+            for (pause in listOf(0L, 5_000L, 15_000L, 35_000L)) {
+                if (pause > 0) { onWait("Gemini cloud is busy; trying again in ${pause / 1000}s"); delay(pause) }
+                try { return GeminiCloud.ask(key, model, prompt) }
+                catch (e: GeminiCloud.Failed) {
+                    last = "$model: ${e.code} ${e.message}"
+                    when (e.code) {
+                        400, 401, 403 -> throw CloudDown("Gemini cloud rejected the request (${e.code}: ${e.message}).")
+                        404 -> break
+                        429, 500, 502, 503, 504 -> continue
+                        else -> throw CloudDown("Gemini cloud failed (${e.code}: ${e.message}).")
+                    }
+                } catch (e: java.io.IOException) { last = "no connection"; continue }
+            }
+            models.removeAt(0)
+        }
+        throw CloudDown("Gemini cloud stayed unavailable ($last).")
+    }
+
+    /**
+     * Reads up to [max] opened statements with Gemini. Returns how many were read and, if the cloud gave up, why.
+     * A statement the cloud could not get to stays as it is and is tried again on the next run.
+     */
+    suspend fun read(dao: StatementDao, key: String?, model: String, max: Int = 6, onPart: (fraction: Float, name: String) -> Unit = { _, _ -> }, onProgress: (String) -> Unit = {}): Pair<Int, String?> {
+        val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind != HOLDINGS }.sortedByDescending { it.receivedAt }.take(max)
+        if (todo.isEmpty()) return 0 to null
+        if (key.isNullOrBlank()) return 0 to "Statements are waiting for a Gemini key."
+        val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
+        var done = 0
+        for (doc in todo) {
+            val parts = StatementCheck.parts(doc.text!!.split('\u000C'))
+            val received = Instant.ofEpochMilli(doc.receivedAt).atZone(IST).toLocalDate()
+            val checked = ArrayList<CheckedRow>(); var dropped = 0; var unreadable = 0
+            var head = ParsedPart(); var closing = ""
+            val reasons = HashMap<String, Int>()
+            try {
+                parts.forEachIndexed { i, part ->
+                    onProgress("Reading statement ${done + 1} of ${todo.size} · part ${i + 1} of ${parts.size}")
+                    onPart((done + i.toFloat() / parts.size) / todo.size, (Institutions.of(doc.sender) ?: "Statement") + if (doc.subject.contains("card", ignoreCase = true)) " card" else "")
+                    val p = parse(ask(key, models, prompt(part, i + 1, parts.size)) { onProgress(it) })
+                    if (p == null) { unreadable++; return@forEachIndexed }
+                    // Header fields are taken from the first part that prints them; the closing balance from the last.
+                    head = head.copy(
+                        institution = head.institution.ifEmpty { p.institution }, accountKind = head.accountKind.ifEmpty { p.accountKind }, last4 = head.last4.ifEmpty { p.last4 },
+                        periodFrom = head.periodFrom.ifEmpty { p.periodFrom }, periodTo = head.periodTo.ifEmpty { p.periodTo }, opening = head.opening.ifEmpty { p.opening },
+                    )
+                    if (p.closing.isNotEmpty()) closing = p.closing
+                    for (r in p.rows) StatementCheck.check(r, part, received.minusDays(500), received.plusDays(1)) { reasons.merge(it, 1, Int::plus) }?.let { checked += it } ?: dropped++
+                }
+            } catch (e: CloudDown) {
+                return done to e.why
+            }
+            val whole = doc.text
+            val card = head.accountKind.equals("card", ignoreCase = true) || (head.accountKind.isEmpty() && doc.subject.contains("card", ignoreCase = true))
+            val last4 = head.last4.filter(Char::isDigit).takeLast(4).takeIf { it.length >= 2 && whole.contains(it) }
+            fun printed(s: String) = StatementCheck.money(s)?.takeIf { v -> whole.replace(",", "").contains(java.math.BigDecimal(kotlin.math.abs(v)).movePointLeft(2).setScale(2).toPlainString()) }
+            var a = StatementCheck.assemble(card, checked, printed(head.opening), printed(closing))
+            // A wrong total is a common misreading (a statement prints many). If the rows lead from one printed total
+            // to another figure that is itself printed on the statement, that figure is the total that was meant.
+            // Not where the statement prints a running balance: there every intermediate balance is printed, and any partial sum would "match".
+            if (a.balanced != true && a.rows.isNotEmpty() && a.rows.none { it.row.balanceMinor != null }) {
+                val sum = a.rows.sumOf { it.amountMinor }
+                fun onPaper(v: Long) = v != 0L && whole.replace(",", "").let { t -> Regex("(?<![0-9.])" + Regex.escape(java.math.BigDecimal(kotlin.math.abs(v)).movePointLeft(2).setScale(2).toPlainString()) + "(?![0-9])").containsMatchIn(t) }
+                val open = a.openingMinor; val close = a.closingMinor
+                if (open != null && onPaper(open + sum)) a = a.copy(closingMinor = open + sum, balanced = true)
+                else if (close != null && onPaper(close - sum)) a = a.copy(openingMinor = close - sum, balanced = true)
+            }
+            if (reasons.isNotEmpty()) android.util.Log.i("Passbook", "Statement rows left out: $reasons")
+            fun day(s: String) = runCatching { LocalDate.parse(s.trim()) }.getOrNull()?.toString()
+            val rows = a.rows.mapIndexed { i, s ->
+                StatementRow(docId = doc.id, idx = i, day = s.row.day.toString(), amountMinor = s.amountMinor, description = s.row.description, payee = s.row.payee,
+                    category = s.row.category?.takeIf { it in Categories.all }, mode = s.row.mode, reference = s.row.reference, balanceMinor = s.row.balanceMinor, chained = s.chained)
+            }
+            val notes = buildList {
+                if (unreadable > 0) add("$unreadable of ${parts.size} parts gave no usable answer.")
+                // Example rows in the small print are dropped too; that is only worth saying when the totals do not agree.
+                if (dropped > 0 && a.balanced != true) add("$dropped rows were left out because their amount or date is not printed in the statement.")
+                if (a.balanced == false) add("Opening balance plus the rows does not equal the closing balance, so a row is missing or misread.")
+            }
+            dao.saveReading(doc.copy(
+                status = if (rows.isEmpty() && unreadable == parts.size) StatementDoc.FAILED else StatementDoc.READ,
+                institution = Institutions.of(doc.sender) ?: head.institution.trim().ifEmpty { null }, accountKind = if (card) "card" else "bank", last4 = last4,
+                periodFrom = day(head.periodFrom) ?: rows.minOfOrNull { it.day }, periodTo = day(head.periodTo) ?: rows.maxOfOrNull { it.day },
+                openingMinor = a.openingMinor, closingMinor = a.closingMinor, rows = rows.size, dropped = dropped, balanced = a.balanced, note = notes.joinToString(" ").ifEmpty { null },
+            ), rows)
+            done++
+        }
+        return done to null
+    }
+
+    /** Reads opened holdings statements: what is held, how much, and the statement's value for each line. */
+    suspend fun readHoldings(dao: StatementDao, key: String?, model: String, onProgress: (String) -> Unit = {}): String? {
+        val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind == HOLDINGS }.sortedByDescending { it.receivedAt }.take(3)
+        if (todo.isEmpty() || key.isNullOrBlank()) return null
+        val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
+        for (doc in todo) {
+            val text = doc.text!!.replace('\u000C', '\n')
+            onProgress("Reading holdings statement")
+            val answer = try {
+                ask(key, models, """
+You read a demat holdings statement from India (text taken from a PDF) and return its HOLDINGS BALANCE table as one JSON object.
+The object has: as_on (the date the holdings are stated for, YYYY-MM-DD), total_value (the table's printed total), holdings.
+holdings is an array with one object per line of the table: isin (12 characters; if it wraps onto the next line, join the pieces), name (as printed), quantity (the current balance), rate, value.
+Copy every number exactly as printed. Never calculate, round or guess. Do not include lines from the transaction section.
+
+STATEMENT TEXT:
+${text.take(30000)}
+""".trim()) { onProgress(it) }
+            } catch (e: CloudDown) { return e.why }
+            val o = runCatching { JSONObject(answer) }.getOrNull()
+            val a = o?.optJSONArray("holdings")
+            val parsed = buildList { if (a != null) for (i in 0 until a.length()) a.optJSONObject(i)?.let { add(ParsedHolding(it.s("isin"), it.s("name"), it.s("quantity"), it.s("rate"), it.s("value"))) } }
+            val kept = parsed.mapNotNull { HoldingsCheck.check(it, text) }.distinctBy { it.isin }
+            val addsUp = HoldingsCheck.addsUp(kept, o?.s("total_value").orEmpty(), text)
+            val asOn = o?.s("as_on")?.let { runCatching { LocalDate.parse(it.trim()) }.getOrNull() }
+                ?.takeIf { d -> listOf("dd-MM-yyyy", "dd/MM/yyyy", "dd MMM yyyy", "dd-MMM-yyyy").any { text.contains(d.format(DateTimeFormatter.ofPattern(it, Locale.ENGLISH)), ignoreCase = true) } }
+            val notes = buildList {
+                if (parsed.size > kept.size) add("${parsed.size - kept.size} lines were left out because their numbers are not printed in the statement or do not multiply out.")
+                if (addsUp == false) add("The lines do not add up to the statement's total.")
+                if (asOn == null) add("The statement's date could not be confirmed.")
+            }
+            dao.saveHoldings(doc.copy(
+                status = if (kept.isEmpty()) StatementDoc.FAILED else StatementDoc.READ, institution = "Groww", periodTo = asOn?.toString(),
+                closingMinor = kept.sumOf { it.valueMinor }, rows = kept.size, dropped = parsed.size - kept.size, balanced = addsUp, note = notes.joinToString(" ").ifEmpty { if (kept.isEmpty()) "No holdings could be read." else null },
+            ), kept.mapIndexed { i, h -> Holding(doc.id, i, h.isin, h.name, h.quantity.toPlainString(), h.rate.toPlainString(), h.valueMinor) })
+        }
+        return null
+    }
+
+    /**
+     * Latest AMFI NAV for each held ISIN that is a mutual fund. Shares and anything AMFI does not list keep the statement's own rate.
+     * Returns how many were priced. Never throws except for cancellation.
+     */
+    suspend fun priceHoldings(dao: StatementDao, context: Context? = null): Int = withContext(Dispatchers.IO) {
+        val wanted = dao.latestHoldingsNow().map { it.isin }.toSet()
+        if (wanted.isEmpty()) return@withContext 0
+        var priced = 0
+        try {
+            val c = java.net.URL(app.passbook.prices.Amfi.URL_TEXT).openConnection() as java.net.HttpURLConnection
+            try {
+                c.connectTimeout = 15_000; c.readTimeout = 30_000
+                c.setRequestProperty("User-Agent", "passbook-android"); c.setRequestProperty("Accept", "text/plain")
+                if (c.responseCode != 200) { android.util.Log.w("Passbook", "Holdings prices: AMFI answered ${c.responseCode}"); return@withContext 0 }
+                val amfiDate = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
+                val found = HashMap<String, Pair<String, String>>()
+                val named = HashMap<String, String>()
+                c.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (line in lines) {
+                        val f = line.split(';')
+                        if (f.size < 6) continue
+                        val isin = f.drop(1).take(2).map { it.trim() }.firstOrNull { it in wanted } ?: continue
+                        val nav = f[f.size - 2].trim().takeIf { it.toBigDecimalOrNull()?.signum() == 1 } ?: continue
+                        val date = runCatching { LocalDate.parse(f.last().trim(), amfiDate) }.getOrNull() ?: continue
+                        found[isin] = nav to date.toString()
+                        // The same row carries the scheme's real name, which the demat statement abbreviates.
+                        f.getOrNull(3)?.trim()?.takeIf { it.length >= 3 }?.let { named[isin] = it }
+                    }
+                }
+                for ((isin, p) in found) { dao.setNav(isin, p.first, p.second); priced++ }
+                if (context != null) HoldingNames.put(context, named)
+                android.util.Log.i("Passbook", "Holdings prices: ${found.size} of ${wanted.size} ISINs found at AMFI")
+            } finally { c.disconnect() }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            android.util.Log.w("Passbook", "Holdings prices not refreshed: ${e.javaClass.simpleName}")
+        }
+        priced
+    }
+
+    /**
+     * Holdings AMFI does not list (shares, mostly) keep the statement's abbreviation. Gemini is asked to write those names out in full;
+     * an answer is used only if it plausibly expands the printed name. Returns how many were named.
+     */
+    suspend fun nameHoldings(context: Context, dao: StatementDao, key: String?, model: String): Int {
+        if (key.isNullOrBlank()) return 0
+        val missing = dao.latestHoldingsNow().filter { it.isin !in HoldingNames.names.value }
+        if (missing.isEmpty()) return 0
+        val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
+        val answer = try {
+            ask(key, models, """
+These are securities from an Indian demat holdings statement, printed as cramped abbreviations. For each, write the security's full proper name.
+Return one JSON object: {"names": [{"isin": "...", "name": "..."}]}. Only expand the abbreviation; if you are not sure what it stands for, return an empty name. Do not add share class suffixes such as "-EQ".
+
+${missing.joinToString("\n") { "${it.isin}: ${it.name}" }}
+""".trim()) { }
+        } catch (e: CloudDown) { return 0 }
+        val a = runCatching { JSONObject(answer).optJSONArray("names") }.getOrNull() ?: return 0
+        val byIsin = missing.associateBy { it.isin }
+        val good = HashMap<String, String>()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            val h = byIsin[o.s("isin").trim()] ?: continue
+            val name = o.s("name").trim()
+            if (HoldingNames.plausible(h.name, name)) good[h.isin] = name
+        }
+        HoldingNames.put(context, good)
+        return good.size
+    }
+
+    private val monthYear = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+
+    /** Read statements in the shape the ledger builder takes. */
+    suspend fun forLedger(dao: StatementDao): List<Ingest.Statement> {
+        val rows = dao.allRows().groupBy { it.docId }
+        return dao.allDocs().filter { it.status == StatementDoc.READ && it.institution != null && it.accountKind != HOLDINGS }.mapNotNull { d ->
+            val mine = rows[d.id].orEmpty()
+            if (mine.isEmpty()) return@mapNotNull null
+            val to = d.periodTo?.let(LocalDate::parse)
+            Ingest.Statement(
+                docId = d.id, institution = d.institution!!, kind = d.accountKind ?: "bank", last4 = d.last4.orEmpty(),
+                from = d.periodFrom?.let(LocalDate::parse), to = to, closingMinor = d.closingMinor, balanced = d.balanced,
+                origin = d.filename.ifEmpty { d.subject }, receivedAt = d.receivedAt, label = (to?.format(monthYear) ?: "Emailed") + " statement",
+                rows = mine.map { Ingest.StatementLine(LocalDate.parse(it.day), it.amountMinor, it.description, it.payee, it.category, it.mode, it.reference, it.balanceMinor, it.idx + 1) },
+            )
+        }
+    }
+}

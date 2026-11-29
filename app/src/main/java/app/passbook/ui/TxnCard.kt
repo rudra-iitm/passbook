@@ -1,0 +1,162 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.passbook.data.TxnRow
+import kotlin.math.abs
+
+// ---- What kind of row this is ----
+
+/** Money moved between two of your own accounts. Not spending, so it is drawn differently. */
+val TxnRow.isOwnTransfer: Boolean get() = categorySource == "transfer" || categoryName == "Own transfer"
+val TxnRow.isRefund: Boolean get() = categoryName == "Refund"
+/** No category, or nobody named on anything but an own transfer. A row the owner has already decided on is settled, named or not. */
+val TxnRow.needsAttention: Boolean get() = categoryId == null || (payee == null && !isOwnTransfer && categorySource != "you")
+/** "Axis Bank ··1234" */
+val TxnRow.accountLabel: String get() = if (masked.isEmpty()) accountName else "$accountName ··$masked"
+/** The bank's first word and the last digits: enough to tell accounts apart on one line. Cash has no digits. */
+val TxnRow.accountShort: String get() = if (masked.isEmpty()) accountName else accountName.substringBefore(" ") + " ··" + masked
+
+object Transfers {
+    private const val WINDOW_MS = 36 * 3_600_000L
+
+    /**
+     * The other end of each own transfer, by row id. Uses the same test the ledger builder uses:
+     * the same amount leaving one account and arriving in a different one within a day and a half.
+     * A row whose other end was never seen has no entry.
+     */
+    fun counterparts(rows: List<TxnRow>): Map<Long, TxnRow> {
+        val moved = rows.filter { it.isOwnTransfer }
+        val incoming = moved.filter { it.amountMinor > 0 }.sortedBy { it.postedAt }.toMutableList()
+        val pairs = HashMap<Long, TxnRow>()
+        for (out in moved.filter { it.amountMinor < 0 }.sortedBy { it.postedAt }) {
+            val match = incoming.firstOrNull {
+                (it.accountName != out.accountName || it.masked != out.masked) && it.amountMinor == -out.amountMinor && abs(it.postedAt - out.postedAt) <= WINDOW_MS
+            } ?: continue
+            incoming.remove(match)
+            pairs[out.id] = match; pairs[match.id] = out
+        }
+        return pairs
+    }
+}
+
+// ---- Leading tiles ----
+
+/** The merchant's logo, with the paying account's bank as a small badge on its corner. */
+@Composable
+fun MerchantTile(row: TxnRow, size: Dp = 40.dp, badge: Dp = 18.dp) {
+    val c = LocalPb.current
+    Box(Modifier.size(size + 6.dp)) {
+        Logo(Brands.merchant(row.payee), fallback = row.payee ?: "?", size = size)
+        // The ring separates the badge from the tile beneath it.
+        Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
+            Logo(Brands.bank(row.accountName), fallback = row.accountName, size = badge)
+        }
+    }
+}
+
+/** Two opposite arrows on a neutral tile: money that moved, not money that was spent. */
+@Composable
+fun TransferTile(size: Dp = 40.dp) {
+    val c = LocalPb.current
+    Box(Modifier.size(size + 6.dp)) {
+        Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(c.surfaceRaised), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(size * 0.6f)) {
+                val u = this.size.minDimension / 24f
+                val w = 1.75f * u
+                fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(c.inkMuted, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), w, StrokeCap.Round)
+                line(4f, 8f, 20f, 8f); line(16f, 4f, 20f, 8f); line(16f, 12f, 20f, 8f)
+                line(20f, 16f, 4f, 16f); line(8f, 12f, 4f, 16f); line(8f, 20f, 4f, 16f)
+            }
+        }
+    }
+}
+
+// ---- Transaction card ----
+
+/** The well-known name for a payee the bank wrote under its legal name ("Munchmart Technolog" is Swish); null when the payee already says it. */
+fun brandAlias(payee: String?): String? {
+    val brand = Brands.merchant(payee) ?: return null
+    val squash = { x: String -> x.lowercase().filter { it.isLetterOrDigit() } }
+    return brand.name.takeUnless { squash(payee.orEmpty()).contains(squash(it)) }
+}
+
+/**
+ * Top: who (logo and name), which account, when. Bottom: how much (the largest text) and what for.
+ * Missing data is a prompt, in place. [counterpart] is the other end of an own transfer, when known.
+ */
+@Composable
+fun TxnCard(row: TxnRow, onClick: () -> Unit, modifier: Modifier = Modifier, counterpart: TxnRow? = null) {
+    Card(modifier, padded = false) { TxnRowItem(row, onClick, counterpart) }
+}
+
+/**
+ * One transaction on one row: who (logo and name), what for and from where (one muted line), and how much at the trailing edge.
+ * Money coming in is tinted; everything else is plain ink. A missing category reads as a quiet prompt, in place.
+ */
+@Composable
+fun TxnRowItem(row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null) {
+    val c = LocalPb.current
+    val out = row.amountMinor < 0
+    val transfer = row.isOwnTransfer
+    val alias = if (transfer) null else brandAlias(row.payee)
+    val title = when {
+        transfer && counterpart != null -> (if (out) "To " else "From ") + counterpart.accountLabel
+        // Only one side was seen: it is still the owner's own money, and the row says so with whatever name the bank gave.
+        transfer -> row.payee?.takeIf { !it.startsWith("To ") && !it.startsWith("From ") }?.let { if (out) "To yourself · $it" else "From yourself · $it" } ?: if (out) "To your own account" else "From your own account"
+        row.payee != null -> alias ?: row.payee
+        else -> if (out) "Unknown payee" else "Unknown sender"
+    }
+    // The bank's first word and the last digits are enough to tell accounts apart on one line.
+    val account = row.accountShort
+    val what = when { transfer -> "Own transfer"; row.isRefund -> "Refund"; else -> row.categoryName }
+    ValueRow(
+        title, (what ?: "Add category") + " · " + account, onClick = onClick, subtitleColor = if (what == null) c.accent else null,
+        leading = { if (transfer) TransferTile() else MerchantTile(row) },
+        trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (!out && !transfer) c.gain else null) },
+    )
+}
+
+/** Holds the place of a [TxnCard] while the list loads. Same shape and height as a row, so nothing moves when rows arrive. */
+@Composable
+fun TxnCardSkeleton(modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    Card(modifier.clearAndSetSemantics { }, padded = false) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = PbSpace.s4, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
+        ) {
+            Box(Modifier.size(46.dp)) { Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(c.surfaceRaised)) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                Bone(132.dp, 14.dp); Bone(96.dp, 10.dp)
+            }
+            Bone(64.dp, 16.dp)
+        }
+    }
+}
+
+/** A quiet block standing in for text that has not loaded. */
+@Composable
+fun Bone(width: Dp, height: Dp, modifier: Modifier = Modifier) =
+    Box(modifier.width(width).height(height).clip(CircleShape).background(LocalPb.current.surfaceRaised))

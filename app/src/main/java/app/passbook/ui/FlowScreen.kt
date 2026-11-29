@@ -1,0 +1,96 @@
+package app.passbook.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.data.CashFlow
+import app.passbook.data.HomeDao
+import java.time.ZoneId
+
+/**
+ * Cash flow in full, opened from the graph on Home: the running total as a chart you can read with a finger,
+ * what came in and went out, each day's net as a bar, and the movements that mattered most.
+ */
+@Composable
+fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+    val c = LocalPb.current
+    val now = remember { Dates.currentMonth() }
+    var key by rememberSaveable { mutableStateOf(periodKey) }
+    val period = Period.of(key)
+    val months = remember(period, now) { period.monthKeys(now) }
+    val zone = remember { ZoneId.systemDefault() }
+    val flowRows by remember(months) { homeDao.flowRows(months) }.collectAsStateWithLifecycle(null)
+    val top by remember(months) { homeDao.flowTxns(months) }.collectAsStateWithLifecycle(emptyList())
+    val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it, zone) } ?: CashFlow.Empty }
+    val points = remember(flow) { flow.days.map { TrendPoint(it.day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), it.runningMinor) } }
+    var held by remember(points) { mutableStateOf<TrendPoint?>(null) }
+
+    Screen(c.toneHome, "Cash flow", root = false, onBack = onBack) {
+        item(key = "period") {
+            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                Period.entries.forEach { p -> ChoiceChip(p.chip, p == period, { key = p.key }) }
+            }
+        }
+        item(key = "hero") {
+            Card {
+                Label(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}")
+                Amount(held?.value ?: flow.netMinor, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showSign = true, showPaise = false)
+                Gap(PbSpace.s2)
+                TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it })
+            }
+        }
+        item(key = "sides") {
+            Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Card(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(true, c.gain); T("Money in", PbType.caption, c.gain) }
+                    Amount(flow.inMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
+                    T("${flow.inCount} transaction${if (flow.inCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
+                }
+                Card(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(false, c.inkMuted); T("Money out", PbType.caption, c.inkMuted) }
+                    Amount(flow.outMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
+                    T("${flow.outCount} transaction${if (flow.outCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
+                }
+            }
+        }
+        if (flow.days.size > 1) item(key = "days") {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Each day's net", Modifier.weight(1f))
+                    val best = flow.days.maxBy { it.netMinor }; val worst = flow.days.minBy { it.netMinor }
+                    T("best ${best.day.short()} · heaviest ${worst.day.short()}", PbType.caption, c.inkMuted, maxLines = 1)
+                }
+                Gap(PbSpace.s3)
+                DayBars(flow.days.map { it.day.toString() to it.netMinor })
+                Row(Modifier.fillMaxWidth().padding(top = PbSpace.s1)) {
+                    T(flow.days.first().day.short(), PbType.caption, c.inkMuted, Modifier.weight(1f))
+                    T(flow.days.last().day.short(), PbType.caption, c.inkMuted)
+                }
+            }
+        }
+        val outs = top.filter { it.amountMinor < 0 }.take(5)
+        if (outs.isNotEmpty()) {
+            section("Largest payments")
+            item(key = "outs") { Card(padded = false) { outs.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }) } } }
+        }
+        val ins = top.filter { it.amountMinor > 0 }.take(3)
+        if (ins.isNotEmpty()) {
+            section("Money in")
+            item(key = "ins") { Card(padded = false) { ins.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }) } } }
+        }
+        item(key = "note") { T("Transfers between your own accounts and card payments are left out on both sides.", PbType.caption, c.inkMuted) }
+    }
+}
