@@ -8,7 +8,7 @@ Three things to know before trusting it:
 
 - **Everything was checked on the emulator with sample data only.** Your Pixel was not connected and was not touched. Nothing here has run against your real ledger.
 - **Gemini Nano could not be exercised.** The emulator has no on-device model, so the Home summary was only seen in its plain (non-model) wording. The model path is covered by unit tests of its checks, not by a real run.
-- **The last set of fixes was built and unit-tested but only partly seen on screen.** The emulator became unresponsive under host load near the end; see "Verification" below for what was and was not seen.
+- **The fixes to sync, restore and sign-in were unit-tested or compiled only.** They cannot be exercised without your Gmail account and data.
 
 The work is on branch `overnight/polish` in a git repository created tonight (there was none). `main` holds the code exactly as it was.
 
@@ -54,18 +54,21 @@ Feasibility, from current Google documentation: third-party apps get exactly the
 | Unit tests | 181 pass, 0 fail (16 new: summary facts and checks, sender trust, daily closes, AI error mapping) |
 | Debug build | Succeeds |
 | Lint | 0 errors, 49 warnings (dependency updates and style) |
-| Seen on emulator, sample data | Welcome page, entering sample data, Home (dark and light, 1.5× text, narrow screen), Transactions, a transaction, Investments, Sources, Email reader |
-| Not seen on screen | The final build's Email reader with the on-device card, and the last round of review fixes. The emulator stopped responding under load; a re-capture was running when this was written — check `docs/sprint/after/` for files larger than about 100 KB (smaller ones are the splash screen) |
-| Not tested at all | Real Gmail sync, restore and its rollback, token recovery, the legacy-data cleanup, Gemini Nano, Google Sans rendering |
+| Seen on emulator, sample data, final build | Welcome page, entering sample data, Home (dark and light, 1.5× text, narrow screen), Transactions, a transaction, Investments, Sources, Email reader with the on-device card ("Not available on this phone", correct for an emulator). No crash or app ANR in the log. |
+| Not tested at all | Real Gmail sync, restore and its rollback, token recovery, the legacy-data cleanup, Gemini Nano, Google Sans rendering, TalkBack |
+
+The emulator was restarted once late in the session and ran very slowly afterwards (the Mac was under load from a macOS background process). App start measured 7 s there against 5.5 s for the system Settings app at the same moment, so this was the emulator, not the app; start time was not measured under normal conditions.
 
 Screenshots: `docs/sprint/before/` and `docs/sprint/after/`; intermediate passes in `docs/sprint/p1`–`p7`.
 
 | | Before | After |
 |---|---|---|
-| Home | ![](docs/sprint/before/01-home.png) | ![](docs/sprint/p5/01-home-low.png) |
-| Home (top) | ![](docs/sprint/before/02-home-b.png) | ![](docs/sprint/p3/02-sample-home.png) |
-| First run | (generated dashboard) | ![](docs/sprint/p3/01-welcome.png) |
-| Light | (not reachable) | ![](docs/sprint/p6/01-home-light.png) |
+| Home | ![](docs/sprint/before/01-home.png) | ![](docs/sprint/after/01-home.png) |
+| Home, lower | ![](docs/sprint/before/03-home-c.png) | ![](docs/sprint/after/03-home-accounts.png) |
+| Investments | ![](docs/sprint/before/06-invest.png) | ![](docs/sprint/after/06-investments.png) |
+| Email reader | ![](docs/sprint/before/07-sources.png) | ![](docs/sprint/after/08-email-reader.png) |
+| First run | (generated dashboard) | ![](docs/sprint/after/00-welcome.png) |
+| Light | (not reachable) | ![](docs/sprint/after/09-home-light.png) |
 
 ## Behaviour changes you may notice
 
@@ -96,7 +99,7 @@ Evidence-based and deliberately conservative; none of these meets the 9+ targets
 | Motion | 7.5 | Transitions and press feedback added; no shared-element transitions |
 | Functional completeness | 8 | No feature removed; search, manual entry and bills were already there |
 | AI integration | 7 | Sound design and checks; unproven on a real device |
-| Reliability | 7.5 | Major holes closed, six known issues open, fixes not device-tested |
+| Reliability | 7.5 | Major holes closed, six known issues open, engine fixes not device-tested |
 | Performance | 7 | Not measured |
 | Accessibility | 7.5 | Labels, 48dp targets, reduced motion, large text checked; no TalkBack pass |
 | Security and privacy | 8 | Spoofing and transfer leaks closed; backups unencrypted |
