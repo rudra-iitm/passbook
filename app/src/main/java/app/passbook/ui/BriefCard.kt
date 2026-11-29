@@ -70,6 +70,9 @@ object BriefWriter {
                 if (answer is OnDevice.Refused && OnDevice.worthRetrying(answer.why)) askedFor = null
                 shown.value = BriefShown(plain, byModel = false, writing = false)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            askedFor = null   // interrupted, not answered: ask again the next time Home shows these figures
+            throw e
         } finally {
             // Leaving Home mid-answer cancels the request; the card must not be left saying it is still writing.
             shown.value?.takeIf { it.writing }?.let { shown.value = it.copy(writing = false) }

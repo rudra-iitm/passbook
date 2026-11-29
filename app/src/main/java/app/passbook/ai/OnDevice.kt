@@ -56,7 +56,8 @@ object OnDevice {
         if (!foreground) return Refused(Why.Background)
         if (quotaSpent) return Refused(Why.Quota)
         if (state() != State.Ready) return Refused(Why.Unavailable)
-        return gate.withLock {
+        // The time limit covers the wait for another request to finish as well as the answer itself.
+        return withTimeoutOrNull(timeoutMs) { gate.withLock {
             try {
                 val canInstruct = system != null && runCatching { model.isSystemPromptAvailable() }.getOrDefault(false)
                 // Older Nano versions take no system instruction; there the instruction leads the prompt instead.
@@ -65,13 +66,13 @@ object OnDevice {
                     this.temperature = temperature; topK = 10; candidateCount = 1; this.maxOutputTokens = maxOutputTokens
                 }
                 val request = if (canInstruct) generateContentRequest(SystemInstruction(system!!), text, configure) else generateContentRequest(text, configure)
-                val response = withTimeoutOrNull(timeoutMs) { model.generateContent(request) } ?: return@withLock Refused(Why.TimedOut)
+                val response = model.generateContent(request)
                 val out = response.candidates.firstOrNull()?.text?.trim().orEmpty()
                 if (out.isEmpty()) Refused(Why.Failed, "empty answer") else Text(out)
             } catch (e: CancellationException) { throw e }
             catch (e: GenAiException) { Refused(why(e.errorCode), "code ${e.errorCode}").also { if (it.why == Why.Quota) quotaSpent = true } }
             catch (e: Exception) { Refused(Why.Failed, e.javaClass.simpleName) }
-        }
+        } } ?: Refused(Why.TimedOut)
     }
 
     /** What an AICore error code means for the caller. */

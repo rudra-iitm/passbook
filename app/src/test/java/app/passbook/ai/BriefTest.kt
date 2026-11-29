@@ -71,6 +71,14 @@ class BriefTest {
         assertNull(Brief.accept("Rent is your largest category at ₹9,000 this month, paid to Landlord.", facts))   // leaves out the total
     }
 
+    @Test fun `a count cannot pose as an amount, nor a month or percentage be invented`() {
+        assertNull(Brief.accept("You've spent ₹14,450 in November so far, ₹4 more than October. Rent is largest at ₹9,000.", facts))      // 4 is the payment count
+        assertNull(Brief.accept("You've spent ₹14,450 in November so far, ₹14 to Landlord. Rent is largest at ₹9,000.", facts))           // 14 is the day
+        assertNull(Brief.accept("You've spent ₹14,450 in November so far, 20 percent up. Rent is largest at ₹9,000.", facts))
+        assertNull(Brief.accept("You've spent ₹14,450 in November so far, ₹2,950 more than by this day in September.", facts))
+        assertNotNull(Brief.accept("You've made 4 payments by day 14 of November, ₹14,450 in all, ₹2,950 more than October.", facts))
+    }
+
     @Test fun `answers of the wrong size are refused`() {
         assertNull(Brief.accept("₹14,450.", facts))
         assertNull(Brief.accept("You've spent ₹14,450 in November so far. " + "It was a month. ".repeat(30), facts))

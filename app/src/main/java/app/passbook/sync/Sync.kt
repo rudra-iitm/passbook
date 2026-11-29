@@ -330,6 +330,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             SyncState.gmail.value = GmailStatus.Failed(what, detail)
             return Fetched(what = what, detail = detail, stop = stop)
         }
+        // Sample data is never mixed with real mail: nothing is fetched while it is showing.
+        if ((applicationContext as PassbookApp).demo) { SyncState.gmail.value = GmailStatus.Idle; return Fetched(quiet = true) }
         SyncState.gmail.value = GmailStatus.Connecting
         // Say so at once when the phone is offline, rather than after a round of slow retries.
         if (!online()) return failed("No internet connection.", "Nothing was fetched or read. Connect the phone and try again.", stop = true)

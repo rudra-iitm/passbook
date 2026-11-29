@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -110,6 +111,10 @@ enum class Tab(val route: String, val label: String, val glyph: Glyph) {
 @Composable
 fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalPb.current
+    // On a narrow screen, or with very large text, four icons and a name do not fit side by side; there the bar is icons only,
+    // each still announced by name.
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val named = config.screenWidthDp >= 340 + ((config.fontScale - 1f).coerceAtLeast(0f) * 160).toInt()
     Row(
         modifier.clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
             .padding(6.dp).selectableGroup(),
@@ -124,11 +129,12 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
                     .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab, onClick = { onSelect(tab) })
                     .semantics { contentDescription = tab.label }
                     .animateContentSizeSpring()
-                    .padding(horizontal = if (on) 18.dp else 16.dp),
+                    .widthIn(min = 56.dp).padding(horizontal = if (on && named) 18.dp else 16.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LineIcon(tab.glyph, ink)
-                if (on) T(tab.label, PbType.control, ink, Modifier.padding(start = PbSpace.s2), maxLines = 1)
+                if (on && named) T(tab.label, PbType.control, ink, Modifier.padding(start = PbSpace.s2), maxLines = 1)
             }
         }
     }

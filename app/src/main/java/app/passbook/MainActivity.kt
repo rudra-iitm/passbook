@@ -170,6 +170,20 @@ class MainActivity : ComponentActivity() {
             // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
             // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
             if ((application as PassbookApp).demo) (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
+            // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
+            // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
+            else if (dao.emailCountNow() == 0) (application as PassbookApp).db.let { db ->
+                db.withTransaction {
+                    val sql = db.openHelper.writableDatabase
+                    val seeded = sql.query("SELECT COUNT(*) FROM FundBuy WHERE orderId LIKE 'DEMO-%'").use { it.moveToFirst() && it.getInt(0) > 0 }
+                    if (seeded) {
+                        sql.execSQL("DELETE FROM Txn WHERE id IN (SELECT txnId FROM RawRecord WHERE origin LIKE 'alerts@%.example')")
+                        sql.execSQL("DELETE FROM RawRecord WHERE txnId NOT IN (SELECT id FROM Txn)")
+                        sql.execSQL("DELETE FROM FundBuy WHERE orderId LIKE 'DEMO-%'")
+                        sql.execSQL("DELETE FROM Account WHERE name IN ('Kaveri Bank Savings', 'Sahyadri Bank Salary', 'Malabar Card') AND id NOT IN (SELECT accountId FROM Txn)")
+                    }
+                }
+            }
             if (dao.emailCountNow() > 0) SyncWork.now(this@MainActivity, fetch = false)
             // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
             app.passbook.prices.Prices.refresh(priceDao)
@@ -178,6 +192,8 @@ class MainActivity : ComponentActivity() {
 
     /** The button in Sources. Asks Google here, because only a screen can show its approval prompt; the work itself runs in the background. */
     private fun connectAndSync() {
+        // Real mail never goes into the sample database: connecting from sample data first returns to the real, empty ledger.
+        if ((application as PassbookApp).demo) { (application as PassbookApp).restartWithDemo(false); return }
         SyncState.gmail.value = GmailStatus.Connecting
         val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).build()
         Identity.getAuthorizationClient(this).authorize(request)

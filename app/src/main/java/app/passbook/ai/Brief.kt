@@ -121,15 +121,21 @@ object Brief {
     fun accept(answer: String, f: BriefFacts): String? {
         val text = answer.trim().removeSurrounding("\"").replace(Regex("[*_#`]"), "").replace(Regex("\\s+"), " ").trim()
         if (text.length !in 30..300 || text.count { it == '.' || it == '!' || it == '?' } > 4) return null
-        if ('%' in text || advice.containsMatchIn(text)) return null
+        if ('%' in text || Regex("\\bper ?cent", RegexOption.IGNORE_CASE).containsMatchIn(text) || advice.containsMatchIn(text)) return null
         if (!text.contains(rupees(f.spentMinor))) return null
-        val allowed = buildSet {
-            fun money(minor: Long) { add((abs(minor) / 100).toString()) }
-            money(f.spentMinor); money(f.topCategoryMinor); money(f.biggestMinor); f.differenceMinor?.let(::money)
-            add(f.day.toString()); add(f.count.toString())
+        // An amount (a number after ₹) must be one of the ledger's amounts; a bare number may only be the day or the payment count.
+        val amounts = listOfNotNull(f.spentMinor, f.topCategoryMinor.takeIf { it > 0 }, f.biggestMinor.takeIf { it > 0 }, f.differenceMinor?.let { abs(it) }?.takeIf { it > 0 }).map { (it / 100).toString() }.toSet()
+        val counts = setOf(f.day.toString(), f.count.toString())
+        for (m in number.findAll(text)) {
+            if (m.value.contains('.')) return null
+            val digits = m.value.replace(",", "")
+            val isAmount = text.substring(0, m.range.first).trimEnd().endsWith("₹")
+            if (digits !in (if (isAmount) amounts else counts)) return null
         }
-        if (number.findAll(text).any { it.value.replace(",", "").removeSuffix(".").substringBefore(".") !in allowed || (it.value.contains('.') && !it.value.endsWith("."))  }) return null
-        // Every amount must be written as an amount: a fact's digits turning up as a bare count would be a different claim.
+        // A month named in the answer must be one the facts are about, and the names the facts give must not be swapped for others.
+        val months = java.time.Month.entries.map { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) }
+        if (months.any { it != f.month && it != f.beforeMonth && Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) }) return null
+        if (text.contains(rupees(f.biggestMinor)) && f.biggestMinor != f.spentMinor && f.biggestMinor != f.topCategoryMinor && f.biggestPayee != null && " to " in text && !text.contains(f.biggestPayee, ignoreCase = true)) return null
         when (f.trend) {
             BriefFacts.Trend.More -> if (saysLess.containsMatchIn(text)) return null
             BriefFacts.Trend.Less -> if (saysMore.containsMatchIn(text)) return null

@@ -77,7 +77,8 @@ object Gmail {
                 // A message in a shape this app cannot take apart is skipped; it must not end the sync for every other email.
                 val emails = coroutineScope { group.map { id -> async { val m = get(token, "/messages/$id?format=full"); try { toEmail(m) } catch (e: org.json.JSONException) { null } } }.awaitAll() }
                 // Gmail's search matches fragments of an address. Only mail whose full sender domain is a known institution's is kept.
-                dao.insertEmails(emails.filterNotNull().filter { Institutions.of(it.sender) != null })
+                // The id is kept so the message is not downloaded again on every sync; its text is not, so it can never be read as anything.
+                dao.insertEmails(emails.filterNotNull().map { if (Institutions.of(it.sender) != null) it else it.copy(subject = "", body = "", kind = "other", amountMinor = null, accountLast4 = null, hasAttachment = false) })
                 done += group.size
                 onProgress(done, fresh.size)
             }
@@ -121,7 +122,9 @@ object Gmail {
     }
 
     suspend fun attachment(token: String, messageId: String, attachmentId: String): ByteArray = withContext(Dispatchers.IO) {
-        Base64.decode(get(token, "/messages/$messageId/attachments/$attachmentId").getString("data"), Base64.URL_SAFE or Base64.NO_WRAP)
+        val data = get(token, "/messages/$messageId/attachments/$attachmentId").getString("data")
+        if (data.length > MAX_PDF_BYTES * 4 / 3 + 16) throw java.io.IOException("The attachment is too large to be a statement.")
+        Base64.decode(data, Base64.URL_SAFE or Base64.NO_WRAP)
     }
 
     private fun toEmail(m: JSONObject): Email {

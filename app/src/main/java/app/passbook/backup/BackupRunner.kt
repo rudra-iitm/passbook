@@ -155,10 +155,12 @@ object BackupRunner {
                         if (!tmp.renameTo(to)) throw java.io.IOException("The restored data could not be put in place.")
                     }
                 } catch (e: Exception) {
-                    for ((_, to) in pairs) {
+                    // Put back what was there. Each step is tried on its own, and the caller is always told the same thing: the restore
+                    // did not happen and the app must restart on the files now in place.
+                    for ((_, to) in pairs) runCatching {
                         File(to.parentFile, to.name + ".restoring").delete()
-                        DbFiles.family(to).forEach { it.delete() }
-                        DbFiles.copyInto(File(keep, to.name), to.parentFile!!)
+                        val kept = File(keep, to.name)
+                        if (kept.isFile) { DbFiles.family(to).forEach { it.delete() }; DbFiles.copyInto(kept, to.parentFile!!) }
                     }
                     throw RolledBack(e)
                 }

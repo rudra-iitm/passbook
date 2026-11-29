@@ -257,6 +257,7 @@ fun ReaderScreen(dao: PassbookDao, reader: Pipeline.Status, hasKey: Boolean, onS
     val waitingForNetwork = step == SyncStep.Idle && queued?.let { !it.running && !it.fetch } == true
     Screen(c.toneSources, "Email reader", root = false, onBack = onBack) {
         item(key = "reader") { ReaderCard(dao, reader, outcome?.note, hasKey, step != SyncStep.Idle, waitingForNetwork, onSaveKey, onForgetKey, onReadAgain) }
+        item(key = "device") { OnDeviceCard() }
     }
 }
 

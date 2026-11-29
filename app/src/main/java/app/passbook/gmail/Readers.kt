@@ -12,7 +12,7 @@ object Institutions {
     private val known = listOf("axis" to "Axis Bank", "hdfc" to "HDFC Bank", "bankofbaroda" to "Bank of Baroda", "bobcard" to "Bank of Baroda", "icici" to "ICICI Bank", "groww" to "Groww")
     /** Domains banks used before the move to .bank.in, and Groww's. A sender matches one of these exactly or as a subdomain. */
     private val domains = listOf("axisbank.com" to "Axis Bank", "hdfcbank.com" to "HDFC Bank", "hdfcbank.net" to "HDFC Bank", "icicibank.com" to "ICICI Bank",
-        "bankofbaroda.com" to "Bank of Baroda", "bankofbaroda.co.in" to "Bank of Baroda", "bobcard.co.in" to "Bank of Baroda", "groww.in" to "Groww")
+        "bankofbaroda.com" to "Bank of Baroda", "bankofbaroda.co.in" to "Bank of Baroda", "bankofbaroda.in" to "Bank of Baroda", "bobcard.co.in" to "Bank of Baroda", "bobcard.in" to "Bank of Baroda", "groww.in" to "Groww")
 
     /**
      * The institution a sender's address belongs to, or null when the address is not one of theirs. The whole domain is checked, not a

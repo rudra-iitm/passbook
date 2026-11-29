@@ -97,7 +97,7 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
             Stat(n.bankMinor, "In bank", Modifier.weight(1f))
             Stat(n.investedMinor, "Invested", Modifier.weight(1f))
-            Stat(n.owedMinor, "Owed on cards", Modifier.weight(1f))
+            Stat(n.owedMinor, "On cards", Modifier.weight(1f))
         }
     }
 }

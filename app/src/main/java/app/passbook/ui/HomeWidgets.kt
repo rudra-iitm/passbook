@@ -50,7 +50,7 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
                 Column(horizontalAlignment = Alignment.End) {
                     if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     // The date is beside the figure, so it is never read as "now" when it is not.
-                    T(a.balanceAsOf?.let { Dates.dayMonth(it) } ?: "needs a statement", PbType.caption, if (stale) c.stale else c.inkMuted, maxLines = 1)
+                    T(a.balanceAsOf?.let { "as of " + Dates.dayMonth(it) + if (stale) ", ${Dates.daysOld(it)} days ago" else "" } ?: "needs a statement", PbType.caption, if (stale) c.stale else c.inkMuted, maxLines = 1)
                 }
             })
         }

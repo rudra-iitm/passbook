@@ -84,7 +84,7 @@ object GeminiCloud {
                 throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
             }
             val answer = envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
-            val array = runCatching { JSONArray(answer.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }.getOrNull() ?: return@withContext List(emails.size) { null }
+            val array = runCatching { JSONArray(answer.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }.getOrNull() ?: throw Failed(502, false, "Gemini sent an unreadable answer")   // retried like a busy server, rather than counted as an answer for each email
             val out = arrayOfNulls<Extracted>(emails.size)
             for (j in 0 until array.length()) {
                 val o = array.optJSONObject(j) ?: continue

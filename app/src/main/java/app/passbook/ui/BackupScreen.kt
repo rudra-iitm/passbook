@@ -173,7 +173,10 @@ fun BackupScreen(onBack: () -> Unit) {
             confirmButton = {
                 QuietButton(if (restoring) "Restoring…" else "Replace and restart", enabled = !restoring, danger = true, onClick = {
                     restoring = true
-                    scope.launch {
+                    // Not tied to this screen: once the databases are being replaced, the work and the restart that follows must finish
+                    // even if the screen is rebuilt (a rotation, a theme change) or left.
+                    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                    kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
                         try {
                             BackupRunner.restore(app, uri)
                             // The databases were swapped under the running app: start it afresh on the restored files.
