@@ -445,7 +445,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             // Statement PDFs are a bonus on top of the alerts: a failure here never fails the sync.
             SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding)
-            try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao(), days = back) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
+            try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao(), days = back, retryLinks = !periodic) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Statement fetch stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Statement fetch stopped", e) } }
             finally { SyncState.phase.value = null }
             // Any further Gmail accounts, each with its own approval. They add mail to the same ledger; one failing does not stop the rest.

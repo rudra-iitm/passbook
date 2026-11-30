@@ -132,15 +132,22 @@ object Gmail {
             val c = u.openConnection() as HttpURLConnection
             try {
                 c.instanceFollowRedirects = false; c.connectTimeout = 20000; c.readTimeout = 60000
-                c.setRequestProperty("Accept", "application/pdf,*/*")
+                c.setRequestProperty("Accept", "application/pdf,text/html;q=0.9,*/*;q=0.8")
+                // Says plainly what it is. If the bank's site serves statements only to a browser, this fails and the owner is told.
+                c.setRequestProperty("User-Agent", "Passbook (personal finance app)")
                 val code = c.responseCode
                 if (code in 300..399) { at = URL(u, c.getHeaderField("Location") ?: throw java.io.IOException("the bank's site redirected nowhere")).toString(); return@repeat }
-                if (code !in 200..299) throw java.io.IOException("the bank's site answered $code")
+                if (code !in 200..299) throw java.io.IOException("the bank's site answered $code at ${Links.shape(at)}")
                 if (c.contentLengthLong > MAX_PDF_BYTES) throw java.io.IOException("the file is too large to be a statement")
                 val bytes = c.inputStream.use { input -> val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
                     while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); if (out.size() > MAX_PDF_BYTES) throw java.io.IOException("the file is too large to be a statement") }
                     out.toByteArray() }
-                if (bytes.size < 5 || String(bytes, 0, 5, Charsets.ISO_8859_1) != "%PDF-") throw java.io.IOException("the link opened a web page, not a PDF (the bank may want it opened in a browser)")
+                if (bytes.size < 5 || String(bytes, 0, 5, Charsets.ISO_8859_1) != "%PDF-") {
+                    // A page that only forwards to the file (a meta refresh, or one link to a PDF) is followed once more.
+                    val next = Links.forward(String(bytes, Charsets.UTF_8), at)
+                    if (next != null && next != at) { at = next; return@repeat }
+                    throw java.io.IOException("the link opened a web page, not a PDF (the bank may want it opened in a browser), at ${Links.shape(at)}")
+                }
                 return@withContext bytes
             } finally { c.disconnect() }
         }
@@ -230,11 +237,27 @@ object Links {
 
     /** Links that may be followed and whose own words speak of a statement, in the order they appear; each once. */
     fun statement(html: String, sender: String): List<String> = href.findAll(html)
-        .map { it.groupValues[1].replace("&amp;", "&").trim() to it.groupValues[2].replace(Regex("<[^>]+>"), " ") }
+        .map { unescape(it.groupValues[1]) to it.groupValues[2].replace(Regex("<[^>]+>"), " ") }
         .filter { (url, words) -> allowed(url, sender) && Regex("(?i)statement").containsMatchIn(words) }
         .map { it.first }.distinct().toList()
 
-    fun hosts(html: String): List<String> = href.findAll(html).mapNotNull { host(it.groupValues[1].replace("&amp;", "&")) }.distinct().toList()
+    /** An address as written in HTML, with its character references turned back into characters. */
+    internal fun unescape(s: String): String = s.replace(Regex("&#x([0-9a-fA-F]{1,4});")) { it.groupValues[1].toInt(16).toChar().toString() }
+        .replace(Regex("&#([0-9]{1,5});")) { it.groupValues[1].toInt().toChar().toString() }
+        .replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace(Regex("\\s+"), "").trim()
+
+    /** Where a page that is only a signpost points: a meta refresh, or its single link to a PDF. Null when it says neither. */
+    internal fun forward(page: String, from: String): String? {
+        val meta = Regex("""(?i)<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["'][^"']*?url\s*=\s*([^"'>\s]+)""").find(page)?.groupValues?.get(1)
+        val pdfs = href.findAll(page).map { unescape(it.groupValues[1]) }.filter { it.substringBefore('?').endsWith(".pdf", true) }.distinct().toList()
+        val to = meta?.let(::unescape) ?: pdfs.singleOrNull() ?: return null
+        return runCatching { java.net.URL(java.net.URL(from), to).toString() }.getOrNull()
+    }
+
+    /** An address with every letter and digit of its path hidden, and only the names of its query fields: enough to diagnose, nothing to leak. */
+    fun shape(url: String): String = runCatching { java.net.URI(url).let { u -> (u.host ?: "?") + (u.rawPath ?: "").replace(Regex("[A-Za-z0-9]"), "x").take(40) + (u.rawQuery?.let { q -> "?" + q.split('&').joinToString("&") { it.substringBefore('=') }.take(60) } ?: "") } }.getOrDefault("an unreadable address")
+
+    fun hosts(html: String): List<String> = href.findAll(html).mapNotNull { host(unescape(it.groupValues[1])) }.distinct().toList()
 }
 
 /**

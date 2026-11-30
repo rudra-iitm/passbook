@@ -41,8 +41,12 @@ object Statements {
         return flat.substring(start, minOf(flat.length, start + 520)).trim()
     }
 
+    private const val LINK_FAILED = "The statement is a link in the email and could not be fetched:"
+
     /** Downloads statement PDFs not seen before. Returns how many were added. */
-    suspend fun fetch(context: Context, token: String, dao: StatementDao, days: Int? = null, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
+    suspend fun fetch(context: Context, token: String, dao: StatementDao, days: Int? = null,
+        /** Try again the linked statements that could not be fetched before. Set for a sync the owner asked for, not for the half-hourly one. */
+        retryLinks: Boolean = false, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         val known = dao.emailIds().toSet()
         var added = 0
         // With a chosen first day, statements are looked for no further back than that. A holdings statement is a snapshot, so the
@@ -51,7 +55,8 @@ object Statements {
             (if (days == null) Gmail.holdingMails(token, known) else Gmail.holdingMails(token, known, days = maxOf(days, 45))).map { it to true }
         // Statements sent as a link. Each is fetched from the bank's own site; one that cannot be is remembered with the reason,
         // except when the connection dropped, which is worth another try at the next sync.
-        val linked = try { if (days == null) Gmail.linkedStatementMails(token, known) else Gmail.linkedStatementMails(token, known, days = days) }
+        val knownLinks = if (!retryLinks) known else known - dao.allDocs().filter { it.status == StatementDoc.FAILED && it.note?.startsWith(LINK_FAILED) == true }.map { it.emailId }.toSet()
+        val linked = try { if (days == null) Gmail.linkedStatementMails(token, knownLinks) else Gmail.linkedStatementMails(token, knownLinks, days = days) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
         for (m in linked) {
             val e = m.email; val id = "${e.id}:0"
@@ -70,7 +75,7 @@ object Statements {
                 withContext(Dispatchers.IO) { file(context, id).writeBytes(bytes) }
                 dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, "statement.pdf", e.receivedAt, passwordHint(e.body), StatementDoc.LOCKED))
                 added++
-            } else if (!dropped || why != null) dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, "", e.receivedAt, null, StatementDoc.FAILED, note = "The statement is a link in the email and could not be fetched: ${why ?: "no answer"}."))
+            } else if (!dropped || why != null) dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, "", e.receivedAt, null, StatementDoc.FAILED, note = "$LINK_FAILED ${why ?: "no answer"}."))
         }
         val total = mails.sumOf { it.first.pdfs.size }
         for ((m, holdings) in mails) {

@@ -33,4 +33,18 @@ class LinksTest {
     @Test fun everyHostLinkedToIsListedForTheExplanation() {
         assertEquals(listOf("offers.example.com", "smart.hdfcbank.com", "www.hdfcbank.com", "hdfcbank.com.example.net"), Links.hosts(html))
     }
+
+    @Test fun anAddressWrittenWithCharacterReferencesIsReadBack() {
+        assertEquals("https://smart.hdfcbank.com/v?a=1&b=2", Links.unescape(" https://smart.hdfcbank.com/v?a&#x3D;1&amp;b&#61;2\n"))
+    }
+
+    @Test fun aSignpostPageIsFollowedToWhereItPoints() {
+        assertEquals("https://smart.hdfcbank.com/f/s.pdf?k=1", Links.forward("<html><meta http-equiv=\"refresh\" content=\"0; url=/f/s.pdf?k=1\"></html>", "https://smart.hdfcbank.com/v/abc"))
+        assertEquals("https://smart.hdfcbank.com/v/s.pdf", Links.forward("<a href=\"s.pdf\">Download</a>", "https://smart.hdfcbank.com/v/abc"))
+        assertEquals(null, Links.forward("<p>Please sign in</p>", "https://smart.hdfcbank.com/v/abc"))
+    }
+
+    @Test fun theShapeOfAnAddressHidesWhatIsInIt() {
+        assertEquals("smart.hdfcbank.com/x/xxxxxxx-xx?token&id", Links.shape("https://smart.hdfcbank.com/v/abcDefg-12?token=SECRET9&id=4821"))
+    }
 }
