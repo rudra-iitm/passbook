@@ -240,7 +240,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 Gap(PbSpace.s3)
                 PrimaryButton(driveBusy?.let { if (it == "Working") "Backing up" else it } ?: "Back up to Google Drive now", {
                     withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAt = DriveBackup.lastAt(context) }
-                }, enabled = !busy && driveBusy == null, loading = driveBusy != null)
+                }, enabled = !busy && driveBusy == null, loading = driveBusy != null, second = true)
                 driveSaved?.let { Gap(PbSpace.s3); Banner("Saved to Google Drive.", it.name + (if (it.sizeBytes > 0) ", " + DrivePolicy.size(it.sizeBytes) else "") + ", in \"${DriveApi.FOLDER}\".", PillTone.Ok) }
                 driveError?.let { Gap(PbSpace.s3); Banner("Google Drive backup did not finish.", it, PillTone.Error) }
                 Gap(PbSpace.s2); Rule(); Gap(PbSpace.s1)

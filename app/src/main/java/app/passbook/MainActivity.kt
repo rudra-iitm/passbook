@@ -162,7 +162,8 @@ class MainActivity : ComponentActivity() {
                     onDecide = { t, id, similar, name -> lifecycleScope.launch { (application as PassbookApp).db.withTransaction { dao.decide(t, id, similar, name) } } },
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") } ?: Tab.Home.route)
+                    // A debuggable build also accepts the deeper pages, so each can be checked on its own.
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "flow/this", "breakdown/this", "add-bill")) } ?: Tab.Home.route)
             }
         }
         // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.

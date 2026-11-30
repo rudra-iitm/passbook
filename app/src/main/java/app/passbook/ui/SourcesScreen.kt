@@ -268,7 +268,8 @@ fun SendersScreen(dao: PassbookDao, onBack: () -> Unit, openSender: (String) -> 
     val sources = rememberSourcesDao()
     val senders by sources.senderSummaries().collectAsStateWithLifecycle(emptyList())
     Screen(c.toneSources, "Senders", root = false, onBack = onBack) {
-        item(key = "senders") { Card(padded = false) { senders.forEachIndexed { i, s -> if (i > 0) Rule(); SenderRow(s) { openSender(s.sender) } } } }
+        if (senders.isEmpty()) item(key = "none") { Card { T("No emails stored yet", PbType.bodyStrong); T("Senders appear here after the first sync, each with how many of its emails became transactions.", PbType.body, c.inkMuted) } }
+        else item(key = "senders") { Card(padded = false) { senders.forEachIndexed { i, s -> if (i > 0) Rule(); SenderRow(s) { openSender(s.sender) } } } }
         item(key = "note") { T("Emails are stored as received. A reading becomes a transaction only when its amount, account digits and reference are found in the email itself.", PbType.caption, c.inkMuted) }
     }
 }

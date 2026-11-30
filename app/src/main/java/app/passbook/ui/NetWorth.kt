@@ -149,7 +149,9 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
     val n = rememberNetWorth(dao, accounts, rows)
     var range by rememberSaveable { mutableStateOf(Range.M3) }
     var held by remember { mutableStateOf<TrendPoint?>(null) }
-    val shown = n.history.lastOrNull()?.let { last -> range.days?.let { d -> n.history.filter { it.at >= last.at - d * 86_400_000L } } ?: n.history }.orEmpty()
+    // One point per day, the day's closing balance: money passing through within a day is not a change in what you have.
+    val daily = remember(n.history) { dailyClose(n.history) }
+    val shown = daily.lastOrNull()?.let { last -> range.days?.let { d -> daily.filter { it.at >= last.at - d * 86_400_000L } } ?: daily }.orEmpty()
 
     Screen(c.toneHome, "Net worth", root = false, onBack = onBack) {
         item(key = "hero") {

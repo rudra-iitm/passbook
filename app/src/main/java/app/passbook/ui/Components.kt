@@ -289,7 +289,7 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Bank -> { m(4f, 9f); l(12f, 4f); l(20f, 9f); p.close(); m(6.5f, 11.5f); l(6.5f, 17f); m(12f, 11.5f); l(12f, 17f); m(17.5f, 11.5f); l(17.5f, 17f); m(4f, 20f); l(20f, 20f) }
             Glyph.CardIcon -> { m(3.5f, 6f); l(20.5f, 6f); l(20.5f, 18f); l(3.5f, 18f); p.close(); m(3.5f, 10f); l(20.5f, 10f); m(7f, 14.5f); l(10.5f, 14.5f) }
             Glyph.Doc -> { m(6f, 3.5f); l(14f, 3.5f); l(18.5f, 8f); l(18.5f, 20.5f); l(6f, 20.5f); p.close(); m(9f, 12f); l(15.5f, 12f); m(9f, 16f); l(15.5f, 16f) }
-            Glyph.Bell -> { m(6f, 17f); l(6f, 11f); p.cubicTo(6f * u, 5f * u, 18f * u, 5f * u, 18f * u, 11f * u); l(18f, 17f); p.close(); m(10.5f, 20f); l(13.5f, 20f) }
+            Glyph.Bell -> { m(4.5f, 17f); l(19.5f, 17f); m(6.5f, 17f); l(6.5f, 10.5f); p.cubicTo(6.5f * u, 2.5f * u, 17.5f * u, 2.5f * u, 17.5f * u, 10.5f * u); l(17.5f, 17f); m(10.5f, 20.5f); l(13.5f, 20.5f) }
             Glyph.Spark -> {
                 // A four-pointed star with pinched sides: the mark for words a model wrote.
                 m(12f, 3f); p.quadraticTo(12f * u, 12f * u, 21f * u, 12f * u); p.quadraticTo(12f * u, 12f * u, 12f * u, 21f * u)
@@ -384,14 +384,15 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 
 /**
  * The main action of a card: a Material 3 filled button. While [loading] it shows an indeterminate circular indicator
- * beside its label and cannot be pressed again; its width and height do not change.
+ * beside its label and cannot be pressed again; its width and height do not change. A page has one main action; any other
+ * button of the same size is [second], drawn tonal so the two do not compete.
  */
 @Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean) {
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean, second: Boolean = false) {
     val c = LocalPb.current
     androidx.compose.material3.Button(
         onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().height(56.dp), shape = CircleShape,
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = if (second) c.surfaceRaised else c.ink, contentColor = if (second) c.ink else c.bg, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
     ) {
         if (loading) {
             Loader(22.dp, c.inkMuted)
