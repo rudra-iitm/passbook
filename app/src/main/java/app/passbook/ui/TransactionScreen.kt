@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -236,7 +237,9 @@ private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>) {
     Card {
         // Tags are always in reach; the note and a share someone owes open on request.
         Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            if (!open) { TagChips(t, suggestions); QuietButton("Add a note or someone's share", { open = true }); return@Card }
+            if (!open) { TagChips(t, suggestions)
+                // A text button keeps room around its words for touch; pulled back by that much, the words line up with "Tags" above.
+                QuietButton("Add a note or someone's share", { open = true }, Modifier.offset(x = (-12).dp)); return@Card }
             EntryField(note, { note = it.take(200); save() }, "Note")
             TagChips(t, suggestions)
             Rule()

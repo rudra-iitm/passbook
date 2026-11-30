@@ -167,9 +167,11 @@ internal fun TagChips(t: TxnRow, suggestions: List<String>) {
             val starred = mine.any { it == TxnExtras.BOOKMARK }
             QuietButton(if (starred) "Bookmarked" else "Bookmark", { TxnExtras.toggle(context, t.id, TxnExtras.BOOKMARK) })
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-            mine.filter { it != TxnExtras.BOOKMARK }.forEach { tag -> ChoiceChip(tag, selected = true, onClick = { TxnExtras.toggle(context, t.id, tag) }) }
-            suggestions.filter { s -> mine.none { it.equals(s, true) } }.take(6).forEach { tag -> ChoiceChip(tag, selected = false, onClick = { TxnExtras.toggle(context, t.id, tag) }) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+            // All three kinds are the app's own chip, the same height and on the same line. Material's chip reserves extra room
+            // around itself for touch, which set a tag lower than the "New tag" outline beside it.
+            mine.filter { it != TxnExtras.BOOKMARK }.forEach { tag -> Chip(tag, selected = true, onClick = { TxnExtras.toggle(context, t.id, tag) }) }
+            suggestions.filter { s -> mine.none { it.equals(s, true) } }.take(6).forEach { tag -> Chip(tag, selected = false, onClick = { TxnExtras.toggle(context, t.id, tag) }) }
             if (!typing) PromptChip("New tag", onClick = { typing = true })
         }
         if (typing) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
