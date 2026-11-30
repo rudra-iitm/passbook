@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -86,17 +88,6 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
     }
 }
 
-/** A share shown as a ring: how much of something is done. */
-@Composable
-private fun Ring(fraction: Float, modifier: Modifier = Modifier) {
-    val c = LocalPb.current
-    Canvas(modifier.size(36.dp).clearAndSetSemantics { }) {
-        val w = 4.dp.toPx()
-        drawArc(c.surfaceRaised, 0f, 360f, false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w))
-        drawArc(c.ink, -90f, 360f * fraction.coerceIn(0f, 1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
-    }
-}
-
 /** The institution in an account name, without "Card" or "Account" after it. */
 private fun bankOfName(account: String): String = Brands.bank(account)?.name ?: account
 
@@ -123,7 +114,7 @@ fun ProfileScreen(
     val bills by androidx.compose.runtime.remember(billsDao) { billsDao.bills() }.collectAsStateWithLifecycle(emptyList())
     val lastSync by SyncState.lastSyncAt.collectAsStateWithLifecycle()
     val hasKey = remember { Secrets(context).geminiKey != null }
-    var settings by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<String?>(null) }   // "name", "look" or "data"
     // Read each time the page is shown, so it is right on the way back from the Backup page.
     val backupAt = listOfNotNull(app.passbook.backup.BackupRunner.lastBackupAt(context), app.passbook.backup.DriveBackup.lastAt(context)).maxOrNull()
     val documentCount by remember { (context.applicationContext as app.passbook.PassbookApp).db.documentDao().count() }.collectAsStateWithLifecycle(0)
@@ -134,126 +125,121 @@ fun ProfileScreen(
     val cards = accounts.filter { it.kind == "card" }
     val fundCount = if (held.isNotEmpty()) held.size else buys.map { it.scheme }.distinct().size
     val connected = emails > 0
-    val chevron: @Composable () -> Unit = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) }
-    val icon: @Composable (Glyph) -> Unit = { g -> Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { LineIcon(g, c.ink, 24.dp) } }
+    val total = rows.size.toFloat()
+    fun pct(n: Int) = if (rows.isEmpty()) "—" else "${(n / total * 100).toInt()}%"
 
-    // Laid out after the account pages of TIDE, Vivino, Pinterest and TextNow: a plain name and picture, one quiet button,
-    // figures set straight on the page, then ordinary lists with line icons. Nothing here is decorated.
-    Screen(c.toneNeutral, "", root = false, onBack = onClose, trailing = {
-        androidx.compose.material3.IconButton(onClick = { settings = true }, modifier = Modifier.semantics { contentDescription = "Settings" }) { LineIcon(Glyph.Gear, c.ink, 24.dp) }
-    }) {
+    // After the settings pages of finance apps on Mobbin (Plata Card, Ubank, Monarch): picture and name centred, then short
+    // one-line rows in small labelled groups, each with its current value at the trailing edge.
+    Screen(c.toneNeutral, "", root = false, onBack = onClose) {
         item(key = "me") {
-            Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = PbSpace.s4)) {
-                        T(name.ifBlank { "Your profile" }, PbType.titleRoot, maxLines = 2)
-                        T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions, kept on this phone", PbType.body, c.inkMuted, Modifier.padding(top = 2.dp))
-                    }
-                    Avatar(size = 72.dp)
-                }
-                Gap(PbSpace.s4)
-                androidx.compose.material3.FilledTonalButton(onClick = { settings = true }, shape = CircleShape, modifier = Modifier.height(40.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.surfaceRaised, contentColor = c.ink)) {
-                    androidx.compose.material3.Text(if (name.isBlank()) "Add your name" else "Edit profile", style = PbType.control)
-                }
+            Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(size = 88.dp, onClick = { sheet = "name" })
+                Gap(PbSpace.s3)
+                T(name.ifBlank { "Add your name" }, PbType.title, if (name.isBlank()) c.accent else c.ink, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }.padding(horizontal = PbSpace.s2), maxLines = 1)
+                T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions · kept on this phone", PbType.caption, c.inkMuted, Modifier.padding(top = 2.dp))
             }
         }
-        // What the app holds: four figures set straight on the page, each opening the page behind it.
-        item(key = "counts") {
-            Row(Modifier.fillMaxWidth().padding(vertical = PbSpace.s2)) {
-                listOf(
-                    Triple(banks.size, if (banks.size == 1) "Account" else "Accounts", openNetWorth), Triple(cards.size, if (cards.size == 1) "Card" else "Cards", openCards),
-                    Triple(fundCount, if (fundCount == 1) "Fund" else "Funds", openInvest), Triple(bills.count { it.status == Bill.ACTIVE }, "Bills", openBills),
-                ).forEach { (n, label, go) ->
-                    Column(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).clickable(role = Role.Button, onClickLabel = "Open $label", onClick = go).padding(vertical = PbSpace.s2)) {
-                        T(n.toString(), PbType.title, maxLines = 1)
-                        T(label, PbType.caption, c.inkMuted, maxLines = 1)
-                    }
-                }
-            }
+        group("Your money") {
+            SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), openNetWorth, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+            SettingRow(Glyph.CardIcon, "Cards", cards.size.toString(), openCards, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+            SettingRow(Glyph.Chart, "Investments", if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest)
+            SettingRow(Glyph.Bell, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
         }
-        item(key = "sources") {
-            Card(padded = false) {
-                ValueRow("Gmail", if (connected) "$emails emails · " + (lastSync?.let { "checked ${Dates.shortDateTime(it)}" } ?: "connected") else "Not connected",
-                    onClick = openSources, leading = { Logo(Brands.gmail, "Gmail") }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                // The institutions themselves, by their marks.
-                val names = (banks + cards).map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }
-                ValueRow("Accounts and cards", if (names.isEmpty()) "None read yet" else names.joinToString(", ") { bankOfName(it) }, onClick = openNetWorth, leading = { icon(Glyph.Bank) }, trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { names.take(3).forEach { Logo(Brands.bank(it), it, size = 28.dp) } }
-                    chevron()
-                })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openSources, leading = { icon(Glyph.Search) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                val read = docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }
-                ValueRow("Statements", if (read == 0) "None read yet" else "$read read", onClick = openSources, leading = { icon(Glyph.Doc) }, trailing = { chevron() })
-            }
+        group("Where it comes from") {
+            SettingRow(Glyph.Mail, "Gmail", if (connected) "Connected" else "Not connected", openSources, valueColor = if (connected) c.gain else c.stale)
+            SettingRow(Glyph.Search, "Email reader", if (hasKey) "Gemini" else "On this phone", openSources)
+            SettingRow(Glyph.Doc, "Statements", docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }.let { if (it == 0) "None read" else "$it read" }, openSources, last = true)
         }
-        item(key = "keep") {
-            Card(padded = false) {
-                ValueRow("Backup", backupLine, subtitleColor = if (backupAt == null) c.stale else null, onClick = openBackup, leading = { icon(Glyph.Copy) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Documents", if (documentCount == 0) "Payslips, statements, receipts" else "$documentCount ${if (documentCount == 1) "file" else "files"} kept", onClick = openDocuments, leading = { icon(Glyph.Doc) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { icon(Glyph.Bell) }, trailing = { chevron() })
-            }
+        if (rows.isNotEmpty()) group("How complete the ledger is") {
+            SettingRow(null, "Categorised", pct(rows.count { it.categoryId != null }), openLedger)
+            SettingRow(null, "Payee named", pct(rows.count { it.payee != null || it.isOwnTransfer }), openLedger)
+            SettingRow(null, "Confirmed by a statement", pct(rows.count { it.inStatement }), openSources, last = true)
         }
-        // How complete the ledger is: three plain measures, each a line and a percentage.
-        if (rows.isNotEmpty()) item(key = "health") {
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    T("Ledger", PbType.bodyStrong, modifier = Modifier.weight(1f))
-                    InfoButton("Ledger", listOf(
-                        "How complete the ledger is, out of ${rows.size} transactions.",
-                        "Categorised: has a category, whether chosen by Gemini, by a rule or by you.",
-                        "Named: the other party is known, not just a reference or handle.",
-                        "Confirmed: also found on a bank or card statement, not only in an alert email.",
-                    ))
-                }
-                val total = rows.size.toFloat()
-                listOf(
-                    Triple(rows.count { it.categoryId != null } / total, "Categorised", openLedger),
-                    Triple(rows.count { it.payee != null || it.isOwnTransfer } / total, "Payee named", openLedger),
-                    Triple(rows.count { it.inStatement } / total, "Confirmed by a statement", openSources),
-                ).forEach { (f, label, go) ->
-                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open", onClick = go).padding(vertical = PbSpace.s2)) {
-                        Row { T(label, PbType.body, modifier = Modifier.weight(1f)); T("${(f * 100).toInt()}%", PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted) }
-                        Box(Modifier.padding(top = PbSpace.s2).fillMaxWidth().height(4.dp).clip(CircleShape).background(c.surfaceRaised)) {
-                            Box(Modifier.fillMaxWidth(f.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(c.ink))
-                        }
-                    }
-                }
-            }
+        group("Safekeeping") {
+            SettingRow(Glyph.Copy, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
+            SettingRow(Glyph.Doc, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last = true)
         }
-        item(key = "app") {
-            Card(padded = false) {
-                ValueRow("Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "Same as phone" }, onClick = { settings = true }, leading = { icon(Glyph.Gear) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("How a sync works", "The stages, shown with sample data", onClick = openPreview, leading = { icon(Glyph.Hourglass) }, trailing = { chevron() })
-            }
+        group("App") {
+            SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
+            SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" })
+            SettingRow(Glyph.Hourglass, "How a sync works", "", openPreview, last = true)
         }
         item(key = "foot") {
-            T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(), PbType.caption, c.inkFaint, Modifier.fillMaxWidth().padding(top = PbSpace.s2, start = PbSpace.s1))
+            Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) {
+                T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(), PbType.caption, c.inkFaint)
+            }
         }
     }
 
-    if (settings) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = c.surface, contentColor = c.ink) {
-        var draft by remember { mutableStateOf(name) }
+    if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("Settings", PbType.section)
-            EntryField(draft, { draft = it }, "Your name")
-            T("Shown on the profile and as your initials on Home. It stays on this phone.", PbType.caption, c.inkMuted)
-            PrimaryButton("Save", { Profile.setName(context, draft); settings = false })
-            Rule()
-            T("Appearance", PbType.bodyStrong)
-            val theme by Profile.theme.collectAsStateWithLifecycle()
-            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                listOf("system" to "Same as phone", "light" to "Light", "dark" to "Dark").forEach { (key, label) -> ChoiceChip(label, selected = theme == key, onClick = { Profile.setTheme(context, key) }) }
+            when (sheet) {
+                "name" -> {
+                    var draft by remember { mutableStateOf(name) }
+                    T("Your name", PbType.section)
+                    EntryField(draft, { draft = it }, "Name")
+                    T("Shown here and as your initials on Home. It stays on this phone.", PbType.caption, c.inkMuted)
+                    PrimaryButton("Save", { Profile.setName(context, draft); sheet = null })
+                }
+                "look" -> {
+                    T("Appearance", PbType.section)
+                    // Each choice is drawn as the page it gives you, as a small picture, with its name beneath.
+                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                        listOf("light" to "Light", "dark" to "Dark", "system" to "System").forEach { (key, label) -> LookChoice(key, label, theme == key, Modifier.weight(1f)) { Profile.setTheme(context, key) } }
+                    }
+                }
+                else -> {
+                    T("What leaves this phone", PbType.section)
+                    T("Your mail, transactions, statements and keys are stored only on this phone.", PbType.body)
+                    T("Email and statement text is sent to Gemini to be read when a key is saved. Logos that are not built in are fetched from Google's icon service by the company's web address. Nothing else leaves the device.", PbType.body, c.inkMuted)
+                }
             }
-            Rule()
-            T("Your mail, transactions, statements and keys are stored only on this phone. Email and statement text is sent to Gemini to be read when a key is saved; merchant logos are fetched from Google's icon service by the merchant's web address. Nothing else leaves the device.", PbType.caption, c.inkMuted)
-            T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(), PbType.caption, c.inkFaint)
         }
+    }
+}
+
+/** A small labelled group of rows in one card. */
+private fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, rows: @Composable () -> Unit) {
+    item(key = "g-$label") {
+        Column {
+            T(label, PbType.caption.copy(fontWeight = FontWeight.Medium), LocalPb.current.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s2))
+            Card(padded = false) { rows() }
+        }
+    }
+}
+
+/** One line of a settings group: a line icon, what it is, its current value at the trailing edge, and a chevron. */
+@Composable
+private fun SettingRow(glyph: Glyph?, title: String, value: String, onClick: () -> Unit, last: Boolean = false, valueColor: androidx.compose.ui.graphics.Color? = null, extra: (@Composable () -> Unit)? = null) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(start = PbSpace.s4, end = PbSpace.s3).height(54.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (glyph != null) LineIcon(glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
+        T(title, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1)
+        if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
+        if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
+        LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
+    }
+    if (!last) Rule(Modifier.padding(start = if (glyph != null) 52.dp else PbSpace.s4))
+}
+
+/** One appearance choice, drawn as a little page in that theme (the system choice is half and half). */
+@Composable
+private fun LookChoice(key: String, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalPb.current
+    Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(width = 64.dp, height = 104.dp).clearAndSetSemantics { }) {
+            val r = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
+            fun page(p: PbColors, left: Float, right: Float) {
+                clipRect(left = left, right = right) {
+                    drawRoundRect(p.bg, cornerRadius = r)
+                    val pad = 8.dp.toPx(); val line = 7.dp.toPx()
+                    drawRoundRect(p.ink, Offset(pad, 16.dp.toPx()), Size(size.width * 0.5f, line), androidx.compose.ui.geometry.CornerRadius(line / 2))
+                    listOf(36, 58, 80).forEach { y -> drawRoundRect(p.surfaceRaised.copy(alpha = 1f).let { if (p === InkColors) androidx.compose.ui.graphics.Color(0xFF2A2A31) else androidx.compose.ui.graphics.Color(0xFFDCDCD8) }, Offset(pad, y.dp.toPx()), Size(size.width - pad * 2, 14.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx())) }
+                }
+            }
+            when (key) { "light" -> page(PaperColors, 0f, size.width); "dark" -> page(InkColors, 0f, size.width); else -> { page(PaperColors, 0f, size.width / 2); page(InkColors, size.width / 2, size.width) } }
+            drawRoundRect(if (selected) c.accent else c.borderControl.copy(alpha = 0.5f), cornerRadius = r, style = Stroke((if (selected) 2.5f else 1f).dp.toPx()))
+        }
+        T(label, PbType.control, if (selected) c.ink else c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
     }
 }
