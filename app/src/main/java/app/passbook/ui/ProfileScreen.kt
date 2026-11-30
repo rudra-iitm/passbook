@@ -100,26 +100,6 @@ private fun Ring(fraction: Float, modifier: Modifier = Modifier) {
 /** The institution in an account name, without "Card" or "Account" after it. */
 private fun bankOfName(account: String): String = Brands.bank(account)?.name ?: account
 
-/** One measure of how complete the ledger is: a ring filled to [fraction] with the percentage inside and its name beneath. */
-@Composable
-private fun HealthRing(fraction: Float, label: String, hue: androidx.compose.ui.graphics.Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalPb.current
-    val pct = (fraction * 100).toInt()
-    Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).clickable(role = Role.Button, onClickLabel = "Open", onClick = onClick)
-        .semantics(mergeDescendants = true) { contentDescription = "$label, $pct percent" }.padding(vertical = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(76.dp).clearAndSetSemantics { }) {
-                val w = 8.dp.toPx()
-                val inset = Offset(w / 2, w / 2); val box = Size(size.width - w, size.height - w)
-                drawArc(c.surfaceRaised, 0f, 360f, false, inset, box, style = Stroke(w))
-                if (fraction > 0f) drawArc(hue, -90f, 360f * fraction.coerceIn(0f, 1f), false, inset, box, style = Stroke(w, cap = StrokeCap.Round))
-            }
-            T("$pct%", PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), maxLines = 1)
-        }
-        T(label, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
-    }
-}
-
 /**
  * The profile page, opened from the avatar on Home: who you are, the places you would go to change how the app is fed,
  * a grid counting what it holds for you, and how complete the ledger is. The gear opens the few settings there are.
@@ -154,107 +134,107 @@ fun ProfileScreen(
     val cards = accounts.filter { it.kind == "card" }
     val fundCount = if (held.isNotEmpty()) held.size else buys.map { it.scheme }.distinct().size
     val connected = emails > 0
-    val hues = PbData.hues(c)
     val chevron: @Composable () -> Unit = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) }
+    val icon: @Composable (Glyph) -> Unit = { g -> Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { LineIcon(g, c.ink, 24.dp) } }
 
-    Screen(c.toneHome, "Profile", root = false, onBack = onClose, trailing = {
-        androidx.compose.material3.FilledTonalIconButton(onClick = { settings = true }, modifier = Modifier.semantics { contentDescription = "Settings" },
-            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.ink.copy(alpha = 0.12f))) { LineIcon(Glyph.Gear, c.ink, 22.dp) }
+    // Laid out after the account pages of TIDE, Vivino, Pinterest and TextNow: a plain name and picture, one quiet button,
+    // figures set straight on the page, then ordinary lists with line icons. Nothing here is decorated.
+    Screen(c.toneNeutral, "", root = false, onBack = onClose, trailing = {
+        androidx.compose.material3.IconButton(onClick = { settings = true }, modifier = Modifier.semantics { contentDescription = "Settings" }) { LineIcon(Glyph.Gear, c.ink, 24.dp) }
     }) {
-        // Who this is: the picture, the name, and the one promise the app makes about where it all lives.
         item(key = "me") {
-            Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(112.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(hues[0], hues[2], hues[1]))), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(104.dp).clip(CircleShape).background(c.bg), contentAlignment = Alignment.Center) { Avatar(size = 96.dp, onClick = { settings = true }) }
+            Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = PbSpace.s4)) {
+                        T(name.ifBlank { "Your profile" }, PbType.titleRoot, maxLines = 2)
+                        T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions, kept on this phone", PbType.body, c.inkMuted, Modifier.padding(top = 2.dp))
+                    }
+                    Avatar(size = 72.dp)
                 }
-                Gap(PbSpace.s3)
-                if (name.isBlank()) PromptChip("Add your name", onClick = { settings = true }) else T(name, PbType.title, maxLines = 1)
-                Gap(PbSpace.s2)
-                DeltaPill("On this phone only", if (rows.isEmpty()) null else "${rows.size} transactions")
+                Gap(PbSpace.s4)
+                androidx.compose.material3.FilledTonalButton(onClick = { settings = true }, shape = CircleShape, modifier = Modifier.height(40.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.surfaceRaised, contentColor = c.ink)) {
+                    androidx.compose.material3.Text(if (name.isBlank()) "Add your name" else "Edit profile", style = PbType.control)
+                }
             }
         }
-        // What the app holds, as four figures in one strip. Each opens the page behind it.
+        // What the app holds: four figures set straight on the page, each opening the page behind it.
         item(key = "counts") {
-            Card(padded = false) {
-                Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
-                    listOf(
-                        Triple(banks.size, "Accounts", openNetWorth), Triple(cards.size, if (cards.size == 1) "Card" else "Cards", openCards),
-                        Triple(fundCount, if (fundCount == 1) "Fund" else "Funds", openInvest), Triple(bills.count { it.status == Bill.ACTIVE }, "Bills", openBills),
-                    ).forEachIndexed { i, (n, label, go) ->
-                        if (i > 0) Box(Modifier.padding(vertical = PbSpace.s4).fillMaxHeight().size(width = 1.dp, height = 1.dp).background(c.hairline))
-                        Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open $label", onClick = go).padding(vertical = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
-                            T(n.toString(), PbType.amountLg, maxLines = 1)
-                            T(label, PbType.caption, c.inkMuted, maxLines = 1)
-                        }
+            Row(Modifier.fillMaxWidth().padding(vertical = PbSpace.s2)) {
+                listOf(
+                    Triple(banks.size, if (banks.size == 1) "Account" else "Accounts", openNetWorth), Triple(cards.size, if (cards.size == 1) "Card" else "Cards", openCards),
+                    Triple(fundCount, if (fundCount == 1) "Fund" else "Funds", openInvest), Triple(bills.count { it.status == Bill.ACTIVE }, "Bills", openBills),
+                ).forEach { (n, label, go) ->
+                    Column(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).clickable(role = Role.Button, onClickLabel = "Open $label", onClick = go).padding(vertical = PbSpace.s2)) {
+                        T(n.toString(), PbType.title, maxLines = 1)
+                        T(label, PbType.caption, c.inkMuted, maxLines = 1)
                     }
                 }
+            }
+        }
+        item(key = "sources") {
+            Card(padded = false) {
+                ValueRow("Gmail", if (connected) "$emails emails · " + (lastSync?.let { "checked ${Dates.shortDateTime(it)}" } ?: "connected") else "Not connected",
+                    onClick = openSources, leading = { Logo(Brands.gmail, "Gmail") }, trailing = { chevron() })
+                Rule(Modifier.padding(start = 68.dp))
                 // The institutions themselves, by their marks.
                 val names = (banks + cards).map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }
-                if (names.isNotEmpty()) {
-                    Rule()
-                    Row(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                        names.take(6).forEach { Logo(Brands.bank(it), it, size = 32.dp) }
-                        T(names.joinToString(", ") { bankOfName(it) }, PbType.caption, c.inkMuted, Modifier.weight(1f).padding(start = PbSpace.s1), maxLines = 2)
-                    }
-                }
+                ValueRow("Accounts and cards", if (names.isEmpty()) "None read yet" else names.joinToString(", ") { bankOfName(it) }, onClick = openNetWorth, leading = { icon(Glyph.Bank) }, trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { names.take(3).forEach { Logo(Brands.bank(it), it, size = 28.dp) } }
+                    chevron()
+                })
+                Rule(Modifier.padding(start = 68.dp))
+                ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openSources, leading = { icon(Glyph.Search) }, trailing = { chevron() })
+                Rule(Modifier.padding(start = 68.dp))
+                val read = docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }
+                ValueRow("Statements", if (read == 0) "None read yet" else "$read read", onClick = openSources, leading = { icon(Glyph.Doc) }, trailing = { chevron() })
             }
         }
-        // How complete the ledger is, as three rings side by side.
+        item(key = "keep") {
+            Card(padded = false) {
+                ValueRow("Backup", backupLine, subtitleColor = if (backupAt == null) c.stale else null, onClick = openBackup, leading = { icon(Glyph.Copy) }, trailing = { chevron() })
+                Rule(Modifier.padding(start = 68.dp))
+                ValueRow("Documents", if (documentCount == 0) "Payslips, statements, receipts" else "$documentCount ${if (documentCount == 1) "file" else "files"} kept", onClick = openDocuments, leading = { icon(Glyph.Doc) }, trailing = { chevron() })
+                Rule(Modifier.padding(start = 68.dp))
+                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { icon(Glyph.Bell) }, trailing = { chevron() })
+            }
+        }
+        // How complete the ledger is: three plain measures, each a line and a percentage.
         if (rows.isNotEmpty()) item(key = "health") {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Ledger health", Modifier.weight(1f))
-                    InfoButton("Ledger health", listOf(
+                    T("Ledger", PbType.bodyStrong, modifier = Modifier.weight(1f))
+                    InfoButton("Ledger", listOf(
                         "How complete the ledger is, out of ${rows.size} transactions.",
                         "Categorised: has a category, whether chosen by Gemini, by a rule or by you.",
                         "Named: the other party is known, not just a reference or handle.",
                         "Confirmed: also found on a bank or card statement, not only in an alert email.",
                     ))
                 }
-                Gap(PbSpace.s3)
                 val total = rows.size.toFloat()
-                Row(Modifier.fillMaxWidth()) {
-                    HealthRing(rows.count { it.categoryId != null } / total, "Categorised", hues[0], openLedger, Modifier.weight(1f))
-                    HealthRing(rows.count { it.payee != null || it.isOwnTransfer } / total, "Named", hues[3], openLedger, Modifier.weight(1f))
-                    HealthRing(rows.count { it.inStatement } / total, "Confirmed", c.gain, openSources, Modifier.weight(1f))
+                listOf(
+                    Triple(rows.count { it.categoryId != null } / total, "Categorised", openLedger),
+                    Triple(rows.count { it.payee != null || it.isOwnTransfer } / total, "Payee named", openLedger),
+                    Triple(rows.count { it.inStatement } / total, "Confirmed by a statement", openSources),
+                ).forEach { (f, label, go) ->
+                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open", onClick = go).padding(vertical = PbSpace.s2)) {
+                        Row { T(label, PbType.body, modifier = Modifier.weight(1f)); T("${(f * 100).toInt()}%", PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted) }
+                        Box(Modifier.padding(top = PbSpace.s2).fillMaxWidth().height(4.dp).clip(CircleShape).background(c.surfaceRaised)) {
+                            Box(Modifier.fillMaxWidth(f.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(c.ink))
+                        }
+                    }
                 }
             }
         }
-        section("Where it comes from")
-        item(key = "sources") {
-            Card(padded = false) {
-                ValueRow("Gmail", if (connected) "$emails emails · " + (lastSync?.let { "checked ${Dates.shortDateTime(it)}" } ?: "connected") else "Not connected",
-                    onClick = openSources, leading = { Logo(Brands.gmail, "Gmail") }, trailing = { Pill(if (connected) "Connected" else "Connect", if (connected) PillTone.Ok else PillTone.Stale); chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone",
-                    onClick = openSources, leading = { IconTile(Glyph.Spark, hues[0]) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                val read = docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }
-                ValueRow("Statements", if (read == 0) "None read yet" else "$read read", onClick = openSources, leading = { IconTile(Glyph.Doc, hues[1]) }, trailing = { chevron() })
-            }
-        }
-        section("Yours to keep")
-        item(key = "keep") {
-            Card(padded = false) {
-                ValueRow("Backup", backupLine, subtitleColor = if (backupAt == null) c.stale else null, onClick = openBackup, leading = { IconTile(Glyph.Copy, c.gain) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Documents", if (documentCount == 0) "Payslips, statements, receipts" else "$documentCount ${if (documentCount == 1) "file" else "files"} kept",
-                    onClick = openDocuments, leading = { IconTile(Glyph.Doc, hues[2]) }, trailing = { chevron() })
-                Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { IconTile(Glyph.Bell, hues[1]) }, trailing = { chevron() })
-            }
-        }
-        section("App")
         item(key = "app") {
             Card(padded = false) {
-                ValueRow("Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "Same as phone" }, onClick = { settings = true }, leading = { IconTile(Glyph.Gear, hues[4]) }, trailing = { chevron() })
+                ValueRow("Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "Same as phone" }, onClick = { settings = true }, leading = { icon(Glyph.Gear) }, trailing = { chevron() })
                 Rule(Modifier.padding(start = 68.dp))
-                ValueRow("How a sync works", "The stages, shown with sample data", onClick = openPreview, leading = { IconTile(Glyph.Hourglass, hues[7]) }, trailing = { chevron() })
+                ValueRow("How a sync works", "The stages, shown with sample data", onClick = openPreview, leading = { icon(Glyph.Hourglass) }, trailing = { chevron() })
             }
         }
         item(key = "foot") {
-            T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() + " · Your ledger is stored only on this phone.",
-                PbType.caption, c.inkFaint, Modifier.fillMaxWidth().padding(top = PbSpace.s2, start = PbSpace.s1))
+            T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(), PbType.caption, c.inkFaint, Modifier.fillMaxWidth().padding(top = PbSpace.s2, start = PbSpace.s1))
         }
     }
 

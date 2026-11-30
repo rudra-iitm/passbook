@@ -43,19 +43,22 @@ object Brands {
         "au small" to Brand("AU Small Finance Bank", "aubank.in"), "rbl" to Brand("RBL Bank", "rblbank.com"), "hsbc" to Brand("HSBC", "hsbc.co.in"),
         "standard chartered" to Brand("Standard Chartered", "sc.com"), "american express" to Brand("American Express", "americanexpress.com"), "amex" to Brand("American Express", "americanexpress.com"),
         "dbs" to Brand("DBS Bank", "dbs.com"), "paytm" to Brand("Paytm", "paytm.com"),
+        "federal" to Brand("Federal Bank", "federalbank.co.in", res = app.passbook.R.drawable.logo_federal),
     )
 
     /**
      * Fund houses, matched on how a scheme name begins ("Parag Parikh Flexi Cap Fund" is PPFAS). Where the fund house shares its
      * bank's mark, the bundled bank mark is used. Each domain was checked to serve an icon of at least 24px; houses whose site
-     * serves less (UTI, Mirae, Franklin) are left out and show their initials.
+     * serves less (UTI, Mirae, Franklin, Sundaram, Aditya Birla) have their mark bundled instead.
      */
     private val funds = listOf(
         "parag parikh" to Brand("PPFAS Mutual Fund", "amc.ppfas.com"), "ppfas" to Brand("PPFAS Mutual Fund", "amc.ppfas.com"),
         "hdfc" to Brand("HDFC Mutual Fund", "hdfcfund.com"), "sbi" to Brand("SBI Mutual Fund", "sbimf.com", res = app.passbook.R.drawable.logo_sbi),
         "icici prudential" to Brand("ICICI Prudential Mutual Fund", "www.icicipruamc.com"), "nippon" to Brand("Nippon India Mutual Fund", "mf.nipponindiaim.com"),
         "axis" to Brand("Axis Mutual Fund", "axismf.com"), "kotak" to Brand("Kotak Mutual Fund", "kotakmf.com"), "motilal oswal" to Brand("Motilal Oswal Mutual Fund", "motilaloswalmf.com"),
-        "quant" to Brand("quant Mutual Fund", "quantmutual.com"), "dsp" to Brand("DSP Mutual Fund", "dspim.com"), "aditya birla" to Brand("Aditya Birla Sun Life Mutual Fund", "adityabirlacapital.com"),
+        "quant" to Brand("quant Mutual Fund", "quantmutual.com"), "dsp" to Brand("DSP Mutual Fund", "dspim.com"), "aditya birla" to Brand("Aditya Birla Sun Life Mutual Fund", "adityabirlacapital.com", res = app.passbook.R.drawable.logo_absl),
+        "uti" to Brand("UTI Mutual Fund", "utimf.com", res = app.passbook.R.drawable.logo_uti), "mirae" to Brand("Mirae Asset Mutual Fund", "miraeassetmf.co.in", res = app.passbook.R.drawable.logo_mirae),
+        "franklin" to Brand("Franklin Templeton Mutual Fund", "franklintempletonindia.com", res = app.passbook.R.drawable.logo_franklin), "sundaram" to Brand("Sundaram Mutual Fund", "sundarammutual.com", res = app.passbook.R.drawable.logo_sundaram),
         "tata" to Brand("Tata Mutual Fund", "tatamutualfund.com"), "bandhan" to Brand("Bandhan Mutual Fund", "bandhanmutual.com"), "canara robeco" to Brand("Canara Robeco Mutual Fund", "canararobeco.com"),
         "edelweiss" to Brand("Edelweiss Mutual Fund", "edelweissmf.com"), "invesco" to Brand("Invesco Mutual Fund", "invescomutualfund.com"), "navi" to Brand("Navi Mutual Fund", "navi.com"),
         "zerodha" to Brand("Zerodha Fund House", "zerodhafundhouse.com"), "groww" to Brand("Groww Mutual Fund", "groww.in", res = app.passbook.R.drawable.logo_groww),
