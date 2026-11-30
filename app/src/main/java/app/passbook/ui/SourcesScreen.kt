@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import app.passbook.PassbookApp
 import app.passbook.ai.Pipeline
 import app.passbook.ui.workflow.WorkflowStatusCard
@@ -324,7 +325,10 @@ private fun StartRow(title: String, caption: String, selected: Boolean, onClick:
 fun StatementsScreen(onBack: () -> Unit) {
     val c = LocalPb.current
     val step by SyncState.step.collectAsStateWithLifecycle()
-    Screen(c.toneSources, "Statements", root = false, onBack = onBack) { item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true) } }
+    Screen(c.toneSources, "Statements", root = false, onBack = onBack) {
+        item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true) }
+        item(key = "add") { AddStatement() }
+    }
 }
 
 /** How emails are read, the Gemini key, and reading everything again. */
@@ -540,5 +544,49 @@ private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (Strin
             PrimaryButton("Save key and read emails", { onSaveKey(draft); draft = "" }, enabled = draft.trim().length >= 20)
             if (draft.isNotEmpty() && draft.trim().length < 20) { Gap(PbSpace.s2); T("That looks too short to be an API key.", PbType.caption, c.stale) }
         }
+    }
+}
+
+/**
+ * For a bank that emails a link to its statement and attaches nothing (HDFC's SmartStatement): the owner downloads the PDF from
+ * the bank's page and adds it here. It is then read and checked exactly like an attached one.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun AddStatement() {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val host = context.applicationContext as PassbookApp
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val accounts by remember(host) { host.db.dao().accounts() }.collectAsStateWithLifecycle(emptyList())
+    val banks = remember(accounts) { accounts.filter { it.kind == "bank" || it.kind == "card" }.map { it.name.removeSuffix(" Card") }.distinct() }
+    var bank by remember { mutableStateOf<String?>(null) }
+    var said by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        val forBank = bank
+        if (uri == null || forBank == null) return@rememberLauncherForActivityResult
+        val name = runCatching { context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: "statement.pdf"
+        scope.launch {
+            val refusal = app.passbook.statements.Statements.addByHand(host, host.statements.dao(), uri, forBank, name)
+            failed = refusal != null
+            said = refusal ?: "Added. It is being opened and read now; if it needs a password, the card above will ask."
+            if (refusal == null) app.passbook.sync.SyncWork.now(host, fetch = false)
+        }
+    }
+    Card {
+        T("Add a statement yourself", PbType.heading)
+        Gap(PbSpace.s1)
+        T("Some banks email a link to the statement and attach nothing. Open that link, download the PDF, then add it here.", PbType.caption, c.inkMuted)
+        if (banks.isEmpty()) { Gap(PbSpace.s2); T("An account must be known first; it appears after the first sync.", PbType.caption, c.inkMuted); return@Card }
+        Gap(PbSpace.s3)
+        T("Which bank is it from?", PbType.body)
+        Gap(PbSpace.s2)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            banks.forEach { b -> Chip(b, selected = b == bank, onClick = { bank = b }) }
+        }
+        Gap(PbSpace.s3)
+        PrimaryButton("Choose the PDF", { said = null; pick.launch(arrayOf("application/pdf")) }, enabled = bank != null)
+        said?.let { Gap(PbSpace.s2); T(it, PbType.caption, if (failed) c.stale else c.inkMuted) }
     }
 }

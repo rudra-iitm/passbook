@@ -41,6 +41,33 @@ object Statements {
         return flat.substring(start, minOf(flat.length, start + 520)).trim()
     }
 
+    /** The sender recorded for a statement the owner added from a file. */
+    const val ADDED = "added by you"
+
+    /** What can be said of a file before it is accepted as a statement. Null when it is fine. */
+    internal fun refusal(head: ByteArray, size: Long): String? = when {
+        size > 12L * 1024 * 1024 -> "The file is larger than a statement can be (12 MB)."
+        head.size < 5 || String(head, 0, 5, Charsets.ISO_8859_1) != "%PDF-" -> "That file is not a PDF."
+        else -> null
+    }
+
+    /**
+     * Takes in a statement PDF the owner picked, for banks that send a link and no attachment. [institution] is the bank's name
+     * as its account is listed. The file is copied into the app and then opened and read exactly like an emailed statement.
+     * Returns why it was refused, or null when it was taken.
+     */
+    suspend fun addByHand(context: Context, dao: StatementDao, uri: android.net.Uri, institution: String, name: String): String? = withContext(Dispatchers.IO) {
+        val bytes = try { context.contentResolver.openInputStream(uri)?.use { input -> val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
+            while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); if (out.size() > 12L * 1024 * 1024) break }
+            out.toByteArray() } } catch (e: java.io.IOException) { null } ?: return@withContext "The file could not be opened."
+        refusal(bytes.copyOf(minOf(bytes.size, 5)), bytes.size.toLong())?.let { return@withContext it }
+        val now = System.currentTimeMillis()
+        val id = "added-$now:0"
+        file(context, id).writeBytes(bytes)
+        dao.upsert(StatementDoc(id, "added-$now", ADDED, name.take(80), name.take(80).ifEmpty { "statement.pdf" }, now, null, StatementDoc.LOCKED, institution = institution))
+        null
+    }
+
     private const val LINK_FAILED = "The statement is a link in the email and could not be fetched:"
 
     /** Downloads statement PDFs not seen before. Returns how many were added. */
@@ -104,7 +131,9 @@ object Statements {
             val f = file(context, doc.id)
             if (!f.exists()) { dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "The downloaded file is missing.")); continue }
             // One sender can use more than one password (a monthly statement and one asked for on demand), so every saved one is tried.
-            val saved = secrets.statementPasswords(doc.sender)
+            // A statement added by hand is tried with its own saved passwords and then with those already saved for the same bank's emails.
+            val saved = secrets.statementPasswords(doc.sender) + (if (doc.sender != ADDED) emptyList() else
+                dao.allDocs().map { it.sender }.distinct().filter { it != ADDED && Institutions.of(it) == doc.institution }.flatMap { secrets.statementPasswords(it) })
             var r = PdfText.extract(context, f, null)
             if (r is PdfText.Result.NeedsPassword && saved.isNotEmpty()) {
                 // Banks differ on capitals; the same letters are tried in the three usual shapes.
@@ -233,7 +262,8 @@ $part
             }
             dao.saveReading(doc.copy(
                 status = if (rows.isEmpty() && unreadable == parts.size) StatementDoc.FAILED else StatementDoc.READ,
-                institution = Institutions.of(doc.sender) ?: head.institution.trim().ifEmpty { null }, accountKind = if (card) "card" else "bank", last4 = last4,
+                // A statement the owner added says which bank it is for when it is added; that is not left to a reading of its text.
+                institution = Institutions.of(doc.sender) ?: doc.institution?.takeIf { doc.sender == ADDED } ?: head.institution.trim().ifEmpty { null }, accountKind = if (card) "card" else "bank", last4 = last4,
                 periodFrom = day(head.periodFrom) ?: rows.minOfOrNull { it.day }, periodTo = day(head.periodTo) ?: rows.maxOfOrNull { it.day },
                 openingMinor = a.openingMinor, closingMinor = a.closingMinor, rows = rows.size, dropped = dropped, balanced = a.balanced, note = notes.joinToString(" ").ifEmpty { null },
             ), rows)
