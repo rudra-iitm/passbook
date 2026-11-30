@@ -16,7 +16,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -40,6 +43,11 @@ private const val ARC_FROM = 205f      // degrees, measured anticlockwise from t
 private const val ARC_SPAN = 230f      // swept clockwise over the top to the right foot
 private const val SWEEP_S = 1.5f       // a wave's journey along the arc
 private const val CYCLE_S = 3.1f       // a wave and the rest after it
+private const val FLIGHT_S = 1.15f     // the plane's lap when the service changes
+
+// A paper plane on a 20-unit grid, nose toward +x.
+private val planeBody = Path().apply { moveTo(12f, 0f); lineTo(-10f, -9f); lineTo(-5f, 0f); lineTo(-10f, 9f); close() }
+private val planeFold = Path().apply { moveTo(12f, 0f); lineTo(-5f, 0f); lineTo(-10f, 9f); close() }
 
 /**
  * A horseshoe of coins. Each coin has a bright face and a dim one and turns over in space to show the other.
@@ -51,7 +59,7 @@ private const val CYCLE_S = 3.1f       // a wave and the rest after it
  * A hairline inside the row follows the same journey. Decorative: the words beneath carry the meaning.
  */
 @Composable
-fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null) {
+fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null, hue: Color? = null) {
     val c = LocalPb.current
     val still = reducedMotion()
     val nowState by rememberUpdatedState(state)
@@ -98,7 +106,7 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
             // The middle coin: when its face is out of date it turns over once, changing face as it passes edge-on.
             if (flip[0] == 0f && centre[0] != nowFace) { centre[1] = nowFace; flip[0] = 0.0001f }
             if (flip[0] > 0f) {
-                flip[0] += dt / 0.62f
+                flip[0] += dt / FLIGHT_S
                 if (flip[0] >= 0.5f) centre[0] = centre[1]
                 if (flip[0] >= 1f) flip[0] = 0f
             }
@@ -106,9 +114,13 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
         }
     }
 
-    val bright = c.ink
-    val dim = lerp(c.bg, c.ink, 0.26f)
-    val rim = lerp(c.bg, c.ink, 0.52f)
+    // The row takes the colour of the chapter it is in; the middle coin stays white so every service's mark reads on it.
+    val tone by animateColorAsState(when (state) { OpState.Done -> c.gain; OpState.Failed, OpState.Empty -> c.stale; else -> hue ?: c.ink }, tween(if (still) 0 else 520), label = "coin-hue")
+    val bright = tone
+    val dim = lerp(c.bg, tone, 0.24f)
+    val rim = lerp(c.bg, tone, 0.58f)
+    val paper = c.ink
+    val paperRim = lerp(c.bg, c.ink, 0.52f)
     val hair = c.ink.copy(alpha = 0.42f)
     Box(modifier.fillMaxWidth().clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(width = 236.dp, height = 176.dp)) {
@@ -121,12 +133,14 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
             val resting = nowState == OpState.Running && nowProgress == null
             val fade = if (resting) (1f - ((clock[0] % CYCLE_S) - SWEEP_S - 0.5f) / 0.6f).coerceIn(0f, 1f) else 1f
             val inner = ring * 0.56f
-            if (clock[1] > 0.004f && fade > 0f) drawArc(hair.copy(alpha = hair.alpha * fade), startAngle = 360f - ARC_FROM + 25f, sweepAngle = 360f * clock[1], useCenter = false,
+            if (clock[1] > 0.004f && fade > 0f && flip[0] == 0f) drawArc(hair.copy(alpha = hair.alpha * fade), startAngle = 360f - ARC_FROM + 25f, sweepAngle = 360f * clock[1], useCenter = false,
                 topLeft = Offset(mid.x - inner, mid.y - inner), size = Size(inner * 2, inner * 2), style = Stroke(1.25.dp.toPx(), cap = StrokeCap.Round))
 
+            // A change of service is a short flight: a paper plane takes off beside the middle coin, flies one lap inside the row
+            // drawing its trail, and the coin turns over to the new mark as the plane goes past the far side.
+            val lap = flip[0]
             if (centre[0] != NONE) {
-                // Eased, so the coin leaves slowly, whips through edge-on and settles.
-                val u = flip[0].let { it * it * (3f - 2f * it) }
+                val u = ((lap - 0.28f) / 0.44f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
                 val phi = u * PI.toFloat()
                 val tilt = sin(phi)
                 val big = ring * 0.37f * (1f + 0.12f * tilt)
@@ -134,14 +148,30 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 val thick = big * 0.16f * tilt
                 val quiet = nowState == OpState.Failed || nowState == OpState.Empty
                 if (thick > 0.3f) {
-                    drawOval(rim, Offset(mid.x - w + thick, mid.y - big), Size(w * 2, big * 2))
-                    drawRect(rim, Offset(mid.x, mid.y - big * faceBand(w, big)), Size(thick, big * 2 * faceBand(w, big)))
+                    drawOval(paperRim, Offset(mid.x - w + thick, mid.y - big), Size(w * 2, big * 2))
+                    drawRect(paperRim, Offset(mid.x, mid.y - big * faceBand(w, big)), Size(thick, big * 2 * faceBand(w, big)))
                 }
-                drawOval(lerp(if (quiet) dim else bright, rim, 0.30f * tilt), Offset(mid.x - w, mid.y - big), Size(w * 2, big * 2))
+                drawOval(lerp(if (quiet) paperRim else paper, paperRim, 0.30f * tilt), Offset(mid.x - w, mid.y - big), Size(w * 2, big * 2))
                 val art = big * 1.06f
+                val shown = if (lap in 0.0001f..0.5f) centre[0] else if (lap > 0.5f) centre[1] else centre[0]
                 withTransform({ scale(w / big, 1f, mid); translate(mid.x - art / 2f, mid.y - art / 2f) }) {
-                    if (centre[0] == TICK) drawPath(Path().apply { moveTo(art * 0.24f, art * 0.52f); lineTo(art * 0.43f, art * 0.70f); lineTo(art * 0.78f, art * 0.32f) }, c.bg, style = Stroke(art * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    else drawMarkAt(Mark.entries[centre[0]], art, c.bg)
+                    if (shown == TICK) drawPath(Path().apply { moveTo(art * 0.24f, art * 0.52f); lineTo(art * 0.43f, art * 0.70f); lineTo(art * 0.78f, art * 0.32f) }, c.bg, style = Stroke(art * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    else if (shown != NONE) drawMarkAt(Mark.entries[shown], art, c.bg)
+                }
+            }
+            if (lap > 0f) {
+                val e = lap * lap * (3f - 2f * lap)
+                val at = -90f + 360f * e                                  // degrees clockwise from twelve o'clock, as drawArc measures
+                val show = (lap / 0.12f).coerceAtMost(1f) * ((1f - lap) / 0.12f).coerceAtMost(1f)
+                val tail = 110f * sin(lap * PI.toFloat())                 // longest at full speed
+                for (n in 0 until 10) drawArc(tone.copy(alpha = show * 0.85f * (n + 1) / 10f), startAngle = at - tail + tail * n / 10f, sweepAngle = tail / 10f + 0.6f, useCenter = false,
+                    topLeft = Offset(mid.x - inner, mid.y - inner), size = Size(inner * 2, inner * 2), style = Stroke(2.dp.toPx(), cap = StrokeCap.Butt))
+                val rad = at * PI.toFloat() / 180f
+                val p = Offset(mid.x + inner * cos(rad), mid.y + inner * sin(rad))
+                val k = r * 0.105f * (0.6f + 0.4f * show)
+                withTransform({ translate(p.x, p.y); rotate(at + 90f, Offset.Zero); scale(k, k, Offset.Zero) }) {
+                    drawPath(planeBody, paper.copy(alpha = show))
+                    drawPath(planeFold, paperRim.copy(alpha = show))
                 }
             }
 

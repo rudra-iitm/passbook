@@ -127,7 +127,7 @@ internal fun DrawScope.drawMarkAt(which: Mark, size: Float, ink: Color) {
 /** The moving figure above a stage's words. */
 @Composable
 fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier, progress: Float? = null) =
-    CoinArc(state, progress, modifier, if (stage == WorkflowStage.Complete && state == OpState.Done) null else markOf(stage))
+    CoinArc(state, progress, modifier, if (stage == WorkflowStage.Complete && state == OpState.Done) null else markOf(stage), hueOf(stage.group))
 
 private fun markOf(stage: WorkflowStage): Mark = when (stage) {
     WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive -> Mark.Drive
