@@ -291,11 +291,22 @@ class LedgerEndToEndTest {
 
     private fun line(day: Int, rupees: Long, text: String, n: Int) = Ingest.StatementLine(LocalDate.of(2026, 2, day), rupees * 100, text, null, null, "CARD", null, null, n)
 
-    @Test fun aStatementWhoseTotalsDoNotAddUpAddsNoRowsAndNoBalance() = runBlocking {
+    @Test fun aStatementWhoseTotalsDoNotAddUpKeepsItsRowsAndBalanceMarkedUnchecked() = runBlocking {
+        // An owner whose only record of this card is a statement stored as not adding up: its money stays, and says it is unchecked.
         alert(10, -100, "Cafe Aroma", "Eating out")             // something on the bank account, so the ledger is not empty
         Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, balanced = false, rows = listOf(line(12, -2_499, "AMAZON PAY INDIA", 1)))))
-        assertEquals(1, rows().size)
-        assertNull(db.dao().accounts().first().single { it.kind == "card" }.balanceMinor)
+        assertEquals(2, rows().size)
+        val row = rows().single { it.amountMinor == -249_900L }
+        assertEquals("From a statement that does not add up; this row is unchecked.", db.dao().txnNote(row.id).first())
+        val card = db.dao().accounts().first().single { it.kind == "card" }
+        assertEquals(-4_000_000L, card.balanceMinor); assertNull(card.reconciledTo)
+        assertEquals("statement that does not add up", card.balanceSource)
+    }
+
+    @Test fun aCardBillIsStillRecognisedFromAStatementThatDoesNotAddUp() = runBlocking {
+        alert(10, -40_000, "BillDesk", null, last4 = "4821")     // the bill, paid from the bank through a gateway, after the statement closed
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, balanced = false, rows = listOf(line(12, -2_499, "AMAZON PAY INDIA", 1)))))
+        assertEquals("Card payment", rows().single { it.amountMinor == -4_000_000L }.categoryName)
     }
 
     @Test fun aStatementWithNoTotalsToCheckGivesAnUncheckedBalance() = runBlocking {

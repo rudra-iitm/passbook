@@ -52,6 +52,8 @@ object Ingest {
         var check: Boolean = false,
     )
 
+    const val UNCHECKED_ROW = "From a statement that does not add up; this row is unchecked."
+
     /** The category source of a transaction kept as filed but waiting in the review queue for the owner to confirm it. */
     const val CHECK = "check"
 
@@ -159,14 +161,13 @@ object Ingest {
                 if (hit != null) {
                     hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); matched.merge(s.docId, 1, Int::plus)
                     if (Reconcile.isStanding(row.description)) hit.standing = true
-                } else if (s.balanced == false) {
-                    // Its totals were printed and do not add up, so it was misread somewhere: it may confirm an alert, never add money.
-                    local.merge(k, -1, Int::plus)
                 } else {
                     val a = accounts.getValue(accountId)
                     val r = Readers.BankTxn(a.name, a.kind, a.masked, row.amountMinor, null, row.day, row.payee, null, row.mode ?: "OTHER", row.reference, row.description)
                     pending += Pending(accountId, r, row.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli(), s.origin, s.receivedAt,
                         Seed.categories.firstOrNull { it.name == row.category }?.id, "cloud", s, row, fromStatement = true, standing = Reconcile.isStanding(row.description))
+                    // A statement whose printed totals do not add up had a row misread somewhere. Each row is still printed on it and is
+                    // often the only record of that money: it is added, and its note (written below) says it is unchecked.
                     added.merge(s.docId, 1, Int::plus)
                 }
             }
@@ -210,7 +211,7 @@ object Ingest {
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
         val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
         run {
-            val cardBills = statements.filter { it.kind == "card" && it.balanced != false && it.to != null && (it.closingMinor ?: 0) < 0 && statementAccount[it.docId] != null }
+            val cardBills = statements.filter { it.kind == "card" && it.to != null && (it.closingMinor ?: 0) < 0 && statementAccount[it.docId] != null }
             val fromBank = pending.withIndex().filter { (_, p) -> accounts.getValue(p.accountId).kind == "bank" && p.reading.amountMinor < 0 && p.source != "transfer" && p.source != "match" }
             val settled = Reconcile.billPayments(cardBills.map { Reconcile.Bill(it.docId, -it.closingMinor!!, it.to!!) }, fromBank.map { (i, p) -> Reconcile.Paid(i, -p.reading.amountMinor, p.reading.day) })
             for ((i, docId) in settled) {
@@ -296,9 +297,10 @@ object Ingest {
         }
 
         // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
-        // up confirms it; one with no totals to check is used but said to be unchecked; one whose totals do not add up is not used.
-        for ((accountId, list) in statements.filter { it.closingMinor != null && it.to != null && it.balanced != false && statementAccount[it.docId] != null }.groupBy { statementAccount.getValue(it.docId) }) {
-            val s = list.maxBy { it.to!! }
+        // up confirms it (reconciledTo). One with no totals to check, or whose totals do not add up, still gives its closing balance,
+        // which may be the only one known, and says which it is.
+        for ((accountId, list) in statements.filter { it.closingMinor != null && it.to != null && statementAccount[it.docId] != null }.groupBy { statementAccount.getValue(it.docId) }) {
+            val s = list.maxWith(compareBy<Statement> { it.to!! }.thenBy { it.balanced == true })
             val a = accounts.getValue(accountId)
             val end = s.to!!.plusDays(1).atStartOfDay(IST).toInstant().toEpochMilli() - 1
             val since = pending.filter { it.accountId == accountId && it.reading.day > s.to }
@@ -315,7 +317,7 @@ object Ingest {
                 }.sumOf { -it.reading.amountMinor }
             }
             val checked = s.balanced == true
-            val from = if (checked) "statement" else "statement (not checked)"
+            val from = when (s.balanced) { true -> "statement"; false -> "statement that does not add up"; null -> "statement (not checked)" }
             accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { checked })
             else a.copy(balanceMinor = s.closingMinor!! + since.sumOf { it.reading.amountMinor } + paid, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: end,
                 balanceSource = (if (since.isEmpty()) from else "$from plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
@@ -359,7 +361,8 @@ object Ingest {
             while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
             val id = dao.insertTxn(
                 Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
-                    mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey), note = p.note)
+                    mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
+                    note = listOfNotNull(p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }).joinToString(" ").ifEmpty { null })
             )
             val records = ArrayList<RawRecord>(2)
             if (!p.fromStatement) records += RawRecord(txnId = id, kind = "email", origin = p.sender, receivedAt = p.receivedAt, locator = null, rawText = r.source)
