@@ -91,16 +91,6 @@ private fun DrawScope.trend(points: List<TrendPoint>, color: Color, top: Float, 
     return at
 }
 
-/** A small trend with no axes, drawn edge to edge. It shows the shape of an account at a glance; the figures are beside it. */
-@Composable
-fun Sparkline(points: List<TrendPoint>, modifier: Modifier = Modifier, color: Color = LocalPb.current.accent, solid: Boolean = false, fill: Boolean = true, endDot: Boolean = false) {
-    val ground = LocalPb.current.bg
-    Canvas(modifier.clearAndSetSemantics { }) {
-        // With an end dot the line stops short of the edge, so the newest value is a visible point and not a line running off the card.
-        val at = trend(points, color, 6.dp.toPx(), size.height - 10.dp.toPx(), 2.dp.toPx(), fill = fill, solid = solid, right = if (endDot) size.width - 6.dp.toPx() else size.width)
-        if (endDot && at.size > 1) { drawCircle(ground, 6.dp.toPx(), at.last()); drawCircle(color, 4.dp.toPx(), at.last()) }
-    }
-}
 
 /**
  * The full-size trend. Touch and drag across it to read any point: [onSelect] reports the point under the finger

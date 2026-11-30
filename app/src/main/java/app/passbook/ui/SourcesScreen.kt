@@ -2,12 +2,6 @@ package app.passbook.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,14 +11,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,17 +29,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
@@ -146,9 +131,8 @@ private fun rememberSourcesDao(): SourcesDao {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesScreen(
-    dao: PassbookDao, status: GmailStatus, onSync: () -> Unit, openSender: (String) -> Unit,
-    reader: Pipeline.Status, hasKey: Boolean, onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit,
-    openPreview: () -> Unit = {}, openStatements: () -> Unit = {}, openReader: () -> Unit = {}, openSenders: () -> Unit = {},
+    dao: PassbookDao, status: GmailStatus, onSync: () -> Unit, reader: Pipeline.Status, hasKey: Boolean,
+    openStatements: () -> Unit = {}, openReader: () -> Unit = {}, openSenders: () -> Unit = {},
 ) {
     val c = LocalPb.current
     val sources = rememberSourcesDao()
@@ -181,7 +165,6 @@ fun SourcesScreen(
     val firstConnect = count == 0 && !needsApproval && view !is SyncView.Failed
     val extraAccounts by app.passbook.sync.GmailAccounts.extra.collectAsStateWithLifecycle()
     var accountsSheet by remember { mutableStateOf(false) }
-    val readAgain = { if (!busy) { tapped = true; onReadAgain() } }
 
     Screen(c.toneSources, "Sources", root = true) {
         item(key = "status") {
@@ -213,7 +196,7 @@ fun SourcesScreen(
                 // The illustration belongs to the work: it is shown while a run is going and when one needs you, not as decoration afterwards.
                 val workflow = liveWorkflowStatus(status, reader, step, phase, starting = busy, outcome = outcome, connected = count > 0, needsApproval = needsApproval, docs = statementDocs)
                 when {
-                    workflow != null && (busy || workflow.state == OpState.Failed || workflow.state == OpState.Empty) -> WorkflowStatusCard(workflow, panel = false)
+                    workflow != null && (busy || workflow.state == OpState.Failed || workflow.state == OpState.Empty) -> WorkflowStatusCard(workflow)
                     view is SyncView.Result -> Row {
                         Field("Last sync", whenText(view.outcome.at).replaceFirstChar { it.uppercase() }, Modifier.weight(1f))
                         Field("Result", view.outcome.headline(), Modifier.weight(1f))
@@ -360,7 +343,7 @@ fun ReaderScreen(dao: PassbookDao, reader: Pipeline.Status, hasKey: Boolean, onS
 
 /** Who the stored emails came from. Each sender opens its emails and what was read from them. */
 @Composable
-fun SendersScreen(dao: PassbookDao, onBack: () -> Unit, openSender: (String) -> Unit) {
+fun SendersScreen(onBack: () -> Unit, openSender: (String) -> Unit) {
     val c = LocalPb.current
     val sources = rememberSourcesDao()
     val senders by sources.senderSummaries().collectAsStateWithLifecycle(emptyList())
@@ -399,7 +382,7 @@ private fun SenderRow(s: SenderSummary, onClick: () -> Unit) {
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
-fun EmailsScreen(dao: PassbookDao, sender: String, onBack: () -> Unit) {
+fun EmailsScreen(sender: String, onBack: () -> Unit) {
     val c = LocalPb.current
     val sources = rememberSourcesDao()
     val emails by sources.emailsWithReadings(sender).collectAsStateWithLifecycle(emptyList())

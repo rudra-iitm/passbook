@@ -173,7 +173,6 @@ suspend fun PassbookDao.decide(t: TxnRow, categoryId: Long, applyToSimilar: Bool
     applyRules(); applyTxnChoices(); applyTxnIdChoices()
 }
 
-data class SenderCount(val sender: String, val senderName: String, val total: Int, val candidates: Int, val latest: Long)
 
 data class CategoryTotal(val categoryId: Long?, val name: String?, val totalMinor: Long, val count: Int)
 data class TxnRow(
@@ -200,16 +199,10 @@ interface PassbookDao {
     @Query("SELECT * FROM Category ORDER BY name") fun categories(): Flow<List<Category>>
     @Query("SELECT COUNT(*) FROM Txn") suspend fun txnCount(): Int
 
-    @Query("SELECT COALESCE(SUM(-t.amountMinor), 0) FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId WHERE t.cashflowMonth = :month AND $IS_SPEND")
-    fun monthSpend(month: String): Flow<Long>
 
-    @Query("SELECT t.categoryId AS categoryId, c.name AS name, SUM(-t.amountMinor) AS totalMinor, COUNT(*) AS count FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId WHERE t.cashflowMonth = :month AND $IS_SPEND GROUP BY t.categoryId ORDER BY totalMinor DESC")
-    fun breakdown(month: String): Flow<List<CategoryTotal>>
 
     @Query("$TXN_ROW ORDER BY t.postedAt DESC") fun allTxns(): Flow<List<TxnRow>>
 
-    @Query("$TXN_ROW WHERE t.cashflowMonth = :month AND $IS_SPEND AND ((:categoryId IS NULL AND t.categoryId IS NULL) OR t.categoryId = :categoryId) ORDER BY t.postedAt DESC")
-    fun spendTxns(month: String, categoryId: Long?): Flow<List<TxnRow>>
 
     @Query("$TXN_ROW WHERE t.id = :id") fun txn(id: Long): Flow<TxnRow?>
     @Query("SELECT note FROM Txn WHERE id = :id") fun txnNote(id: Long): Flow<String?>
@@ -222,7 +215,6 @@ interface PassbookDao {
     @Query("SELECT MAX(postedAt) FROM Txn") fun latestTxnAt(): Flow<Long?>
     @Query("SELECT COUNT(*) FROM Account WHERE countInSpend = 1") fun countedAccounts(): Flow<Int>
 
-    @Query("UPDATE Txn SET categoryId = :categoryId WHERE id = :id") suspend fun setCategory(id: Long, categoryId: Long?)
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE) suspend fun insertEmails(items: List<Email>)
     @Query("SELECT id FROM Email") suspend fun emailIds(): List<String>
@@ -230,9 +222,6 @@ interface PassbookDao {
     @Query("SELECT id FROM Email WHERE sender = :sender AND receivedAt = :at LIMIT 1") suspend fun emailIdFor(sender: String, at: Long): String?
     @Query("SELECT COUNT(*) FROM Email") fun emailCount(): Flow<Int>
     @Query("SELECT MAX(receivedAt) FROM Email") fun latestEmailAt(): Flow<Long?>
-    @Query("SELECT sender, MAX(senderName) AS senderName, COUNT(*) AS total, SUM(CASE WHEN kind = 'candidate' THEN 1 ELSE 0 END) AS candidates, MAX(receivedAt) AS latest FROM Email GROUP BY sender ORDER BY total DESC")
-    fun senders(): Flow<List<SenderCount>>
-    @Query("SELECT * FROM Email WHERE sender = :sender ORDER BY receivedAt DESC LIMIT 200") fun emailsFrom(sender: String): Flow<List<Email>>
 
     @Query("SELECT * FROM Email ORDER BY receivedAt") suspend fun allEmails(): List<Email>
     @Query("SELECT COUNT(*) FROM Email") suspend fun emailCountNow(): Int
@@ -243,7 +232,6 @@ interface PassbookDao {
     @Query("DELETE FROM FundBuy") suspend fun clearFundBuys()
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun insertFundBuys(items: List<FundBuy>)
     @Query("SELECT * FROM FundBuy ORDER BY at DESC") fun fundBuys(): Flow<List<FundBuy>>
-    @Query("SELECT COUNT(*) FROM Txn") fun txnCountFlow(): Flow<Int>
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun upsertRule(rule: PayeeRule)
     @Query("SELECT * FROM PayeeRule ORDER BY `key`") suspend fun rules(): List<PayeeRule>
@@ -285,14 +273,12 @@ interface PassbookDao {
     @Query("DELETE FROM PayeeRule WHERE `key` = :key") suspend fun deleteRule(key: String)
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun insertReadings(items: List<EmailReading>)
-    @Query("SELECT * FROM Email WHERE id NOT IN (SELECT emailId FROM EmailReading) ORDER BY receivedAt DESC") suspend fun emailsWithoutReading(): List<Email>
     @Query("SELECT * FROM EmailReading") suspend fun allReadings(): List<EmailReading>
     @Query("DELETE FROM EmailReading") suspend fun clearReadings()
     @Query("SELECT readBy, kind, COUNT(*) AS n FROM EmailReading GROUP BY readBy, kind") fun readerCounts(): Flow<List<ReaderCount>>
     /** Cloud or on-device readings that differ from the exact rules. A rules reading marked false only records that the cloud's answer was unusable. */
     @Query("SELECT COUNT(*) FROM EmailReading WHERE agreesWithRules = 0 AND readBy != 'rules'") fun disagreements(): Flow<Int>
     @Query("SELECT COUNT(*) FROM Email WHERE id NOT IN (SELECT emailId FROM EmailReading)") fun unreadCount(): Flow<Int>
-    @Query("UPDATE Txn SET categoryId = :categoryId, categorySource = 'you' WHERE id = :id") suspend fun setCategoryByYou(id: Long, categoryId: Long?)
 
     @Insert suspend fun insertAccounts(items: List<Account>)
     @Insert suspend fun insertCategories(items: List<Category>)

@@ -19,8 +19,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -86,7 +84,7 @@ private fun coinColour(face: Int, i: Int, state: OpState, ink: Color, gain: Colo
  * A hairline inside the row follows the same journey. Decorative: the words beneath carry the meaning.
  */
 @Composable
-fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null, hue: Color? = null, width: Dp = 236.dp) {
+fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null, width: Dp = 236.dp) {
     val c = LocalPb.current
     val still = reducedMotion()
     val nowState by rememberUpdatedState(state)

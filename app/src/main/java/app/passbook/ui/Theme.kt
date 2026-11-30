@@ -1,6 +1,5 @@
 package app.passbook.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -108,14 +107,12 @@ object PbMotion {
     const val medium = 300         // ms: content changing size, things appearing
     const val long = 460           // ms: a workflow stage entering
     val standard = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)
-    val sceneCorner = 28.dp
     /** Position and size: a tab indicator, a pressed card, a sheet. */
     fun <T> spatial() = androidx.compose.animation.core.spring<T>(dampingRatio = 0.9f, stiffness = 700f)
     fun <T> spatialFast() = androidx.compose.animation.core.spring<T>(dampingRatio = 0.9f, stiffness = 1400f)
     /** Colour and opacity: never overshoots. */
     fun <T> effects() = androidx.compose.animation.core.spring<T>(dampingRatio = 1f, stiffness = 1600f)
 }
-object PbElevation { val flat = 0.dp; val bar = 3.dp }
 
 val LocalPb = staticCompositionLocalOf { InkColors }
 
@@ -155,6 +152,3 @@ fun PassbookTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     }
 }
 
-@Suppress("unused")
-@Composable
-fun systemPrefersDark(): Boolean = isSystemInDarkTheme()

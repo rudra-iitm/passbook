@@ -6,20 +6,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -29,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import app.passbook.data.CashFlow
@@ -44,17 +37,11 @@ import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.passbook.ai.Pipeline
 import app.passbook.data.Account
-import app.passbook.data.Seed
 import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
 
@@ -145,7 +132,6 @@ fun HomeScreen(
     val note = historyNote(earliest, period, now)
     val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
     lastHomeRows = allRows
-    val rowsByAccount = remember(allRows) { allRows.groupBy { it.accountName to it.masked } }
     val billsUi: app.passbook.bills.BillsUi? = if (billsDao == null) null else {
         val vm: app.passbook.bills.BillsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = app.passbook.bills.BillsViewModel.factory(billsDao))
         vm.ui.collectAsStateWithLifecycle().value

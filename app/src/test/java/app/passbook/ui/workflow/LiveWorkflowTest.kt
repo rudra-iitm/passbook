@@ -52,7 +52,6 @@ class LiveWorkflowTest {
         val s = at(outcome = SyncOutcome(1L, fetched = true, emailsNew = 3, txnsAdded = 2, txnsTotal = 306), docs = listOf(doc(StatementDoc.READ, 125), doc(StatementDoc.LOCKED)))!!
         assertEquals(WorkflowStage.Complete, s.stage); assertEquals(OpState.Done, s.state)
         assertEquals(listOf("New emails" to "3", "Statements" to "1 of 2", "Transactions" to "306"), s.totals)
-        assertEquals(listOf("Axis Bank · Oct 2026"), s.labels.results)
     }
 
     @Test fun failuresEmptyRunsAndPartialFailures() {

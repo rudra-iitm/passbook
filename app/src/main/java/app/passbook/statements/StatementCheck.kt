@@ -121,7 +121,7 @@ object StatementCheck {
         for ((i, r) in list.withIndex()) {
             val b = r.balanceMinor
             val proved = previous != null && b != null && abs(b - previous) == r.amountMinor
-            val signed = if (proved) b!! - previous!! else if (r.out) -r.amountMinor else r.amountMinor
+            val signed = if (proved) b - previous else if (r.out) -r.amountMinor else r.amountMinor
             rows += SignedRow(r, signed, proved || r.byColumn)
             if (i == 0 && derivedOpening == null && b != null) derivedOpening = b - signed
             previous = b ?: previous?.plus(signed)

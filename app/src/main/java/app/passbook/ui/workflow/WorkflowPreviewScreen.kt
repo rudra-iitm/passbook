@@ -89,32 +89,22 @@ fun WorkflowPreviewScreen(onBack: () -> Unit) {
         if (stage == WorkflowStage.UploadingToDrive && case == null) while (sim < 1f) { delay(120); sim = (sim + 0.035f).coerceAtMost(1f) }
     }
 
-    val sample = SceneLabels.Sample
-    val status = if (case != null) WorkflowStatus(case.stage, case.state, headline = case.headline, detail = case.detail, labels = sample, progressLabel = if (case.state == OpState.Running) "Still syncing" else null)
+    val status = if (case != null) WorkflowStatus(case.stage, case.state, headline = case.headline, detail = case.detail, progressLabel = if (case.state == OpState.Running) "Still syncing" else null)
     else when (stage) {
-        WorkflowStage.ReadingEmails -> WorkflowStatus(stage, progress = 8f / 12f, detail = "Reading message 8 of 12.", progressLabel = "8 of 12 messages", labels = sample)
-        WorkflowStage.FindingAttachments -> WorkflowStatus(stage, progressLabel = "Finding attachments", labels = sample)
-        WorkflowStage.PreparingFiles -> WorkflowStatus(stage, progress = 2f / 3f, detail = "Preparing three documents for upload.", progressLabel = "2 of 3 documents", labels = sample)
-        WorkflowStage.UploadingToDrive -> WorkflowStatus(stage, progress = sim, detail = "Sending invoice.pdf to your Drive folder.", progressLabel = "invoice.pdf · ${(sim * 100).toInt()}%", labels = sample)
-        WorkflowStage.ParsingWithGemini -> WorkflowStatus(stage, detail = "Extracting the vendor, date, and total from your invoice.", progressLabel = "Parsing invoice.pdf", labels = sample)
-        WorkflowStage.OrganizingResults -> WorkflowStatus(stage, progressLabel = "Filing 3 documents", labels = sample)
-        WorkflowStage.SyncingGmail -> WorkflowStatus(stage, progressLabel = "Collecting messages", labels = sample)
-        WorkflowStage.Complete -> WorkflowStatus(stage, OpState.Done, detail = "12 messages read and 3 documents processed.", labels = sample,
+        WorkflowStage.ReadingEmails -> WorkflowStatus(stage, progress = 8f / 12f, detail = "Reading message 8 of 12.", progressLabel = "8 of 12 messages")
+        WorkflowStage.FindingAttachments -> WorkflowStatus(stage, progressLabel = "Finding attachments")
+        WorkflowStage.PreparingFiles -> WorkflowStatus(stage, progress = 2f / 3f, detail = "Preparing three documents for upload.", progressLabel = "2 of 3 documents")
+        WorkflowStage.UploadingToDrive -> WorkflowStatus(stage, progress = sim, detail = "Sending invoice.pdf to your Drive folder.", progressLabel = "invoice.pdf · ${(sim * 100).toInt()}%")
+        WorkflowStage.ParsingWithGemini -> WorkflowStatus(stage, detail = "Extracting the vendor, date, and total from your invoice.", progressLabel = "Parsing invoice.pdf")
+        WorkflowStage.OrganizingResults -> WorkflowStatus(stage, progressLabel = "Filing 3 documents")
+        WorkflowStage.SyncingGmail -> WorkflowStatus(stage, progressLabel = "Collecting messages")
+        WorkflowStage.Complete -> WorkflowStatus(stage, OpState.Done, detail = "12 messages read and 3 documents processed.",
             totals = listOf("Messages" to "12", "Documents" to "3", "Failed" to "0"))
-        else -> WorkflowStatus(stage, if (stage.connected) OpState.Done else OpState.Running, labels = sample)
+        else -> WorkflowStatus(stage, if (stage.connected) OpState.Done else OpState.Running)
     }
 
     Screen(c.toneNeutral, "Workflow preview", root = false, onBack = onBack) {
         item(key = "note") { T("Sample data. Nothing here reads your mail or changes anything.", PbType.caption, c.inkMuted) }
-        // The two smaller forms the same coins take elsewhere: the sync sheet's row and the one-coin wait.
-        item(key = "small") {
-            Card {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
-                    androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { CoinArc(OpState.Running, null, mark = Mark.Gmail, width = 168.dp) }
-                    app.passbook.ui.Loader(22.dp, c.ink); app.passbook.ui.Loader(28.dp, c.accent); app.passbook.ui.Loader(22.dp, c.gain)
-                }
-            }
-        }
         item(key = "hero") {
             Card {
                 WorkflowStatusCard(status, action = if (case != null) ({ PrimaryButton(case.action, { caseName = null; if (case.state == OpState.Empty) { index = 0 } }) }) else null)

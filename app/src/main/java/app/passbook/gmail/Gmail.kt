@@ -49,7 +49,7 @@ object Gmail {
             try { return getOnce(token, path) }
             catch (e: ApiError) { if (e.code == 429 || e.code == 403 || e.code >= 500) last = e else throw e }   // Gmail reports its per-user rate limit as 403
             catch (e: java.io.IOException) { last = e }
-            android.util.Log.w("Passbook", "Gmail request will be retried: ${last?.message}")
+            android.util.Log.w("Passbook", "Gmail request will be retried: ${last.message}")
         }
         throw last!!
     }

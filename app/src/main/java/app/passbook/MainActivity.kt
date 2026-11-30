@@ -18,7 +18,6 @@ import app.passbook.sync.SyncState
 import app.passbook.sync.SyncWork
 import app.passbook.sync.loadSyncState
 import androidx.compose.runtime.collectAsState
-import app.passbook.gmail.Ingest
 import app.passbook.ui.InvestmentsScreen
 import app.passbook.ui.EmailsScreen
 import app.passbook.ui.GmailStatus
@@ -27,14 +26,11 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -393,13 +389,13 @@ fun AppRoot(
                 }
             }
             composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
-            composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, openSender = { go("emails/" + android.net.Uri.encode(it)) }, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, openPreview = { go("workflow") },
+            composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, reader, hasKey,
                 openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") }) }
             composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }) }
             composable("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { nav.popBackStack() }) }
-            composable("senders") { app.passbook.ui.SendersScreen(dao, onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
+            composable("senders") { app.passbook.ui.SendersScreen(onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
             composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }
-            composable("emails/{sender}") { e -> EmailsScreen(dao, e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }
+            composable("emails/{sender}") { e -> EmailsScreen(e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }
         }
         }
         }

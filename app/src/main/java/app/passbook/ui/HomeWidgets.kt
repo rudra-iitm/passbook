@@ -3,21 +3,18 @@ package app.passbook.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.passbook.bills.BillStatus
 import app.passbook.bills.BillsUi
 import app.passbook.data.Account
-import app.passbook.data.TxnRow
 import kotlin.math.abs
 
 /** Every Home widget opens with the same line: what it is, and a chevron saying it leads somewhere. */

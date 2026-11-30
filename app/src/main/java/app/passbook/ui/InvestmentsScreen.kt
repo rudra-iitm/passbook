@@ -1,13 +1,11 @@
 package app.passbook.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -201,20 +197,6 @@ private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
     }
 }
 
-/** Direction is always said three ways: arrow, sign and colour. */
-@Composable
-private fun GainLine(gainMinor: Long?, pct: BigDecimal?, placeholder: String, modifier: Modifier = Modifier) {
-    val c = LocalPb.current
-    if (gainMinor == null) { T(placeholder, PbType.bodyStrong, c.inkMuted, modifier, maxLines = 1); return }
-    val amount = Money.plain(kotlin.math.abs(gainMinor), paise = true)
-    val pctText = pct?.let { " (${if (gainMinor > 0) "+" else if (gainMinor < 0) "−" else ""}${it.abs().toPlainString()}%)" } ?: ""
-    val (text, color, spoken) = when {
-        gainMinor > 0 -> Triple("▲ +$amount$pctText", c.gain, "Gain of ")
-        gainMinor < 0 -> Triple("▼ −$amount$pctText", c.loss, "Loss of ")
-        else -> Triple("No gain or loss$pctText", c.inkMuted, "No gain or loss, ")
-    }
-    T(text, PbType.bodyStrong, color, modifier.semantics { contentDescription = spoken + Money.spoken(kotlin.math.abs(gainMinor)) + (pct?.let { ", ${it.abs().toPlainString()} percent" } ?: "") }, maxLines = 1)
-}
 
 /** One fund on one row: what it is, how much of it at what price, and what it is worth with the gain beneath. */
 @Composable
@@ -230,7 +212,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
     ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(Brands.fund(h.scheme), h.scheme) }, trailing = {
         Column(horizontalAlignment = Alignment.End) {
             if (priced) {
-                Amount(h.valueMinor!!, PbType.rowAmount, showPaise = false)
+                Amount(h.valueMinor, PbType.rowAmount, showPaise = false)
                 val pct = h.gainPct
                 if (pct != null && h.gainMinor != null) T((if (h.gainMinor > 0) "+" else if (h.gainMinor < 0) "−" else "") + pct.abs().toPlainString() + "%", PbType.caption, if (h.gainMinor > 0) c.gain else if (h.gainMinor < 0) c.loss else c.inkMuted, maxLines = 1)
             } else {

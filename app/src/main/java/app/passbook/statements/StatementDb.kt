@@ -96,7 +96,6 @@ interface StatementDao {
     @Query("SELECT * FROM StatementDoc ORDER BY receivedAt DESC") fun docs(): Flow<List<StatementDoc>>
     @Query("SELECT * FROM StatementDoc ORDER BY receivedAt DESC") suspend fun allDocs(): List<StatementDoc>
     @Query("SELECT emailId FROM StatementDoc") suspend fun emailIds(): List<String>
-    @Query("SELECT * FROM StatementRow WHERE docId = :docId ORDER BY idx") suspend fun rowsOf(docId: String): List<StatementRow>
     @Query("SELECT * FROM StatementRow ORDER BY docId, idx") suspend fun allRows(): List<StatementRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(doc: StatementDoc)
     @Insert suspend fun insertRows(rows: List<StatementRow>)

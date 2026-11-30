@@ -2,7 +2,6 @@ package app.passbook.ui
 
 import app.passbook.backup.BackupCrypto
 import app.passbook.ai.Secrets
-import app.passbook.ui.workflow.SceneLabels
 import app.passbook.ui.workflow.OpState
 import app.passbook.ui.workflow.WorkflowStage
 import app.passbook.ui.workflow.WorkflowScene
@@ -216,7 +215,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 // Restoring replaces the databases and restarts the app; while it runs, the dialog shows that work is going on and cannot be dismissed.
                 if (restoring) {
                     Gap(PbSpace.s4)
-                    WorkflowScene(WorkflowStage.OrganizingResults, OpState.Running, SceneLabels())
+                    WorkflowScene(WorkflowStage.OrganizingResults, OpState.Running)
                     androidx.compose.material3.Text("Restoring. Keep Passbook open; it restarts when this is done.", Modifier.fillMaxWidth(), style = PbType.caption.copy(color = c.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
                 }
                 }
@@ -294,8 +293,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 // While Drive is being reached, and then while the file is on its way, the same pictures the sync uses say so.
                 androidx.compose.animation.AnimatedVisibility(driveBusy != null, enter = androidx.compose.animation.expandVertically(PbMotion.spatial()) + androidx.compose.animation.fadeIn(PbMotion.effects()), exit = androidx.compose.animation.shrinkVertically(PbMotion.spatial()) + androidx.compose.animation.fadeOut(PbMotion.effects())) {
                     Column {
-                        WorkflowScene(if (driveBusy == "Working") WorkflowStage.UploadingToDrive else WorkflowStage.ConnectingDrive,
-                            OpState.Running, SceneLabels(upload = "Backup", folders = listOf(DriveApi.FOLDER)))
+                        WorkflowScene(if (driveBusy == "Working") WorkflowStage.UploadingToDrive else WorkflowStage.ConnectingDrive, OpState.Running)
                         Gap(PbSpace.s3)
                     }
                 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -26,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
@@ -100,7 +98,6 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
 }
 
 /** The institution in an account name, without "Card" or "Account" after it. */
-private fun bankOfName(account: String): String = Brands.bank(account)?.name ?: account
 
 /**
  * The profile page, opened from the avatar on Home: who you are, the places you would go to change how the app is fed,
@@ -129,7 +126,6 @@ fun ProfileScreen(
     // Read each time the page is shown, so it is right on the way back from the Backup page.
     val backupAt = listOfNotNull(app.passbook.backup.BackupRunner.lastBackupAt(context), app.passbook.backup.DriveBackup.lastAt(context)).maxOrNull()
     val documentCount by remember { (context.applicationContext as app.passbook.PassbookApp).db.documentDao().count() }.collectAsStateWithLifecycle(0)
-    val backupLine = backupAt?.let { "Last saved ${Dates.shortDateTime(it)}" } ?: "Never saved outside the app"
 
     val theme by Profile.theme.collectAsStateWithLifecycle()
     val lockOn by Profile.lock.collectAsStateWithLifecycle()

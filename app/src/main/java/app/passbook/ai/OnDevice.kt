@@ -65,7 +65,7 @@ object OnDevice {
                 val configure: com.google.mlkit.genai.prompt.GenerateContentRequest.Builder.() -> Unit = {
                     this.temperature = temperature; topK = 10; candidateCount = 1; this.maxOutputTokens = maxOutputTokens
                 }
-                val request = if (canInstruct) generateContentRequest(SystemInstruction(system!!), text, configure) else generateContentRequest(text, configure)
+                val request = if (canInstruct) generateContentRequest(SystemInstruction(system), text, configure) else generateContentRequest(text, configure)
                 val response = model.generateContent(request)
                 val out = response.candidates.firstOrNull()?.text?.trim().orEmpty()
                 if (out.isEmpty()) Refused(Why.Failed, "empty answer") else Text(out)

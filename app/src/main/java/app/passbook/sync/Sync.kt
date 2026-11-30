@@ -401,7 +401,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // A token Google handed out can still be refused by Gmail (revoked, or expired in the cache). It is thrown away and asked for once more.
         try { Gmail.check(token) } catch (e: Gmail.ApiError) {
             if (e.code == 401) {
-                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.google.android.gms.auth.GoogleAuthUtil.clearToken(applicationContext, token!!) } }
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.google.android.gms.auth.GoogleAuthUtil.clearToken(applicationContext, token) } }
                 token = try { authorize() } catch (e2: CancellationException) { throw e2 } catch (e2: Exception) { null }
                 if (token == null) {
                     SyncState.needsApproval.value = true

@@ -176,7 +176,7 @@ object Categoriser {
             val (category, source, unsettled) = when {
                 yours != null -> Triple(yours, "you", false)
                 merchant != null -> Triple(merchant, "merchant", false)
-                agreed && !(top!!.key == PEOPLE && word != null) -> Triple(top.key, null, false)
+                agreed && !(top.key == PEOPLE && word != null) -> Triple(top.key, null, false)
                 // A telling word settles a payee no reader placed, one read only as "a person", or one the readers split on.
                 word != null && (top == null || top.key == PEOPLE || votes.size > 1) -> Triple(word, "name", false)
                 guess != null -> Triple(guess, "judge", false)
