@@ -1,5 +1,6 @@
 package app.passbook.backup
 
+import app.passbook.ai.Secrets
 import android.content.Context
 import android.net.Uri
 import app.passbook.PassbookApp
@@ -103,7 +104,9 @@ object BackupRunner {
                 if (holdings.isNotEmpty()) add(BackupFormat.Entry(BackupFormat.CSV_DIR + "holdings.csv", BackupFormat.csv(
                     listOf("isin", "name", "quantity", "value_rupees"), holdings.map { listOf(it.isin, it.name, it.quantity, rupees(it.valueMinor)) })))
             }
-            open().use { BackupFormat.write(it, manifest, entries) }
+            // With a backup password set, the whole file is locked with it; without one it is a plain zip as before.
+            val password = Secrets(app).backupPassword
+            (if (password == null) open() else BackupCrypto.lock(open(), password)).use { BackupFormat.write(it, manifest, entries) }
             if (record) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("lastBackupAt", manifest.createdAt).apply()
             manifest
         } finally {
@@ -113,9 +116,8 @@ object BackupRunner {
     }
 
     /** What a chosen file says about itself, and why it cannot be restored (null when it can). Changes nothing. */
-    suspend fun inspect(app: PassbookApp, uri: Uri): Pair<BackupFormat.Manifest, String?> = withContext(Dispatchers.IO) {
-        val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
-        val m = input.use { BackupFormat.readManifest(it) }
+    suspend fun inspect(app: PassbookApp, uri: Uri, password: String? = null): Pair<BackupFormat.Manifest, String?> = withContext(Dispatchers.IO) {
+        val m = unlocked(app, uri, password) { BackupFormat.readManifest(it) }
         m to BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)
     }
 
@@ -124,13 +126,22 @@ object BackupRunner {
      * and the data being replaced is first copied to `files/backups/before-restore`. On success the databases have been swapped under
      * the running app, so the caller must restart the process straight away; the sync lock is deliberately left held until it does.
      */
-    suspend fun restore(app: PassbookApp, uri: Uri): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+    /**
+     * Runs [read] over the plain zip in the file at [uri], unlocking it first if it is locked. [password] is what the owner typed
+     * for this file; without it the phone's own backup password is tried, which opens backups this phone made.
+     */
+    private fun <T> unlocked(app: PassbookApp, uri: Uri, password: String?, read: (java.io.InputStream) -> T): T {
+        val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
+        return try { BackupCrypto.open(input, password ?: Secrets(app).backupPassword).use(read) }
+        catch (e: java.io.IOException) { if (BackupCrypto.wrong(e)) throw BackupCrypto.WrongPassword() else throw e }
+    }
+
+    suspend fun restore(app: PassbookApp, uri: Uri, password: String? = null): BackupFormat.Manifest = withContext(Dispatchers.IO) {
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
         var swapped = false
         try {
-            val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
-            val m = input.use { BackupFormat.extract(it, work) }
+            val m = unlocked(app, uri, password) { BackupFormat.extract(it, work) }
             BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)?.let { throw BackupFormat.BadBackup(it) }
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
             // The files must be what the description says they are: real databases, at the versions it names.

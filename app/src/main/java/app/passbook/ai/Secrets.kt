@@ -47,6 +47,11 @@ class Secrets(context: Context) {
         if (v.isNotEmpty()) write("pdf:$sender", (listOf(v) + statementPasswords(sender).filter { it != v }).take(6).joinToString("\n"))
     }
 
+    /** When set, every backup the app writes is locked with it ([app.passbook.backup.BackupCrypto]). Kept here so daily Drive backups need no typing. */
+    var backupPassword: String?
+        get() = read("backup")
+        set(value) = write("backup", value?.takeIf { it.isNotEmpty() })
+
     var model: String
         get() = prefs.getString("model", null) ?: GeminiCloud.DEFAULT_MODEL
         set(value) { prefs.edit().putString("model", value.trim().ifEmpty { GeminiCloud.DEFAULT_MODEL }).apply() }

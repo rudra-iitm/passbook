@@ -112,6 +112,7 @@ class PassbookApp : Application() {
         loadSyncState(this)
         app.passbook.statements.HoldingNames.load(this)
         app.passbook.ui.Profile.load(this)
+        app.passbook.ui.AppLock.onCreate()
         SyncWork.schedule(this)
         app.passbook.backup.DriveBackup.schedule(this)
     }
@@ -135,6 +136,9 @@ class MainActivity : ComponentActivity() {
             SyncState.gmail.value = failure(e)
         }
     }
+
+    override fun onStart() { super.onStart(); app.passbook.ui.AppLock.onStart() }
+    override fun onStop() { super.onStop(); app.passbook.ui.AppLock.onStop() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -164,16 +168,25 @@ class MainActivity : ComponentActivity() {
                 val clear = android.graphics.Color.TRANSPARENT
                 enableEdgeToEdge(if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear), if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear))
             }
+            val shut by app.passbook.ui.AppLock.shut.collectAsState()
+            val lockOn by app.passbook.ui.Profile.lock.collectAsState()
+            val unlock = { app.passbook.ui.AppLock.ask(this) { ok -> if (ok) app.passbook.ui.AppLock.shut.value = false } }
+            // With the lock on, the app's picture in the recent-apps list is blank and screenshots are refused.
+            androidx.compose.runtime.LaunchedEffect(lockOn) { if (lockOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            androidx.compose.runtime.LaunchedEffect(shut) { if (shut) unlock() }
             PassbookTheme(dark = dark) {
+                androidx.compose.foundation.layout.Box {
                 AppRoot(dao, homeDao, billsDao, gmail, ::connectAndSync, reader, hasKey,
-                    onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; SyncWork.now(this, fetch = false, again = true) },
+                    onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; SyncWork.now(this@MainActivity, fetch = false, again = true) },
                     onForgetKey = { secrets.geminiKey = null; hasKey = false },
-                    onReadAgain = { SyncWork.now(this, fetch = false, again = true) }, onPickCategory = ::pickCategory,
+                    onReadAgain = { SyncWork.now(this@MainActivity, fetch = false, again = true) }, onPickCategory = ::pickCategory,
                     onDecide = { t, id, similar, name -> lifecycleScope.launch { (application as PassbookApp).db.withTransaction { dao.decide(t, id, similar, name) } } },
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
                     start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
+                if (shut) app.passbook.ui.LockCover(unlock)
+                }
             }
         }
         // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.

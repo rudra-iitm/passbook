@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import app.passbook.backup.BackupCrypto
+import app.passbook.ai.Secrets
 import app.passbook.ui.workflow.SceneLabels
 import app.passbook.ui.workflow.OpState
 import app.passbook.ui.workflow.WorkflowStage
@@ -73,6 +75,20 @@ fun BackupScreen(onBack: () -> Unit) {
     var restoring by remember { mutableStateOf(false) }
     var restoreError by remember { mutableStateOf<String?>(null) }
     val busy = saving || reading || restoring
+    // A backup may be locked with a password. This phone's own one opens the backups it made; any other file asks.
+    val secrets = remember { Secrets(app) }
+    var hasPassword by remember { mutableStateOf(secrets.backupPassword != null) }
+    var settingPassword by remember { mutableStateOf(false) }
+    var locked by remember { mutableStateOf<Uri?>(null) }             // a chosen file that needs a password typed
+    var filePassword by remember { mutableStateOf<String?>(null) }    // what was typed for the file now chosen
+    suspend fun look(uri: Uri, password: String? = null) {
+        try {
+            val (m, refusal) = BackupRunner.inspect(app, uri, password)
+            filePassword = password; locked = null
+            if (refusal != null) restoreError = refusal else chosen = uri to m
+        } catch (e: BackupCrypto.NeedsPassword) { locked = uri }
+        catch (e: BackupCrypto.WrongPassword) { locked = uri; restoreError = e.message }
+    }
 
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult   // the owner backed out of the file picker: nothing happened, nothing to say
@@ -89,8 +105,7 @@ fun BackupScreen(onBack: () -> Unit) {
         reading = true; chosen = null; restoreError = null
         scope.launch {
             try {
-                val (m, refusal) = BackupRunner.inspect(app, uri)
-                if (refusal != null) restoreError = refusal else chosen = uri to m
+                look(uri)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { restoreError = reason(e) }
             finally { reading = false }
@@ -154,13 +169,36 @@ fun BackupScreen(onBack: () -> Unit) {
                         driveList = null
                         withDrive("Downloading") { token ->
                             val uri = DriveBackup.fetch(app, token, f)
-                            val (m, refusal) = BackupRunner.inspect(app, uri)
-                            if (refusal != null) restoreError = refusal else chosen = uri to m
+                            look(uri)
                         }
                     })
                 }
             }
         }
+    }
+
+    locked?.let { uri ->
+        var draft by remember(uri) { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(onDismissRequest = { locked = null }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+            title = { androidx.compose.material3.Text("This backup is locked", style = PbType.heading) },
+            text = { Column { androidx.compose.material3.Text("Type the backup password that was set on the phone that made it.", style = PbType.body); Gap(PbSpace.s3); EntryField(draft, { draft = it }, "Backup password", secret = true) } },
+            confirmButton = { QuietButton("Open", enabled = draft.isNotEmpty() && !reading, onClick = {
+                reading = true; restoreError = null
+                scope.launch { try { look(uri, draft) } catch (e: CancellationException) { throw e } catch (e: Exception) { restoreError = reason(e); locked = null } finally { reading = false } }
+            }) },
+            dismissButton = { QuietButton("Cancel", onClick = { locked = null }) })
+    }
+    if (settingPassword) {
+        var draft by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(onDismissRequest = { settingPassword = false }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+            title = { androidx.compose.material3.Text("Backup password", style = PbType.heading) },
+            text = { Column {
+                androidx.compose.material3.Text("Every backup made from now on, to a file or to Google Drive, is locked with it. If you forget it, those backups cannot be opened by anyone. It is kept on this phone, so daily backups need no typing; another phone will ask for it.", style = PbType.body)
+                Gap(PbSpace.s3); EntryField(draft, { draft = it }, if (hasPassword) "New password" else "Password", secret = true)
+                if (draft.isNotEmpty() && draft.length < 8) { Gap(PbSpace.s1); androidx.compose.material3.Text("Use at least 8 characters.", style = PbType.caption.copy(color = c.stale)) }
+            } },
+            confirmButton = { QuietButton("Save", enabled = draft.length >= 8, onClick = { secrets.backupPassword = draft; hasPassword = true; settingPassword = false }) },
+            dismissButton = { Row { if (hasPassword) QuietButton("Remove", danger = true, onClick = { secrets.backupPassword = null; hasPassword = false; settingPassword = false }); QuietButton("Cancel", onClick = { settingPassword = false }) } })
     }
 
     chosen?.let { (uri, m) ->
@@ -191,7 +229,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
                     kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
                         try {
-                            BackupRunner.restore(app, uri)
+                            BackupRunner.restore(app, uri, filePassword)
                             // The databases were swapped under the running app: start it afresh on the restored files.
                             val restart = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("demo", app.demo)
@@ -221,7 +259,7 @@ fun BackupScreen(onBack: () -> Unit) {
                         "One zip file with everything the app has read: your emails and what was read from them, your category rules, bills, statements and their PDFs, the documents you added, fund purchases and prices.",
                         "It also holds the same data as spreadsheets (CSV), so it can be opened without Passbook.",
                         "Not included: the Gemini key and statement passwords. They are locked to this phone's hardware and would not open anywhere else; enter them again after restoring on another phone.",
-                        "The file is not encrypted. It contains bank email text and statement text, so keep it somewhere only you can reach.",
+                        if (hasPassword) "The file is locked with your backup password. Without that password nobody can read it, including you." else "The file is not encrypted unless you set a backup password. It contains bank email text and statement text, so keep it somewhere only you can reach.",
                     ))
                 }
                 T(lastAt?.let { Dates.shortDateTime(it) } ?: "Never", PbType.amountLg, if (lastAt == null) c.inkFaint else c.ink)
@@ -233,7 +271,9 @@ fun BackupScreen(onBack: () -> Unit) {
                 }, PbType.caption, if (lastAt == null || Dates.daysOld(lastAt!!) >= 30) c.stale else c.inkMuted)
                 Gap(PbSpace.s4)
                 PrimaryButton(if (saving) "Saving backup" else "Save a backup file", { create.launch(BackupRunner.suggestedName()) }, enabled = !busy, loading = saving)
-                saved?.let { Gap(PbSpace.s3); Banner("Backup saved.", "It holds ${backupContents(it)}.", PillTone.Ok) }
+                saved?.let { Gap(PbSpace.s3); Banner("Backup saved.", "It holds ${backupContents(it)}." + if (hasPassword) " It is locked with your backup password." else "", PillTone.Ok) }
+                Gap(PbSpace.s1)
+                QuietButton(if (hasPassword) "Backups are locked with a password · Change" else "Lock backups with a password", { settingPassword = true }, enabled = !busy)
                 saveError?.let { Gap(PbSpace.s3); Banner("The backup was not saved.", it, PillTone.Error) }
             }
         }

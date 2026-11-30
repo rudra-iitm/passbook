@@ -54,10 +54,17 @@ object Profile {
     val name = MutableStateFlow("")
     /** "system", "light" or "dark". Follows the phone until the owner picks one. */
     val theme = MutableStateFlow("system")
+    /** Whether opening the app asks for the phone's fingerprint, face or screen lock ([AppLock]). */
+    val lock = MutableStateFlow(false)
+    /** Whether merchant logos are fetched from the internet. Off: every merchant shows its initials and nothing is asked of any server. */
+    val webLogos = MutableStateFlow(true)
+    fun setLock(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("lock", on).apply(); lock.value = on }
+    fun setWebLogos(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         name.value = p.getString("name", "").orEmpty()
         theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
+        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", true)
     }
     fun setTheme(context: Context, value: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("theme", value).apply()
@@ -121,6 +128,8 @@ fun ProfileScreen(
     val backupLine = backupAt?.let { "Last saved ${Dates.shortDateTime(it)}" } ?: "Never saved outside the app"
 
     val theme by Profile.theme.collectAsStateWithLifecycle()
+    val lockOn by Profile.lock.collectAsStateWithLifecycle()
+    val logosOn by Profile.webLogos.collectAsStateWithLifecycle()
     val banks = accounts.filter { it.kind == "bank" }
     val cards = accounts.filter { it.kind == "card" }
     val fundCount = if (held.isNotEmpty()) held.size else buys.map { it.scheme }.distinct().size
@@ -161,6 +170,16 @@ fun ProfileScreen(
         }
         group("App") {
             SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
+            SettingRow(Glyph.Person, "App lock", if (lockOn) "On" else "Off", {
+                val activity = context as? android.app.Activity
+                when {
+                    lockOn -> Profile.setLock(context, false)
+                    activity == null || !AppLock.possible(context) -> sheet = "nolock"
+                    // Turning it on asks once now, so nobody is locked out by a lock they cannot pass.
+                    else -> AppLock.ask(activity, "Turn on app lock") { ok -> if (ok) Profile.setLock(context, true) }
+                }
+            })
+            SettingRow(Glyph.Search, "Merchant logos", if (logosOn) "From the internet" else "Off", { Profile.setWebLogos(context, !logosOn) })
             SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" })
             SettingRow(Glyph.Hourglass, "How a sync works", "", openPreview, last = true)
         }
@@ -174,6 +193,11 @@ fun ProfileScreen(
     if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             when (sheet) {
+                "nolock" -> {
+                    T("App lock", PbType.section)
+                    T("This phone has no screen lock. Set a PIN, pattern or fingerprint in the phone's settings first; Passbook uses that and keeps no password of its own.", PbType.body, c.inkMuted)
+                    PrimaryButton("OK", { sheet = null })
+                }
                 "name" -> {
                     var draft by remember { mutableStateOf(name) }
                     T("Your name", PbType.section)

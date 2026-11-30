@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +105,9 @@ fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier =
             val letters = fallback.trim().split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
             T(letters, PbType.label.copy(fontSize = (size.value * 0.34f).sp, letterSpacing = 0.sp, fontWeight = FontWeight.Bold), if (known) hue else c.inkMuted)
         }
-        if (brand != null) {
+        // With merchant logos switched off, nothing is asked of any server: the initials above are the tile.
+        val web by Profile.webLogos.collectAsState()
+        if (brand != null && web) {
             AsyncImage(
                 model = brand.icon ?: "https://www.google.com/s2/favicons?domain=${brand.domain}&sz=128",
                 contentDescription = brand.name, contentScale = ContentScale.Fit,

@@ -37,7 +37,7 @@ object BackupFormat {
     const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
     const val MAX_FILES = 20_000
 
-    class BadBackup(message: String) : IOException(message)
+    open class BadBackup(message: String) : IOException(message)
 
     data class Manifest(
         val format: Int, val createdAt: Long, val appVersion: String, val ledgerVersion: Int, val statementsVersion: Int,
