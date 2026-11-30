@@ -44,6 +44,8 @@ object Ingest {
     private class Pending(
         val accountId: Long, val reading: Readers.BankTxn, val postedAt: Long, val sender: String, val receivedAt: Long, var categoryId: Long? = null, var source: String = "rules",
         var statement: Statement? = null, var line: StatementLine? = null, val fromStatement: Boolean = false, var note: String? = null, var display: String? = null,
+        /** The bank's wording says this was taken under a standing instruction (autopay, mandate). */
+        var standing: Boolean = false,
     )
 
     private fun bank(sender: String, said: String?, kind: String?): String? =
@@ -52,7 +54,9 @@ object Ingest {
         Institutions.of(sender)?.let { if (kind == "card" && !it.endsWith("Card")) "$it Card" else it }
 
     /** [from]: the owner's chosen first day. Payments dated before it are left out, whether an alert or a statement row announced them. */
-    suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null, from: LocalDate? = null): Result? {
+    suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null, from: LocalDate? = null,
+        /** Balances the owner has typed in from their bank's own app, by account ("name|masked"). */
+        stated: Map<String, Reconcile.Stated> = emptyMap()): Result? {
         val emails = dao.allEmails()
         val byId = emails.associateBy { it.id }
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
@@ -96,7 +100,7 @@ object Ingest {
             val received = Instant.ofEpochMilli(e.receivedAt).atZone(IST)
             val postedAt = r.at ?: if (received.toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
-            pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy)
+            pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy, standing = Reconcile.isStanding(r.source))
         }
 
         // Statements. A row that matches an alert confirms it; a row no alert announced becomes a transaction of its own.
@@ -124,11 +128,12 @@ object Ingest {
                     ?: near.minByOrNull { abs(ChronoUnit.DAYS.between(it.reading.day, row.day)) }
                 if (hit != null) {
                     hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); matched.merge(s.docId, 1, Int::plus)
+                    if (Reconcile.isStanding(row.description)) hit.standing = true
                 } else {
                     val a = accounts.getValue(accountId)
                     val r = Readers.BankTxn(a.name, a.kind, a.masked, row.amountMinor, null, row.day, row.payee, null, row.mode ?: "OTHER", row.reference, row.description)
                     pending += Pending(accountId, r, row.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli(), s.origin, s.receivedAt,
-                        Seed.categories.firstOrNull { it.name == row.category }?.id, "cloud", s, row, fromStatement = true)
+                        Seed.categories.firstOrNull { it.name == row.category }?.id, "cloud", s, row, fromStatement = true, standing = Reconcile.isStanding(row.description))
                     added.merge(s.docId, 1, Int::plus)
                 }
             }
@@ -164,6 +169,19 @@ object Ingest {
             } else if (p.categoryId == null && Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }
         }
 
+        // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
+        val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
+        run {
+            val cardBills = statements.filter { it.kind == "card" && it.to != null && (it.closingMinor ?: 0) < 0 && statementAccount[it.docId] != null }
+            val fromBank = pending.withIndex().filter { (_, p) -> accounts.getValue(p.accountId).kind == "bank" && p.reading.amountMinor < 0 && p.source != "transfer" && p.source != "match" }
+            val settled = Reconcile.billPayments(cardBills.map { Reconcile.Bill(it.docId, -it.closingMinor!!, it.to!!) }, fromBank.map { (i, p) -> Reconcile.Paid(i, -p.reading.amountMinor, p.reading.day) })
+            for ((i, docId) in settled) {
+                val p = pending[i]; val bill = cardBills.first { it.docId == docId }
+                p.categoryId = CARD_PAYMENT; p.source = "match"; p.note = "Paid the ${bill.label} in full."
+                billPaidFor[p] = statementAccount.getValue(docId)
+            }
+        }
+
         // Categories, decided per payee from everything known about it (see [Categoriser]). What the money itself settled above
         // (own transfers, card payments, fund purchases) is left alone.
         val settledBy = setOf("transfer", "match", "rule")
@@ -176,7 +194,7 @@ object Ingest {
         val judged = rules.filter { it.key.startsWith(app.passbook.ai.PayeeJudge.PREFIX) }
             .associate { it.key.removePrefix(app.passbook.ai.PayeeJudge.PREFIX) to Seed.categories.firstOrNull { c -> c.id == it.categoryId }?.name }
         val decisions = Categoriser.decide(
-            pending.map { p -> Categoriser.Item(p.reading.payee, p.reading.payee, p.reading.amountMinor < 0, Seed.categories.firstOrNull { it.id == p.categoryId }?.name, p.source, locked = p.categoryId != null && p.source in settledBy) },
+            pending.map { p -> Categoriser.Item(p.reading.payee, p.reading.payee, p.reading.amountMinor < 0, Seed.categories.firstOrNull { it.id == p.categoryId }?.name, p.source, locked = p.categoryId != null && p.source in settledBy, amountMinor = p.reading.amountMinor) },
             judged, app.passbook.ai.Categories.outgoing, app.passbook.ai.Categories.incoming, yours)
         pending.forEachIndexed { i, p ->
             val d = decisions[i]
@@ -243,13 +261,30 @@ object Ingest {
                 val cardsOfBank = accounts.values.count { it.kind == "card" && it.name == a.name }
                 pending.filter { p ->
                     val from = accounts.getValue(p.accountId)
+                    // A payment matched to a statement's total belongs to that statement's card and no other.
+                    val known = billPaidFor[p]
                     from.kind == "bank" && p.categoryId == CARD_PAYMENT && p.source != "transfer" && p.reading.amountMinor < 0 && p.reading.day > s.to &&
-                        (from.name == a.name.removeSuffix(" Card") && cardsOfBank == 1 || accounts.values.count { it.kind == "card" } == 1)
+                        (if (known != null) known == accountId else (from.name == a.name.removeSuffix(" Card") && cardsOfBank == 1 || accounts.values.count { it.kind == "card" } == 1))
                 }.sumOf { -it.reading.amountMinor }
             }
             accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { s.balanced != false })
             else a.copy(balanceMinor = s.closingMinor!! + since.sumOf { it.reading.amountMinor } + paid, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: end,
                 balanceSource = (if (since.isEmpty()) "statement" else "statement plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { s.balanced != false })
+        }
+
+        // A balance the owner typed in from their bank's own app outranks one worked out here, from the moment they gave it:
+        // payments read after that moment are added on top. What it differed by is kept, so the gap is shown and not hidden.
+        val corrections = LinkedHashMap<String, List<Reconcile.Drift>>()
+        for ((key, said) in stated) {
+            val a = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key } ?: continue
+            if (a.balanceAsOf != null && a.balanceAsOf > said.at && a.balanceSource == "alert email") continue   // the bank has itself stated a newer balance
+            val since = pending.filter { it.accountId == a.id && it.postedAt > said.at }
+            val before = a.balanceMinor?.let { it - since.sumOf { p -> p.reading.amountMinor } }
+            val sign = if (a.kind == "card") -1 else 1   // what is owed on a card is kept negative, and typed in as a plain amount
+            val now = sign * said.balanceMinor + since.sumOf { it.reading.amountMinor }
+            if (before != null && before != sign * said.balanceMinor) corrections[key] = listOf(Reconcile.Drift(a.reconciledTo ?: said.at, said.at, before, sign * said.balanceMinor))
+            accounts[a.id] = a.copy(balanceMinor = now, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: said.at,
+                balanceSource = "the balance you entered" + if (since.isEmpty()) "" else " plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
         }
 
         dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys()
@@ -266,7 +301,7 @@ object Ingest {
             while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
             val id = dao.insertTxn(
                 Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) p.source else null,
-                    mode = r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey), note = p.note)
+                    mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey), note = p.note)
             )
             val records = ArrayList<RawRecord>(2)
             if (!p.fromStatement) records += RawRecord(txnId = id, kind = "email", origin = p.sender, receivedAt = p.receivedAt, locator = null, rawText = r.source)
@@ -286,7 +321,7 @@ object Ingest {
             .groupBy({ it.first }, { it.second }).mapNotNull { (accountId, stated) ->
                 val a = accounts.getValue(accountId)
                 Reconcile.drift(stated, pending.filter { it.accountId == accountId }.map { Reconcile.Moved(it.postedAt, it.reading.amountMinor) }).takeIf { it.isNotEmpty() }?.let { "${a.name}|${a.masked}" to it }
-            }.toMap()
+            }.toMap() + corrections
         return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled, drifts)
     }
 }

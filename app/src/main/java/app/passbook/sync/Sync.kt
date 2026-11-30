@@ -135,6 +135,24 @@ object SyncState {
     internal val lock = Mutex()
 }
 
+/**
+ * Balances the owner has typed in from their bank's own app, each with the moment it was given. The ledger is built on top of
+ * them (see [Ingest.rebuild]); the bank's own later balance, or a later statement, takes over again when one arrives.
+ */
+object StatedBalances {
+    private const val PREFS = "passbook-stated"
+    fun all(context: Context): Map<String, app.passbook.gmail.Reconcile.Stated> = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+        val p = (v as? String)?.split("\t") ?: return@mapNotNull null
+        runCatching { k to app.passbook.gmail.Reconcile.Stated(p[1].toLong(), p[0].toLong()) }.getOrNull()
+    }.toMap()
+    /** [minor] as the bank's app shows it: a balance for an account, the amount owed for a card. Null removes the entry. */
+    fun set(context: Context, account: String, minor: Long?, at: Long = System.currentTimeMillis()) {
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (minor == null) e.remove(account) else e.putString(account, "$minor\t$at")
+        e.commit()
+    }
+}
+
 /** Queues sync work with the system, so it carries on when the app is closed. */
 object SyncWork {
     internal const val NOW = "passbook-sync-now"
@@ -311,7 +329,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         SyncState.step.value = SyncStep.Updating
         // One transaction: the ledger is never seen half rebuilt, and screens do not flicker through an empty state.
-        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext)) }
+        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext), StatedBalances.all(applicationContext)) }
         // Payees the ledger could not place are put to Gemini Nano, on the phone, when it is there and the app is in front.
         // Its answers are stored, so the ledger is built once more to take them in; a failure here costs nothing but the labels.
         if (rebuilt != null && rebuilt.unsettled.isNotEmpty()) {
@@ -319,7 +337,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val placed = try { app.passbook.ai.PayeeJudge.run(dao, rebuilt.unsettled, rebuilt.settled) { done, total -> SyncState.reader.value = Pipeline.Status.Working(done, total, "on-device Gemini") } }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Payee judge stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Payee judge stopped", e) }; 0 }
             SyncState.reader.value = shown
-            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext)) } ?: rebuilt
+            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext), StatedBalances.all(applicationContext)) } ?: rebuilt
         }
         if (rebuilt != null) app.passbook.ui.DriftStore.save(applicationContext, rebuilt.drifts)
         if (rebuilt != null) statements.forEach { sdao.setCounts(it.docId, rebuilt.matched[it.docId] ?: 0, rebuilt.added[it.docId] ?: 0) }
@@ -410,12 +428,21 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 }
             }
         } catch (e: java.io.IOException) { /* the sync below reports a dropped connection in its own words */ }
-        val live: String = token
+        var live: String = token
         return try {
             // The owner's chosen first day decides how far back Gmail is asked; without one, the old fixed windows apply.
             val back = SyncStart.daysBack(applicationContext)
-            val r = if (back == null) Gmail.sync(live, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
-                else Gmail.sync(live, dao, days = back, max = SyncStart.maxEmails(back)) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
+            suspend fun fetchWith(t: String) = if (back == null) Gmail.sync(t, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
+                else Gmail.sync(t, dao, days = back, max = SyncStart.maxEmails(back)) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
+            // A token is good for about an hour and a long first sync can outlast the one it started with. When Gmail refuses it
+            // part-way (401), a new one is asked for and the fetch carries on; what was already stored is not fetched again.
+            val r = try { fetchWith(live) } catch (e: Gmail.ApiError) {
+                if (e.code != 401) throw e
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.google.android.gms.auth.GoogleAuthUtil.clearToken(applicationContext, live) } }
+                live = (try { authorize() } catch (e2: CancellationException) { throw e2 } catch (e2: Exception) { null }) ?: throw e
+                ErrorLog.note("Gmail token expired during the fetch and was renewed")
+                fetchWith(live)
+            }
             // Statement PDFs are a bonus on top of the alerts: a failure here never fails the sync.
             SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding)
             try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao(), days = back) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }

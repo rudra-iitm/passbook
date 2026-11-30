@@ -188,4 +188,41 @@ class CategoriserTest {
         assertEquals(setOf("Family and friends"), d.map { it.category }.toSet())
         assertEquals(setOf("you"), d.map { it.source }.toSet())
     }
+
+    private fun day(n: Int) = LocalDate.of(2026, 3, n)
+
+    @Test fun aPaymentForExactlyAStatementsTotalIsThatBillBeingPaid() {
+        val bills = listOf(Reconcile.Bill("march", 416_600, day(13)))
+        val paid = listOf(Reconcile.Paid(1, 416_600, day(10)), Reconcile.Paid(2, 416_600, day(17)), Reconcile.Paid(3, 416_600, day(20)), Reconcile.Paid(4, 416_500, day(18)))
+        assertEquals(mapOf(2 to "march"), Reconcile.billPayments(bills, paid))   // not the one before it closed, not a near miss, and only once
+    }
+
+    @Test fun aSmallTotalOrALatePaymentIsNotMatched() {
+        assertTrue(Reconcile.billPayments(listOf(Reconcile.Bill("tiny", 5_000, day(1))), listOf(Reconcile.Paid(1, 5_000, day(3)))).isEmpty())
+        assertTrue(Reconcile.billPayments(listOf(Reconcile.Bill("old", 416_600, LocalDate.of(2026, 1, 1))), listOf(Reconcile.Paid(1, 416_600, day(20)))).isEmpty())
+    }
+
+    @Test fun twoBillsOfTheSameTotalTakeTwoPayments() {
+        val bills = listOf(Reconcile.Bill("a", 250_000, day(1)), Reconcile.Bill("b", 250_000, day(2)))
+        val paid = listOf(Reconcile.Paid(1, 250_000, day(5)), Reconcile.Paid(2, 250_000, day(9)))
+        assertEquals(mapOf(1 to "a", 2 to "b"), Reconcile.billPayments(bills, paid))
+    }
+
+    @Test fun theBanksWordingSaysWhenAPaymentIsAStandingOne() {
+        assertTrue(Reconcile.isStanding("UPI/P2M/816540332596/Stream Co/BANK/MandateE//P2V/"))
+        assertTrue(Reconcile.isStanding("AutoPay debit for your subscription")); assertTrue(Reconcile.isStanding("NACH debit ICCL"))
+        assertFalse(Reconcile.isStanding("UPI/P2M/627242721996/Corner Depot/UPI/BANK")); assertFalse(Reconcile.isStanding(null))
+    }
+
+    @Test fun aNameCutOffAtEightLettersJoinsItsLongerForm() {
+        assertEquals("stream play", PayeeKey.merge(setOf("stream pl", "stream play"))["stream pl"])
+    }
+
+    @Test fun theJudgeIsNotBelievedAboutLargePaymentsOrStructuralCategories() {
+        val big = Categoriser.Item("Harbour Homes", "Harbour Homes", true, null, "cloud", amountMinor = -7_500_000)
+        assertNull(Categoriser.decide(listOf(big), mapOf("out|harbour homes" to "Shopping"), Categories.outgoing, Categories.incoming).single().category)
+        val small = Categoriser.Item("Harbour Homes", "Harbour Homes", true, null, "cloud", amountMinor = -45_000)
+        assertEquals("Shopping", Categoriser.decide(listOf(small), mapOf("out|harbour homes" to "Shopping"), Categories.outgoing, Categories.incoming).single().category)
+        assertNull(Categoriser.decide(listOf(small), mapOf("out|harbour homes" to "Fees and charges"), Categories.outgoing, Categories.incoming).single().category)
+    }
 }

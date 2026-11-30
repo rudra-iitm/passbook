@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
@@ -59,6 +60,26 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     val card = a?.kind == "card"
 
     val missing = rememberMissing(a != null)
+    var correcting by remember { mutableStateOf(false) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    if (correcting && a != null) {
+        var draft by remember { mutableStateOf("") }
+        val key = "${a.name}|${a.masked}"
+        val has = remember(correcting) { app.passbook.sync.StatedBalances.all(appContext).containsKey(key) }
+        @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { correcting = false }, containerColor = c.surface, contentColor = c.ink) {
+            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                T(if (card) "What is owed now" else "Balance now", PbType.section)
+                T("Type the figure your bank's own app shows right now. Passbook starts from it and adds what it reads afterwards. The difference from its own figure is kept under Ledger health, and a later statement takes over again.", PbType.caption, c.inkMuted)
+                EntryField(draft, { draft = it.filter { ch -> ch.isDigit() || ch == '.' }.take(14) }, "Rupees", number = true)
+                PrimaryButton("Save", {
+                    Money.parse(draft)?.let { app.passbook.sync.StatedBalances.set(appContext, key, it); app.passbook.sync.SyncWork.now(appContext, fetch = false) }
+                    correcting = false
+                }, enabled = Money.parse(draft) != null)
+                if (has) QuietButton("Go back to Passbook's own figure", { app.passbook.sync.StatedBalances.set(appContext, key, null); app.passbook.sync.SyncWork.now(appContext, fetch = false); correcting = false }, danger = true)
+            }
+        }
+    }
     Screen(if (card) c.toneInvest else c.toneHome, a?.let(::bankOf) ?: if (missing) "Account" else " ", root = false, onBack = onBack) {
         if (a == null || loadedRows == null) { if (a == null && missing) item(key = "gone") { GoneCard("account") } else pageSkeleton(); return@Screen }
         val series = balanceSeries(a, rows)
@@ -99,6 +120,8 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 line("Type", if (card) "Credit card" else "Bank account")
                 line(if (card) "Owed from" else "Balance from", (a.balanceSource ?: "not known yet").replaceFirstChar { it.uppercase() })
                 line("Statement to", a.reconciledTo?.let { Dates.dayMonth(it) } ?: "None read")
+                // When the figure here and the bank's own app disagree, the owner can say what the bank shows.
+                QuietButton(if (card) "Correct what is owed" else "Correct this balance", { correcting = true }, Modifier.offset(x = (-12).dp))
             }
         }
         item(key = "month") {

@@ -33,8 +33,26 @@ internal class HoldingValue(val h: Holding, asOn: LocalDate?) {
     val priceLine: String = if (live) "NAV ₹${h.navText} · ${navDay!!.format(dayMonth)}" else "₹${h.rate} on statement"
 }
 
+/**
+ * Fund purchases made after the statement's date. A holdings statement is a picture of one day; units bought since are real
+ * money invested that it cannot show, so they are added on top until the next statement takes them in.
+ * Each is valued at the fund's latest NAV when one is known, and at what was paid otherwise.
+ */
+class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Long) {
+    val paidMinor: Long get() = buys.sumOf { it.amountMinor }
+    companion object {
+        fun of(buys: List<app.passbook.data.FundBuy>, asOn: LocalDate?, prices: List<app.passbook.prices.FundPrice>, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): BoughtSince {
+            if (asOn == null) return BoughtSince(emptyList(), 0)
+            val after = buys.filter { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate().isAfter(asOn) }
+            if (after.isEmpty()) return BoughtSince(emptyList(), 0)
+            val p = app.passbook.prices.Valuation.portfolio(after, prices, today)
+            return BoughtSince(after, (p.valueMinor ?: 0L) + p.investedExcludedMinor)
+        }
+    }
+}
+
 /** Holdings as the newest Groww statement states them. Nothing is shown until one has been read. */
-fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList()) {
+fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList(), since: BoughtSince? = null) {
     if (holdings.isEmpty() || doc == null) return
     val asOn = day(doc.periodTo)
     val values = holdings.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
@@ -45,23 +63,33 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Label("Holdings · Groww statement", Modifier.weight(1f))
                 InfoButton("Holdings", listOfNotNull(
-                    "What you held on ${asOn?.format(dayMonthYear) ?: "the statement date"}, as the Groww statement states it. Anything bought or sold since is not included until the next statement.",
+                    "What you held on ${asOn?.format(dayMonthYear) ?: "the statement date"}, as the Groww statement states it, plus fund purchases read from email since that day. Anything sold since, and shares bought since, are not known until the next statement.",
                     "The statement valued them at ${Money.plain(doc.closingMinor ?: holdings.sumOf { it.valueMinor }, true)}" + when (doc.balanced) { true -> "; its lines add up to its printed total."; false -> "; its lines do not add up to its printed total."; else -> "." },
                     if (live == values.size) "All ${values.size} are valued here at the latest AMFI NAV." else "$live of ${values.size} are valued here at the latest AMFI NAV; the rest at the statement's own rate.",
                 ))
             }
-            val total = values.sumOf { it.valueMinor }
+            val total = values.sumOf { it.valueMinor } + (since?.valueMinor ?: 0L)
             // The line is each statement's own total, then today's value: real points only, a few months apart.
             // Remembered: built afresh on each recomposition, the list restarted the chart's touch handling and left the headline on a stale figure.
             val points = androidx.compose.runtime.remember(history, total) { val now = System.currentTimeMillis(); (history.filter { it.at < now - 86_400_000L } + TrendPoint(now, total)).sortedBy { it.at } }
             var held by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<TrendPoint?>(null) }
             Amount(held?.value ?: total, PbType.amountHero, Modifier.padding(bottom = PbSpace.s1), showPaise = false)
-            T(held?.let { "Statement value on ${Dates.dayMonth(it.at)}" } ?: "As on ${asOn?.format(dayMonth) ?: "the statement date"} · $live of ${values.size} at the latest NAV", PbType.caption, c.inkMuted, maxLines = 1)
+            T(held?.let { "Statement value on ${Dates.dayMonth(it.at)}" } ?: ("As on ${asOn?.format(dayMonth) ?: "the statement date"}" + (if (since != null && since.buys.isNotEmpty()) " plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since" else " · $live of ${values.size} at the latest NAV")), PbType.caption, c.inkMuted, maxLines = 1)
             if (points.size > 1) {
                 Gap(PbSpace.s3)
                 TrendChart(points, "Value of holdings over ${points.size} points", height = 150.dp, color = c.gain, solid = true, onSelect = { held = it })
                 T("${points.size - 1} statement${if (points.size == 2) "" else "s"} and today", PbType.caption, c.inkFaint)
             }
+        }
+    }
+    if (since != null && since.buys.isNotEmpty()) item(key = "held-since") {
+        val c = LocalPb.current
+        Card {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Label("Bought since the statement", Modifier.weight(1f)); T(Money.plain(since.valueMinor), PbType.bodyStrong) }
+            Gap(PbSpace.s2)
+            since.buys.sortedByDescending { it.at }.forEach { b -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) { T(b.scheme, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1); T(Dates.dayMonth(b.at) + " · " + Money.plain(b.amountMinor), PbType.body, c.inkMuted, maxLines = 1) } }
+            Gap(PbSpace.s1)
+            T("Fund purchases confirmed by email after ${asOn?.format(dayMonth) ?: "the statement"}: ${Money.plain(since.paidMinor)} paid, valued at the latest NAV where one is known. The next statement replaces this.", PbType.caption, c.inkFaint)
         }
     }
     item(key = "held-mix") {

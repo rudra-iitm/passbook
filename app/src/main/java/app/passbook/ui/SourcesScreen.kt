@@ -275,7 +275,8 @@ private fun StartFromSheet(current: java.time.LocalDate?, connecting: Boolean, o
     var chosen by remember { mutableStateOf(current ?: startChoices(today)[1].second) }
     var picking by remember { mutableStateOf(false) }
     val choices = startChoices(today)
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
+    // Opened at its full height: half-open, the button that carries on to Gmail sat below the edge of the screen.
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
             T("Start from", PbType.section)
             Gap(PbSpace.s1)

@@ -22,12 +22,12 @@ object PayeeKey {
 
     /**
      * Bank strings are cut short ("MUNCHMART TECHNOLOG"). A key that is the beginning of exactly one longer key, breaking inside a
-     * word and at least ten letters in, is that longer payee. Returns each key's final key.
+     * word and at least eight letters in, is that longer payee. Returns each key's final key.
      */
     fun merge(keys: Set<String>): Map<String, String> {
         val out = HashMap<String, String>()
         for (k in keys) {
-            val longer = if (k.length < 10) emptyList() else keys.filter { it.length > k.length && it.startsWith(k) && it[k.length] != ' ' }
+            val longer = if (k.length < 8) emptyList() else keys.filter { it.length > k.length && it.startsWith(k) && it[k.length] != ' ' }
             out[k] = longer.singleOrNull() ?: k
         }
         // A cut-off key may point at another cut-off key; follow to the end.
@@ -53,7 +53,7 @@ object PayeeKey {
  */
 object Categoriser {
     /** [locked]: already settled by the money itself (own transfer, fund purchase, card payment) and never touched here. */
-    class Item(val payeeRaw: String?, val payee: String?, val outgoing: Boolean, val category: String?, val readBy: String, val locked: Boolean = false)
+    class Item(val payeeRaw: String?, val payee: String?, val outgoing: Boolean, val category: String?, val readBy: String, val locked: Boolean = false, val amountMinor: Long = 0)
 
     /** [source] is stored with the transaction and shown to the owner. [unsettled]: the evidence disagreed or there was none. */
     data class Decision(val category: String?, val source: String?, val payee: String?, val key: String?, val unsettled: Boolean)
@@ -62,6 +62,9 @@ object Categoriser {
     const val PEOPLE = "People"
     /** Only the owner knows who is family or a friend, so no reader or rule ever chooses this; a reading that says it means [PEOPLE]. */
     const val FRIENDS = "Family and friends"
+    /** Above this usual amount a payee is left for the owner to place, whatever the judge said. */
+    const val JUDGE_CAP_MINOR = 1_000_000L
+    val judgeBarred = setOf("Fees and charges", "Card payment", "Investment")
 
     private val brandCategory: Map<String, String> = buildMap {
         fun put(category: String, vararg brands: String) { for (b in brands) this[b] = category }
@@ -172,7 +175,10 @@ object Categoriser {
             // What the owner said about this payee, under any spelling of it, comes before everything.
             val yours = owner[group]
             val word = fromWords(key, outgoing)?.takeIf { it in allowed }
-            val guess = guesses[group]?.takeIf { it in allowed }
+            // The judge works from a name alone, so it is trusted only where being wrong is cheap: payees usually paid under
+            // ₹10,000, and never for categories the money itself decides (a card bill, an investment) or that a name cannot show (a fee).
+            val usual = members.map { kotlin.math.abs(it.amountMinor) }.sorted().let { it[it.size / 2] }
+            val guess = guesses[group]?.takeIf { it in allowed && it !in judgeBarred && usual < JUDGE_CAP_MINOR }
             val (category, source, unsettled) = when {
                 yours != null -> Triple(yours, "you", false)
                 merchant != null -> Triple(merchant, "merchant", false)

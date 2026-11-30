@@ -153,7 +153,7 @@ fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
 private fun SeriesRow(s: Recurring.Series, income: Boolean) {
     val c = LocalPb.current
     ValueRow(brandAlias(s.name) ?: s.name,
-        "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
+        (if (s.autopay) "Autopay · last " else "") + "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
         subtitleColor = if (s.late) c.stale else null, leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
         trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.yearlyMinor, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
 }

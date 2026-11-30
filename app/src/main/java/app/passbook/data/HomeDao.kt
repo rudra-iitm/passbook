@@ -19,7 +19,7 @@ private const val IS_FLOW = "t.excluded = 0 AND a.countInSpend = 1 AND (c.kind I
 
 private const val TXN_ROW = """
     SELECT t.id, t.postedAt, t.amountMinor, t.payee, t.categoryId, c.name AS categoryName, c.kind AS categoryKind,
-           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource
+           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode
 """
 
 /** One transaction that counts towards cash flow. */

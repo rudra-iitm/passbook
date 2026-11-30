@@ -31,7 +31,8 @@ object PayeeJudge {
     /** A payee this ledger sorts with confidence. */
     class Example(val name: String, val category: String, val outgoing: Boolean)
 
-    internal fun allowed(q: Question): List<String> = q.options.takeIf { it.size >= 2 } ?: if (q.outgoing) Categories.outgoing else Categories.incoming
+    /** What the judge may answer. Categories the money itself decides, or that a name cannot show, are never offered to it. */
+    internal fun allowed(q: Question): List<String> = (q.options.takeIf { it.size >= 2 } ?: if (q.outgoing) Categories.outgoing else Categories.incoming).filter { it !in app.passbook.gmail.Categoriser.judgeBarred }
 
     internal fun system(q: Question): String =
         "You sort the payees of one person's Indian bank account into categories. " +
@@ -67,7 +68,8 @@ object PayeeJudge {
      */
     suspend fun run(dao: PassbookDao, questions: List<Question>, examples: List<Example>, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         if (questions.isEmpty() || !OnDevice.usable()) return 0
-        val todo = questions.take(PER_RUN)
+        // Payees usually paid large sums are left for the owner; a wrong label there distorts the month.
+        val todo = questions.filter { it.typicalMinor < app.passbook.gmail.Categoriser.JUDGE_CAP_MINOR }.take(PER_RUN)
         var placed = 0; var failures = 0
         for ((i, q) in todo.withIndex()) {
             onProgress(i, todo.size)

@@ -289,8 +289,10 @@ fun HomeScreen(
             if (held.isNotEmpty()) {
                 val values = held.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
                 val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
-                InvestWidget("Holdings", values.sumOf { it.valueMinor },
-                    if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: ""),
+                val since = BoughtSince.of(buys, asOn, fundPrices, java.time.LocalDate.now())
+                InvestWidget("Holdings", values.sumOf { it.valueMinor } + since.valueMinor,
+                    (if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks + since.valueMinor)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: "")) +
+                        if (since.buys.isNotEmpty()) " · includes ${since.buys.size} bought since" else "",
                     values.map { InvestLine(app.passbook.statements.HoldingNames.of(it.h, holdingNames), it.valueMinor, null, true) }, openInvest)
             } else {
                 val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, java.time.LocalDate.now())
@@ -326,6 +328,9 @@ private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Un
         T("Your money, read from your own inbox.", PbType.titleRoot)
         Gap(PbSpace.s3)
         T("Your banks already email you every payment and statement. Passbook reads those and keeps one ledger of it all, on this phone.", PbType.lead, c.inkMuted)
+        Gap(PbSpace.s5)
+        // The way in comes before the reassurances: on a real phone the three points below pushed this button under the bottom bar.
+        PrimaryButton("Connect Gmail", onConnect)
         Gap(PbSpace.s6)
         listOf(
             Triple(Glyph.Mail, "Reads bank mail only", "Read-only access, and only messages from your banks and Groww. Nothing is sent, moved or deleted."),
@@ -337,8 +342,6 @@ private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Un
                 Column(Modifier.weight(1f)) { T(title, PbType.bodyStrong); T(text, PbType.body, c.inkMuted) }
             }
         }
-        Gap(PbSpace.s2)
-        PrimaryButton("Connect Gmail", onConnect)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             QuietButton("Look around with sample data", onSample)
         }

@@ -36,7 +36,7 @@ class PayeeJudgeTest {
         val narrowed = q(listOf("Groceries", "Shopping"))
         assertEquals(listOf("Groceries", "Shopping"), PayeeJudge.allowed(narrowed))
         assertNull(PayeeJudge.parse("Eating out", PayeeJudge.allowed(narrowed)))
-        assertEquals(out, PayeeJudge.allowed(q(listOf("Groceries"))))   // one option is not a choice
+        assertEquals(out.filter { it !in app.passbook.gmail.Categoriser.judgeBarred }, PayeeJudge.allowed(q(listOf("Groceries"))))   // one option is not a choice; structural categories are never offered
         assertEquals(Categories.incoming, PayeeJudge.allowed(q(group = "in|corner depot")))
     }
 

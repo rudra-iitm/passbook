@@ -67,6 +67,31 @@ object Reconcile {
         return out
     }
 
+    /** A card statement's total: what was owed ([owedMinor], positive) when it closed on [closed]. */
+    class Bill(val key: String, val owedMinor: Long, val closed: LocalDate)
+    /** A payment out of a bank account: [key] of the payment, what left ([paidMinor], positive) and when. */
+    class Paid(val key: Int, val paidMinor: Long, val day: LocalDate)
+
+    /**
+     * A card bill paid through a payment app shows at the bank as a payment to that app, with nothing to say it was a card bill.
+     * The amount gives it away: a payment for exactly a statement's total, to the paisa, made after that statement closed and within
+     * fifty days, is that bill being paid. Each payment settles one bill and each bill is settled once; the earliest payment wins.
+     * Totals under ₹100 are left alone, since small round sums coincide. Returns payment key to bill key.
+     */
+    fun billPayments(bills: List<Bill>, paid: List<Paid>): Map<Int, String> {
+        val out = LinkedHashMap<Int, String>()
+        for (b in bills.sortedBy { it.closed }) {
+            if (b.owedMinor < 10_000) continue
+            val hit = paid.filter { it.key !in out && it.paidMinor == b.owedMinor && it.day.isAfter(b.closed) && ChronoUnit.DAYS.between(b.closed, it.day) <= 50 }.minByOrNull { it.day } ?: continue
+            out[hit.key] = b.key
+        }
+        return out
+    }
+
+    private val standing = Regex("""(?i)\b(mandate\w*|autopay|auto[- ]?debit|standing instruction|e-?nach|nach|si[- ]debit|recurring)\b""")
+    /** True when the bank's own wording says a payment was taken under a standing instruction: an autopay, a mandate, a NACH debit. */
+    fun isStanding(text: String?): Boolean = text != null && standing.containsMatchIn(text)
+
     /** One movement of money for [refunds]. [amountMinor] is signed like the ledger; [free] is false when its category is already settled. */
     class Move(val key: Int, val payee: String?, val amountMinor: Long, val day: LocalDate, val free: Boolean)
 

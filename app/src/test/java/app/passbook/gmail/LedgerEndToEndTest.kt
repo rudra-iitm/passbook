@@ -116,4 +116,14 @@ class LedgerEndToEndTest {
         rebuild()
         assertEquals(setOf(Seed.OWN_TRANSFER), rows().map { it.categoryId }.toSet())
     }
+
+    @Test fun aBalanceTheOwnerEntersIsUsedAndWhatIsReadLaterIsAddedOnTop() = runBlocking {
+        alert(5, -500, "Cafe Aroma", "Eating out"); alert(20, -200, "Cafe Aroma", "Eating out")
+        val said = Reconcile.Stated(at(10), 1_000_000)        // the owner's figure on the 10th: ₹10,000
+        val r = Ingest.rebuild(db.dao(), stated = mapOf("Axis Bank|4821" to said))!!
+        val a = db.dao().accounts().first().single()
+        assertEquals(1_000_000L - 20_000L, a.balanceMinor)   // less the ₹200 paid on the 20th; the payment on the 5th is already in the figure
+        assertTrue(a.balanceSource!!.startsWith("the balance you entered"))
+        assertTrue(r.drifts.isEmpty())                        // nothing was known before, so there is no difference to report
+    }
 }

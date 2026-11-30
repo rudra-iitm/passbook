@@ -180,11 +180,13 @@ data class TxnRow(
     val categoryId: Long?, val categoryName: String?, val categoryKind: String?,
     val accountName: String, val masked: String, val inStatement: Boolean, val cashflowMonth: String,
     val payeeRaw: String?, val categorySource: String?,
+    /** How it was paid, as the bank said: UPI, CARD, ATM, MANDATE (a standing instruction or autopay) and so on. */
+    val mode: String = "OTHER",
 )
 
 private const val TXN_ROW = """
     SELECT t.id, t.postedAt, t.amountMinor, t.payee, t.categoryId, c.name AS categoryName, c.kind AS categoryKind,
-           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource
+           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode
     FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId
 """
 

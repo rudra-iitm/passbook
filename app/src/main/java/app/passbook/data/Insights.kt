@@ -11,7 +11,9 @@ import kotlin.math.pow
 /** Money that comes or goes on a rhythm: subscriptions on one side, salary and other regular income on the other. Pure. */
 object Recurring {
     /** [everyDays] is the usual gap between payments; [nextDue] is one gap after the last. [late]: due more than five days ago. */
-    data class Series(val key: String, val name: String, val typicalMinor: Long, val count: Int, val everyDays: Int, val lastAt: Long, val nextDue: LocalDate, val late: Boolean) {
+    data class Series(val key: String, val name: String, val typicalMinor: Long, val count: Int, val everyDays: Int, val lastAt: Long, val nextDue: LocalDate, val late: Boolean,
+        /** Known to recur because the bank took it under a standing instruction, not from its dates and amounts. */
+        val autopay: Boolean = false) {
         /** What a year of it comes to at the usual amount and rhythm. */
         val yearlyMinor: Long get() = typicalMinor * 365 / everyDays.coerceAtLeast(1)
     }
@@ -23,8 +25,18 @@ object Recurring {
     fun find(rows: List<TxnRow>, outgoing: Boolean, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), amountSlack: Double = 0.15): List<Series> =
         rows.filter { (it.amountMinor < 0) == outgoing && it.categoryKind != "transfer" && it.categorySource != "transfer" && (it.payeeRaw ?: it.payee) != null }
             .groupBy { PayeeKey.of(it.payeeRaw ?: it.payee) }.mapNotNull { (key, list) ->
-                if (key == null || list.size < 3) return@mapNotNull null
+                if (key == null) return@mapNotNull null
                 val byDate = list.sortedBy { it.postedAt }
+                // Taken under a standing instruction at least twice: the bank itself says it recurs, so the amount may vary and two is enough.
+                val standing = outgoing && list.count { it.mode == "MANDATE" } >= 2
+                if (standing) {
+                    val d = byDate.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }
+                    val every = d.zipWithNext { x, y -> ChronoUnit.DAYS.between(x, y).toInt() }.filter { it > 0 }.sorted().let { g -> if (g.isEmpty()) 30 else g[g.size / 2] }.coerceIn(6, 370)
+                    val usual = byDate.last().let { kotlin.math.abs(it.amountMinor) }
+                    val due = d.last().plusDays(every.toLong())
+                    return@mapNotNull Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, usual, list.size, every, byDate.last().postedAt, due, due.plusDays(5).isBefore(today), autopay = true)
+                }
+                if (list.size < 3) return@mapNotNull null
                 val days = byDate.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }
                 val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }.filter { it > 0 }
                 if (gaps.size < 2) return@mapNotNull null
