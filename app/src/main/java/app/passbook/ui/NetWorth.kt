@@ -49,11 +49,12 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
     val heldDoc by remember(sdao) { sdao.latestHoldingsDoc() }.collectAsStateWithLifecycle(null)
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
     val prices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle(emptyList())
-    return remember(accounts, rows, held, heldDoc, buys, prices) {
+    val entered by HeldValues.all.collectAsStateWithLifecycle()
+    return remember(accounts, rows, held, heldDoc, buys, prices, entered) {
         val banks = accounts.filter { it.kind == "bank" }
         val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val since = BoughtSince.of(buys, asOn, prices, LocalDate.now())
-        val (invested, from) = if (held.isNotEmpty()) (held.sumOf { HoldingValue(it, asOn).valueMinor } + since.valueMinor) to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
+        val (invested, from) = if (held.isNotEmpty()) (held.sumOf { HoldingValue(it, asOn, entered[it.isin]).valueMinor } + since.valueMinor) to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
         else (app.passbook.prices.Valuation.portfolio(buys, prices, LocalDate.now()).valueMinor ?: 0L) to "purchases read from email"
         NetWorth(
             bankMinor = banks.mapNotNull { it.balanceMinor }.sum(), investedMinor = invested,

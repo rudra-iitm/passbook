@@ -25,12 +25,40 @@ private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGL
 private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private fun day(s: String?): LocalDate? = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
-/** What one statement line is worth now: at the latest NAV when AMFI lists the ISIN and the NAV is newer than the statement, else at the statement's own rate. */
-internal class HoldingValue(val h: Holding, asOn: LocalDate?) {
+/**
+ * What the owner says a holding is worth today, for holdings no price can be fetched for (a share with no public quote, say).
+ * Kept by ISIN with the day it was entered. It is used until a statement dated after that day arrives, which then takes over.
+ */
+object HeldValues {
+    private const val PREFS = "passbook-held"
+    class Entered(val valueMinor: Long, val day: LocalDate)
+    val all = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Entered>>(emptyMap())
+
+    fun load(context: android.content.Context) {
+        all.value = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+            val p = (v as? String)?.split("\t") ?: return@mapNotNull null
+            runCatching { k to Entered(p[0].toLong(), LocalDate.ofEpochDay(p[1].toLong())) }.getOrNull()
+        }.toMap()
+    }
+    /** A null [minor] goes back to the statement's own value. */
+    fun set(context: android.content.Context, isin: String, minor: Long?, today: LocalDate = LocalDate.now()) {
+        val e = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+        if (minor == null) e.remove(isin) else e.putString(isin, "$minor\t${today.toEpochDay()}")
+        e.commit(); load(context)
+    }
+}
+
+/**
+ * What one statement line is worth now. In order: the latest NAV, when AMFI lists the ISIN and the NAV is newer than the
+ * statement; the value the owner entered, when it was entered on or after the statement's date; else the statement's own rate.
+ */
+internal class HoldingValue(val h: Holding, asOn: LocalDate?, entered: HeldValues.Entered? = HeldValues.all.value[h.isin]) {
     private val navDay = day(h.navDate)
     val live: Boolean = h.navText != null && navDay != null && (asOn == null || navDay >= asOn)
-    val valueMinor: Long = if (live) BigDecimal(h.quantity).multiply(BigDecimal(h.navText)).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong() else h.valueMinor
-    val priceLine: String = if (live) "NAV ₹${h.navText} · ${navDay!!.format(dayMonth)}" else "₹${h.rate} on statement"
+    /** The owner's figure is in use. Never for a holding with a live price: that one keeps itself current. */
+    val yours: Boolean = !live && entered != null && (asOn == null || !entered.day.isBefore(asOn))
+    val valueMinor: Long = if (live) BigDecimal(h.quantity).multiply(BigDecimal(h.navText)).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong() else if (yours) entered!!.valueMinor else h.valueMinor
+    val priceLine: String = if (live) "NAV ₹${h.navText} · ${navDay!!.format(dayMonth)}" else if (yours) "Value you entered · ${entered!!.day.format(dayMonth)}" else "₹${h.rate} on statement · tap to update"
 }
 
 /**
@@ -52,10 +80,12 @@ class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Lon
 }
 
 /** Holdings as the newest Groww statement states them. Nothing is shown until one has been read. */
-fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList(), since: BoughtSince? = null) {
+fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList(), since: BoughtSince? = null,
+    /** The owner's own values, passed in so the list redraws when one changes. */
+    entered: Map<String, HeldValues.Entered> = HeldValues.all.value) {
     if (holdings.isEmpty() || doc == null) return
     val asOn = day(doc.periodTo)
-    val values = holdings.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
+    val values = holdings.map { HoldingValue(it, asOn, entered[it.isin]) }.sortedByDescending { it.valueMinor }
     val live = values.count { it.live }
     item(key = "held-figure") {
         val c = LocalPb.current
@@ -130,10 +160,27 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
         }
         item(key = "held-rows-${kind.name}") {
             val live by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
+            val context = androidx.compose.ui.platform.LocalContext.current
+            // A holding with no fetched price can be given today's value by hand; one with a live NAV needs nothing.
+            var editing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<HoldingValue?>(null) }
+            editing?.let { v ->
+                var draft by androidx.compose.runtime.remember(v.h.isin) { androidx.compose.runtime.mutableStateOf("") }
+                val c = LocalPb.current
+                @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
+                    androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(PbSpace.s3)) {
+                        T(app.passbook.statements.HoldingNames.of(v.h, live), PbType.section)
+                        T("No price can be fetched for this holding, so it stays at the statement's value of ${Money.plain(v.h.valueMinor)}. Type what all ${v.h.quantity} ${kind.unit} are worth today, as your broker's app shows it. The next statement takes over again.", PbType.caption, c.inkMuted)
+                        EntryField(draft, { draft = it.filter { ch -> ch.isDigit() || ch == '.' }.take(14) }, "Current value in rupees", number = true)
+                        PrimaryButton("Save", { Money.parse(draft)?.let { HeldValues.set(context, v.h.isin, it) }; editing = null }, enabled = Money.parse(draft) != null)
+                        if (v.yours) QuietButton("Go back to the statement's value", { HeldValues.set(context, v.h.isin, null); editing = null }, danger = true)
+                    }
+                }
+            }
             Card(padded = false) {
                 group.forEachIndexed { i, v ->
                     if (i > 0) Rule()
-                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", leading = { app.passbook.statements.HoldingNames.of(v.h, live).let { n -> Logo(Brands.fund(n) ?: Brands.merchant(n), n) } }, trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false) })
+                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", onClick = if (v.live) null else ({ editing = v }), leading = { app.passbook.statements.HoldingNames.of(v.h, live).let { n -> Logo(Brands.fund(n) ?: Brands.merchant(n), n) } }, trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false) })
                 }
             }
         }

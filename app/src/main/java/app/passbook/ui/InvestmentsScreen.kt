@@ -77,13 +77,14 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
 
     val today = remember { LocalDate.now() }
     val loaded = buys != null && priceRows != null
+    val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val portfolio = remember(buys, priceRows, today) { Valuation.portfolio(buys.orEmpty(), priceRows.orEmpty(), today) }
 
     Screen(
         c.toneInvest, "Investments", root = true,
         trailing = { if (!loaded || portfolio.holdings.isNotEmpty()) RefreshControl(busy, enabled = loaded) { requested = true; onRefreshPrices() } },
     ) {
-        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today))
+        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today), enteredValues)
         if (loaded && portfolio.holdings.isEmpty() && held.isNotEmpty()) return@Screen
         if (loaded && portfolio.holdings.isEmpty()) {
             item(key = "empty") {

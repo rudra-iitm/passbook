@@ -108,6 +108,7 @@ fun HomeScreen(
     val c = LocalPb.current
     val context0 = androidx.compose.ui.platform.LocalContext.current
     val guided by Profile.guided.collectAsStateWithLifecycle()
+    val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val now = remember { Dates.currentMonth() }
     var periodKey by rememberSaveable { mutableStateOf(Period.ThisMonth.key) }
     val period = Period.of(periodKey)
@@ -287,7 +288,7 @@ fun HomeScreen(
         if (held.isNotEmpty() || buys.isNotEmpty()) item(key = "invest") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             val asOn = heldDoc?.periodTo?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
             if (held.isNotEmpty()) {
-                val values = held.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
+                val values = held.map { HoldingValue(it, asOn, enteredValues[it.isin]) }.sortedByDescending { it.valueMinor }
                 val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
                 val since = BoughtSince.of(buys, asOn, fundPrices, java.time.LocalDate.now())
                 InvestWidget("Holdings", values.sumOf { it.valueMinor } + since.valueMinor,

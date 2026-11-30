@@ -111,6 +111,7 @@ class PassbookApp : Application() {
         app.passbook.ui.Profile.load(this)
         app.passbook.ui.AppLock.onCreate()
         app.passbook.ui.BudgetStore.load(this)
+        app.passbook.ui.HeldValues.load(this)
         app.passbook.sync.GmailAccounts.load(this)
         app.passbook.ui.DriftStore.load(this)
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
