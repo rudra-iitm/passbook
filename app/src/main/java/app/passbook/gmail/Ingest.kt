@@ -181,7 +181,7 @@ object Ingest {
             if (bought != null) {
                 p.categoryId = INVESTMENT; p.source = "match"
                 p.note = "Paid for " + bought.joinToString(" and ") { it.scheme } + " (units allotted ${bought.first().day.format(dayMonth)})."
-            } else if (p.categoryId == null && Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }
+            } else if (Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }   // whatever a reader called it
         }
 
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.

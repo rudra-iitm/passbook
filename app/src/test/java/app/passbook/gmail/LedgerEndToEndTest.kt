@@ -183,6 +183,30 @@ class LedgerEndToEndTest {
         assertEquals(-50_000L, r.amountMinor); assertNull(db.dao().txnNote(r.id).first())
     }
 
+    private fun cardStatement(closingRupees: Long, to: LocalDate = LocalDate.of(2026, 3, 1), balanced: Boolean? = true, rows: List<Ingest.StatementLine> = emptyList(), last4: String = "7788") =
+        Ingest.Statement("s-$to", "Axis Bank", "card", last4, to.minusMonths(1).plusDays(1), to, -closingRupees * 100, balanced, "cc.statements@axisbank.com", on(to.plusDays(2)), "March statement", rows)
+
+    @Test fun aShopPaymentACloudReaderCalledACardPaymentIsStillSpending() = runBlocking {
+        alert(10, -15_000, "Sri Lakshmi Silks", "Card payment")   // a sari shop, paid from the bank account
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000)))
+        val r = rows().single()
+        assertNotEquals("Card payment", r.categoryName); assertNotEquals("transfer", r.categoryKind)
+        val card = db.dao().accounts().first().single { it.kind == "card" }
+        assertEquals(-4_000_000L, card.balanceMinor)          // the card is owed exactly what its statement said
+    }
+
+    @Test fun aSinglePaymentACloudReaderCalledAnInvestmentIsStillSpending() = runBlocking {
+        alert(10, -2_400, "Ramesh Electricals", "Investment")
+        rebuild()
+        assertNotEquals("Investment", rows().single().categoryName)
+    }
+
+    @Test fun aPaymentToAFundHouseIsAnInvestmentWhateverTheReaderSaid() = runBlocking {
+        alert(10, -5_000, "ICICI Prudential Mutual Fund", "Investment"); alert(11, -3_000, "Kotak Mahindra Mutual Fund", "Shopping")
+        rebuild()
+        assertEquals(setOf("Investment"), rows().map { it.categoryName }.toSet())
+    }
+
     @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {
         // The same alert read from two linked Gmail accounts: no reference, the same moment to the second.
         alert(7, -40, "Cafe Aroma", "Eating out", hour = 9); alert(7, -40, "Cafe Aroma", "Eating out", hour = 9)

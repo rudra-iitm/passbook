@@ -69,6 +69,12 @@ object Categoriser {
     /** Above this usual amount a payee is left for the owner to place, whatever the judge said. */
     const val JUDGE_CAP_MINOR = 1_000_000L
     val judgeBarred = setOf("Fees and charges", "Card payment", "Investment")
+    /**
+     * Categories that take a payment out of spending, which only the money can show: a debit paired with the card it paid, a
+     * statement's total, a fund's allotment. A reader's vote for one is not counted; the matching in [Ingest], the merchant
+     * table (CRED, a broker) and the owner can still set them.
+     */
+    val moneyDecides = setOf("Card payment", "Investment")
 
     private val brandCategory: Map<String, String> = buildMap {
         fun put(category: String, vararg brands: String) { for (b in brands) this[b] = category }
@@ -164,7 +170,7 @@ object Categoriser {
             val members = at.map { items[it] }
             if (group == null) {
                 // No payee at all: nothing to pool, so each keeps what its reader said.
-                at.forEach { i -> val said = if (items[i].category == FRIENDS && !items[i].locked) PEOPLE else items[i].category; out[i] = Decision(said, said?.let { _ -> items[i].readBy }, items[i].payee, null, said == null && !items[i].locked) }
+                at.forEach { i -> val said = if (items[i].locked) items[i].category else items[i].category?.let { if (it == FRIENDS) PEOPLE else it }?.takeIf { it !in moneyDecides }; out[i] = Decision(said, said?.let { _ -> items[i].readBy }, items[i].payee, null, said == null && !items[i].locked) }
                 return@forEach
             }
             val outgoing = members.first().outgoing
@@ -172,7 +178,7 @@ object Categoriser {
             val allowed = if (outgoing) allowedOut else allowedIn
             val name = display(members)
             val free = members.filter { !it.locked }
-            val votes = free.mapNotNull { (if (it.category == FRIENDS) PEOPLE else it.category)?.takeIf { c -> c in allowed } }.groupingBy { it }.eachCount()
+            val votes = free.mapNotNull { (if (it.category == FRIENDS) PEOPLE else it.category)?.takeIf { c -> c in allowed && c !in moneyDecides } }.groupingBy { it }.eachCount()
             val top = votes.maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             val agreed = top != null && top.value >= 2 && top.value * 10 >= votes.values.sum() * 6
             val merchant = (members.firstNotNullOfOrNull { it.payeeRaw?.let { r -> fromMerchant(r, outgoing) } } ?: fromChains(key, outgoing))?.takeIf { it in allowed }
