@@ -33,8 +33,8 @@ import kotlin.math.abs
 /** Money moved between two of your own accounts. Not spending, so it is drawn differently. */
 val TxnRow.isOwnTransfer: Boolean get() = categorySource == "transfer" || categoryName == "Own transfer"
 val TxnRow.isRefund: Boolean get() = categoryName == "Refund"
-/** No category, or nobody named on anything but an own transfer. A row the owner has already decided on is settled, named or not. */
-val TxnRow.needsAttention: Boolean get() = categoryId == null || (payee == null && !isOwnTransfer && categorySource != "you")
+/** No category, kept for the owner to check, or nobody named on anything but an own transfer. A row the owner has already decided on is settled, named or not. */
+val TxnRow.needsAttention: Boolean get() = categoryId == null || categorySource == "check" || (payee == null && !isOwnTransfer && categorySource != "you")
 /** "Axis Bank ··1234" */
 val TxnRow.accountLabel: String get() = if (masked.isEmpty()) accountName else "$accountName " + Masked.digits(masked)
 /** The bank's first word and the last digits: enough to tell accounts apart on one line. Cash has no digits. */

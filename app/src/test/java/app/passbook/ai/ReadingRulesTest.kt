@@ -46,11 +46,25 @@ class ReadingRulesTest {
         assertNotNull(receivedText(0))
     }
 
-    @Test fun `a model's time is kept only when the email prints it`() {
+    @Test fun `settling never moves a model's time, which the transaction's id is made from`() {
         val upi = Email("m2", "alerts@hdfcbank.bank.in", "HDFC Bank", "Alert", 1_794_000_000_000L, "Rs.2500.00 is debited from your account ending 4321 towards VPA ******9@okbank (MEERA K) on 10-11-26. UPI transaction reference no.: 630177419824.", false, "candidate", null, null)
-        val said = Extracted("transaction", direction = "out", amount = "2500.00", last4 = "4321", institution = "HDFC Bank", date = "2026-11-10", time = "14:05", payee = "Meera K", payeeRaw = "MEERA K")
-        val settled = Verify.settle(Verify.toReading(said, upi, "cloud")!!, Verify.fromRules(upi), upi)
-        assertNull(settled.atMs)                                  // no time is printed in the email
+        val said = Extracted("transaction", direction = "in", amount = "2500.00", last4 = "4321", institution = "HDFC Bank", date = "2026-11-10", time = "14:05", payee = "Meera K", payeeRaw = "MEERA K", category = "Other income")
+        val cloud = Verify.toReading(said, upi, "cloud")!!
+        val settled = Verify.settle(cloud, Verify.fromRules(upi), upi)
+        assertEquals(cloud.atMs, settled.atMs)
         assertEquals("2026-11-10", settled.day); assertEquals(-250_000L, settled.amountMinor); assertEquals("Meera K", settled.payee)
+        assertNull(settled.category)                              // "Other income" does not fit money going out
+    }
+
+    @Test fun `the general reader settles which way and how much, never the account`() {
+        // SBI's wording is known only to the cautious general reader, whose account pattern reads "Debit Card ending 4821" as an account.
+        val sbi = Email("m3", "alerts@sbi.co.in", "SBI", "Alert", 1_794_000_000_000L, "Dear Customer, Rs.1,250.00 spent on your SBI Debit Card ending 4821 at AMAZON on 14/11/26. Not you? Call 1800 1234", false, "candidate", null, null)
+        val rules = Verify.fromRules(sbi)!!
+        assertEquals("bank", rules.accountKind)
+        val said = Extracted("transaction", direction = "in", amount = "1250.00", last4 = "4821", accountKind = "card", institution = "State Bank of India", date = "2026-11-14", payee = "Amazon", payeeRaw = "AMAZON", category = "Shopping")
+        val cloud = Verify.toReading(said, sbi, "cloud")!!
+        val settled = Verify.settle(cloud, rules, sbi)
+        assertEquals(-125_000L, settled.amountMinor)              // "spent": money out, whatever the model said
+        assertEquals("card", settled.accountKind); assertEquals("4821", settled.last4); assertEquals(cloud.day, settled.day); assertEquals(cloud.atMs, settled.atMs)
     }
 }

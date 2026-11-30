@@ -80,6 +80,9 @@ object Readers {
         return if (r is BankTxn && refused("$subject $text")) null else r
     }
 
+    /** True when a reader written for this sender's own wording reads its mail; false when only the cautious [general] reader does. */
+    fun exact(sender: String): Boolean = Institutions.of(sender).let { it == "Axis Bank" || it == "HDFC Bank" || it == "Groww" }
+
     private val refusedWords = Regex("(?i)\\b(?:transaction|txn|payment|purchase|request)\\b(?:[^.]|\\.(?=[0-9])){0,120}?\\b(?:has been|have been|was|is|got)\\s+(?:declined|failed|unsuccessful|not successful|rejected)\\b" +
         "|\\bcould not be (?:processed|completed)\\b|\\b(?:transaction|txn|payment) (?:declined|failed|unsuccessful)\\b")
     /**

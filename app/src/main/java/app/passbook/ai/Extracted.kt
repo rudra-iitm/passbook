@@ -112,19 +112,21 @@ object Verify {
     }
 
     /**
-     * A model's reading of an email the exact rules also read as a payment. The rules read every word, so the money is theirs: the
-     * amount, which way it went, the account and the day. The model adds only what the rules cannot know, the payee and a category
-     * that fits the direction, and a time only when that time is printed in the email.
+     * A model's reading of an email the rules also read as a payment, combined in memory while the ledger is built (the stored
+     * reading is never changed). A reader written for this bank's own wording ([Readers.exact]) reads every word, so the amount,
+     * which way it went, the account and the day are its. The cautious general reader only finds an amount next to "debited" or
+     * "credited", so it is trusted for those two and nothing else: its account pattern takes "card ending 4821" for an account.
+     * Everything else stays as the model read it, the time included: a transaction's id is made from its moment, and the owner's
+     * notes and one-off choices hang off that id. A category is kept only where it fits the direction.
      */
     fun settle(ai: EmailReading, rules: EmailReading?, email: Email): EmailReading {
         if (rules?.kind != "txn" || ai.readBy == "rules") return ai
-        if (ai.kind != "txn") return rules.copy(agreesWithRules = false)
-        val allowed = if ((rules.amountMinor ?: 0) < 0) Categories.outgoing else Categories.incoming
-        val text = normalise(email)
-        val printed = ai.atMs?.takeIf { rules.atMs == null }?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalTime() }
-            ?.takeIf { t -> listOf("HH:mm", "hh:mm", "h:mm").any { text.contains(t.format(java.time.format.DateTimeFormatter.ofPattern(it))) } }
-        return rules.copy(readBy = ai.readBy, payee = ai.payee ?: rules.payee, payeeRaw = ai.payeeRaw ?: rules.payeeRaw, category = ai.category?.takeIf { it in allowed },
-            atMs = rules.atMs ?: printed?.let { LocalDate.parse(rules.day).atTime(it).atZone(IST).toInstant().toEpochMilli() }, agreesWithRules = ai.agreesWithRules ?: agree(ai, rules))
+        val exact = Readers.exact(email.sender)
+        if (ai.kind != "txn") return if (exact) rules.copy(agreesWithRules = false) else ai
+        val amount = rules.amountMinor ?: return ai
+        val allowed = if (amount < 0) Categories.outgoing else Categories.incoming
+        val settled = if (exact) ai.copy(amountMinor = amount, accountKind = rules.accountKind, last4 = rules.last4, day = rules.day) else ai.copy(amountMinor = amount)
+        return settled.copy(category = ai.category?.takeIf { it in allowed }, agreesWithRules = ai.agreesWithRules ?: agree(ai, rules))
     }
 
     fun agree(a: EmailReading, rules: EmailReading?): Boolean? = when {

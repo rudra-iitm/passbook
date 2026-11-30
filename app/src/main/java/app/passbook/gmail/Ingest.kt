@@ -48,7 +48,12 @@ object Ingest {
         var standing: Boolean = false,
         /** Read by a model, and the email's own words do not say the money went the way it read. */
         val doubtful: Boolean = false,
+        /** Kept as filed, and put in the owner's review queue to be confirmed ([CHECK]). */
+        var check: Boolean = false,
     )
+
+    /** The category source of a transaction kept as filed but waiting in the review queue for the owner to confirm it. */
+    const val CHECK = "check"
 
     private fun bank(sender: String, said: String?, kind: String?): String? =
         // Only the sender's address names the institution. A reader's own idea of the bank ([said]) is not used: it comes from the
@@ -65,10 +70,15 @@ object Ingest {
         val doubtful = HashSet<Readers.BankTxn>()   // a model's reading whose direction the email's own words do not bear out
         val read = dao.allReadings().mapNotNull { stored ->
             val e = byId[stored.emailId] ?: return@mapNotNull null
-            // Where the exact rules read the same email as a payment, the money is theirs ([app.passbook.ai.Verify.settle]); this also
-            // mends readings stored before that rule. agreesWithRules is null only when the rules read nothing there.
+            // Where the rules read the same email as a payment, they settle the money ([app.passbook.ai.Verify.settle]), here in memory
+            // only: the stored reading is left as its reader gave it. agreesWithRules is null only when the rules read nothing there.
             val rules = if (stored.readBy != "rules" && stored.agreesWithRules != null) runCatching { app.passbook.ai.Verify.fromRules(e) }.getOrNull() else null
             val x = app.passbook.ai.Verify.settle(stored, rules, e)
+            // The moment the transaction is filed at is worked out from the stored reading, exactly as it always was: its id is made
+            // from that moment, and the owner's notes, tags and one-off choices hang off the id. Settling may correct the day the
+            // money is counted on; it never moves the transaction to a new id.
+            val anchor = (if (stored.kind == "txn" && stored.day != null) stored else x).let { s -> s.atMs ?: s.day?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }?.let { d ->
+                if (Instant.ofEpochMilli(e.receivedAt).atZone(IST).toLocalDate() == d) e.receivedAt else d.atTime(12, 0).atZone(IST).toInstant().toEpochMilli() } }
             val reading: Readers.Reading? = when (x.kind) {
                 // A payment the bank refused moved no money; this also drops such readings stored before that check was made.
                 "txn" -> if (Readers.refused(app.passbook.ai.Verify.normalise(e))) null else Readers.BankTxn(bank(e.sender, x.institution, x.accountKind) ?: return@mapNotNull null, x.accountKind ?: "bank", x.last4.orEmpty(), x.amountMinor ?: return@mapNotNull null,
@@ -80,7 +90,7 @@ object Ingest {
                 "fund" -> Readers.FundBuy(x.scheme ?: return@mapNotNull null, x.amountMinor ?: return@mapNotNull null, (x.units ?: "0").toBigDecimal(), (x.nav ?: "0").toBigDecimal(), x.orderId ?: x.emailId, x.source.orEmpty())
                 else -> null
             }
-            reading?.takeIf { from == null || it !is Readers.BankTxn || it.day >= from }?.let { e to it }
+            reading?.takeIf { from == null || it !is Readers.BankTxn || it.day >= from }?.let { Triple(e, it, anchor) }
         }.sortedBy { it.first.receivedAt }
         if (read.isEmpty()) return null
 
@@ -102,7 +112,7 @@ object Ingest {
 
         val pending = mutableListOf<Pending>()
         val seen = HashSet<String>()
-        for ((e, r) in read) {
+        for ((e, r, anchor) in read) {
             if (r !is Readers.BankTxn) continue
             val accountId = homeAccount(r) ?: if (r.last4.isNotEmpty()) accountFor(r.institution, r.accountKind, r.last4)
             else accounts.values.singleOrNull { it.name == r.institution }?.id ?: continue   // account not named and not unique: leave unread
@@ -113,8 +123,7 @@ object Ingest {
             // second, or, where no time is printed, the very words. Two equal payments in a day differ in one or the other.
             if (r.at != null && !seen.add("at|$accountId|${r.amountMinor}|${r.at}")) continue
             if (r.at == null && r.source.isNotBlank() && !seen.add("text|$accountId|${r.amountMinor}|${r.day}|${r.source}")) continue
-            val received = Instant.ofEpochMilli(e.receivedAt).atZone(IST)
-            val postedAt = r.at ?: if (received.toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
+            val postedAt = anchor ?: r.at ?: if (Instant.ofEpochMilli(e.receivedAt).atZone(IST).toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
             pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy, standing = Reconcile.isStanding(r.source), doubtful = r in doubtful)
         }
@@ -250,8 +259,12 @@ object Ingest {
         // Cash from a machine is cash moved, not money spent.
         for (p in pending) if (p.reading.mode == "ATM" && p.reading.amountMinor < 0 && !(p.categoryId != null && p.source in settledBy) && p.source != "refund") { p.categoryId = Seed.CASH; p.source = "rule" }
 
-        // Which way the money went was a model's guess the email does not bear out: kept, never silently, and left for the owner to file.
-        for (p in pending) if (p.doubtful) { p.categoryId = null; p.note = "The email does not say whether this money went out or came in. Please check it." }
+        // Which way the money went was a model's guess the email does not bear out. Nothing about the transaction is changed: it is
+        // kept as filed, with a note, and put in the owner's review queue. Paired with the other side of an own transfer, the money
+        // itself has confirmed it.
+        for (p in pending) if (p.doubtful && p.source != "transfer") {
+            p.note = listOfNotNull(p.note, "The email does not clearly say whether this money went out or came in. Please check it.").joinToString(" "); p.check = true
+        }
 
         // Payees nothing above could place go to the payee judge; payees placed firmly are its examples of how this ledger is sorted.
         val asked = judged.keys
@@ -339,7 +352,7 @@ object Ingest {
             var stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, nth)
             while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
             val id = dao.insertTxn(
-                Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) p.source else null,
+                Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey), note = p.note)
             )
             val records = ArrayList<RawRecord>(2)

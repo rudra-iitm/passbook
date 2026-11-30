@@ -212,8 +212,8 @@ interface PassbookDao {
     @Query("SELECT * FROM Account WHERE id = :id") fun account(id: Long): Flow<Account?>
     @Query("SELECT * FROM RawRecord WHERE txnId = :id ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
 
-    /** The same rule as `TxnRow.needsAttention`: no category, or no payee on anything but an own transfer. Home's count and the filtered list must agree. */
-    @Query("SELECT COUNT(*) FROM Txn WHERE categoryId IS NULL OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you') AND categoryId != ${Seed.OWN_TRANSFER})") fun attentionCount(): Flow<Int>
+    /** The same rule as `TxnRow.needsAttention`: no category, kept for the owner to check, or no payee on anything but an own transfer. Home's count and the filtered list must agree. */
+    @Query("SELECT COUNT(*) FROM Txn WHERE categoryId IS NULL OR categorySource = 'check' OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you') AND categoryId != ${Seed.OWN_TRANSFER})") fun attentionCount(): Flow<Int>
     @Query("SELECT MAX(postedAt) FROM Txn") fun latestTxnAt(): Flow<Long?>
     @Query("SELECT COUNT(*) FROM Account WHERE countInSpend = 1") fun countedAccounts(): Flow<Int>
 
@@ -237,12 +237,15 @@ interface PassbookDao {
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun upsertRule(rule: PayeeRule)
     @Query("SELECT * FROM PayeeRule ORDER BY `key`") suspend fun rules(): List<PayeeRule>
-    /** Rules never touch amounts or own transfers; they set the display name and category only. */
+    /**
+     * Rules never touch amounts or own transfers; they set the display name and category only. A transaction kept for the owner
+     * to check (`check`) stays in the review queue under any rule but the owner's own: the doubt is about that one payment.
+     */
     @Query("""
         UPDATE Txn SET
           payee = (SELECT p.displayName FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)),
           categoryId = (SELECT p.categoryId FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)),
-          categorySource = (SELECT p.origin FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
+          categorySource = (SELECT CASE WHEN Txn.categorySource = 'check' AND p.origin != 'you' THEN 'check' ELSE p.origin END FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
         WHERE payeeRaw IS NOT NULL AND (categorySource IS NULL OR categorySource != 'transfer')
           AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
     """)

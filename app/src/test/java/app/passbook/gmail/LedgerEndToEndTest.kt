@@ -180,8 +180,13 @@ class LedgerEndToEndTest {
         rebuild()
         val r = rows().single()
         assertEquals(50_000L, r.amountMinor)                  // kept as read, not silently turned round
-        assertNull(r.categoryName)                            // so it waits in the review queue
+        assertEquals("Other income", r.categoryName)          // nothing about it is changed or cleared
+        assertTrue(app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).any { it.id == r.id })   // it waits in the review queue
+        assertEquals(1, db.dao().attentionCount().first())
         assertTrue(db.dao().txnNote(r.id).first()!!.contains("check", ignoreCase = true))
+        db.dao().decide(r, 17L)                               // the owner files it: it leaves the queue
+        assertEquals(0, db.dao().attentionCount().first())
+        assertTrue(app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).isEmpty())
     }
 
     @Test fun aCloudReadingTheEmailSupportsIsNotFlagged() = runBlocking {
