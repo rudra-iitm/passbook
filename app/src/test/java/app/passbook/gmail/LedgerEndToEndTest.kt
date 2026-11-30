@@ -262,6 +262,16 @@ class LedgerEndToEndTest {
         assertEquals("statement (not checked)", card.balanceSource)
     }
 
+    @Test fun paymentsAfterABalanceEmailAreTakenOffThatBalance() = runBlocking {
+        hdfc(on(LocalDate.of(2026, 11, 1), 9), "The available balance in your account ending XX4321 is Rs. INR 40,000.00 as of 01-NOV-26. The balance")
+        hdfc(on(LocalDate.of(2026, 11, 2), 13), "Rs.2500.00 is debited from your account ending 4321 towards VPA ******9@okbank (MEERA K) on 02-11-26. UPI transaction reference no.: 630177419824. If you did not")
+        hdfc(on(LocalDate.of(2026, 11, 3), 19), "Rs.640.00 is debited from your account ending 4321 towards VPA swiggy@icici (SWIGGY) on 03-11-26. UPI transaction reference no.: 630177419901. If you did not")
+        rebuild()
+        val a = db.dao().accounts().first().single()
+        assertEquals(4_000_000L - 250_000L - 64_000L, a.balanceMinor)
+        assertEquals("alert email plus 2 alerts since", a.balanceSource)
+    }
+
     @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {
         // The same alert read from two linked Gmail accounts: no reference, the same moment to the second.
         alert(7, -40, "Cafe Aroma", "Eating out", hour = 9); alert(7, -40, "Cafe Aroma", "Eating out", hour = 9)

@@ -267,11 +267,12 @@ object Ingest {
             .sortedWith(compareByDescending<Map.Entry<String?, List<Int>>> { decisions[it.value.first()].source == "you" }.thenByDescending { it.value.size })
             .map { (_, at) -> app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, decisions[at.first()].category!!, pending[at.first()].reading.amountMinor < 0) }
 
+        val alertAt = HashMap<Long, Long>()   // when the newest balance an alert email stated was given, per account
         for ((e, r) in read) {
             if (r !is Readers.Balance) continue
             val id = accountIds["${r.institution}|${r.last4}"] ?: accountFor(r.institution, "bank", r.last4)
             val a = accounts.getValue(id)
-            if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email")
+            if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) { accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email"); alertAt[id] = e.receivedAt }
         }
 
         // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
@@ -300,12 +301,21 @@ object Ingest {
                 balanceSource = (if (since.isEmpty()) from else "$from plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
         }
 
+        // A balance stated in an alert email, where no newer statement replaced it, is as of that email: payments read since are added.
+        for ((id, at) in alertAt) {
+            val a = accounts.getValue(id)
+            if (a.balanceSource != "alert email") continue
+            val since = pending.filter { it.accountId == id && it.postedAt > at }.ifEmpty { continue }
+            accounts[id] = a.copy(balanceMinor = a.balanceMinor!! + since.sumOf { it.reading.amountMinor }, balanceAsOf = since.maxOf { it.postedAt },
+                balanceSource = "alert email plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
+        }
+
         // A balance the owner typed in from their bank's own app outranks one worked out here, from the moment they gave it:
         // payments read after that moment are added on top. What it differed by is kept, so the gap is shown and not hidden.
         val corrections = LinkedHashMap<String, List<Reconcile.Drift>>()
         for ((key, said) in stated) {
             val a = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key } ?: continue
-            if (a.balanceAsOf != null && a.balanceAsOf > said.at && a.balanceSource == "alert email") continue   // the bank has itself stated a newer balance
+            if ((alertAt[a.id] ?: Long.MIN_VALUE) > said.at && a.balanceSource?.startsWith("alert email") == true) continue   // the bank has itself stated a newer balance
             val since = pending.filter { it.accountId == a.id && it.postedAt > said.at }
             val before = a.balanceMinor?.let { it - since.sumOf { p -> p.reading.amountMinor } }
             val sign = if (a.kind == "card") -1 else 1   // what is owed on a card is kept negative, and typed in as a plain amount
