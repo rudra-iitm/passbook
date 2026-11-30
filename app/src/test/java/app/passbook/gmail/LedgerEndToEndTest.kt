@@ -244,6 +244,24 @@ class LedgerEndToEndTest {
         assertEquals(setOf("Card payment"), rows().map { it.categoryName }.toSet())
     }
 
+    private fun line(day: Int, rupees: Long, text: String, n: Int) = Ingest.StatementLine(LocalDate.of(2026, 2, day), rupees * 100, text, null, null, "CARD", null, null, n)
+
+    @Test fun aStatementWhoseTotalsDoNotAddUpAddsNoRowsAndNoBalance() = runBlocking {
+        alert(10, -100, "Cafe Aroma", "Eating out")             // something on the bank account, so the ledger is not empty
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, balanced = false, rows = listOf(line(12, -2_499, "AMAZON PAY INDIA", 1)))))
+        assertEquals(1, rows().size)
+        assertNull(db.dao().accounts().first().single { it.kind == "card" }.balanceMinor)
+    }
+
+    @Test fun aStatementWithNoTotalsToCheckGivesAnUncheckedBalance() = runBlocking {
+        alert(10, -100, "Cafe Aroma", "Eating out")
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, balanced = null, rows = listOf(line(12, -2_499, "AMAZON PAY INDIA", 1)))))
+        assertEquals(2, rows().size)                            // each row was printed, so it is kept
+        val card = db.dao().accounts().first().single { it.kind == "card" }
+        assertEquals(-4_000_000L, card.balanceMinor); assertNull(card.reconciledTo)
+        assertEquals("statement (not checked)", card.balanceSource)
+    }
+
     @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {
         // The same alert read from two linked Gmail accounts: no reference, the same moment to the second.
         alert(7, -40, "Cafe Aroma", "Eating out", hour = 9); alert(7, -40, "Cafe Aroma", "Eating out", hour = 9)

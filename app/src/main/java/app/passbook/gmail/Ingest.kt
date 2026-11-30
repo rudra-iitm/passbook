@@ -144,6 +144,9 @@ object Ingest {
                 if (hit != null) {
                     hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); matched.merge(s.docId, 1, Int::plus)
                     if (Reconcile.isStanding(row.description)) hit.standing = true
+                } else if (s.balanced == false) {
+                    // Its totals were printed and do not add up, so it was misread somewhere: it may confirm an alert, never add money.
+                    local.merge(k, -1, Int::plus)
                 } else {
                     val a = accounts.getValue(accountId)
                     val r = Readers.BankTxn(a.name, a.kind, a.masked, row.amountMinor, null, row.day, row.payee, null, row.mode ?: "OTHER", row.reference, row.description)
@@ -191,7 +194,7 @@ object Ingest {
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
         val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
         run {
-            val cardBills = statements.filter { it.kind == "card" && it.to != null && (it.closingMinor ?: 0) < 0 && statementAccount[it.docId] != null }
+            val cardBills = statements.filter { it.kind == "card" && it.balanced != false && it.to != null && (it.closingMinor ?: 0) < 0 && statementAccount[it.docId] != null }
             val fromBank = pending.withIndex().filter { (_, p) -> accounts.getValue(p.accountId).kind == "bank" && p.reading.amountMinor < 0 && p.source != "transfer" && p.source != "match" }
             val settled = Reconcile.billPayments(cardBills.map { Reconcile.Bill(it.docId, -it.closingMinor!!, it.to!!) }, fromBank.map { (i, p) -> Reconcile.Paid(i, -p.reading.amountMinor, p.reading.day) })
             for ((i, docId) in settled) {
@@ -271,8 +274,9 @@ object Ingest {
             if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email")
         }
 
-        // The newest statement gives each account a checked balance; alerts since then are added on top.
-        for ((accountId, list) in statements.filter { it.closingMinor != null && it.to != null && statementAccount[it.docId] != null }.groupBy { statementAccount.getValue(it.docId) }) {
+        // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
+        // up confirms it; one with no totals to check is used but said to be unchecked; one whose totals do not add up is not used.
+        for ((accountId, list) in statements.filter { it.closingMinor != null && it.to != null && it.balanced != false && statementAccount[it.docId] != null }.groupBy { statementAccount.getValue(it.docId) }) {
             val s = list.maxBy { it.to!! }
             val a = accounts.getValue(accountId)
             val end = s.to!!.plusDays(1).atStartOfDay(IST).toInstant().toEpochMilli() - 1
@@ -289,9 +293,11 @@ object Ingest {
                         (if (known != null) known == accountId else (from.name == a.name.removeSuffix(" Card") && cardsOfBank == 1 || accounts.values.count { it.kind == "card" } == 1))
                 }.sumOf { -it.reading.amountMinor }
             }
-            accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { s.balanced != false })
+            val checked = s.balanced == true
+            val from = if (checked) "statement" else "statement (not checked)"
+            accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { checked })
             else a.copy(balanceMinor = s.closingMinor!! + since.sumOf { it.reading.amountMinor } + paid, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: end,
-                balanceSource = (if (since.isEmpty()) "statement" else "statement plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { s.balanced != false })
+                balanceSource = (if (since.isEmpty()) from else "$from plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
         }
 
         // A balance the owner typed in from their bank's own app outranks one worked out here, from the moment they gave it:
