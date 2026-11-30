@@ -48,11 +48,29 @@ private const val CYCLE_S = 3.1f       // a wave and the rest after it
 private const val STOPS = 7
 private const val FLIGHT_S = 2.4f      // the plane's flight when the service changes
 
-private val TRAIL = Color(0xFFA3ADFF)
 
 // A paper plane on a 20-unit grid, nose toward +x.
-private val planeBody = Path().apply { moveTo(12f, 0f); lineTo(-10f, -9f); lineTo(-5f, 0f); lineTo(-10f, 9f); close() }
-private val planeFold = Path().apply { moveTo(12f, 0f); lineTo(-5f, 0f); lineTo(-10f, 9f); close() }
+private val planeLeft = Path().apply { moveTo(15f, 0f); lineTo(-11f, -11f); lineTo(-5f, -1.6f); close() }
+private val planeRight = Path().apply { moveTo(15f, 0f); lineTo(-11f, 11f); lineTo(-5f, 1.6f); close() }
+private val planeKeel = Path().apply { moveTo(15f, 0f); lineTo(-5f, -1.6f); lineTo(-10f, 0f); lineTo(-5f, 1.6f); close() }
+
+/**
+ * A coin's colour: the row wears the colours of the mark on the middle coin, laid out along the row the way they sit in the mark.
+ * Gmail's M runs blue, red, yellow, green; Drive's triangle green, yellow, blue; Gemini and Passbook shade from one end to the other.
+ */
+private fun coinColour(face: Int, i: Int, state: OpState, ink: Color, gain: Color): Color {
+    if (state == OpState.Failed || state == OpState.Empty) return lerp(Color.Black, ink, 0.45f)
+    val f = i / (COINS - 1f)
+    fun shade(a: Color, b: Color, c3: Color): Color { val stops = listOf(a, b, c3); val x = f * (stops.size - 1); val n = x.toInt().coerceAtMost(stops.size - 2); return lerp(stops[n], stops[n + 1], x - n) }
+    return when (face) {
+        Mark.Gmail.ordinal -> when { i <= 2 -> Color(0xFF4285F4); i <= 6 -> Color(0xFFEA4335); i <= 7 -> Color(0xFFFBBC04); else -> Color(0xFF34A853) }
+        Mark.Drive.ordinal -> when { i <= 3 -> Color(0xFF0F9D58); i <= 6 -> Color(0xFFFBBC04); else -> Color(0xFF4285F4) }
+        Mark.Gemini.ordinal -> shade(Color(0xFF9D68DC), Color(0xFF4285F4), Color(0xFFAD83CD))
+        Mark.Book.ordinal -> shade(Color(0xFF5750E6), Color(0xFF8C8AF5), Color(0xFFA9B2FF))
+        TICK -> gain
+        else -> ink
+    }
+}
 
 /**
  * A horseshoe of coins. Each coin has a bright face and a dim one and turns over in space to show the other.
@@ -74,6 +92,7 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
     val centre = remember { intArrayOf(NONE, NONE) }      // the face showing, and the face being turned to
     val route = remember { FloatArray(STOPS * 2) }        // the plane's waypoints for this flight, in row-radii from the middle
     val flip = remember { floatArrayOf(0f) }              // 0 at rest, rising to 1 as the middle coin turns over
+    val tint = remember { FloatArray(COINS * 3) { 1f } }   // each coin's colour as it is now, red green blue
     val turn = remember { FloatArray(COINS) }           // each coin's angle, in half-turns: even shows the bright face
     val clock = remember { floatArrayOf(0f, 0f) }       // seconds running, hairline length 0..1
     var frame by remember { mutableFloatStateOf(0f) }
@@ -93,7 +112,10 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
         OpState.Running -> nowProgress?.coerceIn(0f, 1f) ?: ((t % CYCLE_S) / SWEEP_S).coerceIn(0f, 1f)
     }
 
+    val inkNow by rememberUpdatedState(c.ink)
+    val gainNow by rememberUpdatedState(c.gain)
     if (still) {
+        for (i in 0 until COINS) coinColour(nowFace, i, state, c.ink, c.gain).let { tint[i * 3] = it.red; tint[i * 3 + 1] = it.green; tint[i * 3 + 2] = it.blue }
         for (i in 0 until COINS) turn[i] = if (wanted(i, 0f)) 0f else 1f
         clock[1] = line(0f); centre[0] = nowFace; centre[1] = nowFace; flip[0] = 0f
     } else LaunchedEffect(Unit) {
@@ -109,6 +131,10 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 turn[i] += (k - turn[i]) * ease
             }
             clock[1] += (line(clock[0]) - clock[1]) * (1f - exp(-dt * 10f))
+            for (i in 0 until COINS) coinColour(centre[0], i, nowState, inkNow, gainNow).let {
+                val e2 = 1f - exp(-dt * 5f)
+                tint[i * 3] += (it.red - tint[i * 3]) * e2; tint[i * 3 + 1] += (it.green - tint[i * 3 + 1]) * e2; tint[i * 3 + 2] += (it.blue - tint[i * 3 + 2]) * e2
+            }
             // The middle coin: when its face is out of date it turns over once, changing face as it passes edge-on.
             if (flip[0] == 0f && centre[0] != nowFace) { centre[1] = nowFace; flip[0] = 0.0001f; newRoute(route) }
             if (flip[0] > 0f) {
@@ -120,14 +146,9 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
         }
     }
 
-    // A lit coin is the page's own ink (white on the dark theme); an unlit one is the app's indigo, not grey.
-    val quietRow = state == OpState.Failed || state == OpState.Empty
-    val bright by animateColorAsState(if (quietRow) lerp(c.bg, c.ink, 0.45f) else c.ink, tween(if (still) 0 else 520), label = "coin-lit")
-    val dim by animateColorAsState(if (quietRow) lerp(c.bg, c.ink, 0.16f) else lerp(c.bg, Color(0xFF5750E6), 0.62f), tween(if (still) 0 else 520), label = "coin-unlit")
-    val rim = lerp(dim, bright, 0.45f)
     val paper = c.ink
     val paperRim = lerp(c.bg, c.ink, 0.52f)
-    val hair = TRAIL.copy(alpha = 0.5f)
+    val hair = c.ink.copy(alpha = 0.35f)
     Box(modifier.fillMaxWidth().clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(width = 236.dp, height = 176.dp)) {
             frame                                        // read, so each new frame redraws
@@ -169,20 +190,20 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 val e = lap * lap * (3f - 2f * lap)
                 val show = (lap / 0.14f).coerceAtMost(1f) * ((1f - lap) / 0.14f).coerceAtMost(1f)
                 fun at(u: Float) = along(route, u).let { Offset(mid.x + it.x * ring, mid.y + it.y * ring) }
-                // The trail: the stretch just flown, fading toward its tail.
-                var from = at((e - 0.20f).coerceAtLeast(0f))
-                for (n in 1..12) {
-                    val to = at((e - 0.20f + 0.20f * n / 12f).coerceAtLeast(0f))
-                    drawLine(TRAIL.copy(alpha = show * 0.9f * n / 12f), from, to, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                    from = to
+                // The trail: dashes along the stretch just flown, fading toward the tail.
+                val back = 0.34f
+                for (n in 0 until 34) if (n % 2 == 0) {
+                    val u0 = e - back + back * n / 34f; val u1 = e - back + back * (n + 1) / 34f
+                    if (u1 > 0f) drawLine(paper.copy(alpha = show * 0.75f * (n + 1) / 34f), at(u0.coerceAtLeast(0f)), at(u1), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
                 }
                 val p = at(e)
                 val ahead = at((e + 0.01f).coerceAtMost(1f)).let { if (it == p) p + (p - at(e - 0.01f)) else it }
                 val heading = atan2(ahead.y - p.y, ahead.x - p.x) * 180f / PI.toFloat()
-                val k = r * 0.105f * (0.6f + 0.4f * show)
+                val k = r * 0.135f * (0.5f + 0.5f * show)
                 withTransform({ translate(p.x, p.y); rotate(heading, Offset.Zero); scale(k, k, Offset.Zero) }) {
-                    drawPath(planeBody, paper.copy(alpha = show))
-                    drawPath(planeFold, paperRim.copy(alpha = show))
+                    drawPath(planeLeft, paper.copy(alpha = show))
+                    drawPath(planeRight, lerp(paper, paperRim, 0.45f).copy(alpha = show))
+                    drawPath(planeKeel, paperRim.copy(alpha = show))
                 }
             }
 
@@ -191,6 +212,9 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 val a = deg * PI.toFloat() / 180f
                 val at = Offset(mid.x + ring * cos(a), mid.y - ring * sin(a))
                 val phi = turn[i] * PI.toFloat()
+                val bright = Color(tint[i * 3].coerceIn(0f, 1f), tint[i * 3 + 1].coerceIn(0f, 1f), tint[i * 3 + 2].coerceIn(0f, 1f))
+                val dim = lerp(c.bg, bright, 0.24f)
+                val rim = lerp(c.bg, bright, 0.58f)
                 val face = cos(phi)                       // 1 bright face on, -1 dim face on, 0 edge on
                 val tilt = abs(sin(phi))
                 val lift = 1f + 0.10f * tilt              // a coin in mid-turn comes a little toward you
@@ -215,19 +239,24 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
 private fun faceBand(w: Float, r: Float): Float = (1f - (w / r).coerceIn(0f, 1f)).let { it * it }
 
 /**
- * A fresh flight path: in from somewhere off the card, through five points picked anywhere over the figure, and out again.
- * Nothing ties the points to the row or the middle, so the plane may cross its own trail, double back or loop.
+ * A fresh flight path, the way a thrown paper plane flies: a long sweep in from one side, one loop, and a sweep out the other.
+ * Which side it comes from, how high, where the loop sits, how wide it is and whether it turns over or under are all drawn at
+ * random, so every flight is different but each one is a clean line.
  */
 private fun newRoute(route: FloatArray) {
-    fun edge(n: Int) { val a = Random.nextFloat() * 2f * PI.toFloat(); route[n * 2] = 1.7f * cos(a); route[n * 2 + 1] = 1.25f * sin(a) - 0.1f }
-    edge(0); edge(STOPS - 1)
-    for (n in 1 until STOPS - 1) {
-        // Each point is at least most of a row-radius from the last, so the plane keeps travelling instead of hovering.
-        var x: Float; var y: Float; var tries = 0
-        do { x = -1.2f + Random.nextFloat() * 2.4f; y = -1.05f + Random.nextFloat() * 1.75f; tries++ }
-        while (tries < 12 && (x - route[n * 2 - 2]).let { it * it } + (y - route[n * 2 - 1]).let { it * it } < 0.8f)
-        route[n * 2] = x; route[n * 2 + 1] = y
-    }
+    val go = if (Random.nextBoolean()) 1f else -1f                 // left to right, or right to left
+    val up = if (Random.nextFloat() < 0.7f) -1f else 1f            // loops over the top, sometimes under
+    val lx = -0.45f + Random.nextFloat() * 0.9f
+    val ly = -0.55f + Random.nextFloat() * 0.75f
+    val rad = 0.34f + Random.nextFloat() * 0.22f
+    fun put(n: Int, x: Float, y: Float) { route[n * 2] = x; route[n * 2 + 1] = y }
+    put(0, -1.9f * go, -0.9f + Random.nextFloat() * 1.5f)
+    put(1, lx - go * rad * 0.2f, ly - up * rad)                    // into the loop at its near edge
+    put(2, lx + go * rad, ly)
+    put(3, lx, ly + up * rad)
+    put(4, lx - go * rad, ly)
+    put(5, lx + go * rad * 0.2f, ly - up * rad)                    // and out where it came in
+    put(6, 1.9f * go, -0.9f + Random.nextFloat() * 1.5f)
 }
 
 /** The point [u] of the way along a smooth curve through the route's waypoints (Catmull-Rom). */
