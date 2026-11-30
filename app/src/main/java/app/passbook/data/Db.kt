@@ -129,12 +129,29 @@ data class FundBuy(
     val rawText: String,
 )
 
+/**
+ * A transaction's id, made from what the transaction is and not from where it falls in the list. The ledger is rebuilt from the
+ * emails on every sync; an id that was only a row number moved whenever an older payment turned up, taking notes, open pages
+ * and decisions with it. Ids from here are negative, which keeps them apart from typed-in transactions (see [Manual.BASE]).
+ */
+object TxnIds {
+    /** [ordinal] counts payments that are otherwise identical (same account, moment and amount), starting at 1. */
+    fun of(accountName: String, masked: String, postedAt: Long, amountMinor: Long, ordinal: Int): Long {
+        val d = java.security.MessageDigest.getInstance("SHA-256").digest("$accountName|$masked|$postedAt|$amountMinor|$ordinal".toByteArray())
+        var x = 0L
+        for (i in 0 until 8) x = (x shl 8) or (d[i].toLong() and 0xff)
+        return -((x and 0x000F_FFFF_FFFF_FFFFL) + 1)
+    }
+}
+
 /** Keys of [PayeeRule]. Built here and matched in SQL by [PassbookDao.applyRules] and [PassbookDao.applyTxnChoices], so both sides must agree. */
 object RuleKeys {
     /** SQLite's lower() folds ASCII letters only; the key is folded the same way so a payee with other capitals still matches its rule. */
     private fun asciiLower(s: String) = buildString(s.length) { for (ch in s) append(if (ch in 'A'..'Z') ch + 32 else ch) }
     fun payee(outgoing: Boolean, payeeRaw: String): String = (if (outgoing) "out|" else "in|") + asciiLower(payeeRaw)
     fun txn(accountName: String, masked: String, postedAt: Long, amountMinor: Long): String = "txn|$accountName|$masked|$postedAt|$amountMinor"
+    /** A decision about one transaction, by its lasting id ([TxnIds]). Unlike [txn] it tells two same-day, same-amount payments apart. */
+    fun txnId(id: Long): String = "txnid|$id"
 }
 
 /**
@@ -144,14 +161,16 @@ object RuleKeys {
  */
 suspend fun PassbookDao.decide(t: TxnRow, categoryId: Long, applyToSimilar: Boolean = true, name: String? = null) {
     val raw = t.payeeRaw
-    val single = RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor)
+    val single = RuleKeys.txnId(t.id)
+    // Decisions made before transactions had lasting ids were kept under the older key; a new decision replaces such a one.
+    deleteRule(RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor))
     if (raw != null && applyToSimilar) {
         deleteRule(single)   // an earlier one-off decision would otherwise still win over the rule being set now
         upsertRule(PayeeRule(RuleKeys.payee(t.amountMinor < 0, raw), t.payee ?: raw, categoryId, "you"))
     } else {
         upsertRule(PayeeRule(single, if (t.payee == null) name?.trim()?.take(40).orEmpty() else "", categoryId, "you"))
     }
-    applyRules(); applyTxnChoices()
+    applyRules(); applyTxnChoices(); applyTxnIdChoices()
 }
 
 data class SenderCount(val sender: String, val senderName: String, val total: Int, val candidates: Int, val latest: Long)
@@ -252,6 +271,16 @@ interface PassbookDao {
         WHERE EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = 'txn|' || (SELECT a.name || '|' || a.masked FROM Account a WHERE a.id = Txn.accountId) || '|' || Txn.postedAt || '|' || Txn.amountMinor)
     """)
     suspend fun applyTxnChoices()
+
+    /** The same, for decisions kept under [RuleKeys.txnId]. Run last: it is the most exact thing the owner has said. */
+    @Query("""
+        UPDATE Txn SET
+          categoryId = (SELECT p.categoryId FROM PayeeRule p WHERE p.key = 'txnid|' || Txn.id),
+          payee = COALESCE((SELECT NULLIF(p.displayName, '') FROM PayeeRule p WHERE p.key = 'txnid|' || Txn.id), payee),
+          categorySource = 'you'
+        WHERE EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = 'txnid|' || Txn.id)
+    """)
+    suspend fun applyTxnIdChoices()
 
     @Query("DELETE FROM PayeeRule WHERE `key` = :key") suspend fun deleteRule(key: String)
 

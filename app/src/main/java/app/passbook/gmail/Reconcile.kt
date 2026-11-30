@@ -84,4 +84,39 @@ object Reconcile {
         }
         return out
     }
+
+    /**
+     * Money back that is less than what was paid: one item of an order returned, or a fee kept. The same payee, a payment of
+     * more than the amount returned, within 60 days. Exact refunds ([refunds]) are taken first and passed in as [taken]; a
+     * payment may be part-refunded more than once, as long as the parts do not come to more than was paid.
+     * Returns the incoming movement's key to the payment's key.
+     */
+    fun partRefunds(moves: List<Move>, taken: Map<Int, Int>): Map<Int, Int> {
+        val out = LinkedHashMap<Int, Int>()
+        val left = HashMap<Int, Long>()
+        for (back in moves.filter { it.amountMinor > 0 && it.free && it.payee != null && it.key !in taken.keys }.sortedBy { it.day }) {
+            val paid = moves.filter { it.amountMinor < 0 && it.payee == back.payee && it.free && it.key !in taken.values && ChronoUnit.DAYS.between(it.day, back.day) in 0..60 &&
+                (left[it.key] ?: -it.amountMinor) > back.amountMinor }.maxByOrNull { it.day } ?: continue
+            out[back.key] = paid.key; left[paid.key] = (left[paid.key] ?: -paid.amountMinor) - back.amountMinor
+        }
+        return out
+    }
+
+    private val undone = Regex("""(?i)\b(revers(al|ed)|refund(ed)?|returned|failed|credited back)\b""")
+    /** One movement for [reversals]: [accountId] it happened on, and the wording of the record that announced it. */
+    class Raw(val key: Int, val accountId: Long, val amountMinor: Long, val day: LocalDate, val named: Boolean, val text: String, val free: Boolean)
+
+    /**
+     * A payment the bank took and gave back: a credit that names no payee, on the same account, for exactly the amount of a
+     * payment made in the five days before, whose own wording says it is a reversal or refund. Returns credit key to payment key.
+     */
+    fun reversals(moves: List<Raw>): Map<Int, Int> {
+        val out = LinkedHashMap<Int, Int>()
+        val used = HashSet<Int>()
+        for (back in moves.filter { it.amountMinor > 0 && it.free && !it.named && undone.containsMatchIn(it.text) }.sortedBy { it.day }) {
+            val paid = moves.filter { it.amountMinor == -back.amountMinor && it.accountId == back.accountId && it.key !in used && it.free && ChronoUnit.DAYS.between(it.day, back.day) in 0..5 }.maxByOrNull { it.day } ?: continue
+            out[back.key] = paid.key; used += paid.key
+        }
+        return out
+    }
 }

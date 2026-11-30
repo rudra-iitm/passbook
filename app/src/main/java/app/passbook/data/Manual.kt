@@ -91,6 +91,6 @@ object Manual {
                 rawText = m.note?.takeIf { it.isNotBlank() } ?: "Added on ${Instant.ofEpochMilli(m.createdAt).atZone(IST).format(day)}")))
         }
         if (entries.none { it.accountKind == KIND_CASH }) manual.dropAccountIfEmpty(CASH_ID)
-        dao.applyRules(); dao.applyTxnChoices()
+        dao.applyRules(); dao.applyTxnChoices(); dao.applyTxnIdChoices()
     }
 }

@@ -182,7 +182,24 @@ object Ingest {
         for ((back, paid) in refunds) {
             pending[back].categoryId = REFUND; pending[back].source = "refund"
             pending[back].note = "Refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
+            if (pending[paid].note == null) pending[paid].note = "Refunded in full on ${pending[back].reading.day.format(dayMonth)}."
         }
+        // Less than was paid coming back from the same place is part of that payment returned.
+        val moves = pending.mapIndexed { i, p -> Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
+            free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) }
+        for ((back, paid) in Reconcile.partRefunds(moves, refunds)) {
+            pending[back].categoryId = REFUND; pending[back].source = "refund"
+            pending[back].note = "Part refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
+        }
+        // A payment the bank took and gave back, where the credit names nobody.
+        for ((back, paid) in Reconcile.reversals(pending.mapIndexed { i, p -> Reconcile.Raw(i, p.accountId, p.reading.amountMinor, p.reading.day, p.reading.payee != null,
+            p.line?.description ?: p.reading.source, free = !(p.categoryId != null && p.source in settledBy)) })) {
+            pending[back].categoryId = REFUND; pending[back].source = "refund"
+            pending[back].note = "The payment on ${pending[paid].reading.day.format(dayMonth)} was returned."
+            if (pending[paid].note == null) pending[paid].note = "Returned by the bank on ${pending[back].reading.day.format(dayMonth)}."
+        }
+        // Cash from a machine is cash moved, not money spent.
+        for (p in pending) if (p.reading.mode == "ATM" && p.reading.amountMinor < 0 && !(p.categoryId != null && p.source in settledBy) && p.source != "refund") { p.categoryId = Seed.CASH; p.source = "rule" }
 
         // Payees nothing above could place go to the payee judge; payees placed firmly are its examples of how this ledger is sorted.
         val asked = judged.keys
@@ -227,11 +244,17 @@ object Ingest {
         dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys()
         dao.insertCategories(Seed.categories)
         dao.insertAccounts(accounts.values.toList())
-        // Ids are given in date order, so a transaction keeps its id across rebuilds and an open screen stays on it.
-        for ((i, p) in pending.sortedBy { it.postedAt }.withIndex()) {
+        // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
+        // else has turned up, and an open page, a note or a decision stays with its transaction.
+        val twins = HashMap<String, Int>(); val givenIds = HashSet<Long>()
+        for (p in pending.sortedWith(compareBy<Pending> { it.postedAt }.thenBy { it.line?.number ?: 0 }.thenBy { it.receivedAt })) {
             val r = p.reading
+            val of = accounts.getValue(p.accountId)
+            var nth = twins.merge("${of.name}|${of.masked}|${p.postedAt}|${r.amountMinor}", 1, Int::plus)!!
+            var stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, nth)
+            while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
             val id = dao.insertTxn(
-                Txn(id = i + 1L, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) p.source else null,
+                Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) p.source else null,
                     mode = r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey), note = p.note)
             )
             val records = ArrayList<RawRecord>(2)
@@ -245,6 +268,7 @@ object Ingest {
         dao.insertFundBuys(buys)
         dao.applyRules()   // decisions already made about payees survive a rebuild
         dao.applyTxnChoices()   // and so do categories chosen for single transactions that name no payee
+        dao.applyTxnIdChoices()
         if (manual != null) app.passbook.data.Manual.apply(dao, manual)   // what the owner typed in is laid back over the rebuilt ledger
         return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled)
     }
