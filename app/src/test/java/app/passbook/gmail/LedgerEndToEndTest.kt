@@ -40,10 +40,11 @@ class LedgerEndToEndTest {
     private fun at(day: Int, hour: Int = 10) = LocalDate.of(2026, 3, day).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
 
     /** One alert email and what a reader made of it. A negative [rupees] is money out. */
-    private suspend fun alert(day: Int, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10, mode: String = "UPI", body: String = "Dear Customer, your account was used.") {
+    private suspend fun alert(day: Int, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10, mode: String = "UPI", body: String = "Dear Customer, your account was used.",
+                              timed: Boolean = true, source: String = "INR ${kotlin.math.abs(rupees)} $payee", sender: String = "alerts@axisbank.com") {
         val id = "m${++n}"
-        db.dao().insertEmails(listOf(Email(id = id, sender = "alerts@axisbank.com", senderName = "Axis Bank", subject = "Alert", receivedAt = at(day, hour), body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
-        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour), payee, payee, mode, null, category, source = "INR ${kotlin.math.abs(rupees)} $payee")))
+        db.dao().insertEmails(listOf(Email(id = id, sender = sender, senderName = "Axis Bank", subject = "Alert", receivedAt = at(day, hour), body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
+        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour).takeIf { timed }, payee, payee, mode, null, category, source = source)))
     }
 
     /** An HDFC Bank email, read by the exact rules as the app reads it. [received] is the moment it arrived. */
@@ -93,7 +94,8 @@ class LedgerEndToEndTest {
     }
 
     @Test fun twoIdenticalPaymentsAreDecidedSeparately() = runBlocking {
-        alert(7, -40, null, null, hour = 9); alert(7, -40, null, null, hour = 9)   // the same account, moment and amount, naming nobody
+        // The same account, moment and amount, naming nobody. The alerts print no time and are worded differently, so they are two payments.
+        alert(7, -40, null, null, hour = 9, timed = false, source = "INR 40 debited at a bus stop"); alert(7, -40, null, null, hour = 9, timed = false, source = "INR 40 debited, ticket")
         rebuild()
         val twins = rows()
         assertEquals(2, twins.size); assertNotEquals(twins[0].id, twins[1].id)
@@ -138,6 +140,25 @@ class LedgerEndToEndTest {
         hdfc(on(LocalDate.of(2026, 11, 5), 9), body); hdfc(on(LocalDate.of(2026, 11, 5), 11), "Reminder: $body")
         rebuild()
         assertEquals(1, rows().size)
+    }
+
+    @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {
+        // The same alert read from two linked Gmail accounts: no reference, the same moment to the second.
+        alert(7, -40, "Cafe Aroma", "Eating out", hour = 9); alert(7, -40, "Cafe Aroma", "Eating out", hour = 9)
+        rebuild()
+        assertEquals(1, rows().size)
+    }
+
+    @Test fun oneUntimedAlertStoredTwiceIsCountedOnce() = runBlocking {
+        alert(7, -40, null, null, hour = 9, timed = false); alert(7, -40, null, null, hour = 15, timed = false)
+        rebuild()
+        assertEquals(1, rows().size)
+    }
+
+    @Test fun twoEqualPaymentsOnOneDayAtDifferentTimesAreBothCounted() = runBlocking {
+        alert(7, -40, "Cafe Aroma", "Eating out", hour = 9); alert(7, -40, "Cafe Aroma", "Eating out", hour = 17)
+        rebuild()
+        assertEquals(2, rows().size)
     }
 
     @Test fun aBalanceTheOwnerEntersIsUsedAndWhatIsReadLaterIsAddedOnTop() = runBlocking {

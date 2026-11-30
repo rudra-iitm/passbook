@@ -98,6 +98,10 @@ object Ingest {
             // The same event can be announced by two emails; the reference tells them apart. The day is part of it: a mandate's
             // UMRN is printed as the reference on every month's debit, and next month's debit is a payment of its own.
             if (r.reference != null && !seen.add("$accountId|${r.amountMinor}|${r.reference}|${r.day}")) continue
+            // The same alert stored twice (read from two linked Gmail accounts) names no reference: it repeats the moment to the
+            // second, or, where no time is printed, the very words. Two equal payments in a day differ in one or the other.
+            if (r.at != null && !seen.add("at|$accountId|${r.amountMinor}|${r.at}")) continue
+            if (r.at == null && r.source.isNotBlank() && !seen.add("text|$accountId|${r.amountMinor}|${r.day}|${r.source}")) continue
             val received = Instant.ofEpochMilli(e.receivedAt).atZone(IST)
             val postedAt = r.at ?: if (received.toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
