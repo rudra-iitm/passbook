@@ -56,7 +56,7 @@ object Profile {
     /** Whether opening the app asks for the phone's fingerprint, face or screen lock ([AppLock]). */
     val lock = MutableStateFlow(false)
     /** Whether merchant logos are fetched from the internet. Off: every merchant shows its initials and nothing is asked of any server. */
-    val webLogos = MutableStateFlow(true)
+    val webLogos = MutableStateFlow(false)
     /** Whether the first-run guide on Home has been dismissed. */
     val guided = MutableStateFlow(true)
     fun setGuided(context: Context, done: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("guided", done).apply(); guided.value = done }
@@ -64,9 +64,11 @@ object Profile {
     fun setWebLogos(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // Decided once and written down. Called as the app starts, before the ledger is opened: a ledger file already there means an install from before.
+        if (!p.contains("webLogos")) p.edit().putBoolean("webLogos", firstWebLogos(context.getDatabasePath("passbook.db").exists())).commit()
         name.value = p.getString("name", "").orEmpty()
         theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
-        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", true); guided.value = p.getBoolean("guided", false)
+        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", false); guided.value = p.getBoolean("guided", false)
     }
     fun setTheme(context: Context, value: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("theme", value).apply()
@@ -77,6 +79,8 @@ object Profile {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("name", v).apply()
         name.value = v
     }
+    /** Logos from the web start off on a new install, since each one asks a Google server about a merchant; an install that already had them keeps them. */
+    fun firstWebLogos(existingInstall: Boolean): Boolean = existingInstall
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
 }
 
@@ -238,11 +242,27 @@ fun ProfileScreen(
                 }
                 else -> {
                     T("What leaves this phone", PbType.section)
-                    T("Your mail, transactions, statements and keys are stored only on this phone.", PbType.body)
-                    T("Email and statement text is sent to Gemini to be read when a key is saved. Logos that are not built in are fetched from Google's icon service by the company's web address. Nothing else leaves the device.", PbType.body, c.inkMuted)
+                    T("What Passbook reads and works out is stored on this phone. These are the only places it talks to, with what each one gets:", PbType.body)
+                    // Worked out from the settings as they are now, so the list names exactly what is switched on.
+                    val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
+                    val drive = app.passbook.backup.DriveBackup.auto(context) || app.passbook.backup.DriveBackup.lastAt(context) != null
+                    Privacy.destinations(gemini = hasKey, statements = sendStatements, drive = drive, logos = logosOn).forEach { T("• $it", PbType.body, c.inkMuted) }
                 }
             }
         }
+    }
+}
+
+/** Every place anything goes from this phone, as the "What leaves this phone" sheet lists it. Plain Kotlin, so the list is tested. */
+object Privacy {
+    fun destinations(gemini: Boolean, statements: Boolean, drive: Boolean, logos: Boolean): List<String> = buildList {
+        add("Gmail: Passbook asks Google for your bank emails and statement attachments, with read-only access you approved.")
+        if (gemini) add("Google's Gemini service: the text of your bank alert emails, to be read, on every sync including those in the background." +
+            if (statements) " Also statement text: the whole of each statement, with account numbers and every row, and the names of what you hold." else " Statements are not sent; that is switched off.")
+        if (drive) add("Google Drive: your backup file, locked with your backup password, when you back up there.")
+        add("AMFI (amfiindia.com): the day's mutual fund prices are downloaded. Nothing about you is sent.")
+        add("Your bank's own website: when a statement email has a link instead of a PDF, that link is opened there to download the statement.")
+        if (logos) add("Google's icon service: the web address of a merchant or bank, to fetch its logo.")
     }
 }
 
