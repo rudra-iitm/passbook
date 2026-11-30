@@ -24,7 +24,9 @@ object Recurring {
      */
     fun find(rows: List<TxnRow>, outgoing: Boolean, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), amountSlack: Double = 0.15): List<Series> =
         rows.filter { (it.amountMinor < 0) == outgoing && it.categoryKind != "transfer" && it.categorySource != "transfer" && (it.payeeRaw ?: it.payee) != null }
-            .groupBy { PayeeKey.of(it.payeeRaw ?: it.payee) }.mapNotNull { (key, list) ->
+            // One payee under every spelling: a name the bank cut short is joined to its full form before the payments are counted.
+            .let { mine -> val same = PayeeKey.merge(mine.mapNotNull { PayeeKey.of(it.payeeRaw ?: it.payee) }.toSet()); mine.groupBy { r -> PayeeKey.of(r.payeeRaw ?: r.payee)?.let { same[it] ?: it } } }
+            .mapNotNull { (key, list) ->
                 if (key == null) return@mapNotNull null
                 val byDate = list.sortedBy { it.postedAt }
                 // Taken under a standing instruction at least twice: the bank itself says it recurs, so the amount may vary and two is enough.

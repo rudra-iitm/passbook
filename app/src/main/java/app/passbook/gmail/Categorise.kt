@@ -35,6 +35,10 @@ object PayeeKey {
     }
 }
 
+/** For each key, the one longer key that begins with it as whole words ("kots" and "kots renting"), when there is exactly one. */
+internal fun longerForms(keys: Set<String>): Map<String, String> =
+    keys.mapNotNull { k -> keys.filter { it.length > k.length && it.startsWith("$k ") }.singleOrNull()?.let { k to it } }.toMap()
+
 /**
  * Decides every transaction's category from everything known about its payee, not from one email at a time.
  *
@@ -194,6 +198,19 @@ object Categoriser {
                 out[i] = if (it.locked) Decision(it.category, it.readBy, name ?: it.payee, key, false)
                 // A group of one that its own reader settled keeps that reader's name as the source.
                 else Decision(category, if (category == null) null else source ?: (if (it.category == category || (it.category == FRIENDS && category == PEOPLE)) it.readBy else "payee"), name ?: it.payee, key, unsettled)
+            }
+        }
+        // A payee nothing placed, whose name is the beginning of exactly one fuller name that was placed ("Kots", and "Kots Renting"
+        // filed under Rent), is the same payee written short, and takes that category. Only an empty decision is filled this way.
+        val placed = HashMap<String, String>()
+        items.indices.forEach { i -> val d = out[i]!!; if (d.key != null && d.category != null && !d.unsettled) placed.putIfAbsent((if (items[i].outgoing) "out|" else "in|") + d.key, d.category) }
+        val fuller = longerForms(out.mapNotNull { it!!.key }.toSet())
+        items.indices.forEach { i ->
+            val d = out[i]!!
+            if (d.category == null && d.key != null && !items[i].locked) {
+                val dir = if (items[i].outgoing) "out|" else "in|"
+                val from = fuller[d.key]?.let { placed[dir + it] }?.takeIf { it in (if (items[i].outgoing) allowedOut else allowedIn) }
+                if (from != null) out[i] = d.copy(category = from, source = "payee", unsettled = false)
             }
         }
         return out.map { it!! }

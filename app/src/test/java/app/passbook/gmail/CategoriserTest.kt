@@ -225,4 +225,14 @@ class CategoriserTest {
         assertEquals("Shopping", Categoriser.decide(listOf(small), mapOf("out|harbour homes" to "Shopping"), Categories.outgoing, Categories.incoming).single().category)
         assertNull(Categoriser.decide(listOf(small), mapOf("out|harbour homes" to "Fees and charges"), Categories.outgoing, Categories.incoming).single().category)
     }
+
+    @Test fun aShortNameTakesTheCategoryOfItsOneFullerForm() {
+        val d = decide(item("Harbour", null), item("Harbour Renting Private Limited", "Rent"), item("Harbour Renting Private Limited", "Rent"))
+        assertEquals(listOf("Rent", "Rent", "Rent"), d.map { it.category }); assertEquals("payee", d[0].source)
+    }
+
+    @Test fun aShortNameWithTwoFullerFormsOrItsOwnCategoryIsLeftAlone() {
+        assertNull(decide(item("Harbour", null), item("Harbour Renting", "Rent"), item("Harbour Cafe", "Eating out"))[0].category)
+        assertEquals("Shopping", decide(item("Harbour", "Shopping"), item("Harbour Renting", "Rent"))[0].category)
+    }
 }

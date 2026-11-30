@@ -108,4 +108,10 @@ class InsightsTest {
         val s = Recurring.find(rows, outgoing = true, today = LocalDate.of(2026, 3, 20), zone = zone).single()
         assertEquals("Stream Co", s.name); assertTrue(s.autopay); assertEquals(8_900L, s.typicalMinor); assertEquals(28, s.everyDays)
     }
+
+    @Test fun anAutopayIsFoundEvenWhenTheBankCutItsNameShortOnce() {
+        val a = row(LocalDate.of(2026, 2, 16), -119, "Stream Play").copy(mode = "MANDATE")
+        val b = row(LocalDate.of(2026, 3, 16), -89, "Stream Play").copy(payeeRaw = "Stream Pl", mode = "MANDATE")
+        assertEquals(2, Recurring.find(listOf(a, b), outgoing = true, today = LocalDate.of(2026, 3, 20), zone = zone).single().count)
+    }
 }
