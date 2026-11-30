@@ -4,6 +4,7 @@ import app.passbook.ai.Extracted
 import app.passbook.ai.Verify
 import app.passbook.data.Email
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,5 +35,34 @@ class DeclinedTest {
     @Test fun anAlertThatOnlyMentionsFailedPaymentsInItsSmallPrintIsStillRead() {
         val r = Readers.read("alerts@axis.bank.in", "", "Amount Debited: INR 120.00 Account Number: XX1234 Date & Time: 13-11-26, 20:48:05 IST Transaction Info: UPI/P2M/630177419822/CAFE AROMA If this transaction was not initiated by you, call us. In case of failed transactions, the amount is reversed within 5 working days.")
         assertTrue(r is Readers.BankTxn)
+    }
+
+    private val hdfcCardDeclined = "Dear Card Member, Your HDFC Bank Credit Card ending 4821 has been declined for a transaction of Rs.2,499.00 at AMAZON on 12-11-2026 due to insufficient credit limit."
+    private val upiFailedNoReversal = "Dear Customer, Your UPI transaction of Rs.500.00 from A/c no. XX1234 to swiggy@icici has failed due to a technical error at the beneficiary bank. Ref no 631512345678."
+
+    @Test fun aDeclinedOrFailedPaymentIsRefusedInEachBanksWording() {
+        for (t in listOf(hdfcCardDeclined, upiFailedNoReversal, iciciDeclined, kotakFailed, hdfcUnsuccessful, "Transaction declined $axisDeclined"))
+            assertTrue(t, Readers.refused(t))
+    }
+
+    /** A failed payment whose money the bank says it has put back: that credit is real money and must be read. */
+    private val axisReversed = "Dear Customer, Your UPI transaction of INR 500.00 from A/c no. XX1234 to swiggy@icici has failed. INR 500.00 has been credited back to your A/c no. XX1234 on 12-11-26. UPI Ref 631512345678."
+    private val sbiReversed = "Dear Customer, Your transaction of Rs.500.00 on 12/11/26 was unsuccessful. The amount of Rs.500.00 debited from your A/c XX1234 has been reversed. -SBI"
+    private val iciciRefunded = "Dear Customer, your payment of INR 1,200.00 to IRCTC failed. INR 1,200.00 has been refunded to your ICICI Bank Account XX5678 on 12-Nov-26."
+
+    @Test fun moneyCreditedBackAfterAFailureIsNeverRefused() {
+        for (t in listOf(axisReversed, sbiReversed, iciciRefunded)) assertFalse(t, Readers.refused(t))
+        // The general reader takes SBI's reversal for what it is: Rs.500 back into the account.
+        val r = Readers.read("alerts@sbi.co.in", "Transaction reversed", "Dear Customer, Rs.500.00 has been credited to your A/c XX1234 on 12/11/26 as reversal of your failed UPI transaction. -SBI")
+        assertEquals(50_000L, (r as Readers.BankTxn).amountMinor)
+    }
+
+    @Test fun aSuccessfulPaymentWhoseHelpTextMentionsFailureIsStillRead() {
+        val hdfc = "Dear Customer, Rs.500.00 has been debited from account **1234 to VPA swiggy@icici SWIGGY on 12-11-26. Your UPI transaction reference number is 631512345678. If this transaction was unsuccessful, the amount will be reversed to your account within 2 working days."
+        val sbi = "Dear Customer, Your A/c XX1234 is debited by Rs.750.00 on 12/11/26 for UPI to ravi@okaxis. Ref No 631512345678. Should your transaction be declined or failed, any amount debited is reversed in 3 days. -SBI"
+        for (t in listOf(hdfc, sbi)) assertFalse(t, Readers.refused(t))
+        assertEquals(-75_000L, (Readers.read("alerts@sbi.co.in", "Debit alert", sbi) as Readers.BankTxn).amountMinor)
+        val e = Email("m9", "alerts@hdfcbank.bank.in", "HDFC Bank", "Alert", 1_794_000_000_000L, hdfc, false, "candidate", null, null)
+        assertEquals("txn", Verify.toReading(Extracted("transaction", direction = "out", amount = "500.00", last4 = "1234", institution = "HDFC Bank"), e, "cloud")?.kind)
     }
 }

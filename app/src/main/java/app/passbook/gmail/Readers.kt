@@ -83,13 +83,30 @@ object Readers {
     /** True when a reader written for this sender's own wording reads its mail; false when only the cautious [general] reader does. */
     fun exact(sender: String): Boolean = Institutions.of(sender).let { it == "Axis Bank" || it == "HDFC Bank" || it == "Groww" }
 
-    private val refusedWords = Regex("(?i)\\b(?:transaction|txn|payment|purchase|request)\\b(?:[^.]|\\.(?=[0-9])){0,120}?\\b(?:has been|have been|was|is|got)\\s+(?:declined|failed|unsuccessful|not successful|rejected)\\b" +
-        "|\\bcould not be (?:processed|completed)\\b|\\b(?:transaction|txn|payment) (?:declined|failed|unsuccessful)\\b")
+    private val refusedWords = Regex("(?i)\\b(?:transaction|txn|payment|purchase|request|card)\\b(?:[^.]|\\.(?=[0-9])){0,120}?\\b(?:has been|have been|was|is|got|has)\\s+(?:declined|failed|unsuccessful|not successful|rejected)\\b" +
+        "|\\bcould not be (?:processed|completed)\\b|\\b(?:transaction|txn|payment) (?:declined|failed|unsuccessful)\\b|\\b(?:payment|transaction) of (?:Rs\\.?|INR|₹)\\s*[0-9][0-9,.]* (?:to|at) [^.]{1,60}? failed\\b")
+    /** Money the bank says it has put back. Such an email is a credit, never a refusal, however the failure before it is worded. */
+    private val creditedBack = Regex("(?i)\\b(?:credited back|(?:has|have) been (?:reversed|refunded)|was (?:reversed|refunded)|(?:refunded|reversed) to your|as (?:a )?reversal of|reversal of (?:your|the)? ?(?:failed|unsuccessful))\\b")
+    /** Help text about what happens if a payment fails ("If this transaction was unsuccessful, ..."), not a statement that it did. */
+    private val conditional = Regex("(?i)\\b(?:if|in case|incase|should|unless|whether)\\b")
+    /** Sentences and clauses: after . ! ? or ; and before a capital, but not after "no.", "Rs.", "Ref." and the like. */
+    private val clauseBreak = Regex("(?<=[.!?;])(?<![Nn]o\\.)(?<![Rr]s\\.)(?<![Rr]ef\\.)(?<![Mm]rs?\\.)(?<![Mm]s\\.)(?<![Dd]r\\.)\\s+(?=[A-Z*])")
+    private val abbreviation = Regex("(?i)\\b(no|rs|ref|a/c)\\.(?!\\d)")
+    private val yours = Regex("(?i)\\b(?:your|the above)\\b")
+    private val printedAmount = Regex("(?i)(?:Rs\\.?|INR|₹)\\s*[0-9]")
+
     /**
-     * The alert says the payment was declined, failed or could not be processed. Small print about failed payments in general
-     * ("in case of failed transactions, the amount is reversed") does not count.
+     * The alert says the payment was declined, failed or could not be processed. Only a statement about this payment counts: a
+     * clause that carries an amount or speaks of "your" transaction or card, and is not help text ("If this transaction was
+     * unsuccessful, ...", "in case of failed transactions ..."). An email that says the money was credited back, reversed or
+     * refunded is never refused: that is money returned, and dropping it would leave the payment spent.
      */
-    fun refused(text: String): Boolean = refusedWords.containsMatchIn(text)
+    fun refused(text: String): Boolean {
+        if (creditedBack.containsMatchIn(text)) return false
+        return text.split(clauseBreak).map { it.replace(abbreviation, "$1") }.any { c ->
+            (printedAmount.containsMatchIn(c) || yours.containsMatchIn(c)) && refusedWords.findAll(c).any { m -> !conditional.containsMatchIn(c.substring(0, m.range.first)) }
+        }
+    }
 
     // ---- Any other bank ----
 
