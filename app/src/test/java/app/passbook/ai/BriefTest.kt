@@ -95,4 +95,12 @@ class BriefTest {
         assertEquals(OnDevice.Why.Unavailable, OnDevice.why(8)); assertEquals(OnDevice.Why.Failed, OnDevice.why(0))
         assertTrue(OnDevice.worthRetrying(OnDevice.Why.Busy)); assertFalse(OnDevice.worthRetrying(OnDevice.Why.Quota)); assertFalse(OnDevice.worthRetrying(OnDevice.Why.Background))
     }
+
+    @Test fun `a comparison with anything but the month before is refused, however right its numbers`() {
+        // What a phone's model actually wrote in the first real run, with these facts' figures put in.
+        assertNull(Brief.accept("You've spent ₹14,450 in 4 payments so far this November. This is ₹2,950 more than you spent on November 14th last year.", facts))
+        assertNull(Brief.accept("You've spent ₹14,450 so far this November, ₹2,950 more than last week.", facts))
+        assertNull(Brief.accept("You've spent ₹14,450 so far this November, which is ₹2,950 more than usual for you.", facts))   // compares, with nothing named
+        assertNotNull(Brief.accept("You've spent ₹14,450 so far this November, ₹2,950 more than by the same day last month.", facts))
+    }
 }

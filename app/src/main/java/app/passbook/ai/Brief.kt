@@ -110,12 +110,13 @@ object Brief {
 
     private val number = Regex("[0-9][0-9,]*(?:\\.[0-9]+)?")
     private val advice = Regex("\\b(should|recommend|consider|try to|advice|advise|budget|save more|cut back|great job|well done|congrat)", RegexOption.IGNORE_CASE)
+    private val otherSpan = Regex("\\b(year|years|yearly|annual|annually|yesterday|tomorrow|week|weeks|weekly|quarter|quarterly|decade|daily|ever|always|record)\\b", RegexOption.IGNORE_CASE)
     private val saysMore = Regex("\\b(more than|higher|increase|up from|above|rose|risen|over what)", RegexOption.IGNORE_CASE)
     private val saysLess = Regex("\\b(less than|lower|decrease|down from|below|fell|fallen|fewer|under what)", RegexOption.IGNORE_CASE)
 
     /**
      * The model's answer, cleaned up, or null when it must not be shown. Refused when: it is the wrong length; it leaves out the amount
-     * spent; any number in it is not one of the facts; it mentions a percentage; it gives advice; or it says "more" where the facts say
+     * spent; it compares with anything but the month before, or names another span of time; any number in it is not one of the facts; it mentions a percentage; it gives advice; or it says "more" where the facts say
      * "less" (or the reverse). A refusal costs nothing: the exact summary is already on screen.
      */
     fun accept(answer: String, f: BriefFacts): String? {
@@ -136,6 +137,14 @@ object Brief {
         val months = java.time.Month.entries.map { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) }
         if (months.any { it != f.month && it != f.beforeMonth && Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) }) return null
         if (text.contains(rupees(f.biggestMinor)) && f.biggestMinor != f.spentMinor && f.biggestMinor != f.topCategoryMinor && f.biggestPayee != null && " to " in text && !text.contains(f.biggestPayee, ignoreCase = true)) return null
+        // The only comparison the facts make is with the same days of the month before. A model once wrote "than on November
+        // 30th last year": every number was right and the sentence was false. So no other span of time may be named, and a
+        // sentence that compares must say what with.
+        if (otherSpan.containsMatchIn(text)) return null
+        if ((saysMore.containsMatchIn(text) || saysLess.containsMatchIn(text) || Regex("\\b(same as|compared|than)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) &&
+            !(f.beforeMonth != null && text.contains(f.beforeMonth, ignoreCase = true)) && !Regex("\\blast month\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
+        // "the 30th" names a date; the facts speak of a day only as "by this day".
+        if (Regex("\\b[0-9]{1,2}(st|nd|rd|th)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
         when (f.trend) {
             BriefFacts.Trend.More -> if (saysLess.containsMatchIn(text)) return null
             BriefFacts.Trend.Less -> if (saysMore.containsMatchIn(text)) return null
