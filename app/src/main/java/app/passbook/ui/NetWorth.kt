@@ -37,8 +37,33 @@ import kotlin.math.abs
  *  - Owed: what cards say is owed.
  * [history] is the bank total over time; investments have no history here, so the line is the bank side only.
  */
-class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long, val unknown: Int, val investedFrom: String, val history: List<TrendPoint>) {
-    val totalMinor: Long get() = bankMinor + investedMinor - owedMinor
+class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long, val unknown: Int, val investedFrom: String, val history: List<TrendPoint>,
+    /** Money a card holds in your favour, after a refund or an overpayment. */
+    val cardCreditMinor: Long = 0,
+    /** Holdings in [investedMinor] at an older price than today's, and holdings that could not be valued at all and are not in it. */
+    val olderPrice: Int = 0, val notValued: Int = 0) {
+    val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
+
+    companion object {
+        /** What cards say is owed. A card's balance is kept negative while money is owed on it. */
+        fun owedMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { maxOf(0L, -it) }
+        /** A card in credit is not debt: what it holds for you is counted with what you have. */
+        fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { maxOf(0L, it) }
+
+        fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>): NetWorth {
+            val banks = accounts.filter { it.kind == "bank" }
+            return NetWorth(banks.mapNotNull { it.balanceMinor }.sum(), invested.valueMinor, owedMinor(accounts), banks.count { it.balanceMinor == null }, investedFrom, history,
+                cardCreditMinor(accounts), invested.olderPrice, invested.notValued)
+        }
+    }
+}
+
+/** What investments are worth, and how many of them are not at today's price: [olderPrice] are in the figure at a price older than today's; [notValued] are not in it. */
+class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: Int) {
+    companion object {
+        /** Purchases read from email. A fund whose price is old is valued at that last price and counted as such, never left out unsaid. */
+        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = InvestedValue(p.valueMinor ?: 0L, 0, 0)
+    }
 }
 
 @Composable
@@ -54,14 +79,12 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
         val banks = accounts.filter { it.kind == "bank" }
         val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val since = BoughtSince.of(buys, asOn, prices, LocalDate.now())
-        val (invested, from) = if (held.isNotEmpty()) (held.sumOf { HoldingValue(it, asOn, entered[it.isin]).valueMinor } + since.valueMinor) to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
-        else (app.passbook.prices.Valuation.portfolio(buys, prices, LocalDate.now()).valueMinor ?: 0L) to "purchases read from email"
-        NetWorth(
-            bankMinor = banks.mapNotNull { it.balanceMinor }.sum(), investedMinor = invested,
-            owedMinor = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { abs(it) },
-            unknown = banks.count { it.balanceMinor == null }, investedFrom = from,
-            history = combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) }),
-        )
+        val (invested, from) = if (held.isNotEmpty()) held.map { HoldingValue(it, asOn, entered[it.isin]) }.let { v ->
+            // A line not at a live price or a value the owner entered is at the statement's own, older, rate.
+            InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, 0, 0) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
+        else InvestedValue.of(app.passbook.prices.Valuation.portfolio(buys, prices, LocalDate.now())) to "purchases read from email"
+        NetWorth.of(accounts, invested, from,
+            combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) }))
     }
 }
 
@@ -195,6 +218,7 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         item(key = "rule") {
             T("Net worth is the bank balances the app knows, plus investments from the ${n.investedFrom}, less what cards say is owed." +
                 (if (n.unknown > 0) " ${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else "") +
+                (if (n.cardCreditMinor > 0) " Money a card holds for you after a refund counts with what you have." else "") +
                 " The line shows the bank side only; investments have no history here.", PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s1))
         }
     }
