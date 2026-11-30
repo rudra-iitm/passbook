@@ -106,6 +106,15 @@ fun WorkflowPreviewScreen(onBack: () -> Unit) {
 
     Screen(c.toneNeutral, "Workflow preview", root = false, onBack = onBack) {
         item(key = "note") { T("Sample data. Nothing here reads your mail or changes anything.", PbType.caption, c.inkMuted) }
+        // The two smaller forms the same coins take elsewhere: the sync sheet's row and the one-coin wait.
+        item(key = "small") {
+            Card {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
+                    androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { CoinArc(OpState.Running, null, mark = Mark.Gmail, width = 168.dp) }
+                    app.passbook.ui.Loader(22.dp, c.ink); app.passbook.ui.Loader(28.dp, c.accent); app.passbook.ui.Loader(22.dp, c.gain)
+                }
+            }
+        }
         item(key = "hero") {
             Card {
                 WorkflowStatusCard(status, action = if (case != null) ({ PrimaryButton(case.action, { caseName = null; if (case.state == OpState.Empty) { index = 0 } }) }) else null)

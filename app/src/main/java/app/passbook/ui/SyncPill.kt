@@ -119,7 +119,9 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
                 T(when { busy -> "Syncing now"; approval -> "Waiting for your approval"; last == null -> "Connect Gmail in Sources"; else -> "Next sync " + (syncPillText(step, last, false, false, now) ?: "soon").replace("~", "about ") },
                     PbType.heading, modifier = Modifier.padding(top = 2.dp))
             }
-            if (busy) Row(Modifier.fillMaxWidth().height(PbSpace.s8), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { Loader(28.dp, c.accent) }
+            // The same coins the Sources page shows, with the mark of what the sync is doing now.
+            if (busy) app.passbook.ui.workflow.CoinArc(app.passbook.ui.workflow.OpState.Running, null,
+                mark = if (step == SyncStep.Updating) app.passbook.ui.workflow.Mark.Book else app.passbook.ui.workflow.Mark.Gmail, width = 168.dp)
             else PrimaryButton(if (approval) "Approve Gmail access" else "Sync now", onSync)
             accounts.filter { it.kind != app.passbook.data.Manual.KIND_CASH }.forEach { a ->
                 val newest = rows.firstOrNull { it.accountName == a.name && it.masked == a.masked }?.postedAt

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.passbook.ui.LocalPb
 import kotlin.math.PI
@@ -84,7 +85,7 @@ private fun coinColour(face: Int, i: Int, state: OpState, ink: Color, gain: Colo
  * A hairline inside the row follows the same journey. Decorative: the words beneath carry the meaning.
  */
 @Composable
-fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null, hue: Color? = null) {
+fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null, hue: Color? = null, width: Dp = 236.dp) {
     val c = LocalPb.current
     val still = reducedMotion()
     val nowState by rememberUpdatedState(state)
@@ -152,7 +153,7 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
     val paperRim = lerp(c.bg, c.ink, 0.52f)
     val hair = c.ink.copy(alpha = 0.35f)
     Box(modifier.fillMaxWidth().clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(width = 236.dp, height = 176.dp)) {
+        Canvas(Modifier.size(width = width, height = width * (176f / 236f))) {
             frame                                        // read, so each new frame redraws
             val r = size.width * 0.068f                  // a coin
             val ring = size.width / 2f - r - 2f          // the row's radius

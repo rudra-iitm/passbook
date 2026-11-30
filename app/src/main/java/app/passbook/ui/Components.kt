@@ -469,11 +469,36 @@ fun WavyBar(fraction: Float?, modifier: Modifier = Modifier) {
     else androidx.compose.material3.LinearWavyProgressIndicator(modifier = m, color = c.accent, trackColor = c.surfaceRaised)
 }
 
-/** Material 3 Expressive loading indicator: the morphing shape, for a short wait with no measurable progress. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * A short wait with no measurable progress: one coin turning over and over, the same coin the sync's row is made of.
+ * With the phone's animations off it lies still.
+ */
 @Composable
 fun Loader(size: Dp = 24.dp, color: Color = LocalPb.current.accent, modifier: Modifier = Modifier) {
-    androidx.compose.material3.LoadingIndicator(modifier = modifier.size(size), color = color)
+    val c = LocalPb.current
+    val still = reducedMotion()
+    val clock = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    if (!still) androidx.compose.runtime.LaunchedEffect(Unit) {
+        val start = androidx.compose.runtime.withFrameNanos { it }
+        while (true) androidx.compose.runtime.withFrameNanos { clock.floatValue = (it - start) / 1e9f }
+    }
+    androidx.compose.foundation.Canvas(modifier.size(size)) {
+        val t = clock.floatValue
+        // Each turn eases out of rest and back into it, with a breath between turns.
+        val beat = t / 0.9f
+        val whole = kotlin.math.floor(beat)
+        val part = ((beat - whole) / 0.72f).coerceAtMost(1f)
+        val u = part * part * (3f - 2f * part)
+        val phi = (whole + u) * Math.PI.toFloat()
+        val tilt = kotlin.math.abs(kotlin.math.sin(phi))
+        val r = this.size.minDimension * 0.40f * (1f + 0.12f * tilt)
+        val w = r * kotlin.math.abs(kotlin.math.cos(phi))
+        val back = androidx.compose.ui.graphics.lerp(c.bg, color, 0.35f)
+        val rim = androidx.compose.ui.graphics.lerp(c.bg, color, 0.62f)
+        val thick = r * 0.26f * tilt
+        if (thick > 0.3f) drawOval(rim, androidx.compose.ui.geometry.Offset(center.x - w + thick, center.y - r), androidx.compose.ui.geometry.Size(w * 2, r * 2))
+        drawOval(androidx.compose.ui.graphics.lerp(if (kotlin.math.cos(phi) >= 0f) color else back, rim, 0.3f * tilt), androidx.compose.ui.geometry.Offset(center.x - w, center.y - r), androidx.compose.ui.geometry.Size(w * 2, r * 2))
+    }
 }
 
 
