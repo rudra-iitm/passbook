@@ -202,14 +202,23 @@ object DbFiles {
 
     /**
      * Called before a database is opened. If the file on disk is from an older schema version, the app is about to migrate it:
-     * a copy is kept first, so a migration that goes wrong can be undone by hand. Only the newest copy of each database is kept:
-     * every older one is a whole earlier ledger left lying in storage.
+     * a copy is kept first, so a migration that goes wrong can be undone by hand.
      */
     fun keepCopyBeforeUpgrade(db: File, currentVersion: Int, dir: File): File? {
         val onDisk = userVersion(db) ?: return null
         if (onDisk <= 0 || onDisk >= currentVersion) return null
-        val copy = try { copyInto(db, dir, "${db.name}.v$onDisk") } catch (e: IOException) { null } ?: return null   // a full disk must not stop the app opening
-        val older = Regex(Regex.escape(db.name) + "\\.v[0-9]+(-wal|-shm)?")
+        return keepCopy(db, dir, "v$onDisk")
+    }
+
+    /**
+     * Keeps a copy of a database (with its side files) in [dir] as "<name>.<tag>", [tag] being a reason followed by a number ("v6"
+     * before schema 6 is upgraded, "rules0" before the ledger is first rebuilt with new rules). Only the newest copy for each reason is
+     * kept: every older one is a whole earlier ledger left lying in storage. A copy for another reason is never touched. Null when
+     * there was nothing to copy or the copy could not be made; a full disk must not stop the app.
+     */
+    fun keepCopy(db: File, dir: File, tag: String): File? {
+        val copy = try { copyInto(db, dir, "${db.name}.$tag") } catch (e: IOException) { null } ?: return null
+        val older = Regex(Regex.escape(db.name) + "\\." + Regex.escape(tag.trimEnd { it.isDigit() }) + "[0-9]+(-wal|-shm)?")
         val mine = family(copy).map { it.name }.toSet()
         dir.listFiles().orEmpty().filter { older.matches(it.name) && it.name !in mine }.forEach { it.delete() }
         return copy

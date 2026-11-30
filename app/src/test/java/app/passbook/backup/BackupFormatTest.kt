@@ -144,4 +144,24 @@ class BackupFormatTest {
         db.writeBytes(fakeDb(6)); File(keep, "passbook.db.v5-wal").writeText("wal")
         DbFiles.keepCopyBeforeUpgrade(db, 7, keep)
         assertEquals(listOf("passbook.db.v6", "statements.db.v4"), keep.list()!!.sorted())
-    }}
+    }
+    @Test fun `a copy is kept before the first rebuild with new ledger rules, and only then`() {
+        assertTrue("an existing install that never stored a rules version", app.passbook.gmail.LedgerRules.copyDue(stored = 0, current = 2))
+        assertTrue(app.passbook.gmail.LedgerRules.copyDue(stored = 1, current = 2))
+        assertFalse(app.passbook.gmail.LedgerRules.copyDue(stored = 2, current = 2))
+        assertFalse("a newer app's value, after a downgrade", app.passbook.gmail.LedgerRules.copyDue(stored = 3, current = 2))
+        assertTrue(app.passbook.gmail.LedgerRules.copyDue(stored = 0, current = app.passbook.gmail.Ingest.RULES))
+    }
+
+    @Test fun `a copy before new ledger rules and a copy before a schema upgrade are each kept`() {
+        val db = tmp.newFile("passbook.db").apply { writeBytes(fakeDb(5)) }
+        val keep = File(tmp.root, "backups/before-upgrade")
+        DbFiles.keepCopyBeforeUpgrade(db, 6, keep)
+        val rules = DbFiles.keepCopy(db, keep, "rules0")!!
+        assertEquals("passbook.db.rules0", rules.name); assertArrayEquals(db.readBytes(), rules.readBytes())
+        db.writeBytes(fakeDb(6))
+        DbFiles.keepCopyBeforeUpgrade(db, 7, keep)                 // a later schema upgrade does not delete the rules copy
+        DbFiles.keepCopy(db, keep, "rules1")                       // and a later rules copy replaces only the older rules copy
+        assertEquals(listOf("passbook.db.rules1", "passbook.db.v6"), keep.list()!!.sorted())
+    }
+}

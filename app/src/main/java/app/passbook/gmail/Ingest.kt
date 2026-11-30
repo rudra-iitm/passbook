@@ -18,6 +18,11 @@ import kotlin.math.abs
  * so it can be thrown away and rebuilt whenever a reader improves.
  */
 object Ingest {
+    /**
+     * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
+     * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
+     */
+    const val RULES = 1
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -401,4 +406,10 @@ object Ingest {
             }.toMap() + corrections
         return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled, drifts)
     }
+}
+
+/** The safety net for a change in how the ledger is built. Pure, so the decision is tested on its own. */
+object LedgerRules {
+    /** A copy of the databases is due when the ledger was last built by older rules than [current] (0: never recorded). */
+    fun copyDue(stored: Int, current: Int = Ingest.RULES): Boolean = stored < current
 }

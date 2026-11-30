@@ -288,7 +288,30 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return Result.success()
     }
 
+    /**
+     * Before the ledger is first built by new rules ([Ingest.RULES]), and before this run reads or rebuilds anything, both databases
+     * are copied exactly as they are, beside the copies kept before a schema upgrade. A change in how the ledger is built touches no
+     * schema, so nothing else would keep the ledger the owner last saw. Only once the copy is made is the new version written down;
+     * if it cannot be made the next sync tries again. Sample data is not copied.
+     */
+    private fun keepCopyBeforeNewRules() {
+        val host = applicationContext as PassbookApp
+        val stored = prefs.getInt("ledgerRules", 0)
+        if (host.demo || !app.passbook.gmail.LedgerRules.copyDue(stored)) return
+        val dir = java.io.File(applicationContext.filesDir, "backups/before-upgrade")
+        try {
+            for ((db, file) in listOf(host.db to host.ledgerFile, host.statements to host.statementsFile)) {
+                // The open database's recent writes sit in its -wal file; they are written into the main file first so the copy is whole.
+                db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
+                val f = applicationContext.getDatabasePath(file)
+                if (f.isFile && app.passbook.backup.DbFiles.keepCopy(f, dir, "rules$stored") == null) return
+            }
+            prefs.edit().putInt("ledgerRules", Ingest.RULES).apply()
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { ErrorLog.note("A copy before the new ledger rules was not made", e) }
+    }
+
     private suspend fun run(dao: PassbookDao, fetch: Boolean, again: Boolean, periodic: Boolean) {
+        keepCopyBeforeNewRules()
         val secrets = Secrets(applicationContext)
         // Until an email has been read, the ledger holds only demo rows, which are not "transactions before".
         val builtBefore = dao.allReadings().isNotEmpty()
