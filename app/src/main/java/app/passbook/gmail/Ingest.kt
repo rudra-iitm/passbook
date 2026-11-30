@@ -289,11 +289,12 @@ object Ingest {
             .map { (_, at) -> app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, decisions[at.first()].category!!, pending[at.first()].reading.amountMinor < 0) }
 
         val alertAt = HashMap<Long, Long>()   // when the newest balance an alert email stated was given, per account
+        val alertDay = HashMap<Long, LocalDate>()   // and the day that balance is as of
         for ((e, r) in read) {
             if (r !is Readers.Balance) continue
             val id = accountIds["${r.institution}|${r.last4}"] ?: accountFor(r.institution, "bank", r.last4)
             val a = accounts.getValue(id)
-            if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) { accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email"); alertAt[id] = e.receivedAt }
+            if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) { accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email"); alertAt[id] = e.receivedAt; alertDay[id] = r.day }
         }
 
         // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
@@ -323,11 +324,15 @@ object Ingest {
                 balanceSource = (if (since.isEmpty()) from else "$from plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
         }
 
-        // A balance stated in an alert email, where no newer statement replaced it, is as of that email: payments read since are added.
-        for ((id, at) in alertAt) {
+        // A balance stated in an alert email, where no newer statement replaced it: payments made after it are added. When an alert
+        // arrived says nothing about when its payment was made (a payment at 08:50 can be announced at 09:05, after a 09:00 balance
+        // that already counts it), so only the day decides: a payment on a later day is after the balance; one on the same day is
+        // taken to be inside it, since banks print no time on a balance. Adding it twice would be worse than adding it a day late.
+        for ((id, _) in alertAt) {
             val a = accounts.getValue(id)
             if (a.balanceSource != "alert email") continue
-            val since = pending.filter { it.accountId == id && it.postedAt > at }.ifEmpty { continue }
+            val day = alertDay.getValue(id)
+            val since = pending.filter { it.accountId == id && it.reading.day > day }.ifEmpty { continue }
             accounts[id] = a.copy(balanceMinor = a.balanceMinor!! + since.sumOf { it.reading.amountMinor }, balanceAsOf = since.maxOf { it.postedAt },
                 balanceSource = "alert email plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
         }

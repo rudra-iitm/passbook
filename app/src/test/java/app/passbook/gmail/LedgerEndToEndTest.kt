@@ -328,6 +328,20 @@ class LedgerEndToEndTest {
         assertEquals("alert email plus 2 alerts since", a.balanceSource)
     }
 
+    @Test fun aPaymentWhoseAlertArrivesAfterTheBalanceEmailIsNotTakenOffTwice() = runBlocking {
+        // Paid at 08:50; the 09:00 balance already has it; the payment's own alert, which prints no time, arrives at 09:05.
+        val d = LocalDate.of(2026, 11, 2)
+        hdfc(d.atTime(9, 0).atZone(zone).toInstant().toEpochMilli(), "The available balance in your account ending XX4321 is Rs. INR 37,500.00 as of 02-NOV-26. The balance")
+        hdfc(d.atTime(9, 5).atZone(zone).toInstant().toEpochMilli(), "Rs.2500.00 is debited from your account ending 4321 towards VPA ******9@okbank (MEERA K) on 02-11-26. UPI transaction reference no.: 630177419824. If you did not")
+        rebuild()
+        assertEquals(3_750_000L, db.dao().accounts().first().single().balanceMinor)
+        // A payment the next day is after the balance, whenever its alert came.
+        hdfc(on(d.plusDays(1), 19), "Rs.640.00 is debited from your account ending 4321 towards VPA swiggy@icici (SWIGGY) on 03-11-26. UPI transaction reference no.: 630177419901. If you did not")
+        rebuild()
+        val a = db.dao().accounts().first().single()
+        assertEquals(3_750_000L - 64_000L, a.balanceMinor); assertEquals("alert email plus 1 alert since", a.balanceSource)
+    }
+
     @Test fun aRefusedPaymentReadBeforeTheCheckExistedIsLeftOut() = runBlocking {
         // Stored by an older version of the app, which took the cloud's word that this was a payment.
         alert(12, -1_500, "Amazon", "Shopping", body = "Dear Customer, your transaction of INR 1,500.00 on ICICI Bank Credit Card XX4821 at AMAZON on 12-03-2026 has been declined due to incorrect PIN.")
