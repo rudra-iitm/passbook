@@ -66,4 +66,22 @@ object Reconcile {
         }
         return out
     }
+
+    /** One movement of money for [refunds]. [amountMinor] is signed like the ledger; [free] is false when its category is already settled. */
+    class Move(val key: Int, val payee: String?, val amountMinor: Long, val day: LocalDate, val free: Boolean)
+
+    /**
+     * Pairs money that came back with the payment it undoes: the same payee, exactly the same amount, the payment first and the
+     * money back within 60 days. Each payment is refunded once; of several candidates the latest payment before the refund is taken.
+     * Returns the incoming movement's key to the payment's key.
+     */
+    fun refunds(moves: List<Move>): Map<Int, Int> {
+        val out = LinkedHashMap<Int, Int>()
+        val used = HashSet<Int>()
+        for (back in moves.filter { it.amountMinor > 0 && it.free && it.payee != null }.sortedBy { it.day }) {
+            val paid = moves.filter { it.amountMinor == -back.amountMinor && it.payee == back.payee && it.key !in used && it.free && ChronoUnit.DAYS.between(it.day, back.day) in 0..60 }.maxByOrNull { it.day } ?: continue
+            out[back.key] = paid.key; used += paid.key
+        }
+        return out
+    }
 }

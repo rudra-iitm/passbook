@@ -282,7 +282,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         SyncState.step.value = SyncStep.Updating
         // One transaction: the ledger is never seen half rebuilt, and screens do not flicker through an empty state.
-        val rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao()) }
+        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao()) }
+        // Payees the ledger could not place are put to Gemini Nano, on the phone, when it is there and the app is in front.
+        // Its answers are stored, so the ledger is built once more to take them in; a failure here costs nothing but the labels.
+        if (rebuilt != null && rebuilt.unsettled.isNotEmpty()) {
+            val shown = SyncState.reader.value
+            val placed = try { app.passbook.ai.PayeeJudge.run(dao, rebuilt.unsettled, rebuilt.settled) { done, total -> SyncState.reader.value = Pipeline.Status.Working(done, total, "on-device Gemini") } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Payee judge stopped: ${e.javaClass.simpleName}"); 0 }
+            SyncState.reader.value = shown
+            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao()) } ?: rebuilt
+        }
         if (rebuilt != null) statements.forEach { sdao.setCounts(it.docId, rebuilt.matched[it.docId] ?: 0, rebuilt.added[it.docId] ?: 0) }
         // HOOK(lead): refresh fund prices here, after the ledger and fund purchases are rebuilt — e.g. Prices.refresh(...).
         app.passbook.prices.Prices.refresh((applicationContext as PassbookApp).db.priceDao())

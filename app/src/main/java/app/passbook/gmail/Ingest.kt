@@ -22,11 +22,13 @@ object Ingest {
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
     private const val INVESTMENT = 15L     // Seed category "Investment"
+    private const val REFUND = 11L         // Seed category "Refund"
     private val dayMonth = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
     private val debitCard = Regex("debit\\s+card", RegexOption.IGNORE_CASE)
 
     /** [matched]: statement rows that confirmed an alert, per statement. [added]: rows no alert had announced. */
-    data class Result(val emails: Int, val transactions: Int, val accounts: Int, val fundBuys: Int, val matched: Map<String, Int> = emptyMap(), val added: Map<String, Int> = emptyMap())
+    data class Result(val emails: Int, val transactions: Int, val accounts: Int, val fundBuys: Int, val matched: Map<String, Int> = emptyMap(), val added: Map<String, Int> = emptyMap(),
+        val unsettled: List<app.passbook.ai.PayeeJudge.Question> = emptyList(), val settled: List<app.passbook.ai.PayeeJudge.Example> = emptyList())
 
     /** One line of a read statement. [amountMinor] is signed like the ledger. */
     class StatementLine(val day: LocalDate, val amountMinor: Long, val description: String, val payee: String?, val category: String?, val mode: String?, val reference: String?, val balanceMinor: Long?, val number: Int)
@@ -39,7 +41,7 @@ object Ingest {
 
     private class Pending(
         val accountId: Long, val reading: Readers.BankTxn, val postedAt: Long, val sender: String, val receivedAt: Long, var categoryId: Long? = null, var source: String = "rules",
-        var statement: Statement? = null, var line: StatementLine? = null, val fromStatement: Boolean = false, var note: String? = null,
+        var statement: Statement? = null, var line: StatementLine? = null, val fromStatement: Boolean = false, var note: String? = null, var display: String? = null,
     )
 
     private fun bank(sender: String, said: String?, kind: String?): String? =
@@ -137,7 +139,9 @@ object Ingest {
         val incoming = pending.filter { it.reading.amountMinor > 0 }.toMutableList()
         for (out in pending.filter { it.reading.amountMinor < 0 }) {
             val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L } ?: continue
-            out.categoryId = Seed.OWN_TRANSFER; match.categoryId = Seed.OWN_TRANSFER; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
+            // Into a credit card it is the bill being paid; between bank accounts it is money moved.
+            val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
+            out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
         }
 
         // Money to or from the owner's own name is theirs even when only one side of it was seen.
@@ -155,6 +159,40 @@ object Ingest {
                 p.note = "Paid for " + bought.joinToString(" and ") { it.scheme } + " (units allotted ${bought.first().day.format(dayMonth)})."
             } else if (p.categoryId == null && Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }
         }
+
+        // Categories, decided per payee from everything known about it (see [Categoriser]). What the money itself settled above
+        // (own transfers, card payments, fund purchases) is left alone.
+        val settledBy = setOf("transfer", "match", "rule")
+        val judged = dao.rules().filter { it.key.startsWith(app.passbook.ai.PayeeJudge.PREFIX) }
+            .associate { it.key.removePrefix(app.passbook.ai.PayeeJudge.PREFIX) to Seed.categories.firstOrNull { c -> c.id == it.categoryId }?.name }
+        val decisions = Categoriser.decide(
+            pending.map { p -> Categoriser.Item(p.reading.payee, p.reading.payee, p.reading.amountMinor < 0, Seed.categories.firstOrNull { it.id == p.categoryId }?.name, p.source, locked = p.categoryId != null && p.source in settledBy) },
+            judged, app.passbook.ai.Categories.outgoing, app.passbook.ai.Categories.incoming)
+        pending.forEachIndexed { i, p ->
+            val d = decisions[i]
+            p.display = d.payee
+            if (!(p.categoryId != null && p.source in settledBy)) { p.categoryId = Seed.categories.firstOrNull { it.name == d.category }?.id; if (d.source != null) p.source = d.source }
+        }
+
+        // Money back from a shop for exactly what was paid there earlier is that payment's refund.
+        val refunds = Reconcile.refunds(pending.mapIndexed { i, p -> Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
+            free = !(p.categoryId != null && p.source in settledBy) && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
+        for ((back, paid) in refunds) {
+            pending[back].categoryId = REFUND; pending[back].source = "refund"
+            pending[back].note = "Refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
+        }
+
+        // Payees nothing above could place go to the payee judge; payees placed firmly are its examples of how this ledger is sorted.
+        val asked = judged.keys
+        val unsettled = pending.indices.filter { decisions[it].unsettled && decisions[it].key != null && pending[it].source != "refund" }
+            .groupBy { (if (pending[it].reading.amountMinor < 0) "out|" else "in|") + decisions[it].key }.filter { it.key !in asked }
+            .map { (group, at) ->
+                val amounts = at.map { abs(pending[it].reading.amountMinor) }.sorted()
+                app.passbook.ai.PayeeJudge.Question(group, decisions[at.first()].payee ?: decisions[at.first()].key!!, at.size, amounts[amounts.size / 2],
+                    at.groupingBy { pending[it].reading.mode }.eachCount().maxBy { it.value }.key, at.mapNotNull { decisions[it].category }.distinct())
+            }.sortedByDescending { it.count }
+        val settled = pending.indices.filter { decisions[it].source in setOf("merchant", "payee", "you") && decisions[it].payee != null && decisions[it].category != null }
+            .groupBy { decisions[it].key }.entries.sortedByDescending { it.value.size }.map { (_, at) -> app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, decisions[at.first()].category!!, pending[at.first()].reading.amountMinor < 0) }
 
         for ((e, r) in read) {
             if (r !is Readers.Balance) continue
@@ -191,7 +229,7 @@ object Ingest {
         for ((i, p) in pending.sortedBy { it.postedAt }.withIndex()) {
             val r = p.reading
             val id = dao.insertTxn(
-                Txn(id = i + 1L, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) p.source else null,
+                Txn(id = i + 1L, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) p.source else null,
                     mode = r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey), note = p.note)
             )
             val records = ArrayList<RawRecord>(2)
@@ -206,6 +244,6 @@ object Ingest {
         dao.applyRules()   // decisions already made about payees survive a rebuild
         dao.applyTxnChoices()   // and so do categories chosen for single transactions that name no payee
         if (manual != null) app.passbook.data.Manual.apply(dao, manual)   // what the owner typed in is laid back over the rebuilt ledger
-        return Result(emails.size, pending.size, accounts.size, buys.size, matched, added)
+        return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled)
     }
 }

@@ -87,7 +87,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 if (t.categorySource != "transfer") {
                     Rule()
                     // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
-                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> "Matched to a fund purchase"; "rule" -> "Recognised as an investment payment"; else -> null }, onClick = { choosing = true },
+                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> "Matched to a fund purchase"; "rule" -> "Recognised as an investment payment"; "merchant" -> "Known merchant"; "payee" -> "Same as your other payments here"; "name" -> "From the payee's name"; "judge" -> "Chosen by Gemini on this phone"; "refund" -> "Matched to the payment it refunds"; else -> null }, onClick = { choosing = true },
                         trailing = { if (t.categoryName != null) Chip(t.categoryName) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
                 Rule()

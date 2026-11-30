@@ -1,0 +1,135 @@
+package app.passbook.gmail
+
+import app.passbook.ai.Categories
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class CategoriserTest {
+    private fun item(raw: String?, category: String?, outgoing: Boolean = true, by: String = "cloud", locked: Boolean = false) = Categoriser.Item(raw, raw, outgoing, category, by, locked)
+    private fun decide(vararg items: Categoriser.Item, guesses: Map<String, String?> = emptyMap()) = Categoriser.decide(items.toList(), guesses, Categories.outgoing, Categories.incoming)
+
+    @Test fun oneKeyForTheSamePayeeHoweverItIsWritten() {
+        assertEquals("cafe aroma", PayeeKey.of("Cafe Aroma"))
+        assertEquals("cafe aroma", PayeeKey.of("CAFE AROMA PVT LTD"))
+        assertEquals("cafe aroma", PayeeKey.of("PAYU*CAFE AROMA 44710092"))
+        assertEquals("cafe aroma", PayeeKey.of("cafe.aroma@okbank"))
+        assertEquals("asha rao", PayeeKey.of("Mrs ASHA  RAO"))
+        assertNull(PayeeKey.of(null))
+        assertNull(PayeeKey.of("-"))
+    }
+
+    @Test fun aNameMadeOnlyOfBoilerplateIsKeptWhole() {
+        assertEquals("pos 123456", PayeeKey.of("POS 123456"))
+    }
+
+    @Test fun aCutOffBankStringJoinsItsOneLongerForm() {
+        val m = PayeeKey.merge(setOf("northwind technolog", "northwind technologies", "northwind", "asha", "asha rao"))
+        assertEquals("northwind technologies", m["northwind technolog"])
+        assertEquals("northwind", m["northwind"])            // a whole word shorter is another name, not a cut
+        assertEquals("asha", m["asha"])                      // too short to be sure
+    }
+
+    @Test fun aCutOffStringWithTwoPossibleEndingsIsLeftAlone() {
+        val m = PayeeKey.merge(setOf("northwind techno", "northwind technologies", "northwind technopark"))
+        assertEquals("northwind techno", m["northwind techno"])
+    }
+
+    @Test fun aPayeeGetsOneCategoryWhenItsReadingsMostlyAgree() {
+        val d = decide(item("Corner Depot", "Groceries"), item("CORNER DEPOT", "Groceries"), item("Corner Depot", "Shopping"), item("Corner Depot", null))
+        assertEquals(listOf("Groceries", "Groceries", "Groceries", "Groceries"), d.map { it.category })
+        assertEquals(listOf("cloud", "cloud", "payee", "payee"), d.map { it.source })
+        assertTrue(d.none { it.unsettled })
+        assertEquals(setOf("Corner Depot"), d.map { it.payee }.toSet())
+    }
+
+    @Test fun anEvenSplitIsKeptTogetherButMarkedUnsettled() {
+        val d = decide(item("Corner Depot", "Groceries"), item("Corner Depot", "Shopping"))
+        assertEquals(1, d.map { it.category }.toSet().size)
+        assertTrue(d.all { it.unsettled })
+    }
+
+    @Test fun theJudgeSettlesWhatTheReadersCouldNot() {
+        val d = decide(item("Corner Depot", "Groceries"), item("Corner Depot", "Shopping"), guesses = mapOf("out|corner depot" to "Shopping"))
+        assertEquals(listOf("Shopping", "Shopping"), d.map { it.category })
+        assertEquals(listOf("judge", "judge"), d.map { it.source })
+        assertFalse(d.any { it.unsettled })
+    }
+
+    @Test fun aJudgeThatCouldNotSayChangesNothing() {
+        val d = decide(item("Vikram Nair", null), guesses = mapOf("out|vikram nair" to null))
+        assertNull(d.single().category)
+    }
+
+    @Test fun aKnownMerchantOutranksWhatAReaderSaid() {
+        val d = decide(item("Swiggy", "Groceries"), item("SWIGGY", "Groceries"), item("Swiggy", "Shopping"))
+        assertEquals(setOf("Eating out"), d.map { it.category }.toSet())
+        assertEquals(setOf("merchant"), d.map { it.source }.toSet())
+    }
+
+    @Test fun moneyBackFromAKnownShopIsARefund() {
+        assertEquals("Refund", decide(item("Myntra", null, outgoing = false)).single().category)
+        assertNull(decide(item("Zerodha", null, outgoing = false)).single().category)   // proceeds, not a refund
+    }
+
+    @Test fun aTellingWordPlacesAPayeeNoReaderPlaced() {
+        assertEquals("Health", decide(item("Sunrise Medicals", null)).single().category)
+        assertEquals("name", decide(item("Sunrise Medicals", null)).single().source)
+        assertEquals("Eating out", decide(item("GREEN LEAF RESTAURANT", null)).single().category)
+        assertEquals("Salary", decide(item("Northwind Payroll", null, outgoing = false)).single().category)
+    }
+
+    @Test fun aTellingWordOverridesAPersonReadingButNotAFirmOne() {
+        // "Family and friends" is what a reader says of any unknown name; a pharmacy is not a friend.
+        assertEquals("Health", decide(item("Sunrise Medicals", Categoriser.FRIENDS), item("Sunrise Medicals", Categoriser.FRIENDS)).first().category)
+        // A reader that saw the email and said something specific is believed over one word of the name.
+        assertEquals("Transport", decide(item("City Cabs Store", "Transport")).single().category)
+    }
+
+    @Test fun wordsMatchWholeWordsOnly() {
+        assertNull(decide(item("Barbara Martin", null)).single().category)      // not "bar", not "mart"
+        assertNull(decide(item("Gastón Teague", null)).single().category)       // not "gas", not "tea"
+    }
+
+    @Test fun whatTheMoneySettledIsNeverChanged() {
+        val d = decide(item("Corner Depot", "Own transfer", by = "transfer", locked = true), item("Corner Depot", "Groceries"), item("Corner Depot", "Groceries"))
+        assertEquals("Own transfer", d[0].category); assertEquals("transfer", d[0].source)
+        assertEquals("Groceries", d[1].category)
+    }
+
+    @Test fun directionsAreDecidedApart() {
+        val d = decide(item("Corner Depot", "Groceries"), item("Corner Depot", "Groceries"), item("Corner Depot", "Refund", outgoing = false))
+        assertEquals(listOf("Groceries", "Groceries", "Refund"), d.map { it.category })
+    }
+
+    @Test fun aPaymentWithNoPayeeKeepsItsOwnReading() {
+        val d = decide(item(null, "Bills"), item(null, null))
+        assertEquals("Bills", d[0].category); assertFalse(d[0].unsettled)
+        assertNull(d[1].category); assertTrue(d[1].unsettled)
+    }
+
+    @Test fun aCategoryFromTheWrongDirectionIsNotAVote() {
+        assertNull(decide(item("Corner Depot", "Salary")).single().category)
+    }
+
+    private fun move(key: Int, payee: String?, rupees: Long, day: Int, free: Boolean = true) = Reconcile.Move(key, payee, rupees * 100, LocalDate.of(2026, 3, day), free)
+
+    @Test fun moneyBackPairsWithTheLatestEarlierPaymentOfTheSameAmount() {
+        val r = Reconcile.refunds(listOf(move(1, "corner depot", -500, 2), move(2, "corner depot", -500, 9), move(3, "corner depot", 500, 12), move(4, "other shop", 500, 12)))
+        assertEquals(mapOf(3 to 2), r)
+    }
+
+    @Test fun eachPaymentIsRefundedOnce() {
+        val r = Reconcile.refunds(listOf(move(1, "corner depot", -500, 2), move(2, "corner depot", 500, 5), move(3, "corner depot", 500, 6)))
+        assertEquals(mapOf(2 to 1), r)
+    }
+
+    @Test fun noRefundBeforeThePaymentOrForSettledMoney() {
+        assertTrue(Reconcile.refunds(listOf(move(1, "corner depot", 500, 2), move(2, "corner depot", -500, 9))).isEmpty())
+        assertTrue(Reconcile.refunds(listOf(move(1, "asha rao", -500, 2, free = false), move(2, "asha rao", 500, 9))).isEmpty())
+        assertTrue(Reconcile.refunds(listOf(move(1, null, -500, 2), move(2, null, 500, 9))).isEmpty())
+    }
+}
