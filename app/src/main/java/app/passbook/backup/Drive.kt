@@ -140,6 +140,7 @@ object DrivePolicy {
         e is DriveApi.Failed && needsApproval(e) -> "Google needs you to approve Drive access again."
         e is DriveApi.Failed && (e.code == 429 || e.code >= 500) -> "Google Drive is busy (${e.code}). Try again in a few minutes."
         e is DriveApi.Failed -> "Google Drive refused the request (${e.code})."
+        e is BackupRunner.NoPassword -> "Nothing was sent. Set a backup password first: backups go to Google Drive only locked with it."
         e is BackupRunner.Busy -> e.message.orEmpty()
         e is BackupFormat.BadBackup -> e.message.orEmpty()
         e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException -> "No connection to Google Drive. Check the internet connection and try again."

@@ -30,6 +30,8 @@ object BackupRunner {
     private val OWNER_PREFS = listOf("extras.properties" to "passbook-extras", "goals.properties" to "passbook-goals", "budget.properties" to "passbook-budget", "held.properties" to "passbook-held", "stated.properties" to "passbook-stated")
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
+    /** A backup bound for Google Drive is never sent unlocked. Not an IOException: trying again cannot help until a password is set. */
+    class NoPassword : Exception("Backups sent to Google Drive must be locked with a backup password first.")
     class Busy : Exception("A sync is running. Try again when it has finished.")
     /** The restore failed after the app's databases were closed, and the earlier data was put back. The app must still be restarted. */
     class RolledBack(cause: Exception) : Exception("The backup could not be put in place (${cause.message ?: cause.javaClass.simpleName}).", cause)
@@ -57,10 +59,11 @@ object BackupRunner {
     suspend fun export(app: PassbookApp, uri: Uri): BackupFormat.Manifest =
         export(app, record = true) { app.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The chosen file could not be opened for writing.") }
 
-    /** Writes a backup to a file in the app's own storage, on its way to somewhere else (Google Drive). */
-    suspend fun exportTo(app: PassbookApp, file: File): BackupFormat.Manifest = export(app, record = false) { file.outputStream() }
+    /** Writes a backup to a file in the app's own storage, on its way to somewhere else (Google Drive). Refused without a backup password. */
+    suspend fun exportTo(app: PassbookApp, file: File): BackupFormat.Manifest = export(app, record = false, mustLock = true) { file.outputStream() }
 
-    private suspend fun export(app: PassbookApp, record: Boolean, open: () -> java.io.OutputStream): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+    private suspend fun export(app: PassbookApp, record: Boolean, mustLock: Boolean = false, open: () -> java.io.OutputStream): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+        if (mustLock && Secrets(app).backupPassword == null) throw NoPassword()
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-out").apply { deleteRecursively(); mkdirs() }
         try {
