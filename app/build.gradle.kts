@@ -14,7 +14,16 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        // The debug build with the debugger switched off, signed with the debug key: what the app's speed is really like.
+        // Debuggable builds run Compose several times slower, so smoothness is judged on this one.
+        create("perf") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            matchingFallbacks.add("debug")
+        }
+        release { isMinifyEnabled = false }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
     testOptions { unitTests.all { it.testLogging { showStandardStreams = true } } }
