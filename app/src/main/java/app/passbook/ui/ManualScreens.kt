@@ -1,5 +1,8 @@
 package app.passbook.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -205,8 +208,10 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
                 Gap(PbSpace.s2)
                 FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     // Each account wears its bank's mark, so the right one is picked by sight; cash has none.
-                    choices.forEach { p -> ChoiceChip(p.label, p.label == where.label, { whereLabel = p.label }, Modifier.heightIn(min = 44.dp),
-                        leading = if (p.kind == Manual.KIND_CASH) null else ({ p.label.substringBefore(" ··").let { name -> Logo(Brands.bank(name), name, size = 26.dp) } })) }
+                    choices.forEach { p -> ChoiceChip(p.label, p.label == where.label, { whereLabel = p.label },
+                        // Cash has no bank; it gets a plain round mark so every chip in the set is the same height and shape.
+                        leading = { if (p.kind == Manual.KIND_CASH) androidx.compose.foundation.layout.Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.gain.copy(alpha = 0.22f)), contentAlignment = androidx.compose.ui.Alignment.Center) { T("₹", PbType.control, c.gain) }
+                            else p.label.substringBefore(" ··").let { name -> Logo(Brands.bank(name), name, size = 28.dp) } }) }
                 }
                 if (where.kind != Manual.KIND_CASH) {
                     Gap(PbSpace.s3)

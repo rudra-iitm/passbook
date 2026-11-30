@@ -100,30 +100,35 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         }
         section("Attachments")
         item(key = "attachments") { TxnAttachments(app.passbook.data.RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor)) }
-        section(if (records.size == 1) "Source" else "Sources")
-        items(records, key = { "r-${it.id}" }) { r ->
-            // An alert email is shown as the email it is, with a way to open it in Gmail; the text that was read from it is one tap
-            // further, for checking. Anything else (a statement row, a typed entry) has no message to open and shows its text.
+        // Where this came from, as one short list: a line per source. An alert email opens in Gmail; the exact text that was read
+        // from every source is kept behind one line at the foot, for checking.
+        if (records.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
-            val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
-            var showText by remember(r.id) { mutableStateOf(false) }
-            val id = emailId
-            if (id != null) Card(padded = false) {
-                ValueRow("Alert email", "Received ${Dates.shortDateTime(r.receivedAt)}", leading = { Logo(Brands.gmail, "Gmail") },
-                    onClick = { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(gmailLink(id))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } },
-                    trailing = { T("Open in Gmail", PbType.control, c.accent, maxLines = 1); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                Rule(Modifier.padding(start = 68.dp))
-                Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { showText = !showText }.padding(horizontal = PbSpace.s4).heightIn(min = PbSpace.s8), verticalAlignment = Alignment.CenterVertically) {
-                    T(if (showText) "Hide the text that was read" else "Show the text that was read", PbType.control, c.inkMuted, Modifier.weight(1f))
+            var showText by remember(t.id) { mutableStateOf(false) }
+            Column {
+                T(if (records.size == 1) "Source" else "Sources", PbType.section, modifier = Modifier.padding(top = PbSpace.s3, bottom = PbSpace.s3))
+                Card(padded = false) {
+                    records.forEach { r ->
+                        val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
+                        val id = emailId
+                        Row(
+                            Modifier.fillMaxWidth().then(if (id != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open in Gmail") {
+                                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(gmailLink(id))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            } else Modifier).padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (r.kind == "email") Logo(Brands.gmail, "Gmail", size = 24.dp) else LineIcon(if (r.kind == "manual") Glyph.Person else Glyph.Doc, c.ink, 22.dp, Modifier.padding(horizontal = 1.dp))
+                            T(when (r.kind) { "email" -> "Alert email"; "manual" -> "Typed in by you"; else -> "Statement" }, PbType.body, modifier = Modifier.padding(start = 14.dp, end = PbSpace.s2), maxLines = 1)
+                            T(r.locator ?: Dates.shortDateTime(r.receivedAt), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                            if (id != null) { T("Open", PbType.control, c.accent, maxLines = 1); LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1)) }
+                        }
+                        if (showText) Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s3)) { SourceBlock(r.origin, r.rawText) }
+                        Rule(Modifier.padding(start = PbSpace.s4))
+                    }
+                    Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { showText = !showText }.padding(horizontal = PbSpace.s4).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+                        T(if (showText) "Hide the text that was read" else "Show the text that was read", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.inkMuted)
+                    }
                 }
-                if (showText) Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s4)) { SourceBlock(r.origin, r.rawText) }
-            } else Card {
-                Row {
-                    T(when (r.kind) { "email" -> "Alert email"; "manual" -> "Typed in"; else -> "Statement row" }, PbType.bodyStrong, modifier = Modifier.weight(1f).padding(end = PbSpace.s2))
-                    T(r.locator ?: Dates.shortDateTime(r.receivedAt), PbType.caption, c.inkMuted)
-                }
-                Gap(PbSpace.s3)
-                SourceBlock(r.origin, r.rawText)
             }
         }
         // The Record row above already says where the transaction stands; only a warning is repeated here.
