@@ -43,6 +43,11 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     /** Holdings in [investedMinor] at an older price than today's, and holdings that could not be valued at all and are not in it. */
     val olderPrice: Int = 0, val notValued: Int = 0) {
     val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
+    /** Said next to the investments figure whenever it is not all at today's price, so a smaller number is never silent. */
+    fun priceNote(): String = listOfNotNull(
+        if (olderPrice > 0) "includes $olderPrice holding${if (olderPrice == 1) "" else "s"} at an older price" else null,
+        if (notValued > 0) "$notValued holding${if (notValued == 1) "" else "s"} not valued" else null,
+    ).joinToString("; ").let { if (it.isEmpty()) "" else " · $it" }
 
     companion object {
         /** What cards say is owed. A card's balance is kept negative while money is owed on it. */
@@ -62,7 +67,8 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
 class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: Int) {
     companion object {
         /** Purchases read from email. A fund whose price is old is valued at that last price and counted as such, never left out unsaid. */
-        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = InvestedValue(p.valueMinor ?: 0L, 0, 0)
+        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = InvestedValue(p.holdings.sumOf { it.valueMinor ?: 0L },
+            p.holdings.count { it.valueMinor != null && it.state != app.passbook.prices.Valuation.State.PRICED }, p.holdings.count { it.valueMinor == null })
     }
 }
 
@@ -81,7 +87,7 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
         val since = BoughtSince.of(buys, asOn, prices, LocalDate.now())
         val (invested, from) = if (held.isNotEmpty()) held.map { HoldingValue(it, asOn, entered[it.isin]) }.let { v ->
             // A line not at a live price or a value the owner entered is at the statement's own, older, rate.
-            InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, 0, 0) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
+            InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, v.count { !it.live && !it.yours }, 0) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
         else InvestedValue.of(app.passbook.prices.Valuation.portfolio(buys, prices, LocalDate.now())) to "purchases read from email"
         NetWorth.of(accounts, invested, from,
             combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) }))
@@ -116,6 +122,7 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
     ) {
         T("Net worth", PbType.control, c.inkMuted)
         Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showPaise = false)
+        if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         if (change != null) {
             val up = change >= 0
             Row(
@@ -205,7 +212,7 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
                     })
                     Rule(Modifier.padding(start = 68.dp))
                 }
-                ValueRow("Investments", "From the ${n.investedFrom}", onClick = openInvest, leading = { Logo(Brands.bank("groww"), "Groww") }, trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                ValueRow("Investments", "From the ${n.investedFrom}" + n.priceNote(), onClick = openInvest, leading = { Logo(Brands.bank("groww"), "Groww") }, trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule(Modifier.padding(start = 68.dp))
                 ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", onClick = openCards, leading = {
                     // One card: its bank's mark. Several: the card icon, since no one mark would be right.
