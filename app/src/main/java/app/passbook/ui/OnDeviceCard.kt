@@ -28,6 +28,7 @@ fun OnDeviceCard() {
     var state by remember { mutableStateOf<OnDevice.State?>(null) }
     var progress by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
+    var fraction by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(Unit) { state = OnDevice.state() }
 
     Card {
@@ -61,8 +62,8 @@ fun OnDeviceCard() {
                             var total = 0L
                             OnDevice.download().collect { s ->
                                 when (s) {
-                                    is DownloadStatus.DownloadStarted -> { total = s.bytesToDownload; progress = "Downloading" }
-                                    is DownloadStatus.DownloadProgress -> progress = if (total > 0) "Downloading, ${(s.totalBytesDownloaded * 100 / total).coerceIn(0, 100)}%" else "Downloading"
+                                    is DownloadStatus.DownloadStarted -> { total = s.bytesToDownload; progress = "Downloading"; fraction = null }
+                                    is DownloadStatus.DownloadProgress -> { fraction = if (total > 0) (s.totalBytesDownloaded.toFloat() / total).coerceIn(0f, 1f) else null; progress = if (total > 0) "Downloading, ${(s.totalBytesDownloaded * 100 / total).coerceIn(0, 100)}%" else "Downloading" }
                                     is DownloadStatus.DownloadCompleted -> state = OnDevice.State.Ready
                                     is DownloadStatus.DownloadFailed -> { failed = "The download did not finish. Try again on Wi-Fi."; state = OnDevice.State.Downloadable }
                                 }
@@ -73,7 +74,8 @@ fun OnDeviceCard() {
                     }
                 })
             }
-            OnDevice.State.Downloading -> { Gap(PbSpace.s3); Progress(null, label = "Downloading the on-device model") }
+            // The same coins as every other long wait; they fill once Android says how large the download is.
+            OnDevice.State.Downloading -> { Gap(PbSpace.s3); app.passbook.ui.workflow.CoinArc(app.passbook.ui.workflow.OpState.Running, fraction, mark = app.passbook.ui.workflow.Mark.Gemini, width = androidx.compose.ui.unit.Dp(168f)) }
             else -> {}
         }
         failed?.let { Gap(PbSpace.s3); Banner("Not downloaded.", it) }

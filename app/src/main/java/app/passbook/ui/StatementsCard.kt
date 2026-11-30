@@ -103,10 +103,14 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
             Gap(PbSpace.s3)
             EntryField(draft, { draft = it }, "PDF password", secret = true)
             Gap(PbSpace.s3)
-            PrimaryButton("Save password and open", {
-                Secrets(app).addStatementPassword(sender, draft); draft = ""
+            // Opening happens in a background run. The button says so until the file opens (this block then goes away) or
+            // the run has had long enough, after which the card's own wording says what happened.
+            var opening by remember(sender) { mutableStateOf(false) }
+            if (opening) androidx.compose.runtime.LaunchedEffect(sender) { kotlinx.coroutines.delay(25_000); opening = false }
+            PrimaryButton(if (opening) "Opening" else "Save password and open", {
+                Secrets(app).addStatementPassword(sender, draft); draft = ""; opening = true
                 scope.launch { Statements.passwordSaved(dao, sender); SyncWork.now(app, fetch = false) }
-            }, enabled = draft.isNotBlank())
+            }, enabled = !opening && draft.isNotBlank(), loading = opening)
         }
 
         Gap(PbSpace.s4); Rule()

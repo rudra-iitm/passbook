@@ -141,7 +141,10 @@ private fun CardsSummary(cards: List<CardView>) {
 fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) {
     val c = LocalPb.current
     val cards = rememberCards(dao)
+    // "No cards yet" is said only once the ledger has had time to answer; until then the page holds its shape.
+    val none = rememberMissing(cards.isNotEmpty())
     Screen(c.toneInvest, "Cards", root = false, onBack = onBack) {
+        if (cards.isEmpty() && !none) { pageSkeleton(); return@Screen }
         if (cards.isEmpty()) {
             item(key = "none") { EmptyState(Glyph.CardIcon, "No cards yet", "A credit card appears here once one of its alerts or statements has been read.", PbData.hues(c)[2]) }
             return@Screen

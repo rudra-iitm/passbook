@@ -169,11 +169,19 @@ fun BackupScreen(onBack: () -> Unit) {
             containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("Replace what is on this phone?", style = PbType.heading) },
             text = {
+                Column {
                 androidx.compose.material3.Text(
                     "The backup from ${Dates.shortDateTime(m.createdAt)} holds ${backupContents(m)}." +
                         (if (m.demo != app.demo) (if (m.demo) " It was made from demo data." else " It was made from your real data, and this is the demo copy.") else "") +
                         "\n\nEverything now in the app is replaced by it. A copy of the current data is kept on the phone first. Passbook then restarts.",
                     style = PbType.body)
+                // Restoring replaces the databases and restarts the app; while it runs, the dialog shows that work is going on and cannot be dismissed.
+                if (restoring) {
+                    Gap(PbSpace.s4)
+                    WorkflowScene(WorkflowStage.OrganizingResults, OpState.Running, SceneLabels())
+                    androidx.compose.material3.Text("Restoring. Keep Passbook open; it restarts when this is done.", Modifier.fillMaxWidth(), style = PbType.caption.copy(color = c.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+                }
+                }
             },
             confirmButton = {
                 QuietButton(if (restoring) "Restoring…" else "Replace and restart", enabled = !restoring, danger = true, onClick = {
@@ -279,7 +287,8 @@ fun BackupScreen(onBack: () -> Unit) {
                 Gap(PbSpace.s1)
                 T("Choose a backup file to see what is in it. Nothing changes until you confirm.", PbType.body, c.inkMuted)
                 Gap(PbSpace.s3)
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reading) { Loader(22.dp, c.accent); GapW(PbSpace.s2) }
                     QuietButton(if (reading) "Reading the file…" else "Choose a backup file", enabled = !busy,
                         onClick = { open.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) })
                 }

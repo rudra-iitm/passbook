@@ -140,6 +140,21 @@ fun TxnRowItem(row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null) {
     )
 }
 
+/**
+ * Holds the place of a detail page while its data loads: a figure, then a few rows. The shapes sit where the real ones will,
+ * so the page does not jump, and a page that is merely waiting never shows "nothing here".
+ */
+fun androidx.compose.foundation.lazy.LazyListScope.pageSkeleton() {
+    item(key = "loading-hero") {
+        Column(Modifier.fillMaxWidth().padding(vertical = PbSpace.s5).clearAndSetSemantics { }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Box(Modifier.size(44.dp).clip(CircleShape).breathe().background(LocalPb.current.surfaceRaised))
+            Box(Modifier.width(120.dp).height(12.dp).clip(CircleShape).breathe().background(LocalPb.current.surfaceRaised))
+            Box(Modifier.width(200.dp).height(40.dp).clip(RoundedCornerShape(12.dp)).breathe().background(LocalPb.current.surfaceRaised))
+        }
+    }
+    items(3, key = { "loading-row-$it" }) { TxnCardSkeleton() }
+}
+
 /** Holds the place of a [TxnCard] while the list loads. Same shape and height as a row, so nothing moves when rows arrive. */
 @Composable
 fun TxnCardSkeleton(modifier: Modifier = Modifier) {

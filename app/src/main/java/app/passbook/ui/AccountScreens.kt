@@ -61,7 +61,8 @@ private fun provenance(a: Account): String = when {
 fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long) -> Unit) {
     val c = LocalPb.current
     val account by remember(id) { dao.account(id) }.collectAsStateWithLifecycle(null)
-    val rows by remember(id) { dao.accountTxns(id) }.collectAsStateWithLifecycle(emptyList())
+    val loadedRows by remember(id) { dao.accountTxns(id) }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
+    val rows = loadedRows.orEmpty()
     var reach by rememberSaveable { mutableStateOf(Reach.Quarter) }
     var held by remember { mutableStateOf<TrendPoint?>(null) }
     val a = account
@@ -69,7 +70,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
 
     val missing = rememberMissing(a != null)
     Screen(if (card) c.toneInvest else c.toneHome, a?.let(::bankOf) ?: if (missing) "Account" else " ", root = false, onBack = onBack) {
-        if (a == null) { if (missing) item(key = "gone") { GoneCard("account") }; return@Screen }
+        if (a == null || loadedRows == null) { if (a == null && missing) item(key = "gone") { GoneCard("account") } else pageSkeleton(); return@Screen }
         val series = balanceSeries(a, rows)
         val shown = since(series, reach.days)
         val month = Dates.monthKey(Dates.currentMonth())

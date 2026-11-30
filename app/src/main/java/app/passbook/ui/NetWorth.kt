@@ -144,8 +144,9 @@ private enum class Range(val label: String, val days: Long?) { M1("1M", 30), M3(
 @Composable
 fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> Unit, openCards: () -> Unit, openInvest: () -> Unit) {
     val c = LocalPb.current
-    val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
-    val rows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    val loadedAccounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<Account>?>(null)
+    val loadedRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
+    val accounts = loadedAccounts.orEmpty(); val rows = loadedRows.orEmpty()
     val n = rememberNetWorth(dao, accounts, rows)
     var range by rememberSaveable { mutableStateOf(Range.M3) }
     var held by remember { mutableStateOf<TrendPoint?>(null) }
@@ -154,6 +155,7 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
     val shown = daily.lastOrNull()?.let { last -> range.days?.let { d -> daily.filter { it.at >= last.at - d * 86_400_000L } } ?: daily }.orEmpty()
 
     Screen(c.toneHome, "Net worth", root = false, onBack = onBack) {
+        if (loadedAccounts == null || loadedRows == null) { pageSkeleton(); return@Screen }
         item(key = "hero") {
             PageHero(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "From the latest balances known", below = {
                 val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
