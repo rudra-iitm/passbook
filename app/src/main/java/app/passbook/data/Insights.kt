@@ -14,6 +14,8 @@ object Recurring {
     data class Series(val key: String, val name: String, val typicalMinor: Long, val count: Int, val everyDays: Int, val lastAt: Long, val nextDue: LocalDate, val late: Boolean,
         /** Known to recur because the bank took it under a standing instruction, not from its dates and amounts. */
         val autopay: Boolean = false) {
+        /** With fewer than three payments the gap between them says nothing reliable about how often it recurs. */
+        val rhythmKnown: Boolean get() = !autopay || count >= 3
         /** What a year of it comes to at the usual amount and rhythm. */
         val yearlyMinor: Long get() = typicalMinor * 365 / everyDays.coerceAtLeast(1)
     }
@@ -36,7 +38,7 @@ object Recurring {
                     val every = d.zipWithNext { x, y -> ChronoUnit.DAYS.between(x, y).toInt() }.filter { it > 0 }.sorted().let { g -> if (g.isEmpty()) 30 else g[g.size / 2] }.coerceIn(6, 370)
                     val usual = byDate.last().let { kotlin.math.abs(it.amountMinor) }
                     val due = d.last().plusDays(every.toLong())
-                    return@mapNotNull Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, usual, list.size, every, byDate.last().postedAt, due, due.plusDays(5).isBefore(today), autopay = true)
+                    return@mapNotNull Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, usual, list.size, every, byDate.last().postedAt, due, list.size >= 3 && due.plusDays(5).isBefore(today), autopay = true)
                 }
                 if (list.size < 3) return@mapNotNull null
                 val days = byDate.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }
@@ -49,7 +51,7 @@ object Recurring {
                 if (amounts.count { abs(it - typical) <= typical * amountSlack } * 10 < amounts.size * 7) return@mapNotNull null
                 val next = days.last().plusDays(every.toLong())
                 Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, typical, list.size, every, byDate.last().postedAt, next, next.plusDays(5).isBefore(today))
-            }.sortedByDescending { it.yearlyMinor }
+            }.sortedWith(compareByDescending<Series> { it.rhythmKnown }.thenByDescending { it.yearlyMinor })
 
     fun rhythm(everyDays: Int): String = when (everyDays) { in 6..8 -> "every week"; in 13..16 -> "every two weeks"; in 26..35 -> "every month"; in 80..100 -> "every three months"; in 170..195 -> "every six months"; in 350..370 -> "every year"; else -> "every $everyDays days" }
 }

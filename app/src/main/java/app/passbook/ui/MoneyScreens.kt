@@ -142,18 +142,24 @@ fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
         }
         if (out.isNotEmpty()) {
             section("Subscriptions and regular payments")
-            item(key = "year") { T("Together these come to about ${Money.plain(out.sumOf { it.yearlyMinor })} a year at their usual amounts.", PbType.caption, c.inkMuted) }
+            if (out.any { it.rhythmKnown }) item(key = "year") { T("Together these come to about ${Money.plain(out.filter { it.rhythmKnown }.sumOf { it.yearlyMinor })} a year at their usual amounts.", PbType.caption, c.inkMuted) }
             item(key = "out") { Card(padded = false) { out.forEachIndexed { i, s -> if (i > 0) Rule(); SeriesRow(s, income = false) } } }
         }
-        item(key = "note") { T("Found from the dates and amounts of past payments. A payee seen fewer than three times, or at an uneven gap, is not listed.", PbType.caption, c.inkMuted) }
+        item(key = "note") { T("Found from the dates and amounts of past payments, and from the bank's own word that a payment was an autopay. Otherwise a payee seen fewer than three times, or at an uneven gap, is not listed.", PbType.caption, c.inkMuted) }
     }
 }
 
 @Composable
 private fun SeriesRow(s: Recurring.Series, income: Boolean) {
     val c = LocalPb.current
+    // An autopay seen only once or twice is listed for what it is, with no rhythm or yearly cost claimed for it.
+    if (!s.rhythmKnown) {
+        ValueRow(brandAlias(s.name) ?: s.name, "Autopay · ${s.count} payments read · last on ${Dates.dayMonth(s.lastAt)}", leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
+            trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.typicalMinor, PbType.rowAmount, showPaise = false); T("last time", PbType.caption, c.inkMuted) } })
+        return
+    }
     ValueRow(brandAlias(s.name) ?: s.name,
-        (if (s.autopay) "Autopay · last " else "") + "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
+        (if (s.autopay) "Autopay · " else "") + "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
         subtitleColor = if (s.late) c.stale else null, leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
         trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.yearlyMinor, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
 }

@@ -106,7 +106,7 @@ class InsightsTest {
     @Test fun anAutopayIsRegularOnTheBanksWordEvenWithTwoPaymentsOfDifferentAmounts() {
         val rows = listOf(row(LocalDate.of(2026, 2, 16), -119, "Stream Co").copy(mode = "MANDATE"), row(LocalDate.of(2026, 3, 16), -89, "Stream Co").copy(mode = "MANDATE"), row(LocalDate.of(2026, 3, 2), -60, "Cafe Aroma"), row(LocalDate.of(2026, 3, 9), -61, "Cafe Aroma"))
         val s = Recurring.find(rows, outgoing = true, today = LocalDate.of(2026, 3, 20), zone = zone).single()
-        assertEquals("Stream Co", s.name); assertTrue(s.autopay); assertEquals(8_900L, s.typicalMinor); assertEquals(28, s.everyDays)
+        assertEquals("Stream Co", s.name); assertTrue(s.autopay); assertEquals(8_900L, s.typicalMinor); assertFalse(s.rhythmKnown); assertFalse(s.late)
     }
 
     @Test fun anAutopayIsFoundEvenWhenTheBankCutItsNameShortOnce() {
