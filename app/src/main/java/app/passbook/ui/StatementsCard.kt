@@ -64,6 +64,8 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
     val scope = rememberCoroutineScope()
     var showAll by remember { mutableStateOf(full) }
     val real = docs.filter { it.filename.isNotEmpty() }
+    // The Statements page with nothing found yet says so as a page, not as a nearly empty card.
+    if (full && real.isEmpty()) { EmptyState(Glyph.Doc, "No statements yet", "Statement emails with a PDF attached are picked up at the next sync, opened on this phone and checked against their own totals.", PbData.hues(c)[1]); return }
 
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {

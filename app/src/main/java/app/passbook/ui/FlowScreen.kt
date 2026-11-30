@@ -45,11 +45,11 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
             }
         }
         item(key = "hero") {
-            Card {
-                Label(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}")
-                Amount(held?.value ?: flow.netMinor, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showSign = true, showPaise = false)
-                Gap(PbSpace.s2)
-                TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it })
+            Column {
+                PageHero(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}") {
+                    Amount(held?.value ?: flow.netMinor, PbType.amountDisplay, showSign = true, showPaise = false)
+                }
+                Card { TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it }) }
             }
         }
         item(key = "sides") {
@@ -60,7 +60,7 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
                     T("${flow.inCount} transaction${if (flow.inCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
                 }
                 Card(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(false, c.inkMuted); T("Money out", PbType.caption, c.inkMuted) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(false, c.loss); T("Money out", PbType.caption, c.loss) }
                     Amount(flow.outMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
                     T("${flow.outCount} transaction${if (flow.outCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
                 }

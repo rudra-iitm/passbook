@@ -91,16 +91,13 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         if (loaded && portfolio.holdings.isEmpty() && held.isNotEmpty()) return@Screen
         if (loaded && portfolio.holdings.isEmpty()) {
             item(key = "empty") {
-                Card {
-                    T("No fund purchases read yet", PbType.heading)
-                    Gap(PbSpace.s2)
-                    T("Purchase confirmations from Groww appear here after a sync. Holdings bought before the emails that were read need a statement.", PbType.body, c.inkMuted)
-                }
+                EmptyState(Glyph.Chart, "No fund purchases read yet", "Purchase confirmations from Groww appear here after a sync. Holdings bought before the emails that were read need a statement.", PbData.hues(c)[2])
             }
             return@Screen
         }
         item(key = "figure") { Headline(portfolio, buys.orEmpty(), loaded, busy, today) }
         if (!loaded) return@Screen
+        section("Funds")
         item(key = "funds") { Card(padded = false) { portfolio.holdings.forEachIndexed { i, h -> if (i > 0) Rule(); FundRow(h, today) } } }
     }
 }
@@ -120,28 +117,37 @@ private fun RefreshControl(busy: Boolean, enabled: Boolean, onClick: () -> Unit)
 private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolean, busy: Boolean, today: LocalDate) {
     val c = LocalPb.current
     val funds = p.holdings.size
+    PageHero("Purchases read from email", trailing = {
+        InfoButton("Purchases read from email", listOfNotNull(
+            "Only units bought in the Groww emails read so far. Units bought earlier or elsewhere are not here, and units sold are not subtracted.",
+            "Prices are AMFI daily NAVs in rupees" + (p.navTo?.let { ", dated ${dayRange(p.navFrom ?: it, it, today)}" } ?: "") + (p.lastAttemptAt?.let { ". Last checked ${Dates.shortDateTime(it)}" } ?: "") + ".",
+            if (p.excluded > 0) "${p.excluded} of $funds fund${plural(funds)} ${if (p.excluded == 1) "has" else "have"} no current price and ${if (p.excluded == 1) "is" else "are"} left out of the value; ${Money.plain(p.investedExcludedMinor, paise = true)} was invested there." else null,
+        ))
+    }, below = {
+        val g = p.gainMinor
+        if (g != null) {
+            val pct = p.gainPct?.let { " (${it.abs().toPlainString()}%)" } ?: ""
+            DeltaPill(if (g > 0) "▲ +${Money.plain(g)}$pct" else if (g < 0) "▼ −${Money.plain(-g)}$pct" else "No gain or loss", if (g != 0L) "on what went in" else null, up = if (g > 0) true else if (g < 0) false else null,
+                modifier = Modifier.padding(top = PbSpace.s3).semantics { contentDescription = (if (g > 0) "Gain of " else if (g < 0) "Loss of " else "No gain or loss, ") + Money.spoken(kotlin.math.abs(g)) })
+        } else T(if (!loaded) " " else "No current price yet", PbType.bodyStrong, c.inkMuted, Modifier.padding(top = PbSpace.s3), maxLines = 1)
+    }) {
+        if (p.valueMinor != null) Amount(p.valueMinor, PbType.amountDisplay, showPaise = false)
+        else T("—", PbType.amountDisplay, c.inkFaint, Modifier.semantics { contentDescription = "No value yet" })
+    }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("Purchases read from email", Modifier.weight(1f))
-            InfoButton("Purchases read from email", listOfNotNull(
-                "Only units bought in the Groww emails read so far. Units bought earlier or elsewhere are not here, and units sold are not subtracted.",
-                "Prices are AMFI daily NAVs in rupees" + (p.navTo?.let { ", dated ${dayRange(p.navFrom ?: it, it, today)}" } ?: "") + (p.lastAttemptAt?.let { ". Last checked ${Dates.shortDateTime(it)}" } ?: "") + ".",
-                if (p.excluded > 0) "${p.excluded} of $funds fund${plural(funds)} ${if (p.excluded == 1) "has" else "have"} no current price and ${if (p.excluded == 1) "is" else "are"} left out of the value; ${Money.plain(p.investedExcludedMinor, paise = true)} was invested there." else null,
-            ))
+            Column(Modifier.weight(1f)) {
+                Label("Invested")
+                if (loaded) Amount(p.investedCountedMinor + p.investedExcludedMinor, PbType.amountLg, Modifier.padding(top = 2.dp), showPaise = false)
+            }
+            if (loaded) T("${buys.size} purchase${plural(buys.size)}" + if (p.excluded > 0) " · ${p.excluded} not priced" else "", PbType.caption, if (p.excluded > 0) c.stale else c.inkMuted, maxLines = 1)
         }
-        if (p.valueMinor != null) Amount(p.valueMinor, PbType.amountHero, Modifier.padding(bottom = PbSpace.s1), showPaise = false)
-        else T("—", PbType.amountHero, c.inkFaint, Modifier.padding(bottom = PbSpace.s1).semantics { contentDescription = "No value yet" })
-        GainLine(p.gainMinor, p.gainPct, if (!loaded) " " else "No current price yet")
-        Gap(PbSpace.s1)
-        T(if (!loaded) " " else "${Money.plain(p.investedCountedMinor + p.investedExcludedMinor)} invested · ${buys.size} purchase${plural(buys.size)}" + if (p.excluded > 0) " · ${p.excluded} not priced (${Money.plain(p.investedExcludedMinor)})" else "",
-            PbType.caption, if (p.excluded > 0) c.stale else c.inkMuted, maxLines = 1)
         // What has gone in, purchase by purchase, added up: every point is a confirmed purchase.
         // Drawn as a staircase: the amount invested stays where it is until the next purchase, so nothing between purchases is implied.
         val steps = remember(buys) { var run = 0L; buys.sortedBy { it.at }.flatMap { val before = run; run += it.amountMinor; listOf(TrendPoint(it.at - 1, before), TrendPoint(it.at, run)) } }
         if (steps.size > 1) {
             Gap(PbSpace.s3)
             TrendChart(steps, "Amount invested over ${buys.size} purchases", height = 130.dp, color = c.accent, solid = true)
-            T("Invested, purchase by purchase", PbType.caption, c.inkFaint)
         }
         // Shown only when there is something to say: a check in progress, or one that failed.
         if (busy || p.lastError != null) { Gap(PbSpace.s2); StatusLine(p, loaded, busy) }
@@ -196,7 +202,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
         Valuation.State.STALE -> "$units · NAV is ${h.navAgeDays} days old"
         Valuation.State.NO_PRICE -> "$units · ${h.reason ?: "no price yet"}"
     }
-    ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, trailing = {
+    ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(null, h.scheme) }, trailing = {
         Column(horizontalAlignment = Alignment.End) {
             if (priced) {
                 Amount(h.valueMinor!!, PbType.rowAmount, showPaise = false)

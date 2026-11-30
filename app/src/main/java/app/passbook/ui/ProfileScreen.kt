@@ -156,20 +156,20 @@ fun ProfileScreen(
         item(key = "options") {
             Card(padded = false) {
                 ValueRow("Sources", if (emails == 0) "Gmail is not connected" else "Gmail · " + (lastSync?.let { "checked ${Dates.shortDateTime(it)}" } ?: "connected"),
-                    onClick = openSources, leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    onClick = openSources, leading = { IconTile(Glyph.Mail, PbData.hues(c)[3]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone",
-                    onClick = openSources, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { Pill(if (hasKey) "On" else "Off", if (hasKey) PillTone.Ok else PillTone.Neutral); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    onClick = openSources, leading = { IconTile(Glyph.Spark, PbData.hues(c)[0]) }, trailing = { Pill(if (hasKey) "On" else "Off", if (hasKey) PillTone.Ok else PillTone.Neutral); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
-                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { LineIcon(Glyph.Bell, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                ValueRow("Bills", "Recurring payments and what is due", onClick = openBills, leading = { IconTile(Glyph.Bell, PbData.hues(c)[1]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Documents", if (documentCount == 0) "Payslips, statements, receipts" else "$documentCount ${if (documentCount == 1) "file" else "files"} kept",
-                    onClick = openDocuments, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    onClick = openDocuments, leading = { IconTile(Glyph.Doc, PbData.hues(c)[2]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Backup", backupLine, subtitleColor = if (backupAt == null) c.stale else null,
-                    onClick = openBackup, leading = { LineIcon(Glyph.Copy, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    onClick = openBackup, leading = { IconTile(Glyph.Copy, c.gain) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
-                ValueRow("Workflow preview", "The sync stages, with sample data", onClick = openPreview, leading = { LineIcon(Glyph.Hourglass, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                ValueRow("Workflow preview", "The sync stages, with sample data", onClick = openPreview, leading = { IconTile(Glyph.Hourglass, c.inkMuted) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             }
         }
         item(key = "grid") {

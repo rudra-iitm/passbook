@@ -251,13 +251,13 @@ fun HomeScreen(
                     val top = breakdown.take(3)
                     val rest = total - top.sumOf { it.totalMinor }
                     Row(Modifier.fillMaxWidth().padding(top = PbSpace.s4).height(14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(shades[i])) }
+                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(if (r.name == null) c.inkFaint else shades[i])) }
                         if (rest > 0) Box(Modifier.weight((rest.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(c.surfaceRaised))
                     }
                     Column(Modifier.padding(top = PbSpace.s4), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         top.forEachIndexed { i, r ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(shades[i]))
+                                Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(if (r.name == null) c.inkFaint else shades[i]))
                                 T(r.name ?: "Uncategorised", PbType.body, if (r.name == null) c.inkMuted else c.ink, Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
                                 T("${Math.round(r.totalMinor * 100f / total)}%", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, Modifier.padding(end = PbSpace.s3), maxLines = 1)
                                 T(Money.plain(r.totalMinor), PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
@@ -358,27 +358,26 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
 
     Screen(c.toneHome, "$name spend", root = false, onBack = onBack) {
         item(key = "figure") {
-            Card(Modifier.animateContentSize()) {
-                Label("Spent in $name")
-                Amount(spend, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
-                T("${period.span(now)} · $counted accounts · data to ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}", PbType.caption, c.inkMuted)
-                if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
-            }
+            PageHero("Spent in $name", below = {
+                DeltaPill(period.span(now), "$counted accounts", modifier = Modifier.padding(top = PbSpace.s3))
+                if (note != null) T(note, PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
+            }) { Amount(spend, PbType.amountDisplay, showPaise = false) }
         }
-        section("By category")
         item(key = "rows") {
             Card(padded = false) {
                 if (rows.isEmpty()) T("No spending recorded in this period.", PbType.body, c.inkMuted, Modifier.padding(PbSpace.s4))
                 rows.forEachIndexed { i, r ->
                     if (i > 0) Rule()
                     val share = if (spend > 0) r.totalMinor.toFloat() / spend else 0f
-                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show transactions") { openCategory(r.categoryId) }.padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    val hue = if (r.name == null) c.inkFaint else PbData.hues(c).let { it[i % it.size] }   // by rank, as on Home's bar
+                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show transactions") { openCategory(r.categoryId) }.padding(horizontal = PbSpace.s4, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.padding(end = PbSpace.s2).size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(hue))
                             T(r.name ?: "Uncategorised", PbType.bodyStrong, if (r.name == null) c.inkFaint else c.ink, Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1)
                             Amount(r.totalMinor, PbType.bodyStrong, showPaise = false)
                         }
-                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(c.surfaceRaised)) {
-                            Box(Modifier.fillMaxWidth(share.coerceIn(0.01f, 1f)).fillMaxHeight().clip(CircleShape).background(c.accent))
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised)) {
+                            Box(Modifier.fillMaxWidth(share.coerceIn(0.01f, 1f)).fillMaxHeight().clip(CircleShape).background(hue))
                         }
                         Row {
                             T(plural(r.count, "transaction"), PbType.caption, c.inkMuted, Modifier.weight(1f))

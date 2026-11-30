@@ -224,14 +224,14 @@ fun SourcesScreen(
             val locked = readDocs.count { it.status == app.passbook.statements.StatementDoc.LOCKED || it.status == app.passbook.statements.StatementDoc.WRONG }
             Card(padded = false) {
                 ValueRow("Statements", if (readDocs.isEmpty()) "None yet" else "${readDocs.count { it.status == app.passbook.statements.StatementDoc.READ }} of ${readDocs.size} read · ${readDocs.count { it.balanced == true }} add up",
-                    onClick = openStatements, leading = { LineIcon(Glyph.Doc, c.ink) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    onClick = openStatements, leading = { IconTile(Glyph.Doc, PbData.hues(c)[1]) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
-                    leading = { LineIcon(Glyph.Search, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    leading = { IconTile(Glyph.Spark, PbData.hues(c)[0]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 if (senders.isNotEmpty()) {
                     Rule()
                     ValueRow("Senders", "${plural(senders.size, "sender")} · ${plural(count, "email")}", onClick = openSenders,
-                        leading = { LineIcon(Glyph.Mail, c.ink) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                        leading = { IconTile(Glyph.Mail, PbData.hues(c)[3]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
             }
         }
@@ -268,8 +268,8 @@ fun SendersScreen(dao: PassbookDao, onBack: () -> Unit, openSender: (String) -> 
     val sources = rememberSourcesDao()
     val senders by sources.senderSummaries().collectAsStateWithLifecycle(emptyList())
     Screen(c.toneSources, "Senders", root = false, onBack = onBack) {
-        if (senders.isEmpty()) item(key = "none") { Card { T("No emails stored yet", PbType.bodyStrong); T("Senders appear here after the first sync, each with how many of its emails became transactions.", PbType.body, c.inkMuted) } }
-        else item(key = "senders") { Card(padded = false) { senders.forEachIndexed { i, s -> if (i > 0) Rule(); SenderRow(s) { openSender(s.sender) } } } }
+        if (senders.isEmpty()) { item(key = "none") { EmptyState(Glyph.Mail, "No emails stored yet", "Senders appear here after the first sync, each with how many of its emails became transactions.", PbData.hues(c)[3]) }; return@Screen }
+        item(key = "senders") { Card(padded = false) { senders.forEachIndexed { i, s -> if (i > 0) Rule(); SenderRow(s) { openSender(s.sender) } } } }
         item(key = "note") { T("Emails are stored as received. A reading becomes a transaction only when its amount, account digits and reference are found in the email itself.", PbType.caption, c.inkMuted) }
     }
 }

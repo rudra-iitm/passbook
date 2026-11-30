@@ -141,7 +141,7 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
     val cards = rememberCards(dao)
     Screen(c.toneInvest, "Cards", root = false, onBack = onBack) {
         if (cards.isEmpty()) {
-            item(key = "none") { Card { T("No cards yet", PbType.heading); Gap(PbSpace.s2); T("A credit card appears here once one of its alerts or statements has been read.", PbType.body, c.inkMuted) } }
+            item(key = "none") { EmptyState(Glyph.CardIcon, "No cards yet", "A credit card appears here once one of its alerts or statements has been read.", PbData.hues(c)[2]) }
             return@Screen
         }
         item(key = "summary") { CardsSummary(cards) }

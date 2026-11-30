@@ -460,3 +460,54 @@ fun WavyBar(fraction: Float?, modifier: Modifier = Modifier) {
 fun Loader(size: Dp = 24.dp, color: Color = LocalPb.current.accent, modifier: Modifier = Modifier) {
     androidx.compose.material3.LoadingIndicator(modifier = modifier.size(size), color = color)
 }
+
+
+// ---- Page furniture shared by the detail pages ----
+
+/**
+ * The one figure a page is about, set alone on the page and centred, as on Home: a quiet label, the figure, and whatever
+ * qualifies it beneath. Cards below it carry the detail.
+ */
+@Composable
+fun PageHero(label: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null, below: @Composable ColumnScope.() -> Unit = {}, figure: @Composable () -> Unit) {
+    val c = LocalPb.current
+    Column(modifier.fillMaxWidth().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T(label, PbType.control, c.inkMuted, maxLines = 1)
+            if (trailing != null) trailing()
+        }
+        Box(Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2)) { figure() }
+        below()
+    }
+}
+
+/** A change, in a pill: [up] true is a gain, false a loss, null neither. The words after it are plain. */
+@Composable
+fun DeltaPill(strong: String, rest: String? = null, up: Boolean? = null, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    val (fill, ink) = when (up) { true -> c.gainSoft to c.gain; false -> c.lossSoft to c.loss; null -> c.surfaceRaised to c.ink }
+    Row(modifier.clip(CircleShape).background(fill).padding(horizontal = PbSpace.s3, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(strong, PbType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), ink, maxLines = 1)
+        if (rest != null) T("  $rest", PbType.caption, c.ink.copy(alpha = 0.78f), maxLines = 1)
+    }
+}
+
+/** A line icon on a tile tinted with its own hue: the leading mark of a settings or navigation row. */
+@Composable
+fun IconTile(glyph: Glyph, hue: Color, size: Dp = 40.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(size / 3.4f)).background(hue.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, size * 0.55f) }
+}
+
+/** A page with nothing on it yet: a mark, what will be here, and the one thing to do about it, centred in the space a list would fill. */
+@Composable
+fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.current.accent, action: (@Composable () -> Unit)? = null) {
+    val c = LocalPb.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s5).padding(top = PbSpace.s8, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(88.dp).clip(CircleShape).background(hue.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, 36.dp) }
+        Gap(PbSpace.s5)
+        BasicText(title, style = PbType.section.copy(color = c.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+        Gap(PbSpace.s2)
+        BasicText(text, style = PbType.body.copy(color = c.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+        if (action != null) { Gap(PbSpace.s5); action() }
+    }
+}

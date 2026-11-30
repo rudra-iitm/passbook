@@ -65,7 +65,7 @@ fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier =
     var loaded by remember(brand) { mutableStateOf(false) }
     // A name with no logo gets a colour of its own, always the same one, so a list of payees is told apart at a glance.
     val known = fallback.any { it.isLetterOrDigit() }
-    val hue = PbData.hues(c).let { it[Math.floorMod(fallback.trim().lowercase().hashCode(), it.size)] }
+    val hue = PbData.hueFor(fallback, c)
     Box(modifier.size(size).clip(RoundedCornerShape(size / 4)).background(if (loaded) Color.White else if (known) hue.copy(alpha = 0.18f) else c.surfaceRaised), contentAlignment = Alignment.Center) {
         if (!loaded) {
             val letters = fallback.trim().split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "?" }

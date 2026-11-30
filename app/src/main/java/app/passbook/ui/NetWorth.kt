@@ -155,52 +155,40 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
 
     Screen(c.toneHome, "Net worth", root = false, onBack = onBack) {
         item(key = "hero") {
-            Column {
-                T(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "Net worth, from the latest balances known", PbType.caption, c.inkMuted)
-                Amount(held?.value ?: n.totalMinor, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showPaise = held == null)
-            }
+            PageHero(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "From the latest balances known", below = {
+                val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
+                if (first != null && last != null && shown.size > 1) DeltaPill((if (last >= first) "▲ " else "▼ ") + Money.plain(abs(last - first)), "in bank over this period", up = last >= first, modifier = Modifier.padding(top = PbSpace.s3))
+            }) { Amount(held?.value ?: n.totalMinor, PbType.amountDisplay, showPaise = false) }
         }
         item(key = "chart") {
-            TrendChart(shown, "Bank balance over time, ${shown.size} points", height = 240.dp, color = c.ink, onSelect = { held = it })
+            Card { TrendChart(shown, "Bank balance over time, ${shown.size} points", height = 220.dp, color = c.gain, onSelect = { held = it }) }
         }
         item(key = "range") {
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Range.entries.forEach { r -> ChoiceChip(r.label, r == range, { range = r; held = null }) }
             }
         }
-        // The change belongs to the line above it, which is the bank side only, so it is said here, plainly and without alarm colours.
-        item(key = "change") {
-            val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
-            if (first != null && last != null && first != 0L && shown.size > 1) {
-                val pct = (last - first) * 1000 / abs(first) / 10.0
-                T("Bank balance is ${if (pct >= 0) "up" else "down"} ${"%.1f".format(abs(pct))}% over this period (${Money.plain(first)} to ${Money.plain(last)}).", PbType.caption, c.inkMuted)
+        section("What it is made of")
+        item(key = "parts") {
+            Card(padded = false) {
+                accounts.filter { it.kind == "bank" }.forEach { a ->
+                    ValueRow(bankOf(a), accountLine(a), onClick = { openAccount(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+                        if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("Not known", PbType.caption, c.inkMuted)
+                        LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+                    })
+                    Rule(Modifier.padding(start = 68.dp))
+                }
+                ValueRow("Investments", "From the ${n.investedFrom}", onClick = openInvest, leading = { IconTile(Glyph.Chart, c.accent) }, trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                Rule(Modifier.padding(start = 68.dp))
+                ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", onClick = openCards, leading = { IconTile(Glyph.CardIcon, c.loss) }, trailing = {
+                    Amount(-n.owedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+                })
             }
         }
         item(key = "rule") {
             T("Net worth is the bank balances the app knows, plus investments from the ${n.investedFrom}, less what cards say is owed." +
                 (if (n.unknown > 0) " ${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else "") +
-                " The line shows the bank side only; investments have no history here.", PbType.body, c.inkMuted, Modifier.padding(vertical = PbSpace.s2))
-        }
-        items(accounts.filter { it.kind == "bank" }.size, key = { "b-$it" }) { i ->
-            val a = accounts.filter { it.kind == "bank" }[i]
-            Card(padded = false, onClick = { openAccount(a.id) }) {
-                ValueRow(bankOf(a), accountLine(a), leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
-                    if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("Not known", PbType.caption, c.inkMuted)
-                    LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
-                })
-            }
-        }
-        item(key = "inv") {
-            Card(padded = false, onClick = openInvest) {
-                ValueRow("Investments", "From the ${n.investedFrom}", trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-            }
-        }
-        item(key = "cards") {
-            Card(padded = false, onClick = openCards) {
-                ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", trailing = {
-                    Amount(-n.owedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
-                })
-            }
+                " The line shows the bank side only; investments have no history here.", PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s1))
         }
     }
 }

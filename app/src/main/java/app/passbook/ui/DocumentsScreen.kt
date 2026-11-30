@@ -108,11 +108,7 @@ fun DocumentsScreen(onBack: () -> Unit) {
         problem?.let { item(key = "problem") { Banner("Not added.", it, PillTone.Error) } }
         if (docs.isEmpty()) {
             item(key = "empty") {
-                Card {
-                    T("Nothing here yet", PbType.heading)
-                    Gap(PbSpace.s2)
-                    T("Keep payslips, statements, tax forms and receipts with your accounts. Each file is copied into Passbook, stays on this phone, and is included in your backups.", PbType.body, c.inkMuted)
-                    Gap(PbSpace.s4)
+                EmptyState(Glyph.Doc, "Keep your papers here", "Payslips, statements, tax forms and receipts. Each file is copied into Passbook, stays on this phone, and is included in your backups.", PbData.hues(c)[2]) {
                     PrimaryButton(if (adding) "Adding" else "Add PDFs or pictures", { pick.launch(documentTypes) }, enabled = !adding, loading = adding)
                 }
             }

@@ -92,9 +92,11 @@ object PbRadius { val sm = 8.dp; val md = 12.dp; val lg = 26.dp; val xl = 30.dp 
 
 /** Hues for parts of a whole (categories in a bar). Chosen to stay apart from each other and from the gain and loss colours. */
 object PbData {
-    private val onInk = listOf(Color(0xFFA3ADFF), Color(0xFFFFC857), Color(0xFFFF8FC0), Color(0xFF63D2E8))
-    private val onPaper = listOf(Color(0xFF3F4BD8), Color(0xFFC98A00), Color(0xFFCB3F7F), Color(0xFF0E8CA6))
+    private val onInk = listOf(Color(0xFFA3ADFF), Color(0xFFFFC857), Color(0xFFFF8FC0), Color(0xFF63D2E8), Color(0xFFC79BFF), Color(0xFFA5E07A), Color(0xFFFFA07A), Color(0xFF7FB5FF))
+    private val onPaper = listOf(Color(0xFF3F4BD8), Color(0xFFB07800), Color(0xFFCB3F7F), Color(0xFF0E8CA6), Color(0xFF7A3FD0), Color(0xFF3F8A1E), Color(0xFFC2542A), Color(0xFF1F6FD0))
     fun hues(c: PbColors): List<Color> = if (c === InkColors) onInk else onPaper
+    /** The hue a name always gets, so the same payee, fund or category is the same colour wherever it appears. */
+    fun hueFor(name: String, c: PbColors): Color = hues(c).let { it[Math.floorMod(name.trim().lowercase().hashCode(), it.size)] }
 }
 
 /**
