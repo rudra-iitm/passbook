@@ -83,7 +83,7 @@ fun BillDetailScreen(dao: BillsDao, billId: Long, onBack: () -> Unit, openTxn: (
             Card(Modifier.animateItem(), padded = false) {
                 ListRow(
                     Dates.longDate(t.postedAt),
-                    caption = "${t.accountName} ··${t.masked}" + (BillStates.differenceWords(t.paidMinor - s.bill.expectedAmountMinor)?.let { " · $it" } ?: ""),
+                    caption = "${t.accountName} " + Masked.digits(t.masked) + (BillStates.differenceWords(t.paidMinor - s.bill.expectedAmountMinor)?.let { " · $it" } ?: ""),
                     onClick = { openTxn(t.id) },
                 ) { Amount(t.paidMinor, PbType.bodyStrong) }
             }
@@ -153,7 +153,7 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
             },
             Modifier.padding(PbSpace.s4),
             caption = when {
-                last != null -> "${last.accountName} ··${last.masked}"
+                last != null -> "${last.accountName} " + Masked.digits(last.masked)
                 remembered != null -> "Remembered from an earlier read; that payment is not in the current transactions"
                 else -> "Nothing to this payee near this amount has been read"
             },

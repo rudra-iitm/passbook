@@ -26,7 +26,39 @@ import kotlin.math.abs
 
 private val kindWords = setOf("card", "savings", "current", "salary", "account")
 internal fun bankOf(a: Account): String = Brands.bank(a.name)?.name ?: a.name.trim().split(" ").dropLastWhile { it.lowercase() in kindWords }.joinToString(" ").ifEmpty { a.name }
-internal fun accountLine(a: Account): String = (if (a.kind == "card") "Card" else "Account") + if (a.masked.isNotEmpty()) " ··${a.masked}" else ""
+internal fun accountLine(a: Account): String = (if (a.kind == "card") "Card" else "Account") + if (a.masked.isNotEmpty()) " " + Masked.digits(a.masked) else ""
+
+/**
+ * Every bank account, opened from Profile's "Accounts": each with its balance and whether its statements add up, each opening its
+ * own page. Cards have a page of their own.
+ */
+@Composable
+fun AccountsScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> Unit) {
+    val c = LocalPb.current
+    val loaded by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<Account>?>(null)
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp
+    val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
+    Screen(c.toneHome, "Accounts", root = false, onBack = onBack) {
+        val banks = loaded?.filter { it.kind == "bank" } ?: run { pageSkeleton(); return@Screen }
+        if (banks.isEmpty()) { item(key = "none") { EmptyState(Glyph.Bank, "No accounts yet", "A bank account appears here once one of its alerts or statements has been read.", c.gain) }; return@Screen }
+        item(key = "list") {
+            Card(padded = false) {
+                banks.forEachIndexed { i, a ->
+                    if (i > 0) Rule(Modifier.padding(start = 68.dp))
+                    val mine = Proof.docsFor(a, docs); val to = Proof.addsUpTo(a, docs)
+                    ValueRow(bankOf(a), accountLine(a) + " · " + when {
+                        mine.any { it.balanced == false } -> "a statement does not add up"
+                        to != null -> "adds up to ${to.short()}"
+                        else -> "no statement yet"
+                    }, onClick = { openAccount(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+                        if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("Not known", PbType.caption, c.inkMuted)
+                        LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+                    })
+                }
+            }
+        }
+    }
+}
 
 /** How far back the balance line reaches. */
 private enum class Reach(val label: String, val days: Long?) { Month("M", 30), Quarter("3M", 90), All("All time", null) }
@@ -49,7 +81,7 @@ private fun provenance(a: Account): String = when {
  * comes from, and its transactions. Touch the chart to read the balance on any day.
  */
 @Composable
-fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long) -> Unit, openProof: (Long) -> Unit = {}) {
     val c = LocalPb.current
     val account by remember(id) { dao.account(id) }.collectAsStateWithLifecycle(null)
     val loadedRows by remember(id) { dao.accountTxns(id) }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
@@ -58,6 +90,11 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     var held by remember { mutableStateOf<TrendPoint?>(null) }
     val a = account
     val card = a?.kind == "card"
+    // The statements read for this account, matched as Ledger health and the proof page match them.
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp
+    val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
+    val mineDocs = remember(a, docs) { if (a == null) emptyList() else Proof.docsFor(a, docs) }
+    val provedTo = remember(a, docs) { a?.let { Proof.addsUpTo(it, docs) } }
 
     val missing = rememberMissing(a != null)
     var correcting by remember { mutableStateOf(false) }
@@ -115,11 +152,11 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 }
                 // [copy] is what goes to the clipboard: the digits themselves, not the dots drawn in front of them.
                 @Composable fun line(label: String, value: String, copy: String? = null) = DetailLine(label, value, copy)
-                line(if (card) "Card ending" else "Account ending", "•••• ${a.masked}", copy = a.masked.takeIf { it.any(Char::isDigit) })
+                line(if (card) "Card ending" else "Account ending", Masked.digits(a.masked), copy = a.masked.takeIf { it.any(Char::isDigit) })
                 line("Bank", bankOf(a), copy = bankOf(a))
                 line("Type", if (card) "Credit card" else "Bank account")
                 line(if (card) "Owed from" else "Balance from", (a.balanceSource ?: "not known yet").replaceFirstChar { it.uppercase() })
-                line("Statement to", a.reconciledTo?.let { Dates.dayMonth(it) } ?: "None read")
+                line("Statement to", provedTo?.short() ?: "None read")
                 // When the figure here and the bank's own app disagree, the owner can say what the bank shows.
                 QuietButton(if (card) "Correct what is owed" else "Correct this balance", { correcting = true }, Modifier.offset(x = (-12).dp))
             }
@@ -140,8 +177,14 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         item(key = "record") {
             Card(padded = false) {
                 val inStatement = rows.count { it.inStatement }
-                ValueRow("Statements", if (a.reconciledTo != null) "Confirmed to ${Dates.dayMonth(a.reconciledTo)}" else "None read for this account yet",
-                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size}", PbType.caption, c.inkMuted) })
+                ValueRow("Statements", when {
+                    mineDocs.isEmpty() -> "None read for this account yet"
+                    mineDocs.any { it.balanced == false } -> "${mineDocs.size} read · ${mineDocs.count { it.balanced == false }} not adding up"
+                    provedTo != null -> "${mineDocs.size} read · adds up to ${provedTo.short()}"
+                    else -> "${mineDocs.size} read · no totals to check"
+                }, subtitleColor = if (mineDocs.any { it.balanced == false }) c.stale else null, onClick = { openProof(a.id) },
+                    leading = { ProofMark(when { mineDocs.any { it.balanced == false } -> ProofTone.Off; provedTo != null -> ProofTone.Ok; else -> ProofTone.Unknown }) },
+                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size} rows", PbType.caption, c.inkMuted); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             }
         }
         if (rows.isNotEmpty()) {

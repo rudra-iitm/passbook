@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -322,11 +325,11 @@ private fun StartRow(title: String, caption: String, selected: Boolean, onClick:
 
 /** Every statement found in the mail, with password entry where one is still locked. */
 @Composable
-fun StatementsScreen(onBack: () -> Unit) {
+fun StatementsScreen(onBack: () -> Unit, openProof: () -> Unit = {}) {
     val c = LocalPb.current
     val step by SyncState.step.collectAsStateWithLifecycle()
     Screen(c.toneSources, "Statements", root = false, onBack = onBack) {
-        item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true) }
+        item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true, openProof = openProof) }
         item(key = "add") { AddStatement() }
     }
 }
@@ -438,7 +441,7 @@ private fun EmailCard(row: EmailWithReading) {
             Gap(PbSpace.s3)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Amount(row.readAmountMinor, PbType.amountLg, Modifier.weight(1f), showSign = row.readKind == "txn")
-                if (!row.readLast4.isNullOrEmpty()) T("··${row.readLast4}", PbType.bodyStrong, c.inkMuted)
+                if (!row.readLast4.isNullOrEmpty()) T(Masked.digits(row.readLast4), PbType.bodyStrong, c.inkMuted)
             }
             val what = when (row.readKind) { "txn" -> row.readPayee; "fund" -> row.readScheme; else -> "Balance stated in the email" }
             if (!what.isNullOrBlank()) T(what, PbType.body, c.inkMuted, maxLines = 2)
@@ -519,9 +522,32 @@ private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (Strin
     val c = LocalPb.current
     var draft by remember { mutableStateOf("") }
     var confirmRemove by remember(hasKey) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
+    var asking by remember { mutableStateOf(false) }             // the "what will be sent" question before a key is saved
+    var askingStatements by remember { mutableStateOf(false) }   // the same question for statements alone, when switched on later
+    if (asking) GeminiQuestion(withStatements = true, onUse = { statementsToo ->
+        asking = false
+        app.passbook.ai.GeminiConsent.setStatements(context, statementsToo)
+        onSaveKey(draft); draft = ""
+    }, onKeep = { asking = false; draft = "" })
+    if (askingStatements) GeminiQuestion(withStatements = false, onUse = { askingStatements = false; app.passbook.ai.GeminiConsent.setStatements(context, true); app.passbook.sync.SyncWork.now(context, fetch = false) },
+        onKeep = { askingStatements = false })
     Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2)) {
         if (hasKey) {
-            T("A Gemini API key is saved on this phone, encrypted. Email text is sent to Google's Gemini API to be read.", PbType.caption, c.inkMuted)
+            T("A Gemini API key is saved on this phone, encrypted. The text of your bank alert emails is sent to Google's Gemini service to be read, on every sync, including those that run in the background." +
+                if (sendStatements) " So is the whole text of each statement." else "", PbType.caption, c.inkMuted)
+            Gap(PbSpace.s2)
+            Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(sendStatements, role = Role.Switch, onValueChange = { on ->
+                if (on) askingStatements = true else app.passbook.ai.GeminiConsent.setStatements(context, false)
+            }), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
+                    T("Send statements to Gemini cloud", PbType.body)
+                    T(if (sendStatements) "Statement text, with account numbers and every row, is read by Gemini cloud." else "Off. Statements are opened on this phone but not read.", PbType.caption, c.inkMuted)
+                }
+                androidx.compose.material3.Switch(checked = sendStatements, onCheckedChange = null,
+                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+            }
             Gap(PbSpace.s3)
             PrimaryButton(if (syncBusy) "Sync in progress" else "Read all again", onReadAgain, enabled = !syncBusy)
             Gap(PbSpace.s2)
@@ -536,15 +562,52 @@ private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (Strin
                 dismissButton = { QuietButton("Keep", { confirmRemove = false }) },
             )
         } else {
-            T("Paste a Gemini API key to use Gemini cloud as the main reader. Without one, emails are read on the phone.", PbType.caption, c.inkMuted)
+            T("Paste a Gemini API key to use Gemini cloud as the main reader. Without one, emails are read on the phone and nothing is sent to Gemini.", PbType.caption, c.inkMuted)
             Gap(PbSpace.s3)
             EntryField(draft, { draft = it }, "Gemini API key", secret = true)
             Gap(PbSpace.s3)
-            // Saving a key is always allowed: it stops any reading in progress and starts again with Gemini cloud.
-            PrimaryButton("Save key and read emails", { onSaveKey(draft); draft = "" }, enabled = draft.trim().length >= 20)
+            // The key is saved only after the owner has been told exactly what will leave the phone and has said yes.
+            // Saving then stops any reading in progress and starts again with Gemini cloud.
+            PrimaryButton("Save key and read emails", { asking = true }, enabled = draft.trim().length >= 20)
             if (draft.isNotEmpty() && draft.trim().length < 20) { Gap(PbSpace.s2); T("That looks too short to be an API key.", PbType.caption, c.stale) }
         }
     }
+}
+
+/**
+ * Asked before anything goes to Gemini cloud: what is sent, to whom, how often, and what Google may do with it. Nothing is saved
+ * until the owner picks "Use Gemini cloud". [withStatements] asks about alert emails, with statements as a separate choice
+ * (off until switched on); without it, the question is about statements alone.
+ */
+@Composable
+private fun GeminiQuestion(withStatements: Boolean, onUse: (statementsToo: Boolean) -> Unit, onKeep: () -> Unit) {
+    val c = LocalPb.current
+    var statementsToo by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onKeep, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
+        title = { androidx.compose.material3.Text(if (withStatements) "Send your bank emails to Google?" else "Send your statements to Google?", style = PbType.heading) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            androidx.compose.material3.Text(
+                if (withStatements) "With a key saved, Passbook sends the text of your bank alert emails to Google's Gemini service to be read. This happens on every sync, including the ones that run in the background while the app is closed."
+                else "Passbook will send the whole text of each statement to Google's Gemini service to be read: account numbers, every row, and the names of what you hold. This happens on every sync that finds a new statement, including in the background.",
+                style = PbType.body)
+            Gap(PbSpace.s3)
+            androidx.compose.material3.Text("With a free-tier key, Google may use that text to improve its products. With a paid key, it does not.", style = PbType.body)
+            if (withStatements) {
+                Gap(PbSpace.s3)
+                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(statementsToo, role = Role.Switch, onValueChange = { statementsToo = it }), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
+                        T("Also send statements", PbType.body)
+                        T("The whole text of each statement, with account numbers and every row, and the names of what you hold.", PbType.caption, c.inkMuted)
+                    }
+                    androidx.compose.material3.Switch(checked = statementsToo, onCheckedChange = null,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+                }
+            }
+        } },
+        confirmButton = { QuietButton("Use Gemini cloud", { onUse(statementsToo) }) },
+        dismissButton = { QuietButton("Keep it on this phone", onKeep) },
+    )
 }
 
 /**

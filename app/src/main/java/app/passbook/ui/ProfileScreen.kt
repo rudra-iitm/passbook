@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import app.passbook.data.PassbookDao
 import app.passbook.statements.StatementDoc
 import app.passbook.sync.SyncState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /** The one thing the app keeps about its owner: the name to show. Stored in preferences on this phone only. */
 object Profile {
@@ -56,7 +58,7 @@ object Profile {
     /** Whether opening the app asks for the phone's fingerprint, face or screen lock ([AppLock]). */
     val lock = MutableStateFlow(false)
     /** Whether merchant logos are fetched from the internet. Off: every merchant shows its initials and nothing is asked of any server. */
-    val webLogos = MutableStateFlow(true)
+    val webLogos = MutableStateFlow(false)
     /** Whether the first-run guide on Home has been dismissed. */
     val guided = MutableStateFlow(true)
     fun setGuided(context: Context, done: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("guided", done).apply(); guided.value = done }
@@ -64,9 +66,11 @@ object Profile {
     fun setWebLogos(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // Decided once and written down. Called as the app starts, before the ledger is opened: a ledger file already there means an install from before.
+        if (!p.contains("webLogos")) p.edit().putBoolean("webLogos", firstWebLogos(context.getDatabasePath("passbook.db").exists())).commit()
         name.value = p.getString("name", "").orEmpty()
         theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
-        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", true); guided.value = p.getBoolean("guided", false)
+        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", false); guided.value = p.getBoolean("guided", false)
     }
     fun setTheme(context: Context, value: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("theme", value).apply()
@@ -77,6 +81,8 @@ object Profile {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("name", v).apply()
         name.value = v
     }
+    /** Logos from the web start off on a new install, since each one asks a Google server about a merchant; an install that already had them keeps them. */
+    fun firstWebLogos(existingInstall: Boolean): Boolean = existingInstall
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
 }
 
@@ -154,42 +160,44 @@ fun ProfileScreen(
             }
         }
         group("Your money") {
-            SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), openNetWorth, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+            SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), { open("accounts") }, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
             SettingRow(Glyph.CardIcon, "Cards", cards.size.toString(), openCards, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
             SettingRow(Glyph.Chart, "Investments", if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest)
-            SettingRow(Glyph.Bell, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
+            SettingRow(Glyph.Receipt, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
         }
         group("Where it comes from") {
             SettingRow(Glyph.Mail, "Gmail", if (connected) "Connected" else "Not connected", openSources, valueColor = if (connected) c.gain else c.stale)
-            SettingRow(Glyph.Search, "Email reader", if (hasKey) "Gemini" else "On this phone", openSources)
+            SettingRow(Glyph.Scan, "Email reader", if (hasKey) "Gemini" else "On this phone", openSources)
             SettingRow(Glyph.Doc, "Statements", docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }.let { if (it == 0) "None read" else "$it read" }, openSources, last = true)
         }
         if (rows.isNotEmpty()) group("How complete the ledger is") {
             SettingRow(null, "Categorised", pct(rows.count { it.categoryId != null }), openLedger)
             SettingRow(null, "Payee named", pct(rows.count { it.payee != null || it.isOwnTransfer }), openLedger)
-            SettingRow(null, "Confirmed by a statement", pct(rows.count { it.inStatement }), openSources, last = true)
+            // Counted, not a percentage: the same "109 of 140" Ledger health and the account pages give.
+            SettingRow(null, "Confirmed by a statement", "${rows.count { it.inStatement }} of ${rows.size}", { open("proof/-1") }, last = true)
         }
         // Pages reached by name, so a new one needs no new parameter here.
         group("Planning") {
-            SettingRow(Glyph.Chart, "Budget", "", { open("budget") })
-            SettingRow(Glyph.Clock, "Regular money", "", { open("recurring") })
-            SettingRow(Glyph.Chart, "Goals", "", { open("goals") })
-            SettingRow(Glyph.Person, "Owed to you", "", { open("owed") })
-            SettingRow(Glyph.Doc, "Tax year", "", { open("tax") }, last = true)
+            SettingRow(Glyph.Wallet, "Budget", "", { open("budget") })
+            SettingRow(Glyph.History, "Regular money", "", { open("recurring") })
+            SettingRow(Glyph.Target, "Goals", "", { open("goals") })
+            SettingRow(Glyph.Hourglass, "Owed to you", "", { open("owed") })
+            SettingRow(Glyph.Calendar, "Tax year", "", { open("tax") }, last = true)
         }
         group("Keeping it right") {
-            SettingRow(Glyph.List, "Tags", "", { open("tags") })
+            SettingRow(Glyph.Tag, "Tags", "", { open("tags") })
             SettingRow(Glyph.Person, "Payees", "", { open("payees") })
-            SettingRow(Glyph.Info, "Ledger health", "", { open("health") })
-            SettingRow(Glyph.Doc, "Activity log", "", { open("log") }, last = true)
+            SettingRow(Glyph.Check, "Ledger health", "", { open("health") })
+            SettingRow(Glyph.List, "Activity log", "", { open("log") }, last = true)
         }
         group("Safekeeping") {
-            SettingRow(Glyph.Copy, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
-            SettingRow(Glyph.Doc, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last = true)
+            SettingRow(Glyph.Archive, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
+            SettingRow(Glyph.Copy, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments)
+            SettingRow(Glyph.Trash, "Delete all my data", "", { sheet = "wipe" }, last = true)
         }
         group("App") {
             SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
-            SettingRow(Glyph.Person, "App lock", if (lockOn) "On" else "Off", {
+            SettingRow(Glyph.Lock, "App lock", if (lockOn) "On" else "Off", {
                 val activity = context as? android.app.Activity
                 when {
                     lockOn -> Profile.setLock(context, false)
@@ -203,9 +211,11 @@ fun ProfileScreen(
                 else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
                 else askNotices.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             })
-            SettingRow(Glyph.Search, "Merchant logos", if (logosOn) "From the internet" else "Off", { Profile.setWebLogos(context, !logosOn) })
-            SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" })
-            SettingRow(Glyph.Hourglass, "How a sync works", "", openPreview, last = true)
+            SwitchRow(Glyph.Image, "Merchant logos", if (logosOn) "Fetched from the internet" else "Initials only", logosOn) { Profile.setWebLogos(context, it) }
+            // The stage-by-stage preview is a developer's tool with test chips, so only a debuggable build lists it, and says so.
+            val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
+            SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" }, last = !debuggable)
+            if (debuggable) SettingRow(Glyph.Clock, "Sync stages (developer preview)", "", openPreview, last = true)
         }
         item(key = "foot") {
             Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) {
@@ -221,6 +231,21 @@ fun ProfileScreen(
                     T("App lock", PbType.section)
                     T("This phone has no screen lock. Set a PIN, pattern or fingerprint in the phone's settings first; Passbook uses that and keeps no password of its own.", PbType.body, c.inkMuted)
                     PrimaryButton("OK", { sheet = null })
+                }
+                "wipe" -> {
+                    // Two steps: the sheet says what goes, and the button works only once the word is typed.
+                    var typed by remember { mutableStateOf("") }
+                    var wiping by remember { mutableStateOf(false) }
+                    T("Delete all my data", PbType.section)
+                    T("Everything Passbook holds on this phone is deleted: emails and what was read from them, transactions, rules, bills, budgets, goals, statements and their PDFs, documents, the copies kept before restores and updates, the Gemini key, statement passwords and the backup password. Google is asked to withdraw the Gmail and Drive access you gave. Passbook then starts again as if newly installed.", PbType.body)
+                    T("This cannot be undone. Backup files you saved elsewhere or in Google Drive are not touched; delete those yourself if you want them gone.", PbType.body, c.inkMuted)
+                    EntryField(typed, { typed = it }, "Type DELETE to confirm")
+                    QuietButton(if (wiping) "Deleting…" else "Delete everything", danger = true, enabled = !wiping && typed.trim() == "DELETE", onClick = {
+                        wiping = true
+                        // Not tied to this screen: once begun it runs to the restart.
+                        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) { Wipe.everything(host) }
+                    })
                 }
                 "name" -> {
                     var draft by remember { mutableStateOf(name) }
@@ -238,11 +263,27 @@ fun ProfileScreen(
                 }
                 else -> {
                     T("What leaves this phone", PbType.section)
-                    T("Your mail, transactions, statements and keys are stored only on this phone.", PbType.body)
-                    T("Email and statement text is sent to Gemini to be read when a key is saved. Logos that are not built in are fetched from Google's icon service by the company's web address. Nothing else leaves the device.", PbType.body, c.inkMuted)
+                    T("What Passbook reads and works out is stored on this phone. These are the only places it talks to, with what each one gets:", PbType.body)
+                    // Worked out from the settings as they are now, so the list names exactly what is switched on.
+                    val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
+                    val drive = app.passbook.backup.DriveBackup.auto(context) || app.passbook.backup.DriveBackup.lastAt(context) != null
+                    Privacy.destinations(gemini = hasKey, statements = sendStatements, drive = drive, logos = logosOn).forEach { T("• $it", PbType.body, c.inkMuted) }
                 }
             }
         }
+    }
+}
+
+/** Every place anything goes from this phone, as the "What leaves this phone" sheet lists it. Plain Kotlin, so the list is tested. */
+object Privacy {
+    fun destinations(gemini: Boolean, statements: Boolean, drive: Boolean, logos: Boolean): List<String> = buildList {
+        add("Gmail: Passbook asks Google for your bank emails and statement attachments, with read-only access you approved.")
+        if (gemini) add("Google's Gemini service: the text of your bank alert emails, to be read, on every sync including those in the background." +
+            if (statements) " Also statement text: the whole of each statement, with account numbers and every row, and the names of what you hold." else " Statements are not sent; that is switched off.")
+        if (drive) add("Google Drive: your backup file, locked with your backup password, when you back up there.")
+        add("AMFI (amfiindia.com): the day's mutual fund prices are downloaded. Nothing about you is sent.")
+        add("Your bank's own website: when a statement email has a link instead of a PDF, that link is opened there to download the statement.")
+        if (logos) add("Google's icon service: the web address of a merchant or bank, to fetch its logo.")
     }
 }
 
@@ -254,6 +295,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, 
             Card(padded = false) { rows() }
         }
     }
+}
+
+/** A setting that is on or off: the whole row flips it, and a switch (not a chevron) says so. [caption] says what "on" means now. */
+@Composable
+private fun SwitchRow(glyph: Glyph, title: String, caption: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+        .padding(start = PbSpace.s4, end = PbSpace.s3).height(62.dp), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
+        Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
+            T(title, PbType.body, maxLines = 1)
+            T(caption, PbType.caption, c.inkMuted, maxLines = 1)
+        }
+        // Drawn only: the row above takes the touch, so the switch and its label are one target.
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised, uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
+    }
+    if (!last) Rule(Modifier.padding(start = 52.dp))
 }
 
 /** One line of a settings group: a line icon, what it is, its current value at the trailing edge, and a chevron. */

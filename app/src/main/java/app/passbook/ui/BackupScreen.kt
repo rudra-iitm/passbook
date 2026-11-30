@@ -78,13 +78,16 @@ fun BackupScreen(onBack: () -> Unit) {
     val secrets = remember { Secrets(app) }
     var hasPassword by remember { mutableStateOf(secrets.backupPassword != null) }
     var settingPassword by remember { mutableStateOf(false) }
+    // Something for Google Drive waiting on a backup password: nothing goes there unlocked, so it is asked for first and the step then carries on.
+    var afterPassword by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun withPassword(action: () -> Unit) { if (hasPassword) action() else { afterPassword = action; settingPassword = true } }
     var locked by remember { mutableStateOf<Uri?>(null) }             // a chosen file that needs a password typed
     var filePassword by remember { mutableStateOf<String?>(null) }    // what was typed for the file now chosen
     suspend fun look(uri: Uri, password: String? = null) {
         try {
             val (m, refusal) = BackupRunner.inspect(app, uri, password)
             filePassword = password; locked = null
-            if (refusal != null) restoreError = refusal else chosen = uri to m
+            if (refusal != null) { restoreError = refusal; DriveBackup.discardDownload(app, uri) } else chosen = uri to m
         } catch (e: BackupCrypto.NeedsPassword) { locked = uri }
         catch (e: BackupCrypto.WrongPassword) { locked = uri; restoreError = e.message }
     }
@@ -178,31 +181,44 @@ fun BackupScreen(onBack: () -> Unit) {
 
     locked?.let { uri ->
         var draft by remember(uri) { mutableStateOf("") }
-        androidx.compose.material3.AlertDialog(onDismissRequest = { locked = null }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+        androidx.compose.material3.AlertDialog(onDismissRequest = { DriveBackup.discardDownload(app, uri); locked = null }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("This backup is locked", style = PbType.heading) },
             text = { Column { androidx.compose.material3.Text("Type the backup password that was set on the phone that made it.", style = PbType.body); Gap(PbSpace.s3); EntryField(draft, { draft = it }, "Backup password", secret = true) } },
             confirmButton = { QuietButton("Open", enabled = draft.isNotEmpty() && !reading, onClick = {
                 reading = true; restoreError = null
                 scope.launch { try { look(uri, draft) } catch (e: CancellationException) { throw e } catch (e: Exception) { restoreError = reason(e); locked = null } finally { reading = false } }
             }) },
-            dismissButton = { QuietButton("Cancel", onClick = { locked = null }) })
+            dismissButton = { QuietButton("Cancel", onClick = { DriveBackup.discardDownload(app, uri); locked = null }) })
     }
     if (settingPassword) {
         var draft by remember { mutableStateOf("") }
-        androidx.compose.material3.AlertDialog(onDismissRequest = { settingPassword = false }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+        val close = { settingPassword = false; afterPassword = null }
+        androidx.compose.material3.AlertDialog(onDismissRequest = close, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("Backup password", style = PbType.heading) },
             text = { Column {
+                if (afterPassword != null) { androidx.compose.material3.Text("Backups sent to Google Drive are always locked with a backup password. Set one now to carry on.", style = PbType.body.copy(color = c.ink)); Gap(PbSpace.s2) }
                 androidx.compose.material3.Text("Every backup made from now on, to a file or to Google Drive, is locked with it. If you forget it, those backups cannot be opened by anyone. It is kept on this phone, so daily backups need no typing; another phone will ask for it.", style = PbType.body)
+                if (hasPassword && driveAuto) { Gap(PbSpace.s2); androidx.compose.material3.Text("Removing it also stops the daily Google Drive backup.", style = PbType.caption) }
                 Gap(PbSpace.s3); EntryField(draft, { draft = it }, if (hasPassword) "New password" else "Password", secret = true)
                 if (draft.isNotEmpty() && draft.length < 8) { Gap(PbSpace.s1); androidx.compose.material3.Text("Use at least 8 characters.", style = PbType.caption.copy(color = c.stale)) }
             } },
-            confirmButton = { QuietButton("Save", enabled = draft.length >= 8, onClick = { secrets.backupPassword = draft; hasPassword = true; settingPassword = false }) },
-            dismissButton = { Row { if (hasPassword) QuietButton("Remove", danger = true, onClick = { secrets.backupPassword = null; hasPassword = false; settingPassword = false }); QuietButton("Cancel", onClick = { settingPassword = false }) } })
+            confirmButton = { QuietButton(if (afterPassword != null) "Save and continue" else "Save", enabled = draft.length >= 8, onClick = {
+                secrets.backupPassword = draft; hasPassword = true; settingPassword = false
+                val next = afterPassword; afterPassword = null; next?.invoke()
+            }) },
+            dismissButton = { Row {
+                if (hasPassword) QuietButton("Remove", danger = true, onClick = {
+                    secrets.backupPassword = null; hasPassword = false; close()
+                    // Daily backups cannot go to Drive without it, so they stop rather than fail every day.
+                    if (driveAuto) { driveAuto = false; DriveBackup.setAuto(context, false) }
+                })
+                QuietButton("Cancel", onClick = close)
+            } })
     }
 
     chosen?.let { (uri, m) ->
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { if (!restoring) chosen = null },
+            onDismissRequest = { if (!restoring) { DriveBackup.discardDownload(app, uri); chosen = null } },
             containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("Replace what is on this phone?", style = PbType.heading) },
             text = {
@@ -245,7 +261,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     }
                 })
             },
-            dismissButton = { QuietButton("Cancel", enabled = !restoring, onClick = { chosen = null }) },
+            dismissButton = { QuietButton("Cancel", enabled = !restoring, onClick = { DriveBackup.discardDownload(app, uri); chosen = null }) },
         )
     }
 
@@ -284,7 +300,8 @@ fun BackupScreen(onBack: () -> Unit) {
                         "The same backup file, sent to a folder called \"${DriveApi.FOLDER}\" in your own Google Drive. You can see and download it there.",
                         "Passbook asks only for access to the files it puts there itself. It cannot see anything else in your Drive.",
                         "The newest ${DrivePolicy.KEEP} are kept; older ones the app made are removed after each new backup.",
-                        "The file is not encrypted. It contains bank email text and statement text, and anyone who can open your Google Drive can read it.",
+                        if (hasPassword) "The file is locked with your backup password before it leaves the phone. Google, and anyone who can open your Google Drive, sees only a locked file."
+                        else "Nothing is sent to Google Drive unlocked. The first time, you are asked to set a backup password, and every backup sent there is locked with it.",
                         "The Gemini key and statement passwords are not included.",
                     ))
                 }
@@ -298,7 +315,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     }
                 }
                 PrimaryButton(driveBusy?.let { if (it == "Working") "Backing up" else it } ?: "Back up to Google Drive now", {
-                    withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAt = DriveBackup.lastAt(context) }
+                    withPassword { withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAt = DriveBackup.lastAt(context) } }
                 }, enabled = !busy && driveBusy == null, loading = driveBusy != null, second = true)
                 driveSaved?.let { Gap(PbSpace.s3); Banner("Saved to Google Drive.", it.name + (if (it.sizeBytes > 0) ", " + DrivePolicy.size(it.sizeBytes) else "") + ", in \"${DriveApi.FOLDER}\".", PillTone.Ok) }
                 driveError?.let { Gap(PbSpace.s3); Banner("Google Drive backup did not finish.", it, PillTone.Error) }
@@ -306,7 +323,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(driveAuto, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = { on ->
                     // Turning it on means little until Drive access exists, so the first backup is made now; it stays off if that fails.
                     if (!on) { driveAuto = false; DriveBackup.setAuto(context, false) }
-                    else withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAuto = true; DriveBackup.setAuto(context, true) }
+                    else withPassword { withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAuto = true; DriveBackup.setAuto(context, true) } }
                 }), verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
                         T("Back up every day", PbType.body)

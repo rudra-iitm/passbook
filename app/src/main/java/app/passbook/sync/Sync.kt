@@ -315,10 +315,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val statementNote = try {
             if (prefs.getInt("statementReader", 0) < Statements.READER) { sdao.markAllForReading(); prefs.edit().putInt("statementReader", Statements.READER).apply() }
             Statements.unlock(applicationContext, sdao, secrets) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Preparing, done, total) }
-            val moved = Statements.read(sdao, secrets.geminiKey, secrets.model, onPart = { f, name -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, fraction = f, name = name) }) { SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }.second
+            // Statement text goes to Gemini cloud only when the owner switched that on; the setting is read afresh for every run.
+            val cloudStatements = app.passbook.ai.GeminiConsent.sendStatements(applicationContext)
+            val moved = Statements.read(sdao, secrets.geminiKey, secrets.model, cloudStatements, onPart = { f, name -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, fraction = f, name = name) }) { SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }.second
             // Newly read holdings have no price yet, whatever the six-hour rule says.
             if (sdao.allDocs().any { it.status == app.passbook.statements.StatementDoc.TEXT && it.accountKind == Statements.HOLDINGS }) prefs.edit().remove("holdingsPricedAt").apply()
-            val held = Statements.readHoldings(sdao, secrets.geminiKey, secrets.model) { SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, name = "Groww holdings"); SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }
+            val held = Statements.readHoldings(sdao, secrets.geminiKey, secrets.model, cloudStatements) { SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, name = "Groww holdings"); SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }
             SyncState.phase.value = null
             listOfNotNull(moved, held).distinct().joinToString(" ").ifEmpty { null }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -351,7 +353,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             Statements.priceHoldings(sdao, applicationContext)
             prefs.edit().putLong("holdingsPricedAt", System.currentTimeMillis()).apply()
             // What AMFI does not list is named by Gemini, once; anything still unnamed keeps the statement's wording.
-            try { Statements.nameHoldings(applicationContext, sdao, secrets.geminiKey, secrets.model) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+            try { Statements.nameHoldings(applicationContext, sdao, secrets.geminiKey, secrets.model, app.passbook.ai.GeminiConsent.sendStatements(applicationContext)) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
             prefs.edit().putBoolean("holdingsNamed", true).apply()
         }
         // It runs inside the sync lock, so it must not start another sync; let CancellationException pass through.

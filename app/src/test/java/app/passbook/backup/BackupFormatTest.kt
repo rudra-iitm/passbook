@@ -94,6 +94,27 @@ class BackupFormatTest {
                 "\"'=HYPERLINK(\"\"x\"\")\",12,'+91 98\r\n", csv)
     }
 
+    private fun props(text: String) = java.util.Properties().apply { load(ByteArrayInputStream(text.toByteArray(Charsets.ISO_8859_1))) }
+
+    @Test fun `switches travel in a backup beside the text settings`() {
+        val text = BackupFormat.prefsText(mapOf("name" to "Asha", "theme" to "dark", "webLogos" to false, "lock" to true, "since" to 12L))
+        assertEquals(mapOf("name" to "Asha", "theme" to "dark", "webLogos" to false, "lock" to true), BackupFormat.prefsValues(props(text)))
+    }
+
+    @Test fun `a backup made before switches travelled still restores its text settings`() {
+        val old = BackupFormat.propertiesText(mapOf("name" to "Asha", "theme" to "light"))
+        assertEquals(mapOf("name" to "Asha", "theme" to "light"), BackupFormat.prefsValues(props(old)))
+    }
+
+    @Test fun `a restore never turns this phone's app lock off, nor on`() {
+        val backup = mapOf<String, Any>("name" to "Asha", "lock" to false, "webLogos" to false)
+        assertEquals(mapOf("name" to "Asha", "lock" to true, "webLogos" to false), BackupFormat.restoredPrefs(backup, current = mapOf("lock" to true, "name" to "Old"), kept = setOf("lock")))
+        assertEquals("a lock the phone does not have is not added", mapOf<String, Any>("name" to "Asha", "webLogos" to false),
+            BackupFormat.restoredPrefs(backup + ("lock" to true), current = emptyMap<String, Any>(), kept = setOf("lock")))
+        assertEquals("an old backup with no switches leaves the lock as it is", mapOf("name" to "Asha", "lock" to true),
+            BackupFormat.restoredPrefs(mapOf("name" to "Asha"), current = mapOf("lock" to true), kept = setOf("lock")))
+    }
+
     @Test fun `the schema version is read from the file header`() {
         val db = tmp.newFile("x.db").apply { writeBytes(fakeDb(6)) }
         assertEquals(6, DbFiles.userVersion(db))
@@ -113,4 +134,14 @@ class BackupFormatTest {
         assertArrayEquals(db.readBytes(), copy.readBytes())
         assertEquals("wal", File(copy.path + "-wal").readText())
     }
-}
+
+    @Test fun `only the newest copy from before an upgrade is kept`() {
+        val db = tmp.newFile("passbook.db").apply { writeBytes(fakeDb(5)) }
+        val other = tmp.newFile("statements.db").apply { writeBytes(fakeDb(4)) }
+        val keep = File(tmp.root, "backups/before-upgrade")
+        DbFiles.keepCopyBeforeUpgrade(db, 6, keep)
+        DbFiles.keepCopyBeforeUpgrade(other, 5, keep)
+        db.writeBytes(fakeDb(6)); File(keep, "passbook.db.v5-wal").writeText("wal")
+        DbFiles.keepCopyBeforeUpgrade(db, 7, keep)
+        assertEquals(listOf("passbook.db.v6", "statements.db.v4"), keep.list()!!.sorted())
+    }}

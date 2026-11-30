@@ -116,17 +116,21 @@ fun rememberCards(dao: PassbookDao): List<CardView> {
 @Composable
 private fun CardsSummary(cards: List<CardView>) {
     val c = LocalPb.current
-    val pages = listOf(
+    // What is due and what is unbilled are known only from a statement: until one is read they are unknown, not zero.
+    val read = cards.any { it.latest?.to != null }
+    val pages = listOf<Pair<String, Long?>>(
         "Total outstanding" to cards.sumOf { it.owedMinor ?: 0L },
-        "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor },
-        "Unbilled" to cards.sumOf { it.unbilledMinor },
+        "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor }.takeIf { read },
+        "Unbilled" to cards.sumOf { it.unbilledMinor }.takeIf { read },
     )
     val state = rememberPagerState { pages.size }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(state, Modifier.fillMaxWidth()) { i ->
             Column(Modifier.fillMaxWidth().padding(vertical = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
                 T(pages[i].first, PbType.body, c.inkMuted)
-                Amount(pages[i].second, PbType.amountHero, Modifier.padding(top = PbSpace.s1))
+                val v = pages[i].second
+                if (v != null) Amount(v, PbType.amountHero, Modifier.padding(top = PbSpace.s1))
+                else Box(Modifier.height(52.dp).padding(top = PbSpace.s1), contentAlignment = Alignment.Center) { T("Not known yet", PbType.section, c.inkMuted) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.clearAndSetSemantics { }) {
@@ -152,7 +156,7 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
         items(cards.size, key = { "card-${cards[it].account.id}" }) { i ->
             val v = cards[i]
             Card(padded = false, onClick = { openCard(v.account.id) }) {
-                ValueRow(v.name, "•• ${v.account.masked}", leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
+                ValueRow(v.name, Masked.digits(v.account.masked), leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
                     if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
@@ -209,7 +213,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                     Logo(Brands.bank(v.account.name), v.account.name, size = 32.dp)
                     T(bankOf(v.account), PbType.bodyStrong, c.ink)
                 }
-                T("••  ${v.account.masked}", PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
+                T(Masked.digits(v.account.masked), PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
                 Column(Modifier.align(Alignment.BottomStart)) {
                     T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
                     if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
@@ -255,7 +259,9 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
         }
         item(key = "unbilled") {
             Card(padded = false) {
-                ValueRow("Unbilled", f?.to?.let { "Spent since ${it.format(dm)}, not on a statement yet" } ?: "No statement read yet", trailing = { Amount(v.unbilledMinor, PbType.rowAmount, showPaise = false) })
+                ValueRow("Unbilled", f?.to?.let { "Spent since ${it.format(dm)}, not on a statement yet" } ?: "No statement read yet", trailing = {
+                    if (f?.to != null) Amount(v.unbilledMinor, PbType.rowAmount, showPaise = false) else T("Not known yet", PbType.body, c.inkMuted)
+                })
             }
         }
         if (v.rows.isNotEmpty()) {

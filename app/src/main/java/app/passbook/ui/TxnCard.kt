@@ -36,9 +36,9 @@ val TxnRow.isRefund: Boolean get() = categoryName == "Refund"
 /** No category, or nobody named on anything but an own transfer. A row the owner has already decided on is settled, named or not. */
 val TxnRow.needsAttention: Boolean get() = categoryId == null || (payee == null && !isOwnTransfer && categorySource != "you")
 /** "Axis Bank ··1234" */
-val TxnRow.accountLabel: String get() = if (masked.isEmpty()) accountName else "$accountName ··$masked"
+val TxnRow.accountLabel: String get() = if (masked.isEmpty()) accountName else "$accountName " + Masked.digits(masked)
 /** The bank's first word and the last digits: enough to tell accounts apart on one line. Cash has no digits. */
-val TxnRow.accountShort: String get() = if (masked.isEmpty()) accountName else accountName.substringBefore(" ") + " ··" + masked
+val TxnRow.accountShort: String get() = if (masked.isEmpty()) accountName else accountName.substringBefore(" ") + " " + Masked.digits(masked)
 
 object Transfers {
     private const val WINDOW_MS = 36 * 3_600_000L

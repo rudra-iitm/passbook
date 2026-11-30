@@ -106,17 +106,25 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
             Card {
                 Label("A closer look")
                 Gap(PbSpace.s2)
-                Row { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f)); T(rate?.let { java.math.BigDecimal(it * 100).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%" } ?: "Not enough yet", PbType.bodyStrong) }
-                T(if (rate == null) "Worked out once every fund has a price and the first purchase is a month old." else "The yearly rate at which your purchases, on their own dates, would have grown to today's value.", PbType.caption, c.inkFaint)
+                // A yearly rate worked from a few months of holding blows a small change up into a large figure, so it waits for a year.
+                val firstBuy = all.minOfOrNull { it.at }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                val tooEarly = firstBuy == null || java.time.temporal.ChronoUnit.DAYS.between(firstBuy, today) < 365
+                Row { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T(if (tooEarly) "Too early for a yearly return" else rate?.let { java.math.BigDecimal(it * 100).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%" } ?: "Not enough yet", PbType.bodyStrong) }
+                T(when {
+                    tooEarly -> "Shown once the first purchase is a year old" + (firstBuy?.let { ", on ${it.plusYears(1).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))}" } ?: "") + ". Before then a yearly rate turns a few months' change into a figure that misleads."
+                    rate == null -> "Worked out once every fund has a price."
+                    else -> "The yearly rate at which your purchases, on their own dates, would have grown to today's value."
+                }, PbType.caption, c.inkFaint)
                 if (total > 0) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
-                    kinds.forEach { (kind, value) -> Row { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f)); T("${value * 100 / total}%  ·  ${Money.plain(value)}", PbType.bodyStrong) } }
+                    kinds.forEach { (kind, value) -> Row { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ${Money.plain(value)}", PbType.bodyStrong) } }
                     T("Sorted by each scheme's name; a fund that mixes kinds is counted under one.", PbType.caption, c.inkFaint)
                 }
                 if (sips.isNotEmpty()) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                     T("Monthly instalments", PbType.body, c.inkMuted)
-                    sips.forEach { (scheme, amount) -> Row { T(scheme, PbType.caption, modifier = Modifier.weight(1f), maxLines = 1); T(Money.plain(amount) + " a month", PbType.caption, c.inkMuted) } }
+                    // The name gives way to the amount, and never runs into it.
+                    sips.forEach { (scheme, amount) -> Row { T(scheme, PbType.caption, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1); T(Money.plain(amount) + " a month", PbType.caption, c.inkMuted) } }
                     T("${Money.plain(sips.values.sum())} a month in all, going by purchases made about a month apart for the same amount.", PbType.caption, c.inkFaint)
                 }
             }
@@ -139,8 +147,9 @@ private fun RefreshControl(busy: Boolean, enabled: Boolean, onClick: () -> Unit)
 private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolean, busy: Boolean, today: LocalDate) {
     val c = LocalPb.current
     val funds = p.holdings.size
-    PageHero("Purchases read from email", trailing = {
-        InfoButton("Purchases read from email", listOfNotNull(
+    PageHero("Portfolio value", trailing = {
+        InfoButton("Portfolio value", listOfNotNull(
+            "What the units bought in the Groww emails read so far are worth at the latest prices.",
             "Only units bought in the Groww emails read so far. Units bought earlier or elsewhere are not here, and units sold are not subtracted.",
             "Prices are AMFI daily NAVs in rupees" + (p.navTo?.let { ", dated ${dayRange(p.navFrom ?: it, it, today)}" } ?: "") + (p.lastAttemptAt?.let { ". Last checked ${Dates.shortDateTime(it)}" } ?: "") + ".",
             if (p.excluded > 0) "${p.excluded} of $funds fund${plural(funds)} ${if (p.excluded == 1) "has" else "have"} no current price and ${if (p.excluded == 1) "is" else "are"} left out of the value; ${Money.plain(p.investedExcludedMinor, paise = true)} was invested there." else null,

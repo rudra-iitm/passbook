@@ -2,6 +2,9 @@ package app.passbook.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
+import app.passbook.ai.GeminiConsent
 import app.passbook.ai.Secrets
 import app.passbook.gmail.Institutions
 import app.passbook.statements.StatementDoc
@@ -41,18 +45,21 @@ private fun title(d: StatementDoc): String {
     if (d.accountKind == Statements.HOLDINGS) return "Groww holdings"
     val bank = d.institution ?: Institutions.of(d.sender) ?: d.sender.substringAfter("@")
     val card = d.accountKind == "card" || (d.accountKind == null && d.subject.contains("card", ignoreCase = true))
-    return bank + (if (card) " card" else " account") + (d.last4?.let { " ··$it" } ?: "")
+    return bank + (if (card) " card" else " account") + (d.last4?.let { " " + Masked.digits(it) } ?: "")
 }
 
 /** Statements that arrived by email: which are read, which add up, and which still need a password from the owner. */
 @Composable
-fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
+fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> Unit)? = null) {
     val c = LocalPb.current
     val app = LocalContext.current.applicationContext as PassbookApp
     val dao = remember(app) { app.statements.dao() }
     val docs by androidx.compose.runtime.remember(dao) { dao.docs() }.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var showAll by remember { mutableStateOf(full) }
+    // Opened statements are read only by Gemini cloud; when that cannot happen, each one says why instead of "waiting".
+    val sendOn by GeminiConsent.statements.collectAsStateWithLifecycle()
+    val heldBack = remember(sendOn) { Statements.notReadWhy(Secrets(app).geminiKey != null, sendOn) }
     val real = docs.filter { it.filename.isNotEmpty() }
     // The Statements page with nothing found yet says so as a page, not as a nearly empty card.
     if (full && real.isEmpty()) { EmptyState(Glyph.Doc, "No statements yet", "Statement emails with a PDF attached are picked up at the next sync, opened on this phone and checked against their own totals.", PbData.hues(c)[1]); return }
@@ -71,7 +78,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
             InfoButton("Statements", listOf(
                 "PDFs your banks and Groww email you are opened on this phone, read by Gemini and checked against their own text.",
                 "“Adds up” means the opening balance plus every row equals the closing balance printed on the statement.",
-                "A PDF and its password never leave the phone; only the statement's text goes to Gemini.",
+                "A PDF and its password never leave the phone. The statement's text goes to Gemini cloud only while \"Send statements to Gemini cloud\" is on in the email reader's settings.",
             ))
         }
         if (real.isEmpty()) {
@@ -106,13 +113,17 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
         Gap(PbSpace.s4); Rule()
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             for (d in if (showAll) real else real.take(3)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                // A statement that was read opens the proof page, where it is set out as a sum.
+                val opens = openProof != null && d.status == StatementDoc.READ && d.accountKind != Statements.HOLDINGS
+                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8)
+                    .then(if (opens) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "See how it adds up") { openProof!!() } else Modifier)
+                    .padding(vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                     Column(Modifier.weight(1f)) {
                         T(title(d), PbType.bodyStrong, maxLines = 1)
                         val line = when (d.status) {
                             StatementDoc.READ -> if (d.accountKind == Statements.HOLDINGS) listOfNotNull(d.periodTo?.let { "As on " + LocalDate.parse(it).format(dayMonthYear) }, "${d.rows} holdings").joinToString(" · ")
                                 else listOfNotNull(period(d), "${d.rows} rows").joinToString(" · ")
-                            StatementDoc.TEXT -> "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
+                            StatementDoc.TEXT -> if (heldBack != null) "Opened · ${d.pages} pages · $heldBack" else "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
                             StatementDoc.LOCKED -> "Received ${Dates.shortDateTime(d.receivedAt)} · locked"
                             StatementDoc.WRONG -> "Received ${Dates.shortDateTime(d.receivedAt)} · password did not work"
                             else -> "Received ${Dates.shortDateTime(d.receivedAt)}"
@@ -125,11 +136,17 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
                         d.status == StatementDoc.READ && d.balanced == false -> Pill("Check", PillTone.Stale)
                         d.status == StatementDoc.FAILED -> Pill("Failed", PillTone.Error)
                         d.status == StatementDoc.LOCKED || d.status == StatementDoc.WRONG -> Pill("Locked", PillTone.Stale)
+                        d.status == StatementDoc.READ && d.balanced == true && d.accountKind != Statements.HOLDINGS -> ProofMark(ProofTone.Ok, 18.dp)
                         else -> {}
                     }
+                    if (opens) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
                 }
                 Rule()
             }
+        }
+        if (openProof != null && real.any { it.status == StatementDoc.READ && it.accountKind != Statements.HOLDINGS }) {
+            Gap(PbSpace.s2)
+            QuietButton("See how each one adds up", openProof)
         }
         if (real.size > 3 && !full) {
             Gap(PbSpace.s2)

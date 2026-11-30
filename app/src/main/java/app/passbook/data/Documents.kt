@@ -103,7 +103,22 @@ object DocumentFiles {
     class NotAllowed : IOException("Only PDFs and pictures can be added.")
 
     fun dir(context: Context): File = File(context.filesDir, "documents").apply { mkdirs() }
-    fun file(context: Context, doc: Document): File = File(dir(context), doc.fileName)
+    /**
+     * The stored copy of [doc], or a path that does not exist when its recorded name is not a plain file name in the documents folder.
+     * A restored database comes from a file anyone could have edited, so its names are never trusted to stay inside the folder.
+     */
+    fun file(context: Context, doc: Document): File { val dir = dir(context); return inside(dir, doc.fileName) ?: File(dir, "missing") }
+
+    /** "12.pdf": no folder separators, no "." or "..", nothing that is not a character of a name. */
+    fun plainName(name: String): Boolean = name.isNotEmpty() && name != "." && name != ".." && name.length <= 128 && name.none { it == '/' || it == '\\' || it == '\u0000' || it.isISOControl() }
+
+    /** [name] inside [dir], or null when it is not a plain name or (through a link) its real path leaves [dir]. Plain Kotlin, so it is tested. */
+    internal fun inside(dir: File, name: String): File? {
+        if (!plainName(name)) return null
+        val root = dir.canonicalFile
+        val f = File(root, name).canonicalFile
+        return f.takeIf { it.parentFile == root }
+    }
 
     private fun extension(mime: String, name: String): String = when {
         mime == "application/pdf" -> "pdf"; mime == "image/jpeg" -> "jpg"; mime == "image/png" -> "png"; mime == "image/webp" -> "webp"; mime == "image/heic" || mime == "image/heif" -> "heic"

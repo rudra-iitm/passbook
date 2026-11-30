@@ -63,9 +63,13 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
 
         if (ui.active.isEmpty()) item(key = "empty") { EmptyBills(ui, Modifier.animateItem()) }
 
+        // A bill paid this cycle that comes round again inside the period is upcoming again: it is listed there, at what is
+        // expected, so the list agrees with the total above it.
+        val horizon = ui.today.plusDays(BillsUi.HORIZON_DAYS)
+        val dueAgain = ui.paid.filter { !it.nextDue.isAfter(horizon) }
         billSection("Overdue", ui.overdue, openBill)
-        billSection("Upcoming", ui.upcoming, openBill)
-        billSection("Paid this cycle", ui.paid, openBill)
+        billSection("Upcoming", (ui.upcoming + dueAgain).sortedBy { if (it in dueAgain) it.nextDue else it.dueDate }, openBill, today = ui.today, again = dueAgain.toSet())
+        billSection("Paid this cycle", ui.paid - dueAgain.toSet(), openBill)
 
         if (ui.suggestions.isNotEmpty()) {
             header("Suggestions")
@@ -98,10 +102,10 @@ private fun LazyListScope.header(title: String) = item(key = "bills-sec-$title")
     T(title, PbType.section, modifier = Modifier.animateItem().padding(top = PbSpace.s3))
 }
 
-private fun LazyListScope.billSection(title: String, states: List<BillState>, openBill: (Long) -> Unit) {
+private fun LazyListScope.billSection(title: String, states: List<BillState>, openBill: (Long) -> Unit, today: LocalDate? = null, again: Set<BillState> = emptySet()) {
     if (states.isEmpty()) return
     header(title)
-    items(states, key = { "bill-${it.bill.id}" }) { s -> BillCard(s, onClick = { openBill(s.bill.id) }, Modifier.animateItem()) }
+    items(states, key = { "bill-${it.bill.id}" }) { s -> BillCard(s, onClick = { openBill(s.bill.id) }, Modifier.animateItem(), dueAgainFrom = today.takeIf { s in again }) }
 }
 
 /** Three totals, each with its period. The card keeps its height while loading and when a total is zero. */
@@ -114,9 +118,20 @@ private fun BillsSummary(ui: BillsUi?) {
                 Label("Due in the next ${BillsUi.HORIZON_DAYS} days", Modifier.weight(1f))
                 if (ui != null) InfoButton("Bills", listOf(howFound(ui), coverage(ui), "Suggestions are payments that look recurring. Ignored ones are not suggested again."))
             }
-            if (ui == null) T("—", PbType.amountHero, c.inkFaint, Modifier.padding(vertical = PbSpace.s2))
-            else Amount(ui.dueSoonMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = ui.dueSoonMinor % 100 != 0L)
-            T(when { ui == null -> " "; ui.dueSoon.isEmpty() -> "Nothing due until ${ui.today.plusDays(BillsUi.HORIZON_DAYS).shortDate()}"; else -> "${bills(ui.dueSoon.size)} · to ${ui.today.plusDays(BillsUi.HORIZON_DAYS).shortDate()}" }, PbType.caption, c.inkMuted, maxLines = 1)
+            val until = ui?.today?.plusDays(BillsUi.HORIZON_DAYS)
+            // Suggestions are not bills yet, but saying "nothing due" while they fall due sooner would be wrong.
+            val suggestedSoon = ui?.suggestions?.count { !it.nextDue.isAfter(until) } ?: 0
+            when {
+                ui == null -> T("—", PbType.amountHero, c.inkFaint, Modifier.padding(vertical = PbSpace.s2))
+                ui.dueSoon.isEmpty() -> T("No tracked bill due", PbType.section, c.ink, Modifier.padding(vertical = PbSpace.s3))
+                else -> Amount(ui.dueSoonMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = ui.dueSoonMinor % 100 != 0L)
+            }
+            T(when {
+                ui == null -> " "
+                ui.dueSoon.isEmpty() && suggestedSoon > 0 -> "$suggestedSoon suggested ${if (suggestedSoon == 1) "payment looks" else "payments look"} due before ${until!!.shortDate()}. Add the ones that are bills."
+                ui.dueSoon.isEmpty() -> "Nothing due until ${until!!.shortDate()}"
+                else -> "${bills(ui.dueSoon.size)} · to ${until!!.shortDate()}"
+            }, PbType.caption, c.inkMuted, maxLines = 2)
         }
         Rule()
         Row(Modifier.fillMaxWidth()) {
@@ -195,15 +210,18 @@ fun billSentence(s: BillState): String = when (s.status) {
 
 /** One bill on one row: who, how often and how much, and where it stands at the trailing edge. Only a late bill is coloured. */
 @Composable
-private fun BillCard(s: BillState, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BillCard(s: BillState, onClick: () -> Unit, modifier: Modifier = Modifier, dueAgainFrom: LocalDate? = null) {
     val c = LocalPb.current
     Card(modifier, padded = false) {
-        ValueRow(s.bill.name, "${s.cadence.label} · " + when (s.status) {
-            BillStatus.Paid -> "paid ${s.paidOn?.shortDate().orEmpty()}"
+        // Listed as upcoming again ([dueAgainFrom] is today): when it is next due, at the amount expected, not what was last paid.
+        val again = dueAgainFrom != null
+        ValueRow(s.bill.name, "${s.cadence.label} · " + when {
+            again -> BillStates.dueWords(java.time.temporal.ChronoUnit.DAYS.between(dueAgainFrom, s.nextDue))
+            s.status == BillStatus.Paid -> "paid ${s.paidOn?.shortDate().orEmpty()}"
             else -> BillStates.dueWords(s.daysUntilDue)
         }, onClick = onClick, subtitleColor = if (s.status == BillStatus.Overdue) c.stale else null,
             leading = { Logo(Brands.merchant(s.bill.name), s.bill.name) },
-            trailing = { Amount(s.paid?.paidMinor ?: s.bill.expectedAmountMinor, PbType.rowAmount, showPaise = false) })
+            trailing = { Amount(if (again) s.bill.expectedAmountMinor else s.paid?.paidMinor ?: s.bill.expectedAmountMinor, PbType.rowAmount, showPaise = false) })
     }
 }
 

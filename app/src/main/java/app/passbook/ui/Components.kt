@@ -262,7 +262,8 @@ fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifi
 
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
 
-enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan }
+enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan, Check, Alert,
+    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image }
 
 @Composable
 fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -296,10 +297,29 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Scan -> { m(4f, 9f); l(4f, 5f); l(8f, 5f); m(16f, 5f); l(20f, 5f); l(20f, 9f); m(20f, 15f); l(20f, 19f); l(16f, 19f); m(8f, 19f); l(4f, 19f); l(4f, 15f); m(7.5f, 12f); l(16.5f, 12f) }
             Glyph.Plus -> { m(12f, 5f); l(12f, 19f); m(5f, 12f); l(19f, 12f) }
             Glyph.Close -> { m(6f, 6f); l(18f, 18f); m(18f, 6f); l(6f, 18f) }
+            // A padlock: the body, the shackle over it, and the keyhole.
+            Glyph.Lock -> { m(5f, 11f); l(19f, 11f); l(19f, 20f); l(5f, 20f); p.close(); m(8f, 11f); l(8f, 8f); p.cubicTo(8f * u, 2.8f * u, 16f * u, 2.8f * u, 16f * u, 8f * u); l(16f, 11f); m(12f, 14.5f); l(12f, 16.5f) }
+            // Rings around a centre: something aimed at.
+            Glyph.Target -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); p.addOval(androidx.compose.ui.geometry.Rect(8f * u, 8f * u, 16f * u, 16f * u)); m(12f, 11.9f); l(12f, 12.1f) }
+            // A till receipt with a torn foot: a bill.
+            Glyph.Receipt -> { m(6f, 3.5f); l(18f, 3.5f); l(18f, 20.5f); l(16f, 19f); l(14f, 20.5f); l(12f, 19f); l(10f, 20.5f); l(8f, 19f); l(6f, 20.5f); p.close(); m(9f, 8f); l(15f, 8f); m(9f, 11.5f); l(15f, 11.5f); m(9f, 15f); l(12.5f, 15f) }
+            Glyph.Calendar -> { m(4f, 6f); l(20f, 6f); l(20f, 20f); l(4f, 20f); p.close(); m(4f, 10f); l(20f, 10f); m(8f, 3.5f); l(8f, 7.5f); m(16f, 3.5f); l(16f, 7.5f) }
+            // A clock face drawn as a returning arrow: what comes round again.
+            Glyph.History -> { p.arcTo(androidx.compose.ui.geometry.Rect(4f * u, 4f * u, 20f * u, 20f * u), 180f, 290f, true); m(1.8f, 9.6f); l(4f, 12f); l(6.4f, 9.8f); m(12f, 8f); l(12f, 12f); l(14.8f, 13.8f) }
+            Glyph.Tag -> { m(4f, 4f); l(12f, 4f); l(20f, 12f); l(12f, 20f); l(4f, 12f); p.close(); p.addOval(androidx.compose.ui.geometry.Rect(7.2f * u, 7.2f * u, 9.8f * u, 9.8f * u)) }
+            Glyph.Wallet -> { m(3.5f, 7f); l(20.5f, 7f); l(20.5f, 19.5f); l(3.5f, 19.5f); p.close(); m(4.5f, 7f); l(15f, 4f); l(16f, 7f); m(15f, 11f); l(20.5f, 11f); l(20.5f, 15.5f); l(15f, 15.5f); p.close() }
+            // A storage box with its lid: something kept safe.
+            Glyph.Archive -> { m(3.5f, 5f); l(20.5f, 5f); l(20.5f, 9f); l(3.5f, 9f); p.close(); m(5f, 9f); l(5f, 19.5f); l(19f, 19.5f); l(19f, 9f); m(10f, 12.5f); l(14f, 12.5f) }
+            Glyph.Trash -> { m(4f, 7f); l(20f, 7f); m(9f, 7f); l(9f, 4.5f); l(15f, 4.5f); l(15f, 7f); m(6f, 7f); l(7f, 20f); l(17f, 20f); l(18f, 7f); m(10f, 11f); l(10f, 16.5f); m(14f, 11f); l(14f, 16.5f) }
+            Glyph.Image -> { m(4f, 5f); l(20f, 5f); l(20f, 19f); l(4f, 19f); p.close(); m(4f, 16f); l(9f, 11f); l(13f, 15f); l(15.5f, 12.5f); l(20f, 17f); p.addOval(androidx.compose.ui.geometry.Rect(14.5f * u, 7.5f * u, 17.5f * u, 10.5f * u)) }
+            Glyph.Check -> { m(5.5f, 12.5f); l(10f, 17f); l(18.5f, 7.5f) }
+            // An exclamation mark on its own: something wants a look.
+            Glyph.Alert -> { m(12f, 5.5f); l(12f, 13.5f); m(12f, 18.2f); l(12f, 18.4f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }
         }
         // Glyphs made of straight segments get their corners rounded off, so the house, the envelope and the chart line read as soft shapes.
-        val soft = glyph in setOf(Glyph.Home, Glyph.Mail, Glyph.Chart, Glyph.Chevron, Glyph.Back, Glyph.Copy, Glyph.Hourglass, Glyph.Bank, Glyph.CardIcon, Glyph.Doc)
+        val soft = glyph in setOf(Glyph.Home, Glyph.Mail, Glyph.Chart, Glyph.Chevron, Glyph.Back, Glyph.Copy, Glyph.Hourglass, Glyph.Bank, Glyph.CardIcon, Glyph.Doc,
+            Glyph.Lock, Glyph.Receipt, Glyph.Calendar, Glyph.Tag, Glyph.Wallet, Glyph.Archive, Glyph.Trash, Glyph.Image)
         drawPath(p, color, style = Stroke(width = 1.75f * u, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (soft) PathEffect.cornerPathEffect(2.6f * u) else null))
     }
 }

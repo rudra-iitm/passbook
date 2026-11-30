@@ -43,7 +43,7 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
         accounts.forEachIndexed { i, a ->
             if (i > 0) Rule(Modifier.padding(start = 68.dp))
             val stale = a.balanceAsOf?.let { Dates.daysOld(it) >= 3 } == true
-            ValueRow(bankOf(a), if (a.masked.isNotEmpty()) "Account ··${a.masked}" else "Account", onClick = { onOpen(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+            ValueRow(bankOf(a), ("Account " + Masked.digits(a.masked)).trim(), onClick = { onOpen(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
                 Column(horizontalAlignment = Alignment.End) {
                     if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     // The date is beside the figure, so it is never read as "now" when it is not.
@@ -62,7 +62,7 @@ fun CardsWidget(cards: List<Account>, onClick: () -> Unit) {
         WidgetHeader("Cards", cards.mapNotNull { it.balanceMinor }.takeIf { it.isNotEmpty() }?.let { Money.plain(abs(it.sum())) + " owed" })
         cards.forEachIndexed { i, a ->
             if (i > 0) Rule()
-            ValueRow(bankOf(a), "Card ··${a.masked}", leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+            ValueRow(bankOf(a), ("Card " + Masked.digits(a.masked)).trim(), leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
                 Column(horizontalAlignment = Alignment.End) {
                     if (a.balanceMinor != null) Amount(abs(a.balanceMinor), PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     T(a.balanceAsOf?.let { Dates.dayMonth(it) } ?: "needs a statement", PbType.caption, c.inkMuted, maxLines = 1)

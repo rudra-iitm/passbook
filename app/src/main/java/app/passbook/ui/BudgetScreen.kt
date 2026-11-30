@@ -80,7 +80,8 @@ object Budgets {
 
     /** "₹1,200 more than by this day last month", in words, since spending is never shown in red or green. */
     fun against(now: Long, before: Long): String = when {
-        before == 0L && now == 0L -> "Nothing either month"
+        // Only up to this day of the month: last month in full, said beneath, may well have something.
+        before == 0L && now == 0L -> "Nothing yet, nor by this day last month"
         before == 0L -> "Nothing by this day last month"
         now == before -> "The same as by this day last month"
         now > before -> Money.plain(now - before) + " more than by this day last month"
@@ -110,7 +111,21 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
         if (now == null || last == null) { pageSkeleton(); return@Screen }
         val spent = now.sumOf { it.amountMinor }
         val total = limits[BudgetStore.TOTAL]
-        item(key = "hero") {
+        val lines = Budgets.lines(now, last, today, limits)
+        if (lines.isEmpty() && total == null) {
+            item(key = "none") { EmptyState(Glyph.Chart, "Nothing spent yet", "Spending read this month and last appears here, category by category.", PbData.hues(c)[0]) { QuietButton("Set a monthly limit", { editing = BudgetStore.TOTAL }) } }
+            return@Screen
+        }
+        // Nothing spent this month and no limit: a sentence, never a hero-sized ₹0.
+        if (spent == 0L && total == null) item(key = "hero") {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                T("Nothing spent in ${Dates.monthName(Dates.currentMonth())} yet", PbType.section)
+                Gap(PbSpace.s1)
+                T("Each category below shows last month beside it.", PbType.body, c.inkMuted)
+                Gap(PbSpace.s2)
+                QuietButton("Set a monthly limit", { editing = BudgetStore.TOTAL })
+            }
+        } else item(key = "hero") {
             PageHero(if (total == null) "Spent so far this month" else "Left this month", below = {
                 if (total != null) {
                     val p = Budgets.pace(spent, total, today)
@@ -125,7 +140,6 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
                 QuietButton(if (total == null) "Set a monthly limit" else "Change the limit", { editing = BudgetStore.TOTAL })
             }) { Amount(if (total == null) spent else maxOf(total - spent, 0), PbType.amountDisplay, showPaise = false) }
         }
-        val lines = Budgets.lines(now, last, today, limits)
         if (lines.isEmpty()) { item(key = "none") { EmptyState(Glyph.Chart, "Nothing spent yet", "Spending read this month and last appears here, category by category.", PbData.hues(c)[0]) }; return@Screen }
         section("This month against last")
         item(key = "lines") {

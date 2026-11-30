@@ -109,6 +109,8 @@ class PassbookApp : Application() {
         loadSyncState(this)
         app.passbook.statements.HoldingNames.load(this)
         app.passbook.ui.Profile.load(this)
+        // Before any sync is scheduled: settles, once, whether statements go to Gemini cloud (see GeminiConsent.firstStatements).
+        app.passbook.ai.GeminiConsent.load(this)
         app.passbook.ui.AppLock.onCreate()
         app.passbook.ui.BudgetStore.load(this)
         app.passbook.ui.HeldValues.load(this)
@@ -117,6 +119,8 @@ class PassbookApp : Application() {
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
         SyncWork.schedule(this)
         app.passbook.backup.DriveBackup.schedule(this)
+        // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept.
+        app.passbook.backup.DriveBackup.discardDownload(this)
     }
 }
 
@@ -182,6 +186,8 @@ class MainActivity : ComponentActivity() {
             "files" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.phase.value = app.passbook.sync.SyncPhase(app.passbook.sync.SyncPhase.Kind.Parsing, fraction = 0.6f, name = "Sample statement") }
             "ledger" -> SyncState.step.value = app.passbook.sync.SyncStep.Updating
         }
+        // The recent-apps list shows a blank card for Passbook rather than a picture of the last page, lock on or off.
+        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         app.passbook.sync.SyncStart.load(this)
         app.passbook.sync.GmailAccounts.ask = ::addGmailAccount
         hasKey = secrets.geminiKey != null
@@ -198,11 +204,16 @@ class MainActivity : ComponentActivity() {
             val shut by app.passbook.ui.AppLock.shut.collectAsState()
             val lockOn by app.passbook.ui.Profile.lock.collectAsState()
             val unlock = { app.passbook.ui.AppLock.ask(this) { ok -> if (ok) app.passbook.ui.AppLock.shut.value = false } }
-            // With the lock on, the app's picture in the recent-apps list is blank and screenshots are refused.
+            // With the lock on, screenshots and screen recording are refused too. With it off they are allowed; the recent-apps picture
+            // is blank either way from Android 13 (set in onCreate).
             androidx.compose.runtime.LaunchedEffect(lockOn) { if (lockOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             androidx.compose.runtime.LaunchedEffect(shut) { if (shut) unlock() }
+            // While locked the app's pages are taken out of the screen altogether, not just covered, so nothing reading the screen
+            // (an accessibility service, the recent-apps picture) can see them. Where each page was is kept and comes back on unlock.
+            val kept = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             PassbookTheme(dark = dark) {
                 androidx.compose.foundation.layout.Box {
+                if (!shut) kept.SaveableStateProvider("app") {
                 AppRoot(dao, homeDao, billsDao, gmail, ::connectAndSync, reader, hasKey,
                     onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; SyncWork.now(this@MainActivity, fetch = false, again = true) },
                     onForgetKey = { secrets.geminiKey = null; hasKey = false },
@@ -211,7 +222,8 @@ class MainActivity : ComponentActivity() {
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/-?\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
+                }
                 if (shut) app.passbook.ui.LockCover(unlock)
                 }
             }
@@ -220,7 +232,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
             // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
-            if ((application as PassbookApp).demo) (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
+            if ((application as PassbookApp).demo) {
+                val sdao = (application as PassbookApp).statements.dao()
+                // The two sample files are written one after the other. A sample ledger left without its statements (the app was
+                // closed between the two writes) is made again whole, so the sample never claims statements it does not have.
+                val orphaned = dao.txnCount() > 0 && sdao.allDocs().isEmpty()
+                val seeded = (application as PassbookApp).db.withTransaction {
+                    if (orphaned) { dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys() }
+                    FakeData.seedIfEmpty(dao)
+                }
+                // The sample statements live in the sample statements file, written once the ledger they describe is in place.
+                if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
+            }
             // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
             // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
             else if (dao.emailCountNow() == 0) (application as PassbookApp).db.let { db ->
@@ -356,8 +379,9 @@ fun AppRoot(
             }
             composable("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.AccountScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+                app.passbook.ui.AccountScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openProof = { go("proof/$it") })
             }
+            composable("accounts") { app.passbook.ui.AccountsScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }) }
             composable("cards") {
                 app.passbook.ui.CardsScreen(dao, onBack = { nav.popBackStack() }, openCard = { go("card/$it") })
             }
@@ -392,7 +416,12 @@ fun AppRoot(
             composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
             composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, reader, hasKey,
                 openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") }) }
-            composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }) }
+            composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }, openProof = { go("proof/-1") }) }
+            // The statement proof page: every account (-1), or one account's statements.
+            composable("proof/{account}", arguments = listOf(navArgument("account") { type = NavType.LongType })) { e ->
+                app.passbook.ui.ProofScreen(dao, e.arguments?.getLong("account") ?: -1L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") },
+                    openStatements = { go("statements") }, openReader = { go("reader") })
+            }
             composable("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { nav.popBackStack() }) }
             composable("senders") { app.passbook.ui.SendersScreen(onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
             composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }

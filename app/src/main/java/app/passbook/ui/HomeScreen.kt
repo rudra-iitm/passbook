@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -110,7 +111,13 @@ fun HomeScreen(
     val guided by Profile.guided.collectAsStateWithLifecycle()
     val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val now = remember { Dates.currentMonth() }
-    var periodKey by rememberSaveable { mutableStateOf(Period.ThisMonth.key) }
+    val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
+    lastHomeRows = allRows
+    // A month with nothing in it yet (the 1st, before any payment) would fill Home with large zeros, so Home then opens on last
+    // month. Once the owner picks a period, their choice stands.
+    val thisMonthEmpty = allRows.isNotEmpty() && allRows.none { it.cashflowMonth == Dates.monthKey(now) }
+    var chosenKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val periodKey = chosenKey ?: if (thisMonthEmpty) Period.LastMonth.key else Period.ThisMonth.key
     val period = Period.of(periodKey)
     val months = remember(period, now) { period.monthKeys(now) }
     val name = period.title(now)
@@ -131,8 +138,6 @@ fun HomeScreen(
     val daysQuiet = newestEmail?.let { Dates.daysOld(it) }
     val asOf = "data to ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}"
     val note = historyNote(earliest, period, now)
-    val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
-    lastHomeRows = allRows
     val billsUi: app.passbook.bills.BillsUi? = if (billsDao == null) null else {
         val vm: app.passbook.bills.BillsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = app.passbook.bills.BillsViewModel.factory(billsDao))
         vm.ui.collectAsStateWithLifecycle().value
@@ -155,6 +160,12 @@ fun HomeScreen(
     val syncStep by app.passbook.sync.SyncState.step.collectAsStateWithLifecycle()
     val syncing = syncStep != app.passbook.sync.SyncStep.Idle
 
+    // What the statements prove, for the line under net worth.
+    val statementDocs by remember(sdao) { sdao.docs() }.collectAsStateWithLifecycle(emptyList())
+    val statementRows by remember(sdao) { sdao.rows() }.collectAsStateWithLifecycle(emptyList())
+    val proofLine = remember(accounts, statementDocs, statementRows) {
+        Proof.line(accounts, statementDocs, statementRows.groupBy { it.docId }.mapValues { (_, r) -> r.sumOf { it.amountMinor } })
+    }
     val ownerName by Profile.name.collectAsStateWithLifecycle()
     Screen(c.toneHome, "Home", root = true, header = {
         // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
@@ -196,20 +207,39 @@ fun HomeScreen(
                 QuietButton("Done", { Profile.setGuided(context0, true) })
             }
         }
-        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) } }
+        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            HomeHero(rememberNetWorth(dao, accounts, allRows), proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") })
+        } }
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Glyph.Plus, "Add", onAdd)
-                QuickAction(Glyph.List, "Activity", openLedger)
-                QuickAction(Glyph.Bell, "Bills", openBills)
+                // It opens the review queue, so it is named for that. Transactions already have their own tab in the bar below;
+                // what had no way in from here was the list of rows waiting for a category or a payee.
+                QuickAction(Glyph.Tag, "Review", openLedger)
+                QuickAction(Glyph.Receipt, "Bills", openBills)
                 // Sync has its own tab in the bar below; this place goes to the month's budget.
-                QuickAction(Glyph.Chart, "Budget", openBudget)
+                QuickAction(Glyph.Wallet, "Budget", openBudget)
             }
         } }
         if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) } }
-        if (accounts.isNotEmpty()) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
-        item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { PeriodChips(period) { periodKey = it.key } } }
-        item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+        // An empty month is said once, by the period below, not again by a summary of nothing.
+        if (accounts.isNotEmpty() && !thisMonthEmpty) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
+        item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            Column {
+                PeriodChips(period) { chosenKey = it.key }
+                if (thisMonthEmpty && chosenKey == null) T("Nothing read for ${Dates.monthName(now)} yet, so this is ${Dates.monthName(now.minusMonths(1))}.", PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1, top = PbSpace.s2))
+            }
+        } }
+        // A period with nothing in it gets one sentence, not a card of large zeros and an empty chart.
+        val periodEmpty = flowRows?.isEmpty() == true && (spend ?: 0L) == 0L
+        if (periodEmpty) item(key = "empty") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            Card {
+                T("Nothing spent in $name yet", PbType.heading)
+                Gap(PbSpace.s1)
+                T("No money in or out has been read " + (if (period == Period.ThisMonth) "this month" else "for ${period.span(now)}") + ". Payments appear here as their alerts arrive.", PbType.body, c.inkMuted)
+            }
+        } }
+        if (!periodEmpty) item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -237,14 +267,17 @@ fun HomeScreen(
                 if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
                 Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                 // Three figures, one question each: what came in, what went out, what was put away.
-                Row {
-                    Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f), tint = c.gain)
-                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f), tint = c.loss)
-                    Stat(investedMinor, "Invested", Modifier.weight(1f), tint = c.accent)
+                // Three to a line when they fit; at large text sizes they wrap rather than run into each other.
+                val statMin = 100.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s3), maxItemsInEachRow = 3) {
+                    Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f).widthIn(min = statMin), tint = c.gain)
+                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f).widthIn(min = statMin), tint = c.loss)
+                    Stat(investedMinor, "Invested", Modifier.weight(1f).widthIn(min = statMin), tint = c.accent)
                 }
             }
         } }
-        item(key = "figure") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+        if (!periodEmpty) item(key = "figure") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openBreakdown(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Spent in $name", Modifier.weight(1f))
@@ -301,6 +334,47 @@ fun HomeScreen(
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
+    }
+}
+
+/**
+ * The first thing on Home, set alone and centred: net worth, and under it the one line that says whether the ledger behind it has
+ * been checked against the banks' own statements. The figure opens net worth; the line opens the proof (or Statements, when there
+ * is nothing to prove yet). The bank-only change that used to sit here is gone: under net worth it read as a change in net worth.
+ */
+@Composable
+private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, openProof: () -> Unit, openStatements: () -> Unit) {
+    val c = LocalPb.current
+    Column(Modifier.fillMaxWidth().padding(top = PbSpace.s4, bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
+                .clickable(role = Role.Button, onClickLabel = "Open net worth", onClick = openNetWorth).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            T("Net worth", PbType.control, c.inkMuted)
+            Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
+            if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+        }
+        Gap(PbSpace.s1)
+        val (tone, text, open) = when (line) {
+            is Proof.Line.AddsUp -> Triple(ProofTone.Ok,
+                (if (line.covered == line.of) "Adds up to your bank statements" else "${line.covered} of ${line.of} accounts add up") + " · to ${line.to.short()}", openProof)
+            is Proof.Line.Off -> Triple(ProofTone.Off, "${line.bank}, ${line.month} is off" + (line.gapMinor?.takeIf { it != 0L }?.let { " by ${Money.plain(it, paise = it % 100 != 0L)}" } ?: ""), openProof)
+            is Proof.Line.Locked -> Triple(ProofTone.Off, if (line.count == 1) "1 statement needs its password" else "${line.count} statements need their password", openStatements)
+            Proof.Line.NotChecked -> Triple(ProofTone.Unknown, "Not checked against a statement yet", openStatements)
+        }
+        Row(
+            Modifier.heightIn(min = PbSpace.s8).clip(CircleShape).clickable(role = Role.Button, onClickLabel = if (open === openProof) "See how it adds up" else "Open Statements", onClick = open)
+                .padding(horizontal = PbSpace.s3),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2),
+        ) {
+            // The mark grows with the text, so at large text sizes it still reads as part of the line.
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+            ProofMark(tone, 20.dp * scale)
+            // Centred like the figure above it, so a line that wraps at large text still sits under the figure.
+            T(text, PbType.control.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), when (tone) { ProofTone.Ok -> c.ink; ProofTone.Off -> c.stale; ProofTone.Unknown -> c.inkMuted }, Modifier.weight(1f, fill = false), maxLines = 2)
+            LineIcon(Glyph.Chevron, c.inkFaint, 16.dp)
+        }
     }
 }
 
@@ -362,13 +436,20 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
     val months = remember(period, now) { period.monthKeys(now) }
     val name = period.title(now)
     val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle(0L)
-    val rows by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())
+    val loadedRows by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(null)
+    val rows = loadedRows.orEmpty()
     val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
     val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
     val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
     val note = historyNote(earliest, period, now)
 
     Screen(c.toneHome, "$name spend", root = false, onBack = onBack) {
+        if (loadedRows == null) { pageSkeleton(); return@Screen }
+        // Nothing to break down: a sentence, not a hero-sized ₹0 over an empty list.
+        if (rows.isEmpty() && spend == 0L) {
+            item(key = "none") { EmptyState(Glyph.Chart, "Nothing spent in $name yet", "Spending read " + (if (period == Period.ThisMonth) "this month" else "for ${period.span(now)}") + " appears here, category by category.", PbData.hues(c)[0]) }
+            return@Screen
+        }
         item(key = "figure") {
             PageHero("Spent in $name", below = {
                 DeltaPill(period.span(now), "$counted accounts", modifier = Modifier.padding(top = PbSpace.s3))
