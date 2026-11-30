@@ -75,21 +75,32 @@ object PdfText {
     }
 
     @Volatile private var ready = false
+    /** Far more than any statement runs to. A file claiming more is refused before a page is read, rather than tying up every sync. */
+    const val MAX_PAGES = 400
+
+    /** Why a PDF of [pages] pages is not read, or null when it is fine. */
+    internal fun pageRefusal(pages: Int): String? = if (pages > MAX_PAGES) "The PDF has $pages pages, more than the $MAX_PAGES a statement could have, so it was not read." else null
+
+    /**
+     * Runs the PDF reader so that nothing it does can stop the app: a file built to make it recurse forever or run out of memory
+     * costs one failed statement. Only a cancelled sync passes through.
+     */
+    internal fun guarded(block: () -> Result): Result = try { block() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: InvalidPasswordException) { Result.NeedsPassword }
+        catch (e: OutOfMemoryError) { Result.Failed("The PDF is too large to open on the phone.") }
+        catch (e: StackOverflowError) { Result.Failed("The PDF is built in a way the phone cannot read.") }
+        catch (e: Throwable) { Result.Failed(e.javaClass.simpleName) }
 
     fun extract(context: Context, file: File, password: String?): Result {
         if (!ready) { PDFBoxResourceLoader.init(context.applicationContext); ready = true }
-        return try {
+        return guarded {
             PDDocument.load(file, password.orEmpty()).use { doc ->
+                pageRefusal(doc.numberOfPages)?.let { return@guarded Result.Failed(it) }
                 val stripper = ColumnStripper()
                 val pages = (1..doc.numberOfPages).map { n -> stripper.startPage = n; stripper.endPage = n; stripper.getText(doc) }
                 if (pages.all { it.isBlank() }) Result.Failed("The PDF has no readable text (it may be a scanned image).") else Result.Pages(pages)
             }
-        } catch (e: InvalidPasswordException) {
-            Result.NeedsPassword
-        } catch (e: Exception) {
-            Result.Failed(e.javaClass.simpleName)
-        } catch (e: OutOfMemoryError) {
-            Result.Failed("The PDF is too large to open on the phone.")
         }
     }
 }

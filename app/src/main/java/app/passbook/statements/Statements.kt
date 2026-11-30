@@ -44,6 +44,16 @@ object Statements {
     /** The sender recorded for a statement the owner added from a file. */
     const val ADDED = "added by you"
 
+    /**
+     * Written on a statement just before its PDF is opened, and cleared by whatever the opening comes to. Still there at the next
+     * run means the app was stopped inside the PDF reader (a crash the code could not catch, or the system ending the sync).
+     */
+    private const val OPENING = "Being opened on the phone, attempt "
+    /** Openings that never finished before the statement is given up on, so one bad file cannot stop every sync after it. */
+    private const val MAX_ATTEMPTS = 2
+    internal fun opening(n: Int): String = "$OPENING$n."
+    internal fun attempts(note: String?): Int = if (note?.startsWith(OPENING) == true) note.removePrefix(OPENING).trimEnd('.').toIntOrNull() ?: 1 else 0
+
     /** What can be said of a file before it is accepted as a statement. Null when it is fine. */
     internal fun refusal(head: ByteArray, size: Long): String? = when {
         size > 12L * 1024 * 1024 -> "The file is larger than a statement can be (12 MB)."
@@ -130,6 +140,9 @@ object Statements {
             onProgress(n, waiting.size)
             val f = file(context, doc.id)
             if (!f.exists()) { dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "The downloaded file is missing.")); continue }
+            val tried = attempts(doc.note)
+            if (tried >= MAX_ATTEMPTS) { dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "This PDF stopped Passbook each time it was opened, so it is not tried again.")); continue }
+            dao.upsert(doc.copy(note = opening(tried + 1)))
             // One sender can use more than one password (a monthly statement and one asked for on demand), so every saved one is tried.
             // A statement added by hand is tried with its own saved passwords and then with those already saved for the same bank's emails.
             val saved = secrets.statementPasswords(doc.sender) + (if (doc.sender != ADDED) emptyList() else
@@ -141,7 +154,7 @@ object Statements {
                 if (r is PdfText.Result.NeedsPassword) { dao.upsert(doc.copy(status = StatementDoc.WRONG, note = "The saved password did not open this file.")); continue }
             }
             when (r) {
-                is PdfText.Result.NeedsPassword -> Unit   // stays locked until a password is saved
+                is PdfText.Result.NeedsPassword -> dao.upsert(doc.copy(note = null))   // stays locked until a password is saved
                 is PdfText.Result.Failed -> dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "Could not open the PDF: ${r.why}"))
                 is PdfText.Result.Pages -> dao.upsert(doc.copy(status = StatementDoc.TEXT, pages = r.pages.size, text = r.pages.joinToString("\u000C"), note = null))
             }
