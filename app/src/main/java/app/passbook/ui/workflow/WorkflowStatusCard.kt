@@ -1,5 +1,7 @@
 package app.passbook.ui.workflow
 
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.getValue
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -66,18 +68,34 @@ fun reducedMotion(): Boolean {
 @Composable
 fun WorkflowScene(stage: WorkflowStage, state: OpState, labels: SceneLabels, modifier: Modifier = Modifier, panel: Boolean = true) {
     val still = reducedMotion()
+    // The panel's colour moves with the chapter, and one stage's picture fades into the next. A stage never opens on an empty panel:
+    // the picture before it stays until the new one has arrived (Material's fade-through, without the gap).
+    val tint by androidx.compose.animation.animateColorAsState(stage.group.tint, androidx.compose.animation.core.tween(if (still) 0 else 320), label = "scene-tint")
+    androidx.compose.animation.AnimatedContent(
+        targetState = stage to state,
+        modifier = modifier.fillMaxWidth().widthIn(max = 560.dp).aspectRatio(STAGE_W / STAGE_H)
+            // With no panel the illustration sits straight on the card: only its own pastel shape is behind the artwork.
+            .then(if (panel) Modifier.clip(RoundedCornerShape(PbMotion.sceneCorner)).background(tint) else Modifier)
+            .clearAndSetSemantics { },
+        transitionSpec = {
+            val ms = if (still) 0 else 320
+            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(ms)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(ms)))
+                .using(androidx.compose.animation.SizeTransform(clip = false))
+        },
+        label = "scene",
+    ) { (shownStage, shownState) -> SceneCanvas(shownStage, shownState, labels, still) }
+}
+
+/** One stage's picture with its own clock, so a picture on its way out keeps moving while the next one arrives. */
+@Composable
+private fun SceneCanvas(stage: WorkflowStage, state: OpState, labels: SceneLabels, still: Boolean) {
     val measurer = rememberTextMeasurer(cacheSize = 96)
-    var t by remember(stage, state) { mutableFloatStateOf(0f) }
-    if (!still) LaunchedEffect(stage, state) {
+    var t by remember { mutableFloatStateOf(0f) }
+    if (!still) LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { t = (it - start) / 1_000_000_000f }
     }
-    BoxWithConstraints(
-        modifier.fillMaxWidth().widthIn(max = 560.dp).aspectRatio(STAGE_W / STAGE_H)
-            // With no panel the illustration sits straight on the card: only its own pastel shape is behind the artwork.
-            .then(if (panel) Modifier.clip(RoundedCornerShape(PbMotion.sceneCorner)).background(stage.group.tint) else Modifier)
-            .clearAndSetSemantics { },
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val wPx = with(LocalDensity.current) { maxWidth.toPx() }
         val k = wPx / STAGE_W
         Canvas(Modifier.fillMaxSize()) {
@@ -112,7 +130,7 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, pa
         val wide = maxWidth >= 600.dp
         val words: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
-                T("${stage.group.title.uppercase()}  ·  STEP ${stage.number} OF 12", PbType.label, c.inkMuted)
+                T("${stage.group.title} · step ${stage.number} of 12", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.inkMuted)
                 Gap(PbSpace.s2)
                 Column(Modifier.clearAndSetSemantics { liveRegion = LiveRegionMode.Polite; contentDescription = status.headline + ". " + status.detail }) {
                     T(status.headline, PbType.title, maxLines = 2)

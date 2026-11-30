@@ -190,19 +190,19 @@ fun HomeScreen(
         else if (daysQuiet != null && daysQuiet >= 3) item(key = "stale") {
             Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
         }
-        if (accounts.isNotEmpty()) item(key = "networth") { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) }
-        if (accounts.isNotEmpty()) item(key = "actions") {
+        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) } }
+        if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Glyph.Plus, "Add", onAdd)
                 QuickAction(Glyph.List, "Activity", openLedger)
                 QuickAction(Glyph.Bell, "Bills", openBills)
                 QuickAction(Glyph.Mail, "Sync", openSources)
             }
-        }
-        if (accounts.isNotEmpty()) item(key = "parts") { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) }
-        if (accounts.isNotEmpty()) item(key = "brief") { BriefCard(briefFacts, "${Dates.monthName(now)} so far") }
-        item(key = "period") { PeriodChips(period) { periodKey = it.key } }
-        item(key = "flow") {
+        } }
+        if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) } }
+        if (accounts.isNotEmpty()) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
+        item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { PeriodChips(period) { periodKey = it.key } } }
+        item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -236,8 +236,8 @@ fun HomeScreen(
                     Stat(investedMinor, "Invested", Modifier.weight(1f), tint = c.accent)
                 }
             }
-        }
-        item(key = "figure") {
+        } }
+        item(key = "figure") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openBreakdown(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Spent in $name", Modifier.weight(1f))
@@ -266,7 +266,7 @@ fun HomeScreen(
                     }
                 } else T(period.span(now), PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
             }
-        }
+        } }
         if (attention > 0) item(key = "rows") {
             Card(padded = false) {
                 ListRow("To review", caption = "Transactions with no category or no payee", onClick = openLedger, trailing = { T(attention.toString(), PbType.bodyStrong, c.inkMuted) })
@@ -275,10 +275,10 @@ fun HomeScreen(
         // Home answers the standing questions in order: what do I have, what do I owe, what is due, what is invested.
         val banks = accounts.filter { it.kind == "bank" }   // cash entries sit under an account of their own, which has no balance to show
         val cards = accounts.filter { it.kind == "card" }
-        if (banks.isNotEmpty()) item(key = "accounts") { AccountsWidget(banks, openAccount) }
-        if (cards.isNotEmpty()) item(key = "cards") { CardsWidget(cards, openCards) }
-        item(key = "bills") { BillsWidget(billsUi, openBills) }
-        if (held.isNotEmpty() || buys.isNotEmpty()) item(key = "invest") {
+        if (banks.isNotEmpty()) item(key = "accounts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { AccountsWidget(banks, openAccount) } }
+        if (cards.isNotEmpty()) item(key = "cards") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { CardsWidget(cards, openCards) } }
+        item(key = "bills") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BillsWidget(billsUi, openBills) } }
+        if (held.isNotEmpty() || buys.isNotEmpty()) item(key = "invest") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             val asOn = heldDoc?.periodTo?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
             if (held.isNotEmpty()) {
                 val values = held.map { HoldingValue(it, asOn) }.sortedByDescending { it.valueMinor }
@@ -291,7 +291,7 @@ fun HomeScreen(
                 InvestWidget("Purchases read from email", p.valueMinor, "${Money.plain(p.investedCountedMinor)} invested",
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
-        }
+        } }
     }
 }
 

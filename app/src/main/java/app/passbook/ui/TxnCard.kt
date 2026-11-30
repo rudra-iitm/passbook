@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -147,7 +149,7 @@ fun TxnCardSkeleton(modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = PbSpace.s4, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
         ) {
-            Box(Modifier.size(46.dp)) { Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(c.surfaceRaised)) }
+            Box(Modifier.size(46.dp)) { Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).breathe().background(c.surfaceRaised)) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 Bone(132.dp, 14.dp); Bone(96.dp, 10.dp)
             }
@@ -159,4 +161,16 @@ fun TxnCardSkeleton(modifier: Modifier = Modifier) {
 /** A quiet block standing in for text that has not loaded. */
 @Composable
 fun Bone(width: Dp, height: Dp, modifier: Modifier = Modifier) =
-    Box(modifier.width(width).height(height).clip(CircleShape).background(LocalPb.current.surfaceRaised))
+    Box(modifier.width(width).height(height).clip(CircleShape).breathe().background(LocalPb.current.surfaceRaised))
+
+/**
+ * The slow breath every placeholder shares: opacity easing between dim and full about once a second, so a page that is waiting
+ * reads as working rather than stuck. Still when the phone asks for less motion.
+ */
+@Composable
+fun Modifier.breathe(): Modifier {
+    if (reducedMotion()) return this
+    val a = androidx.compose.animation.core.rememberInfiniteTransition(label = "breathe").animateFloat(0.45f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "breathe-alpha")
+    return graphicsLayer { alpha = a.value }
+}

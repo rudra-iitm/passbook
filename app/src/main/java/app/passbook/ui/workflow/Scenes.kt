@@ -415,7 +415,7 @@ internal fun Scene.draw(stage: WorkflowStage, state: OpState, labels: SceneLabel
     }
     backdrop(g)
     val enter = if (still) 1f else EaseOut.transform((t / 0.46f).coerceIn(0f, 1f))
-    group(0f, 6f * (1f - enter), alpha = enter) {
+    group(0f, 6f * (1f - enter)) {
         when (stage) {
             WorkflowStage.SyncingGmail -> sync(labels)
             WorkflowStage.ReadingEmails -> read(labels)

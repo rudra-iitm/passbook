@@ -94,7 +94,7 @@ fun PendingAmount(minor: Long?, style: TextStyle, modifier: Modifier = Modifier,
     val c = LocalPb.current
     Box(modifier.clearAndSetSemantics { contentDescription = "Loading" }, contentAlignment = Alignment.CenterStart) {
         Amount(0, style, Modifier.alpha(0f), showPaise = false)
-        Box(Modifier.size(width = 72.dp, height = 12.dp).clip(CircleShape).background(c.surfaceRaised))
+        Box(Modifier.size(width = 72.dp, height = 12.dp).clip(CircleShape).breathe().background(c.surfaceRaised))
     }
 }
 

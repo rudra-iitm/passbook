@@ -1,5 +1,10 @@
 package app.passbook.ui
 
+import app.passbook.ui.workflow.SceneLabels
+import app.passbook.ui.workflow.OpState
+import app.passbook.ui.workflow.WorkflowStage
+import app.passbook.ui.workflow.WorkflowScene
+import androidx.compose.foundation.layout.Column
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -238,6 +243,14 @@ fun BackupScreen(onBack: () -> Unit) {
                 }
                 T(driveAt?.let { Dates.shortDateTime(it) } ?: "Not backed up here yet", PbType.heading, if (driveAt == null) c.inkFaint else c.ink)
                 Gap(PbSpace.s3)
+                // While Drive is being reached, and then while the file is on its way, the same pictures the sync uses say so.
+                androidx.compose.animation.AnimatedVisibility(driveBusy != null, enter = androidx.compose.animation.expandVertically(PbMotion.spatial()) + androidx.compose.animation.fadeIn(PbMotion.effects()), exit = androidx.compose.animation.shrinkVertically(PbMotion.spatial()) + androidx.compose.animation.fadeOut(PbMotion.effects())) {
+                    Column {
+                        WorkflowScene(if (driveBusy == "Working") WorkflowStage.UploadingToDrive else WorkflowStage.ConnectingDrive,
+                            OpState.Running, SceneLabels(upload = "Backup", folders = listOf(DriveApi.FOLDER)))
+                        Gap(PbSpace.s3)
+                    }
+                }
                 PrimaryButton(driveBusy?.let { if (it == "Working") "Backing up" else it } ?: "Back up to Google Drive now", {
                     withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAt = DriveBackup.lastAt(context) }
                 }, enabled = !busy && driveBusy == null, loading = driveBusy != null, second = true)
