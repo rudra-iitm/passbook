@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.animation.animateColorAsState
@@ -62,7 +63,7 @@ private fun coinColour(face: Int, i: Int, state: OpState, ink: Color, gain: Colo
     if (state == OpState.Failed || state == OpState.Empty) return lerp(Color.Black, ink, 0.45f)
     val f = i / (COINS - 1f)
     fun shade(a: Color, b: Color, c3: Color): Color { val stops = listOf(a, b, c3); val x = f * (stops.size - 1); val n = x.toInt().coerceAtMost(stops.size - 2); return lerp(stops[n], stops[n + 1], x - n) }
-    // The mark's colours at full strength shout next to the mark itself, so the coins wear them softened halfway toward the page's ink.
+    // The mark's hues at the depth of the page's own background washes: rich and a little dark, neither neon nor pastel.
     return lerp(when (face) {
         Mark.Gmail.ordinal -> when { i <= 2 -> Color(0xFF4285F4); i <= 6 -> Color(0xFFEA4335); i <= 7 -> Color(0xFFFBBC04); else -> Color(0xFF34A853) }
         Mark.Drive.ordinal -> when { i <= 3 -> Color(0xFF0F9D58); i <= 6 -> Color(0xFFFBBC04); else -> Color(0xFF4285F4) }
@@ -70,7 +71,7 @@ private fun coinColour(face: Int, i: Int, state: OpState, ink: Color, gain: Colo
         Mark.Book.ordinal -> shade(Color(0xFF5750E6), Color(0xFF8C8AF5), Color(0xFFA9B2FF))
         TICK -> gain
         else -> ink
-    }, ink, 0.52f)
+    }, Color(0xFF14141C), if (face == NONE || face == Mark.Files.ordinal) 0f else 0.34f)
 }
 
 /**
@@ -214,7 +215,7 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 val at = Offset(mid.x + ring * cos(a), mid.y - ring * sin(a))
                 val phi = turn[i] * PI.toFloat()
                 val bright = Color(tint[i * 3].coerceIn(0f, 1f), tint[i * 3 + 1].coerceIn(0f, 1f), tint[i * 3 + 2].coerceIn(0f, 1f))
-                val dim = lerp(c.bg, bright, 0.18f)
+                val dim = lerp(c.bg, bright, 0.24f)
                 val rim = lerp(c.bg, bright, 0.5f)
                 val face = cos(phi)                       // 1 bright face on, -1 dim face on, 0 edge on
                 val tilt = abs(sin(phi))
@@ -229,7 +230,9 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                         drawOval(rim, Offset(at.x - w + thick * side, at.y - h), Size(w * 2, h * 2))
                         drawRect(rim, Offset(at.x + minOf(0f, thick * side), at.y - h * faceBand(w, r)), Size(thick, h * 2 * faceBand(w, r)))
                     }
-                    drawOval(lerp(if (face >= 0f) bright else dim, rim, 0.30f * tilt), Offset(at.x - w, at.y - h), Size(w * 2, h * 2))
+                    val base = lerp(if (face >= 0f) bright else dim, rim, 0.30f * tilt)
+                    // Lit like the page's backdrop: the colour glows at the coin's crown and sinks toward its foot.
+                    drawOval(Brush.linearGradient(listOf(lerp(base, Color.White, if (face >= 0f) 0.22f else 0.04f), base, lerp(base, Color.Black, 0.30f)), Offset(at.x - w * 0.6f, at.y - h), Offset(at.x + w * 0.6f, at.y + h)), Offset(at.x - w, at.y - h), Size(w * 2, h * 2))
                 }
             }
         }
