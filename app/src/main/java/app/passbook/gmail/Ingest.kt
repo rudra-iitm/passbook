@@ -178,12 +178,13 @@ object Ingest {
         }
 
         // Money leaving one of your accounts and arriving in another within a day and a half is your own transfer. Not when either
-        // side shows otherwise: a purchase on a credit card is spending, a credit that names someone other than the owner is their
-        // money, and a debit to a shop the merchant table knows is a purchase. Equal amounts on one day are common enough.
+        // side shows otherwise: a purchase on a credit card is spending, a debit to a shop the merchant table knows is a purchase, and
+        // a credit naming someone the owner cannot be (once the owner's names are known) is their money. A payment app or gateway
+        // (CRED, Amazon Pay, BillDesk) is neither a shop nor someone else: it is how a card bill is usually paid.
         val owners = Reconcile.ownerNames(emails.asSequence().map { it.body })
-        fun shop(payee: String?) = payee != null && (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) })?.let { it !in Categoriser.moneyDecides } == true
-        fun someoneElse(payee: String?) = payee != null && !Reconcile.isOwner(payee, owners) && !Reconcile.isSelf(payee)
-        val incoming = pending.filter { it.reading.amountMinor > 0 && !someoneElse(it.reading.payee) }.toMutableList()
+        fun shop(payee: String?) = payee != null && !Reconcile.isPaymentRail(payee) &&
+            (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) })?.let { it !in Categoriser.moneyDecides } == true
+        val incoming = pending.filter { it.reading.amountMinor > 0 && !Reconcile.isSomeoneElse(it.reading.payee, owners) }.toMutableList()
         for (out in pending.filter { it.reading.amountMinor < 0 && accounts.getValue(it.accountId).kind != "card" && !shop(it.reading.payee) }) {
             val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.

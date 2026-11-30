@@ -23,6 +23,29 @@ class ReconcileTest {
         assertFalse(Reconcile.isOwner(null, owners))
     }
 
+    @Test fun theOwnerIsRecognisedHoweverABankSpellsTheName() {
+        val owner = setOf("rudra", "pratap", "singh")
+        for (n in listOf("R P SINGH", "RUDRAPRATAP SINGH", "Rudra Pratap Singh", "rudra pratap singh", "SINGH RUDRA PRATAP", "Mr. R.P. Singh", "RUDRA P SINGH", "NEFT CR RUDRA PRATAP SINGH", "SINGH"))
+            assertTrue(n, Reconcile.couldBeOwner(n, owner))
+        for (n in listOf("AMIT KUMAR", "Rudra Kumar", "R K SINGH", "Ananya Iyer", "Singh Traders", ""))
+            assertFalse(n, Reconcile.couldBeOwner(n, owner))
+    }
+
+    @Test fun aNamedCreditIsSomeoneElseOnlyOnceTheOwnersNamesAreKnown() {
+        val known = setOf(setOf("rudra", "pratap", "singh"))
+        assertTrue(Reconcile.isSomeoneElse("AMIT KUMAR", known))
+        assertFalse(Reconcile.isSomeoneElse("R P SINGH", known))
+        assertFalse(Reconcile.isSomeoneElse("AMIT KUMAR", emptySet()))   // nothing learned, nothing to contradict
+        assertFalse(Reconcile.isSomeoneElse("CRED", known)); assertFalse(Reconcile.isSomeoneElse("AMAZON PAY INDIA", known)); assertFalse(Reconcile.isSomeoneElse("Self", known))
+        assertFalse(Reconcile.isSomeoneElse(null, known))
+    }
+
+    @Test fun paymentRailsAreNotShopsOrPeople() {
+        for (n in listOf("CRED Club", "CRED", "BillDesk", "Razorpay Payments", "PayU", "Amazon Pay", "AMAZONPAY", "Paytm", "PhonePe", "Google Pay", "Tata Neu", "MobiKwik", "Cheq", "CREDIT CARD PAYMENT", "CC PAYMENT XX7788", "Autopay"))
+            assertTrue(n, Reconcile.isPaymentRail(n))
+        for (n in listOf("Amazon", "Credit Suisse", "Swiggy", "Amit Kumar")) assertFalse(n, Reconcile.isPaymentRail(n))
+    }
+
     @Test fun investmentRails() {
         assertTrue(Reconcile.isInvestmentRail("Indian Clearing Corporation Ltd"))
         assertTrue(Reconcile.isInvestmentRail("Mutual Funds Iccl"))

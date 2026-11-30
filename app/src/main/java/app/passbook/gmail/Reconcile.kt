@@ -25,14 +25,44 @@ object Reconcile {
         return seen.filter { it.value >= 5 }.keys
     }
 
-    /**
-     * True when [payee] is the owner's own name: the same words, or at least two of them with nothing foreign
-     * ("Rudra P Singh" would not pass; "RUDRA PRATAP SINGH" and "Mr Rudra Pratap Singh" do).
-     */
     /** What banks write for money moved between the owner's own accounts, in place of a name. */
     private val self = Regex("""(?i)^\s*(self|own (?:account|a/c)|to self|by self)\s*$""")
     fun isSelf(payee: String?): Boolean = payee != null && self.matches(payee)
 
+    /**
+     * Services that carry money for the owner and are nobody's shop and nobody else: card-bill apps, payment gateways, wallets, and
+     * the bank's own words for a card bill or an autopay. Money through one of them can be the owner paying their own card.
+     */
+    private val paymentRail = Regex("""(?i)\b(cred(?:\s*club)?|billdesk|razorpay|payu|amazon\s*pay|paytm|phone\s*pe|google\s*pay|gpay|tata\s*neu|mobikwik|cheq|bbps|credit\s*card\s*payment|cc\s*payment|card\s*payment|autopay)\b""")
+    fun isPaymentRail(payee: String?): Boolean = payee != null && paymentRail.containsMatchIn(payee)
+
+    private val honorific = setOf("mr", "mrs", "ms", "miss", "dr", "shri", "smt", "sri", "kumari")
+    /** Words a bank puts around a name on a transfer, which say nothing about whose name it is. */
+    private val noise = setOf("neft", "imps", "rtgs", "upi", "cr", "dr", "by", "from", "to", "trf", "transfer", "ft", "inb", "mob", "ib")
+
+    /**
+     * Whether [name] can be the owner, whose name is [owner] (lower-case words, as [ownerNames] gives them), however a bank wrote it:
+     * any case, spacing and punctuation, initials ("R P SINGH"), and words run together ("RUDRAPRATAP SINGH"). Every word of [name]
+     * must be one of the owner's words, its initial, or two or three of them joined; a word that is none of these is someone else.
+     */
+    fun couldBeOwner(name: String, owner: Set<String>): Boolean {
+        val words = name.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() && it !in honorific && it !in noise }
+        if (words.isEmpty() || owner.isEmpty()) return false
+        val joined = owner.flatMap { a -> owner.filter { it != a }.flatMap { b -> listOf(a + b) + owner.filter { it != a && it != b }.map { a + b + it } } }.toSet()
+        return words.all { w -> w in owner || w in joined || (w.length == 1 && owner.any { it.startsWith(w) }) }
+    }
+
+    /**
+     * True when [payee] names someone the owner is not: the owner's names are known and the payee could be none of them. With no
+     * name learned yet nothing is known to contradict, so a named credit is not taken for someone else's money.
+     */
+    fun isSomeoneElse(payee: String?, owners: Set<Set<String>>): Boolean =
+        payee != null && owners.isNotEmpty() && !isSelf(payee) && !isPaymentRail(payee) && owners.none { couldBeOwner(payee, it) }
+
+    /**
+     * True when [payee] is the owner's own name: the same words, or at least two of them with nothing foreign
+     * ("Rudra P Singh" would not pass; "RUDRA PRATAP SINGH" and "Mr Rudra Pratap Singh" do).
+     */
     fun isOwner(payee: String?, owners: Set<Set<String>>): Boolean {
         val w = words(payee ?: return false).toSet()
         if (w.size < 2) return false

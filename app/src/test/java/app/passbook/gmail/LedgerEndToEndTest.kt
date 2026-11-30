@@ -238,7 +238,37 @@ class LedgerEndToEndTest {
         assertEquals(emptyList<TxnRow>(), transfers())
     }
 
+    /** Five bank emails that greet the owner by name: enough for the ledger to learn who the owner is. */
+    private suspend fun greetings() = db.dao().insertEmails(List(5) { Email(id = "g$it", sender = "alerts@axisbank.com", senderName = "Axis Bank", subject = "Statement",
+        receivedAt = at(1, 8 + it), body = "Dear Rudra Pratap Singh, your monthly summary is ready.", hasAttachment = false, kind = "other", amountMinor = null, accountLast4 = null) })
+
+    @Test fun ownTransfersAreFoundWhereverTheMoneyShowsIt() = runBlocking {
+        // Each case: what left (account, payee), what arrived (account, payee), whether the owner's names are known, and the answer.
+        class Case(val name: String, val outPayee: String?, val inPayee: String?, val inLast4: String, val inKind: String, val namesKnown: Boolean, val paired: Boolean, val outLast4: String = "4821", val outKind: String = "bank")
+        val cases = listOf(
+            Case("bank to bank, credit says R P SINGH", null, "R P SINGH", "0937", "bank", true, true),
+            Case("bank to bank, credit says RUDRAPRATAP SINGH", null, "RUDRAPRATAP SINGH", "0937", "bank", true, true),
+            Case("bank to bank, credit says Rudra Pratap Singh", "Rudra Pratap Singh", "Rudra Pratap Singh", "0937", "bank", true, true),
+            Case("card bill through CRED", "CRED Club", "CRED", "7788", "card", true, true),
+            Case("card bill through Amazon Pay", "Amazon Pay", "AMAZON PAY", "7788", "card", true, true),
+            Case("UPI to self, no names learned", "Rudra Pratap Singh", "Rudra Pratap Singh", "0937", "bank", false, true),
+            Case("a shop and a friend, names learned", "Swiggy", "AMIT KUMAR", "0937", "bank", true, false),
+            // With no names learned the friend's name proves nothing, but the outgoing side is a known shop: a purchase is never a transfer.
+            Case("a shop and a friend, no names learned", "Swiggy", "AMIT KUMAR", "0937", "bank", false, false),
+            Case("a card purchase and a friend, no names learned", "Cafe Aroma", "AMIT KUMAR", "4821", "bank", false, false, outLast4 = "7788", outKind = "card"),
+        )
+        for (c in cases) {
+            db.clearAllTables(); n = 0
+            if (c.namesKnown) greetings()
+            alert(15, -500, c.outPayee, null, last4 = c.outLast4, kind = c.outKind, hour = 13)
+            alert(15, 500, c.inPayee, null, last4 = c.inLast4, kind = c.inKind, hour = 18)
+            rebuild()
+            assertEquals(c.name, if (c.paired) 2 else 0, transfers().size)
+        }
+    }
+
     @Test fun moneyFromANamedPersonIsNotTheOwnersTransfer() = runBlocking {
+        greetings()                                             // the owner is known to be Rudra Pratap Singh, so Ananya is someone else
         alert(15, -500, null, null, last4 = "4821", hour = 13)
         alert(15, 500, "Ananya Iyer", null, last4 = "0937", hour = 18)
         rebuild()
