@@ -40,6 +40,21 @@ object Notices {
         if (failing && lastGoodSyncAt != null && now - lastGoodSyncAt > 3 * 86_400_000L) add(Notice("sync|${today}", "Bank mail has not been read for ${(now - lastGoodSyncAt) / 86_400_000L} days", "Open Passbook to see why the sync is failing."))
     }
 
+    /**
+     * What a notice may say on the lock screen, where anyone holding the phone can read it: only what kind of thing happened,
+     * never an amount, a payee or an account. The detail is in the app.
+     */
+    fun publicVersion(n: Notice): Notice = when (n.key.substringBefore('|')) {
+        "large" -> Notice(n.key, "New payment", "Open Passbook to see it.")
+        "budget-over", "budget-80" -> Notice(n.key, "About this month's budget", "Open Passbook to see it.")
+        "due" -> Notice(n.key, "A payment is due tomorrow", "Open Passbook to see it.")
+        "sync" -> Notice(n.key, "Bank mail is not being read", "Open Passbook to see why.")
+        else -> Notice(n.key, "Passbook", "Open Passbook to see it.")
+    }
+
+    /** With the app lock on, the detail stays behind the lock even on an unlocked phone: the notice shows only what kind of thing happened. */
+    fun shown(n: Notice, appLocked: Boolean): Notice = if (appLocked) publicVersion(n) else n
+
     private const val PREFS = "passbook-notices"
     private const val CHANNEL = "passbook"
 
@@ -61,9 +76,14 @@ object Notices {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Passbook", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Large payments, budgets, payments due and sync problems" })
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        fresh.forEach { n ->
-            manager.notify(n.key.hashCode(), android.app.Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_launcher_monochrome).setContentTitle(n.title).setContentText(n.text)
-                .setStyle(android.app.Notification.BigTextStyle().bigText(n.text)).setContentIntent(open).setAutoCancel(true).build())
+        // Read from disk rather than memory: this often runs in a background sync before any screen has loaded the profile.
+        val locked = context.getSharedPreferences("passbook-profile", Context.MODE_PRIVATE).getBoolean("lock", false)
+        fresh.forEach { notice ->
+            fun build(n: Notice) = android.app.Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_launcher_monochrome).setContentTitle(n.title).setContentText(n.text)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(n.text)).setContentIntent(open).setAutoCancel(true)
+            // Private always: the lock screen shows the public version, whatever the phone's own setting for showing notice contents.
+            val n = shown(notice, locked)
+            manager.notify(notice.key.hashCode(), build(n).setVisibility(android.app.Notification.VISIBILITY_PRIVATE).setPublicVersion(build(publicVersion(notice)).build()).build())
         }
         // Only the newest few hundred keys are kept; older ones can no longer recur.
         prefs.edit().putStringSet("said", (said + fresh.map { it.key }).toList().takeLast(400).toSet()).apply()
