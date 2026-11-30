@@ -325,11 +325,11 @@ private fun StartRow(title: String, caption: String, selected: Boolean, onClick:
 
 /** Every statement found in the mail, with password entry where one is still locked. */
 @Composable
-fun StatementsScreen(onBack: () -> Unit) {
+fun StatementsScreen(onBack: () -> Unit, openProof: () -> Unit = {}) {
     val c = LocalPb.current
     val step by SyncState.step.collectAsStateWithLifecycle()
     Screen(c.toneSources, "Statements", root = false, onBack = onBack) {
-        item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true) }
+        item(key = "statements") { StatementsCard(step != SyncStep.Idle, full = true, openProof = openProof) }
         item(key = "add") { AddStatement() }
     }
 }

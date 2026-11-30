@@ -262,7 +262,7 @@ fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifi
 
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
 
-enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan }
+enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan, Check, Alert }
 
 @Composable
 fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -296,6 +296,9 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Scan -> { m(4f, 9f); l(4f, 5f); l(8f, 5f); m(16f, 5f); l(20f, 5f); l(20f, 9f); m(20f, 15f); l(20f, 19f); l(16f, 19f); m(8f, 19f); l(4f, 19f); l(4f, 15f); m(7.5f, 12f); l(16.5f, 12f) }
             Glyph.Plus -> { m(12f, 5f); l(12f, 19f); m(5f, 12f); l(19f, 12f) }
             Glyph.Close -> { m(6f, 6f); l(18f, 18f); m(18f, 6f); l(6f, 18f) }
+            Glyph.Check -> { m(5.5f, 12.5f); l(10f, 17f); l(18.5f, 7.5f) }
+            // An exclamation mark on its own: something wants a look.
+            Glyph.Alert -> { m(12f, 5.5f); l(12f, 13.5f); m(12f, 18.2f); l(12f, 18.4f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }
         }
         // Glyphs made of straight segments get their corners rounded off, so the house, the envelope and the chart line read as soft shapes.

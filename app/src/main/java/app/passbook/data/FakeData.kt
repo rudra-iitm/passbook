@@ -42,7 +42,8 @@ object FakeData {
     private class Demo(val id: Long, val bank: String, val institution: String, val kind: String, val masked: String, val balanceMinor: Long)
     private val demoAccounts = listOf(
         Demo(1, "kaveribank", "Kaveri Bank", "bank", "4821", 14231840),
-        Demo(2, "sahyadribank", "Sahyadri Bank", "bank", "0937", 6490500),
+        // High enough that, worked back through three months of salary in and transfers out, it never reads as overdrawn.
+        Demo(2, "sahyadribank", "Sahyadri Bank", "bank", "0937", 28490500),
         Demo(3, "malabarcard", "Malabar", "card", "7716", -2364075),
     )
 
@@ -64,7 +65,7 @@ object FakeData {
         dao.insertAccounts(
             listOf(
                 Account(1, "Kaveri Bank Savings", "bank", "4821", 14231840, now.ms(), "statement plus alerts since", lastStatementEnd.atTime(23, 59).ms()),
-                Account(2, "Sahyadri Bank Salary", "bank", "0937", 6490500, now.minusDays(9).withHour(10).withMinute(14).ms(), "statement plus alerts since", lastStatementEnd.atTime(23, 59).ms()),
+                Account(2, "Sahyadri Bank Salary", "bank", "0937", 28490500, now.ms(), "statement plus alerts since", lastStatementEnd.atTime(23, 59).ms()),
                 Account(3, "Malabar Card", "card", "7716", -2364075, now.minusDays(1).withHour(21).withMinute(31).ms(), "statement plus alerts since", lastStatementEnd.atTime(23, 59).ms()),
             )
         )
@@ -77,8 +78,11 @@ object FakeData {
 
             add(dao, 2, ym.atDay(1).atTime(10, 30), 10500000, "Lakeshore Software Pvt Ltd", 8, "NEFT", "SAL${ym.monthValue}0937", inStatement, "NEFT CR LAKESHORE SOFTWARE PVT LTD SALARY")
             add(dao, 1, ym.atDay(1).atTime(9, 5), -1800000, "R. Krishnan", 1, "UPI", ref(rnd), inStatement, "VPA rkrishnan@syb")
-            add(dao, 2, ym.atDay(2).atTime(11, 0), -4000000, "To Kaveri Bank ··4821", 9, "IMPS", ref(rnd), inStatement, "IMPS TO KAVERI BANK 4821 SELF")
-            add(dao, 1, ym.atDay(2).atTime(11, 1), 4000000, "From Sahyadri Bank ··0937", 9, "IMPS", ref(rnd), inStatement, "IMPS FROM SAHYADRI BANK 0937 SELF")
+            // Not on the 1st of a month: the sample ledger holds nothing dated after today.
+            if (lastDay >= 2) {
+                add(dao, 2, ym.atDay(2).atTime(11, 0), -4000000, "To Kaveri Bank ··4821", 9, "IMPS", ref(rnd), inStatement, "IMPS TO KAVERI BANK 4821 SELF")
+                add(dao, 1, ym.atDay(2).atTime(11, 1), 4000000, "From Sahyadri Bank ··0937", 9, "IMPS", ref(rnd), inStatement, "IMPS FROM SAHYADRI BANK 0937 SELF")
+            }
             if (lastDay >= 5) {
                 // The card bill, seen from both sides as both statements print it: leaving the bank, and arriving on the card.
                 val r = ref(rnd)

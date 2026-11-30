@@ -2,6 +2,9 @@ package app.passbook.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,7 +50,7 @@ private fun title(d: StatementDoc): String {
 
 /** Statements that arrived by email: which are read, which add up, and which still need a password from the owner. */
 @Composable
-fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
+fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> Unit)? = null) {
     val c = LocalPb.current
     val app = LocalContext.current.applicationContext as PassbookApp
     val dao = remember(app) { app.statements.dao() }
@@ -110,7 +113,11 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
         Gap(PbSpace.s4); Rule()
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             for (d in if (showAll) real else real.take(3)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                // A statement that was read opens the proof page, where it is set out as a sum.
+                val opens = openProof != null && d.status == StatementDoc.READ && d.accountKind != Statements.HOLDINGS
+                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8)
+                    .then(if (opens) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "See how it adds up") { openProof!!() } else Modifier)
+                    .padding(vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                     Column(Modifier.weight(1f)) {
                         T(title(d), PbType.bodyStrong, maxLines = 1)
                         val line = when (d.status) {
@@ -129,11 +136,17 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
                         d.status == StatementDoc.READ && d.balanced == false -> Pill("Check", PillTone.Stale)
                         d.status == StatementDoc.FAILED -> Pill("Failed", PillTone.Error)
                         d.status == StatementDoc.LOCKED || d.status == StatementDoc.WRONG -> Pill("Locked", PillTone.Stale)
+                        d.status == StatementDoc.READ && d.balanced == true && d.accountKind != Statements.HOLDINGS -> ProofMark(ProofTone.Ok, 18.dp)
                         else -> {}
                     }
+                    if (opens) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
                 }
                 Rule()
             }
+        }
+        if (openProof != null && real.any { it.status == StatementDoc.READ && it.accountKind != Statements.HOLDINGS }) {
+            Gap(PbSpace.s2)
+            QuietButton("See how each one adds up", openProof)
         }
         if (real.size > 3 && !full) {
             Gap(PbSpace.s2)

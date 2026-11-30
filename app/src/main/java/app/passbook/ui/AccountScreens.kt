@@ -49,7 +49,7 @@ private fun provenance(a: Account): String = when {
  * comes from, and its transactions. Touch the chart to read the balance on any day.
  */
 @Composable
-fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long) -> Unit, openProof: (Long) -> Unit = {}) {
     val c = LocalPb.current
     val account by remember(id) { dao.account(id) }.collectAsStateWithLifecycle(null)
     val loadedRows by remember(id) { dao.accountTxns(id) }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
@@ -150,8 +150,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                     mineDocs.any { it.balanced == false } -> "${mineDocs.size} read · ${mineDocs.count { it.balanced == false }} not adding up"
                     provedTo != null -> "${mineDocs.size} read · adds up to ${provedTo.short()}"
                     else -> "${mineDocs.size} read · no totals to check"
-                }, subtitleColor = if (mineDocs.any { it.balanced == false }) c.stale else null,
-                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size} rows", PbType.caption, c.inkMuted) })
+                }, subtitleColor = if (mineDocs.any { it.balanced == false }) c.stale else null, onClick = { openProof(a.id) },
+                    leading = { ProofMark(when { mineDocs.any { it.balanced == false } -> ProofTone.Off; provedTo != null -> ProofTone.Ok; else -> ProofTone.Unknown }) },
+                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size} rows", PbType.caption, c.inkMuted); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             }
         }
         if (rows.isNotEmpty()) {
