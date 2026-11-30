@@ -19,7 +19,7 @@ object Gmail {
     private const val BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 
     /** Senders to look for. Matching is by address fragment, so new domains of the same institution are caught. */
-    val senderHints = listOf("bankofbaroda", "bobcard", "hdfcbank", "hdfc.bank", "axisbank", "axis.bank", "icicibank", "icici.bank", "groww")
+    val senderHints = listOf("bankofbaroda", "bobcard", "hdfcbank", "hdfc.bank", "axisbank", "axis.bank", "icicibank", "icici.bank", "groww") + Institutions.hints
 
     /** Upper bound on message ids listed in one sync: far above four months of bank mail, there so a paging fault cannot loop forever. */
     private const val LIST_CAP = 5000

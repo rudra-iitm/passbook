@@ -15,6 +15,30 @@ object Institutions {
         "bankofbaroda.com" to "Bank of Baroda", "bankofbaroda.co.in" to "Bank of Baroda", "bankofbaroda.in" to "Bank of Baroda", "bobcard.co.in" to "Bank of Baroda", "bobcard.in" to "Bank of Baroda", "groww.in" to "Groww")
 
     /**
+     * More banks and card issuers, by the domains they send from. No wording of theirs has been checked against real mail, so
+     * their alerts are read by Gemini and by the cautious general reader ([Readers.general]), never by a bank-specific rule.
+     */
+    private val more = listOf(
+        "sbi.co.in" to "State Bank of India", "onlinesbi.sbi" to "State Bank of India", "sbicard.com" to "SBI Card",
+        "kotak.com" to "Kotak Mahindra Bank", "yesbank.in" to "Yes Bank", "idfcfirstbank.com" to "IDFC FIRST Bank", "indusind.com" to "IndusInd Bank",
+        "pnb.co.in" to "Punjab National Bank", "federalbank.co.in" to "Federal Bank", "unionbankofindia.co.in" to "Union Bank of India",
+        "canarabank.com" to "Canara Bank", "idbi.co.in" to "IDBI Bank", "idbibank.in" to "IDBI Bank", "bankofindia.co.in" to "Bank of India",
+        "indianbank.co.in" to "Indian Bank", "indianbank.in" to "Indian Bank", "aubank.in" to "AU Small Finance Bank", "rblbank.com" to "RBL Bank",
+        "hsbc.co.in" to "HSBC", "sc.com" to "Standard Chartered", "americanexpress.com" to "American Express", "aexp.com" to "American Express",
+    )
+    /** Under .bank.in these banks are known by the exact label in front of it, since one bank's name can sit inside another's. */
+    private val labels = mapOf(
+        "sbi" to "State Bank of India", "onlinesbi" to "State Bank of India", "kotak" to "Kotak Mahindra Bank", "yesbank" to "Yes Bank", "yes" to "Yes Bank",
+        "idfcfirstbank" to "IDFC FIRST Bank", "idfcfirst" to "IDFC FIRST Bank", "indusind" to "IndusInd Bank", "pnb" to "Punjab National Bank",
+        "federalbank" to "Federal Bank", "federal" to "Federal Bank", "unionbankofindia" to "Union Bank of India", "unionbank" to "Union Bank of India",
+        "canarabank" to "Canara Bank", "canara" to "Canara Bank", "idbibank" to "IDBI Bank", "idbi" to "IDBI Bank", "bankofindia" to "Bank of India",
+        "indianbank" to "Indian Bank", "aubank" to "AU Small Finance Bank", "rblbank" to "RBL Bank", "rbl" to "RBL Bank", "hsbc" to "HSBC", "sc" to "Standard Chartered",
+    )
+    /** What Gmail is asked for: one word of each sender's address. */
+    val hints: List<String> = listOf("sbi.co.in", "onlinesbi", "sbicard", "kotak", "yesbank", "idfcfirstbank", "indusind", "pnb.co.in", "federalbank", "unionbankofindia",
+        "canarabank", "idbi", "bankofindia", "indianbank", "aubank", "rblbank", "hsbc.co.in", "sc.com", "americanexpress", "aexp")
+
+    /**
      * The institution a sender's address belongs to, or null when the address is not one of theirs. The whole domain is checked, not a
      * fragment of it: "hdfcbank@anything.example" and "hdfcbank.example.com" are nobody. Under .bank.in, a registry only regulated
      * banks can register in, the bank's name within the domain is enough; everywhere else the domain must be one listed above.
@@ -22,8 +46,8 @@ object Institutions {
     fun of(sender: String): String? {
         if (sender.count { it == '@' } != 1) return null
         val d = sender.substringAfter("@").lowercase().trim().trimEnd('.')
-        if (d.endsWith(".bank.in")) return d.removeSuffix(".bank.in").let { name -> known.firstOrNull { it.first != "groww" && name.contains(it.first) }?.second }
-        return domains.firstOrNull { d == it.first || d.endsWith("." + it.first) }?.second
+        if (d.endsWith(".bank.in")) return d.removeSuffix(".bank.in").let { name -> labels[name.substringAfterLast('.')] ?: known.firstOrNull { it.first != "groww" && name.contains(it.first) }?.second }
+        return (domains + more).firstOrNull { d == it.first || d.endsWith("." + it.first) }?.second
     }
 }
 
@@ -52,8 +76,47 @@ object Readers {
         val text = body.replace(Regex("[\\s\\u00A0\\u200B\\u200C\\uFEFF]+"), " ").trim()
         return when {
             // Who sent it is decided by the full sender domain; mail that only mentions a bank in its address is not read at all.
-            else -> when (Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); else -> null }
+            else -> when (val who = Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); null -> null; else -> general(who, text) }
         }
+    }
+
+    // ---- Any other bank ----
+
+    private const val MONEY = """(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
+    private const val DIGITS = """(?:a/c|acct?|account|card)(?: no\.?| number)?[ :]*(?:ending(?: with| in)?[ :]*)?(?:[Xx*]+[ -]?)*([0-9]{3,6})\b"""
+    private const val MOVED = """(debited|credited|spent|withdrawn|deposited)"""
+    /** "INR 450.00 debited from A/c XX1234": the amount, then what happened, then the account, in one sentence. */
+    private val amountFirst = Regex("(?i)$MONEY (?:has been |is |was |have been )?$MOVED\\b[^.]{0,90}?$DIGITS")
+    /** "Your A/c XX1234 is debited for Rs 450.00": the account, then what happened, then the amount. */
+    private val accountFirst = Regex("(?i)$DIGITS[^.]{0,60}?\\b$MOVED\\b[^.]{0,40}?$MONEY")
+    private val anyDate = Regex("""\b(\d{2})[-/](\d{2}|[A-Za-z]{3})[-/](\d{4}|\d{2})\b""")
+    private val anyRef = Regex("""(?i)(?:ref(?:erence)?(?: no\.?| number)?|rrn|utr)[ :.#-]*([0-9]{9,18})\b""")
+    private val months3 = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+    /**
+     * A reader for banks whose wording has not been seen. It accepts only a sentence that states all of: an amount with its
+     * currency, whether it was debited or credited, the last digits of the account or card, and a date written out nearby.
+     * Anything less is left for the other readers; a payee is never guessed. Deliberately narrow: a missed alert is caught by a
+     * statement or by Gemini, a wrong one would put false money in the ledger.
+     */
+    internal fun general(institution: String, t: String): Reading? {
+        val a = amountFirst.find(t); val b = accountFirst.find(t)
+        val (span, amount, verb, last4) = when {
+            a != null -> listOf(a.value, a.groupValues[1], a.groupValues[2], a.groupValues[3])
+            b != null -> listOf(b.value, b.groupValues[3], b.groupValues[2], b.groupValues[1])
+            else -> return null
+        }
+        val at = t.indexOf(span)
+        val near = t.substring((at - 40).coerceAtLeast(0), (at + span.length + 140).coerceAtMost(t.length))
+        val d = anyDate.find(near) ?: return null
+        val month = d.groupValues[2].toIntOrNull() ?: (months3.indexOf(d.groupValues[2].lowercase()) + 1).takeIf { it > 0 } ?: return null
+        val year = d.groupValues[3].toInt().let { if (it < 100) 2000 + it else it }
+        val day = runCatching { LocalDate.of(year, month, d.groupValues[1].toInt()) }.getOrNull() ?: return null
+        val out = verb.lowercase() in setOf("debited", "spent", "withdrawn")
+        val card = Regex("(?i)credit card").containsMatchIn(near)
+        val mode = when { Regex("(?i)\\bUPI\\b").containsMatchIn(near) -> "UPI"; Regex("(?i)\\bATM\\b").containsMatchIn(near) -> "ATM"; card -> "CARD"; else -> "OTHER" }
+        return BankTxn(if (card && !institution.endsWith("Card")) "$institution Card" else institution, if (card) "card" else "bank", last4, signed(amount, out), null, day, null, null, mode,
+            anyRef.find(near)?.groupValues?.get(1), near.trim())
     }
 
     // ---- Axis Bank ----
