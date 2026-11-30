@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,6 +16,16 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
+    signingConfigs {
+        // Never in the repository: keystore.properties names a keystore file and its passwords, and both stay on this machine.
+        val props = rootProject.file("keystore.properties").takeIf { it.exists() }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+        if (props != null) create("release") {
+            storeFile = rootProject.file(props.getProperty("storeFile"))
+            storePassword = props.getProperty("storePassword")
+            keyAlias = props.getProperty("keyAlias")
+            keyPassword = props.getProperty("keyPassword")
+        }
+    }
     buildTypes {
         // The debug build with the debugger switched off, signed with the debug key: what the app's speed is really like.
         // Debuggable builds run Compose several times slower, so smoothness is judged on this one.
@@ -21,8 +33,19 @@ android {
             initWith(getByName("debug"))
             isDebuggable = false
             matchingFallbacks.add("debug")
+            // Shrunk exactly as the release build is, so what R8 does to the app can be run and checked without a release key.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-        release { isMinifyEnabled = false }
+        // The build for everyday use: unused code and resources are stripped and names shortened. It is signed with your own key
+        // when keystore.properties is present (see RELEASE.md); without that file it is built unsigned, so the build still checks.
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
