@@ -45,7 +45,7 @@ private fun title(d: StatementDoc): String {
     if (d.accountKind == Statements.HOLDINGS) return "Groww holdings"
     val bank = d.institution ?: Institutions.of(d.sender) ?: d.sender.substringAfter("@")
     val card = d.accountKind == "card" || (d.accountKind == null && d.subject.contains("card", ignoreCase = true))
-    return bank + (if (card) " card" else " account") + (d.last4?.let { " ··$it" } ?: "")
+    return bank + (if (card) " card" else " account") + (d.last4?.let { " " + Masked.digits(it) } ?: "")
 }
 
 /** Statements that arrived by email: which are read, which add up, and which still need a password from the owner. */

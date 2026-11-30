@@ -441,7 +441,7 @@ private fun EmailCard(row: EmailWithReading) {
             Gap(PbSpace.s3)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Amount(row.readAmountMinor, PbType.amountLg, Modifier.weight(1f), showSign = row.readKind == "txn")
-                if (!row.readLast4.isNullOrEmpty()) T("··${row.readLast4}", PbType.bodyStrong, c.inkMuted)
+                if (!row.readLast4.isNullOrEmpty()) T(Masked.digits(row.readLast4), PbType.bodyStrong, c.inkMuted)
             }
             val what = when (row.readKind) { "txn" -> row.readPayee; "fund" -> row.readScheme; else -> "Balance stated in the email" }
             if (!what.isNullOrBlank()) T(what, PbType.body, c.inkMuted, maxLines = 2)

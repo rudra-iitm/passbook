@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -266,10 +267,13 @@ fun HomeScreen(
                 if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
                 Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                 // Three figures, one question each: what came in, what went out, what was put away.
-                Row {
-                    Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f), tint = c.gain)
-                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f), tint = c.loss)
-                    Stat(investedMinor, "Invested", Modifier.weight(1f), tint = c.accent)
+                // Three to a line when they fit; at large text sizes they wrap rather than run into each other.
+                val statMin = 100.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s3), maxItemsInEachRow = 3) {
+                    Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f).widthIn(min = statMin), tint = c.gain)
+                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f).widthIn(min = statMin), tint = c.loss)
+                    Stat(investedMinor, "Invested", Modifier.weight(1f).widthIn(min = statMin), tint = c.accent)
                 }
             }
         } }

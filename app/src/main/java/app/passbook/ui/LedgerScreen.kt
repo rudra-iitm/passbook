@@ -174,29 +174,29 @@ private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color) {
     val c = LocalPb.current
     var top by remember { mutableFloatStateOf(0f) }
     Column(
+        // A block with the medium radius, its words set in from its edge as the cards' are, so it lines up with the cards below.
         Modifier.fillMaxWidth().onGloballyPositioned { top = it.positionInRoot().y }
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md))
             .drawBehind {
                 val end = 600.dp.toPx()
                 drawRect(Brush.verticalGradient(0f to tone, (200f / 600f) to lerp(c.bg, tone, 0.55f), 1f to c.bg, startY = -top, endY = end - top))
             }
             .semantics { heading() },
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-            T(Dates.monthYear(month), PbType.bodyStrong, modifier = Modifier.weight(1f), maxLines = 1)
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
+            T(Dates.monthYear(month), PbType.bodyStrong, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1)
             T("${list.size} transaction${if (list.size == 1) "" else "s"}${if (list.all { it.inStatement }) " · in statement" else ""}", PbType.caption, c.inkMuted, maxLines = 1)
         }
-        Rule()
     }
 }
 
 @Composable
 private fun MonthHeaderSkeleton() {
     Column(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
-        Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Bone(120.dp, 14.dp) }
             Bone(96.dp, 10.dp)
         }
-        Rule()
     }
 }
 

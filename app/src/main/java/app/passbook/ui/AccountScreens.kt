@@ -26,7 +26,7 @@ import kotlin.math.abs
 
 private val kindWords = setOf("card", "savings", "current", "salary", "account")
 internal fun bankOf(a: Account): String = Brands.bank(a.name)?.name ?: a.name.trim().split(" ").dropLastWhile { it.lowercase() in kindWords }.joinToString(" ").ifEmpty { a.name }
-internal fun accountLine(a: Account): String = (if (a.kind == "card") "Card" else "Account") + if (a.masked.isNotEmpty()) " ··${a.masked}" else ""
+internal fun accountLine(a: Account): String = (if (a.kind == "card") "Card" else "Account") + if (a.masked.isNotEmpty()) " " + Masked.digits(a.masked) else ""
 
 /**
  * Every bank account, opened from Profile's "Accounts": each with its balance and whether its statements add up, each opening its
@@ -152,7 +152,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 }
                 // [copy] is what goes to the clipboard: the digits themselves, not the dots drawn in front of them.
                 @Composable fun line(label: String, value: String, copy: String? = null) = DetailLine(label, value, copy)
-                line(if (card) "Card ending" else "Account ending", "•••• ${a.masked}", copy = a.masked.takeIf { it.any(Char::isDigit) })
+                line(if (card) "Card ending" else "Account ending", Masked.digits(a.masked), copy = a.masked.takeIf { it.any(Char::isDigit) })
                 line("Bank", bankOf(a), copy = bankOf(a))
                 line("Type", if (card) "Credit card" else "Bank account")
                 line(if (card) "Owed from" else "Balance from", (a.balanceSource ?: "not known yet").replaceFirstChar { it.uppercase() })

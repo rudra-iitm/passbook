@@ -156,7 +156,7 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
         items(cards.size, key = { "card-${cards[it].account.id}" }) { i ->
             val v = cards[i]
             Card(padded = false, onClick = { openCard(v.account.id) }) {
-                ValueRow(v.name, "•• ${v.account.masked}", leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
+                ValueRow(v.name, Masked.digits(v.account.masked), leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
                     if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
@@ -213,7 +213,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                     Logo(Brands.bank(v.account.name), v.account.name, size = 32.dp)
                     T(bankOf(v.account), PbType.bodyStrong, c.ink)
                 }
-                T("••  ${v.account.masked}", PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
+                T(Masked.digits(v.account.masked), PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
                 Column(Modifier.align(Alignment.BottomStart)) {
                     T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
                     if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)

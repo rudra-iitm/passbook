@@ -43,7 +43,7 @@ import java.util.Locale
 object ManualForm {
     /** An account an entry can sit under: cash, or one the app already knows. */
     data class Where(val name: String, val kind: String, val masked: String) {
-        val label: String get() = if (masked.isEmpty()) name else "$name ··$masked"
+        val label: String get() = if (masked.isEmpty()) name else "$name " + Masked.digits(masked)
         companion object { val Cash = Where(Manual.CASH, Manual.KIND_CASH, "") }
     }
 

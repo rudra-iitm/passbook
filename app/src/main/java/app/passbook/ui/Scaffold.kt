@@ -105,8 +105,13 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
     // each still announced by name.
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     val named = config.screenWidthDp >= 340 + ((config.fontScale - 1f).coerceAtLeast(0f) * 160).toInt()
+    // With names shown, the bar keeps one width on every tab: the tab you are on takes what the three icons leave, so the bar does
+    // not grow and shrink as you move between "Home" and "Transactions".
+    val pill = 56.dp; val gap = 2.dp; val inset = 6.dp
+    val barWidth = minOf(348.dp, (config.screenWidthDp - 32).dp)
+    val wide = barWidth - inset * 2 - pill * (Tab.entries.size - 1) - gap * (Tab.entries.size - 1)
     Row(
-        modifier.clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
+        (if (named) modifier.width(barWidth) else modifier).clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
             .padding(6.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -114,12 +119,14 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
             val on = tab.route == current
             val fill by androidx.compose.animation.animateColorAsState(if (on) c.ink else Color.Transparent, PbMotion.effects(), label = "tab-fill")
             val ink by androidx.compose.animation.animateColorAsState(if (on) c.bg else c.inkMuted, PbMotion.effects(), label = "tab-ink")
+            // Every tab moves on the same spring, so the widths always add up to the bar's and its edge stays still.
+            val w by androidx.compose.animation.core.animateDpAsState(if (on) wide else pill, PbMotion.spatial(), label = "tab-width")
             Row(
                 Modifier.height(PbSpace.s8).clip(CircleShape).background(fill)
                     .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab, onClick = { onSelect(tab) })
                     .semantics { contentDescription = tab.label }
-                    .animateContentSizeSpring()
-                    .widthIn(min = 56.dp).padding(horizontal = if (on && named) 18.dp else 16.dp),
+                    .then(if (named) Modifier.width(w) else Modifier.animateContentSizeSpring().widthIn(min = pill))
+                    .padding(horizontal = if (on && named) 18.dp else 16.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
