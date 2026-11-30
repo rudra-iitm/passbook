@@ -55,7 +55,7 @@ data class BillTxn(
     val payeeKey: String? get() = keyOf(payeeRaw ?: payee)
     val isOwnTransfer: Boolean get() = categorySource == "transfer" || categoryName == "Own transfer"
     /** Money sent to a person rather than a business, as far as the category says. */
-    val isPerson: Boolean get() = categoryName == "Family and friends"
+    val isPerson: Boolean get() = categoryName == "Family and friends" || categoryName == "People"
 
     companion object {
         fun keyOf(text: String?): String? = text?.trim()?.lowercase()?.replace(Regex("\\s+"), " ")?.ifEmpty { null }

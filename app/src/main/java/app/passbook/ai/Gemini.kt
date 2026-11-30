@@ -13,7 +13,7 @@ private const val FIELDS = """type (transaction | balance | fund_purchase | none
 private fun rules(): String = """
 A transaction is money that has actually moved in or out of the reader's own account or card. A balance is a statement of available balance. A fund_purchase is a confirmation that mutual fund units were allocated. Everything else (offers, OTPs, set-up confirmations, notices, reports, failed or declined payments) is none.
 Copy numbers exactly as they appear. Never calculate, round or guess a number. If a field is not in the email, leave it empty.
-For an outgoing transaction choose category from: ${Categories.outgoing.joinToString(", ")}. For an incoming one choose from: ${Categories.incoming.joinToString(", ")}. Leave category empty if unsure. Money sent to a person is "Family and friends".
+For an outgoing transaction choose category from: ${Categories.outgoing.joinToString(", ")}. For an incoming one choose from: ${Categories.incoming.joinToString(", ")}. Leave category empty if unsure. Money sent to a person is "People".
 """.trim()
 
 private fun emailText(e: Email): String = Verify.normalise(e).take(1400)

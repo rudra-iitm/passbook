@@ -189,6 +189,33 @@ object SyncWork {
 
 private const val PREFS = "passbook-sync"
 
+/**
+ * The first day the owner wants in the ledger, chosen when Gmail is first connected and changeable afterwards.
+ * It limits two things: how far back Gmail is asked for mail, and which payments the ledger keeps. Stored emails are never
+ * deleted by it, so moving the day earlier again brings back what was hidden without a new download.
+ */
+object SyncStart {
+    private const val KEY = "startDay"
+    private val IST: java.time.ZoneId = java.time.ZoneId.of("Asia/Kolkata")
+    /** Gmail keeps mail for years, but a sync that reads thousands of emails is a different job; two years is the furthest offered. */
+    const val MAX_DAYS = 730
+    val day = MutableStateFlow<java.time.LocalDate?>(null)
+
+    fun load(context: Context) { day.value = get(context) }
+    fun get(context: Context): java.time.LocalDate? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(java.time.LocalDate::ofEpochDay)
+    fun set(context: Context, value: java.time.LocalDate) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY, value.toEpochDay()).apply()
+        day.value = value
+    }
+
+    /** How many days back Gmail must be asked to cover everything from [from] to [today], both included. */
+    internal fun daysBack(from: java.time.LocalDate, today: java.time.LocalDate): Int = (today.toEpochDay() - from.toEpochDay() + 1).toInt().coerceIn(1, MAX_DAYS)
+    fun daysBack(context: Context): Int? = get(context)?.let { daysBack(it, java.time.LocalDate.now(IST)) }
+    /** The ceiling on emails listed in one sync grows with the window: about six bank emails a day, never fewer than the old 400. */
+    internal fun maxEmails(days: Int): Int = (days * 6).coerceIn(400, 4000)
+}
+
 private fun saveOutcome(context: Context, o: SyncOutcome) {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         .putLong("o.at", o.at).putBoolean("o.fetched", o.fetched).putInt("o.found", o.emailsFound).putInt("o.new", o.emailsNew)
@@ -282,7 +309,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         SyncState.step.value = SyncStep.Updating
         // One transaction: the ledger is never seen half rebuilt, and screens do not flicker through an empty state.
-        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao()) }
+        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext)) }
         // Payees the ledger could not place are put to Gemini Nano, on the phone, when it is there and the app is in front.
         // Its answers are stored, so the ledger is built once more to take them in; a failure here costs nothing but the labels.
         if (rebuilt != null && rebuilt.unsettled.isNotEmpty()) {
@@ -290,7 +317,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val placed = try { app.passbook.ai.PayeeJudge.run(dao, rebuilt.unsettled, rebuilt.settled) { done, total -> SyncState.reader.value = Pipeline.Status.Working(done, total, "on-device Gemini") } }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Payee judge stopped: ${e.javaClass.simpleName}"); 0 }
             SyncState.reader.value = shown
-            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao()) } ?: rebuilt
+            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext)) } ?: rebuilt
         }
         if (rebuilt != null) statements.forEach { sdao.setCounts(it.docId, rebuilt.matched[it.docId] ?: 0, rebuilt.added[it.docId] ?: 0) }
         // HOOK(lead): refresh fund prices here, after the ledger and fund purchases are rebuilt — e.g. Prices.refresh(...).
@@ -373,10 +400,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: java.io.IOException) { /* the sync below reports a dropped connection in its own words */ }
         val live: String = token
         return try {
-            val r = Gmail.sync(live, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
+            // The owner's chosen first day decides how far back Gmail is asked; without one, the old fixed windows apply.
+            val back = SyncStart.daysBack(applicationContext)
+            val r = if (back == null) Gmail.sync(live, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
+                else Gmail.sync(live, dao, days = back, max = SyncStart.maxEmails(back)) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
             // Statement PDFs are a bonus on top of the alerts: a failure here never fails the sync.
             SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding)
-            try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao()) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
+            try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao(), days = back) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Statement fetch stopped: ${e.javaClass.simpleName}") }
             finally { SyncState.phase.value = null }
             val now = System.currentTimeMillis()

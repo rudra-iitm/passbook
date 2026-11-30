@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
             "files" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.phase.value = app.passbook.sync.SyncPhase(app.passbook.sync.SyncPhase.Kind.Parsing, fraction = 0.6f, name = "Sample statement") }
             "ledger" -> SyncState.step.value = app.passbook.sync.SyncStep.Updating
         }
+        app.passbook.sync.SyncStart.load(this)
         hasKey = secrets.geminiKey != null
         setContent {
             val gmail by SyncState.gmail.collectAsState()

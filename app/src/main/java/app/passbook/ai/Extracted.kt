@@ -19,7 +19,7 @@ data class Extracted(
 )
 
 object Categories {
-    val outgoing = listOf("Groceries", "Eating out", "Transport", "Shopping", "Health", "Subscriptions", "Bills", "Travel", "Entertainment", "Rent", "Investment", "Family and friends", "Fees and charges", "Card payment")
+    val outgoing = listOf("Groceries", "Eating out", "Transport", "Shopping", "Health", "Subscriptions", "Bills", "Travel", "Entertainment", "Rent", "Investment", "People", "Fees and charges", "Card payment")
     val incoming = listOf("Salary", "Refund", "Other income")
     val all = outgoing + incoming
 }

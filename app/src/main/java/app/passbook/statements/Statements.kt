@@ -42,10 +42,13 @@ object Statements {
     }
 
     /** Downloads statement PDFs not seen before. Returns how many were added. */
-    suspend fun fetch(context: Context, token: String, dao: StatementDao, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
+    suspend fun fetch(context: Context, token: String, dao: StatementDao, days: Int? = null, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
         val known = dao.emailIds().toSet()
         var added = 0
-        val mails = Gmail.statementMails(token, known).map { it to false } + Gmail.holdingMails(token, known).map { it to true }
+        // With a chosen first day, statements are looked for no further back than that. A holdings statement is a snapshot, so the
+        // newest one is wanted however recent the first day is.
+        val mails = (if (days == null) Gmail.statementMails(token, known) else Gmail.statementMails(token, known, days = days)).map { it to false } +
+            (if (days == null) Gmail.holdingMails(token, known) else Gmail.holdingMails(token, known, days = maxOf(days, 45))).map { it to true }
         val total = mails.sumOf { it.first.pdfs.size }
         for ((m, holdings) in mails) {
             val e = m.email

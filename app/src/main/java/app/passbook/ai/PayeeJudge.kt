@@ -37,7 +37,7 @@ object PayeeJudge {
         "You sort the payees of one person's Indian bank account into categories. " +
             (if (q.outgoing) "The person paid this payee." else "This payee paid the person.") +
             " Answer with exactly one category from the list, copied as written, and nothing else. " +
-            "A person's name with no sign of a business is \"${if (q.outgoing) "Family and friends" else "Other income"}\". If the name does not tell you, answer Unsure."
+            "A person's name with no sign of a business is \"${if (q.outgoing) "People" else "Other income"}\". If the name does not tell you, answer Unsure."
 
     internal fun prompt(q: Question, examples: List<Example>): String = buildString {
         append("## Categories\n").append(allowed(q).joinToString("\n")).append("\nUnsure\n\n")

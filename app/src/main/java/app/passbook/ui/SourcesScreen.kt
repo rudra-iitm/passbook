@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -171,6 +173,11 @@ fun SourcesScreen(
     val busy = tapped || engaged
     val view = syncView(status, reader, step, starting = busy, outcome = outcome)
     val sync = { if (!busy) { tapped = true; onSync() } }
+    // The first day wanted in the ledger. It is asked for once, before Gmail is first connected, and can be changed from the row below.
+    val context = LocalContext.current
+    val startDay by app.passbook.sync.SyncStart.day.collectAsStateWithLifecycle()
+    var askingStart by remember { mutableStateOf(false) }
+    val firstConnect = count == 0 && !needsApproval && view !is SyncView.Failed
     val readAgain = { if (!busy) { tapped = true; onReadAgain() } }
 
     Screen(c.toneSources, "Sources", root = true) {
@@ -214,7 +221,7 @@ fun SourcesScreen(
                 // While a run is going there is nothing to press, so there is no button; the block above shows the work.
                 if (view !is SyncView.Working) {
                     Gap(PbSpace.s4)
-                    PrimaryButton(when { needsApproval -> "Approve Gmail access"; view is SyncView.Failed -> "Retry"; count > 0 -> "Sync now"; else -> "Connect Gmail" }, sync, enabled = !busy)
+                    PrimaryButton(when { needsApproval -> "Approve Gmail access"; view is SyncView.Failed -> "Retry"; count > 0 -> "Sync now"; else -> "Connect Gmail" }, { if (firstConnect && startDay == null) askingStart = true else sync() }, enabled = !busy)
                 }
             }
         }
@@ -228,12 +235,82 @@ fun SourcesScreen(
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
                     leading = { IconTile(Glyph.Scan, PbData.hues(c)[0]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                Rule()
+                ValueRow("Start from", startDay?.let { startFormat.format(it) } ?: "Not chosen: the last four months of mail", onClick = { askingStart = true },
+                    leading = { IconTile(Glyph.Clock, PbData.hues(c)[2]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 if (senders.isNotEmpty()) {
                     Rule()
                     ValueRow("Senders", "${plural(senders.size, "sender")} · ${plural(count, "email")}", onClick = openSenders,
                         leading = { IconTile(Glyph.Mail, PbData.hues(c)[3]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
             }
+        }
+    }
+    if (askingStart) StartFromSheet(startDay, connecting = firstConnect, onDismiss = { askingStart = false }) { picked ->
+        app.passbook.sync.SyncStart.set(context, picked); askingStart = false
+        // A first connect carries on to Google's sign-in; a change is applied by the next sync, started here when Gmail is already connected.
+        if (firstConnect || count > 0) sync()
+    }
+}
+
+private val startFormat: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH)
+
+/** The first-day choices offered: the start of this month, and of the month two, five and eleven months back. Pure, so it is tested. */
+internal fun startChoices(today: java.time.LocalDate): List<Pair<String, java.time.LocalDate>> =
+    listOf("This month" to 0L, "Last 3 months" to 2L, "Last 6 months" to 5L, "Last 12 months" to 11L).map { (label, back) -> label to today.withDayOfMonth(1).minusMonths(back) }
+
+/**
+ * Asks where the ledger should begin. Mail before the chosen day is not fetched and payments before it are left out.
+ * Shown before Gmail is first connected ([connecting]) and from the "Start from" row afterwards.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun StartFromSheet(current: java.time.LocalDate?, connecting: Boolean, onDismiss: () -> Unit, onPick: (java.time.LocalDate) -> Unit) {
+    val c = LocalPb.current
+    val today = remember { java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")) }
+    val earliest = today.minusDays(app.passbook.sync.SyncStart.MAX_DAYS - 1L)
+    var chosen by remember { mutableStateOf(current ?: startChoices(today)[1].second) }
+    var picking by remember { mutableStateOf(false) }
+    val choices = startChoices(today)
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
+        Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
+            T("Start from", PbType.section)
+            Gap(PbSpace.s1)
+            T("Passbook reads bank mail from this day on. Earlier mail is not fetched and earlier payments are left out. You can change this later.", PbType.body, c.inkMuted)
+            Gap(PbSpace.s3)
+            Column(Modifier.selectableGroup()) {
+                choices.forEach { (label, day) -> StartRow(label, "From " + startFormat.format(day), chosen == day) { chosen = day } }
+                val custom = choices.none { it.second == chosen }
+                StartRow("Pick a date", if (custom) "From " + startFormat.format(chosen) else "Any day in the last two years", custom) { picking = true }
+            }
+            Gap(PbSpace.s4)
+            PrimaryButton(if (connecting) "Continue to Gmail" else "Save", { onPick(chosen) })
+        }
+    }
+    if (picking) {
+        val utc = java.time.ZoneOffset.UTC
+        val state = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = chosen.atStartOfDay(utc).toInstant().toEpochMilli(),
+            selectableDates = object : androidx.compose.material3.SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = java.time.Instant.ofEpochMilli(utcTimeMillis).atZone(utc).toLocalDate().let { it >= earliest && it <= today }
+                override fun isSelectableYear(year: Int): Boolean = year in earliest.year..today.year
+            })
+        androidx.compose.material3.DatePickerDialog(onDismissRequest = { picking = false },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { state.selectedDateMillis?.let { chosen = java.time.Instant.ofEpochMilli(it).atZone(utc).toLocalDate() }; picking = false }) { androidx.compose.material3.Text("Choose") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { picking = false }) { androidx.compose.material3.Text("Cancel") } },
+        ) { androidx.compose.material3.DatePicker(state) }
+    }
+}
+
+@Composable
+private fun StartRow(title: String, caption: String, selected: Boolean, onClick: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).padding(horizontal = PbSpace.s2),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { T(title, PbType.bodyStrong); T(caption, PbType.caption, c.inkMuted) }
+        // A filled dot in a ring for the chosen one, an empty ring otherwise.
+        Box(Modifier.size(22.dp).clip(CircleShape).background(if (selected) c.ink else c.surfaceRaised), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(if (selected) 8.dp else 18.dp).clip(CircleShape).background(if (selected) c.bg else c.surface))
         }
     }
 }

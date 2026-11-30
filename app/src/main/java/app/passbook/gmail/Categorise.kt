@@ -46,8 +46,9 @@ object PayeeKey {
  *  3. a telling word in the name ("pharmacy", "petrol", "salary"), where the readers gave nothing firm;
  *  4. a stored answer from the payee judge ([app.passbook.ai.PayeeJudge]: Gemini Nano on the phone, asked once per payee);
  *  5. the single or most common reading, marked as unsettled so the judge is asked about it.
- * "Family and friends" is what a reader says about any payment to a name it does not know, so it gives way to a merchant or a
- * telling word. Pure Kotlin: no clock, no storage, no model.
+ * "People" is what a reader says about any payment to a name it does not know, so it gives way to a merchant or a telling
+ * word. "Family and friends" is never chosen here: who is family is for the owner to say, and a stored reading that says it
+ * is taken as "People". Pure Kotlin: no clock, no storage, no model.
  */
 object Categoriser {
     /** [locked]: already settled by the money itself (own transfer, fund purchase, card payment) and never touched here. */
@@ -56,6 +57,9 @@ object Categoriser {
     /** [source] is stored with the transaction and shown to the owner. [unsettled]: the evidence disagreed or there was none. */
     data class Decision(val category: String?, val source: String?, val payee: String?, val key: String?, val unsettled: Boolean)
 
+    /** What a reader says of a payment to a name it does not know. */
+    const val PEOPLE = "People"
+    /** Only the owner knows who is family or a friend, so no reader or rule ever chooses this; a reading that says it means [PEOPLE]. */
     const val FRIENDS = "Family and friends"
 
     private val brandCategory: Map<String, String> = buildMap {
@@ -122,7 +126,7 @@ object Categoriser {
             val members = at.map { items[it] }
             if (group == null) {
                 // No payee at all: nothing to pool, so each keeps what its reader said.
-                at.forEach { i -> out[i] = Decision(items[i].category, items[i].category?.let { _ -> items[i].readBy }, items[i].payee, null, items[i].category == null && !items[i].locked) }
+                at.forEach { i -> val said = if (items[i].category == FRIENDS && !items[i].locked) PEOPLE else items[i].category; out[i] = Decision(said, said?.let { _ -> items[i].readBy }, items[i].payee, null, said == null && !items[i].locked) }
                 return@forEach
             }
             val outgoing = members.first().outgoing
@@ -130,7 +134,7 @@ object Categoriser {
             val allowed = if (outgoing) allowedOut else allowedIn
             val name = display(members)
             val free = members.filter { !it.locked }
-            val votes = free.mapNotNull { it.category?.takeIf { c -> c in allowed } }.groupingBy { it }.eachCount()
+            val votes = free.mapNotNull { (if (it.category == FRIENDS) PEOPLE else it.category)?.takeIf { c -> c in allowed } }.groupingBy { it }.eachCount()
             val top = votes.maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             val agreed = top != null && top.value >= 2 && top.value * 10 >= votes.values.sum() * 6
             val merchant = members.firstNotNullOfOrNull { it.payeeRaw?.let { r -> fromMerchant(r, outgoing) } }?.takeIf { it in allowed }
@@ -138,9 +142,9 @@ object Categoriser {
             val guess = guesses[group]?.takeIf { it in allowed }
             val (category, source, unsettled) = when {
                 merchant != null -> Triple(merchant, "merchant", false)
-                agreed && !(top!!.key == FRIENDS && word != null) -> Triple(top.key, null, false)
+                agreed && !(top!!.key == PEOPLE && word != null) -> Triple(top.key, null, false)
                 // A telling word settles a payee no reader placed, one read only as "a person", or one the readers split on.
-                word != null && (top == null || top.key == FRIENDS || votes.size > 1) -> Triple(word, "name", false)
+                word != null && (top == null || top.key == PEOPLE || votes.size > 1) -> Triple(word, "name", false)
                 guess != null -> Triple(guess, "judge", false)
                 top != null -> Triple(top.key, null, votes.size > 1)
                 else -> Triple(null, null, true)
@@ -149,7 +153,7 @@ object Categoriser {
                 val it = items[i]
                 out[i] = if (it.locked) Decision(it.category, it.readBy, name ?: it.payee, key, false)
                 // A group of one that its own reader settled keeps that reader's name as the source.
-                else Decision(category, if (category == null) null else source ?: (if (it.category == category) it.readBy else "payee"), name ?: it.payee, key, unsettled)
+                else Decision(category, if (category == null) null else source ?: (if (it.category == category || (it.category == FRIENDS && category == PEOPLE)) it.readBy else "payee"), name ?: it.payee, key, unsettled)
             }
         }
         return out.map { it!! }

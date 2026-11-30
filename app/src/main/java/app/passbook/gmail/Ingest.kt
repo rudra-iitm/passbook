@@ -49,7 +49,8 @@ object Ingest {
         // email's text, which anyone can write, and an unknown sender must never be able to open an account in the ledger.
         Institutions.of(sender)?.let { if (kind == "card" && !it.endsWith("Card")) "$it Card" else it }
 
-    suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null): Result? {
+    /** [from]: the owner's chosen first day. Payments dated before it are left out, whether an alert or a statement row announced them. */
+    suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null, from: LocalDate? = null): Result? {
         val emails = dao.allEmails()
         val byId = emails.associateBy { it.id }
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
@@ -62,7 +63,7 @@ object Ingest {
                 "fund" -> Readers.FundBuy(x.scheme ?: return@mapNotNull null, x.amountMinor ?: return@mapNotNull null, (x.units ?: "0").toBigDecimal(), (x.nav ?: "0").toBigDecimal(), x.orderId ?: x.emailId, x.source.orEmpty())
                 else -> null
             }
-            reading?.let { e to it }
+            reading?.takeIf { from == null || it !is Readers.BankTxn || it.day >= from }?.let { e to it }
         }.sortedBy { it.first.receivedAt }
         if (read.isEmpty()) return null
 
@@ -110,6 +111,7 @@ object Ingest {
             val open = pending.filter { it.accountId == accountId && it.line == null && !it.fromStatement }.toMutableList()
             val local = HashMap<String, Int>()
             for (row in s.rows) {
+                if (from != null && row.day < from) continue
                 // Two statements of one account word the same row differently, so a row is known by its day and amount alone;
                 // the count per statement keeps genuine repeats (two ₹40 payments on one day).
                 val k = "$accountId|${row.day}|${row.amountMinor}"
@@ -176,7 +178,7 @@ object Ingest {
 
         // Money back from a shop for exactly what was paid there earlier is that payment's refund.
         val refunds = Reconcile.refunds(pending.mapIndexed { i, p -> Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
-            free = !(p.categoryId != null && p.source in settledBy) && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
+            free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
         for ((back, paid) in refunds) {
             pending[back].categoryId = REFUND; pending[back].source = "refund"
             pending[back].note = "Refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."

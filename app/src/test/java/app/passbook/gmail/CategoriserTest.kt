@@ -84,9 +84,20 @@ class CategoriserTest {
 
     @Test fun aTellingWordOverridesAPersonReadingButNotAFirmOne() {
         // "Family and friends" is what a reader says of any unknown name; a pharmacy is not a friend.
-        assertEquals("Health", decide(item("Sunrise Medicals", Categoriser.FRIENDS), item("Sunrise Medicals", Categoriser.FRIENDS)).first().category)
+        assertEquals("Health", decide(item("Sunrise Medicals", Categoriser.PEOPLE), item("Sunrise Medicals", Categoriser.PEOPLE)).first().category)
         // A reader that saw the email and said something specific is believed over one word of the name.
         assertEquals("Transport", decide(item("City Cabs Store", "Transport")).single().category)
+    }
+
+    @Test fun noReaderMayCallSomeoneFamily() {
+        // Only the owner knows who is family; a reading that says so means only "a person".
+        val d = decide(item("Vikram Nair", Categoriser.FRIENDS), item("Vikram Nair", Categoriser.FRIENDS), item("Leela Bose", Categoriser.FRIENDS), item(null, Categoriser.FRIENDS))
+        assertEquals(setOf(Categoriser.PEOPLE), d.map { it.category }.toSet())
+        assertEquals(setOf("cloud"), d.map { it.source }.toSet())
+    }
+
+    @Test fun theOwnersOwnChoiceOfFamilyIsKept() {
+        assertEquals(Categoriser.FRIENDS, decide(item("Vikram Nair", Categoriser.FRIENDS, by = "you", locked = true)).single().category)
     }
 
     @Test fun wordsMatchWholeWordsOnly() {
