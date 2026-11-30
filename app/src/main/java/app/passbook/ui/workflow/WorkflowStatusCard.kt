@@ -1,5 +1,8 @@
 package app.passbook.ui.workflow
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -104,6 +107,45 @@ private fun DrawScope.drawMark(which: Mark, ink: Color) {
     }
 }
 
+/** A service mark drawn [size] units square with its top-left corner at the origin. */
+internal fun DrawScope.drawMarkAt(which: Mark, size: Float, ink: Color) {
+    val k = size / 64f
+    withTransform({ scale(k, k, Offset.Zero) }) {
+        when (which) {
+            Mark.Gmail -> gmail.forEach { (p, c) -> drawPath(p, c) }
+            Mark.Drive -> drive.forEach { (p, c) -> drawPath(p, c) }
+            Mark.Gemini -> drawPath(gemini, geminiBrush)
+            Mark.Files -> { drawPath(sheet, ink, style = Stroke(4f, join = StrokeJoin.Round)); drawPath(sheetLines, ink, style = Stroke(4f, cap = StrokeCap.Round)) }
+        }
+    }
+}
+
+/**
+ * One stage's drawn scene, on the card's own surface. Scenes change by fading through, each with its own clock, so the one
+ * leaving keeps moving while the next arrives and the stage is never empty.
+ * Decorative: the words beneath carry the meaning, so it is hidden from screen readers.
+ */
+@Composable
+fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    val still = reducedMotion()
+    val hue = if (state == OpState.Failed || state == OpState.Empty) c.stale else if (stage == WorkflowStage.Complete || stage.connected) c.gain else hueOf(stage.group)
+    AnimatedContent(Triple(stage, state, hue), modifier.fillMaxWidth().aspectRatio(STORY_W / STORY_H).clearAndSetSemantics { }, transitionSpec = {
+        val ms = if (still) 0 else 260
+        fadeIn(tween(ms, delayMillis = ms / 3)) togetherWith fadeOut(tween(ms))
+    }, label = "story") { (shown, shownState, shownHue) ->
+        var t by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        if (!still) LaunchedEffect(Unit) {
+            val start = androidx.compose.runtime.withFrameNanos { it }
+            while (true) androidx.compose.runtime.withFrameNanos { t = (it - start) / 1_000_000_000f }
+        }
+        Canvas(Modifier.fillMaxWidth().aspectRatio(STORY_W / STORY_H)) {
+            val k = size.width / STORY_W
+            withTransform({ scale(k, k, Offset.Zero) }) { Story(this, c, shownHue, t, still).draw(shown, shownState) }
+        }
+    }
+}
+
 private fun markOf(stage: WorkflowStage): Mark = when (stage) {
     WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive -> Mark.Drive
     WorkflowStage.PreparingFiles -> Mark.Files
@@ -175,9 +217,7 @@ fun SyncOrbit(mark: Mark, state: OpState, hue: Color, modifier: Modifier = Modif
 
 /** The picture alone, for a page that already says what is happening in its own words (the Drive backup card). */
 @Composable
-fun WorkflowScene(stage: WorkflowStage, state: OpState, labels: SceneLabels, modifier: Modifier = Modifier, panel: Boolean = true) {
-    Box(modifier.fillMaxWidth().padding(vertical = PbSpace.s2), contentAlignment = Alignment.Center) { SyncOrbit(markOf(stage), state, hueOf(stage.group), size = 132.dp) }
-}
+fun WorkflowScene(stage: WorkflowStage, state: OpState, labels: SceneLabels, modifier: Modifier = Modifier, panel: Boolean = true) = StoryScene(stage, state, modifier)
 
 @Composable
 private fun hueOf(group: WorkflowGroup): Color = PbData.hues(LocalPb.current).let { h ->
@@ -243,10 +283,19 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, pa
     val running = status.state == OpState.Running
     val finished = stage == WorkflowStage.Complete && status.state == OpState.Done
     // A connection that has just succeeded gets its moment: the ring closes and the tick is drawn, then the next stage sets it circling again.
-    val orbit = status.state
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        SyncOrbit(markOf(stage), orbit, hueOf(stage.group))
-        Gap(PbSpace.s2)
+        StoryScene(stage, status.state)
+        // Where the run has got to: one short segment for each of its four chapters, the current one named.
+        Row(Modifier.padding(top = PbSpace.s1, bottom = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WorkflowGroup.entries.forEach { g ->
+                val reached = finished || g.ordinal <= stage.group.ordinal
+                val here = !finished && g == stage.group
+                val fill by animateColorAsState(if (finished) c.gain else if (here) hueOf(g) else if (reached) c.ink.copy(alpha = 0.6f) else c.surfaceRaised, PbMotion.effects(), label = "seg")
+                val width by androidx.compose.animation.core.animateDpAsState(if (here) 28.dp else 10.dp, PbMotion.spatial(), label = "seg-w")
+                Box(Modifier.size(width = width, height = 4.dp).clearAndSetSemantics { }.drawBehindPill(fill))
+            }
+            T(if (finished) "Done" else stepNames.getValue(stage.group), PbType.caption.copy(fontWeight = FontWeight.Medium), c.inkMuted, Modifier.padding(start = PbSpace.s1), maxLines = 1)
+        }
         AnimatedContent(status.headline to status.detail, Modifier.fillMaxWidth().heightIn(min = 84.dp)
             .clearAndSetSemantics { liveRegion = LiveRegionMode.Polite; contentDescription = status.headline + ". " + status.detail },
             transitionSpec = {
@@ -259,26 +308,7 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, pa
                 androidx.compose.foundation.text.BasicText(detail, style = PbType.body.copy(color = c.inkMuted, textAlign = TextAlign.Center), maxLines = 2)
             }
         }
-        Gap(PbSpace.s3)
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            WorkflowGroup.entries.forEach { g ->
-                val state = when {
-                    finished || g.ordinal < stage.group.ordinal -> StepState.Done
-                    g.ordinal > stage.group.ordinal -> StepState.Pending
-                    status.state == OpState.Failed || status.state == OpState.Empty -> StepState.Stopped
-                    else -> StepState.Active
-                }
-                val ink by animateColorAsState(if (state == StepState.Pending) c.inkFaint else c.ink, PbMotion.effects(), label = "step-ink")
-                Row(Modifier.fillMaxWidth().height(40.dp).semantics(mergeDescendants = true) {
-                    contentDescription = stepNames.getValue(g) + ", " + when (state) { StepState.Done -> "done"; StepState.Active -> "in progress"; StepState.Stopped -> "stopped"; else -> "not started" }
-                }, verticalAlignment = Alignment.CenterVertically) {
-                    StepMark(state, hueOf(g))
-                    T(stepNames.getValue(g), PbType.body.copy(fontWeight = if (state == StepState.Active) FontWeight.SemiBold else FontWeight.Normal), ink, Modifier.weight(1f).padding(start = PbSpace.s3), maxLines = 1)
-                    if (state == StepState.Active && status.progressLabel != null) T(status.progressLabel, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
-                }
-            }
-        }
-        // One bar for the whole run, and only when the total is really known.
+        if (running && status.progressLabel != null) T(status.progressLabel, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
         // Its place is kept whether or not it is drawn, so nothing beneath it moves from stage to stage.
         if (!finished && status.state != OpState.Failed && status.state != OpState.Empty) Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
             if (running && status.progress != null) WavyBar(status.progress, Modifier.semantics { contentDescription = status.headline })
@@ -293,3 +323,5 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, pa
         if (action != null) { Gap(PbSpace.s3); action() }
     }
 }
+
+private fun Modifier.drawBehindPill(color: Color): Modifier = this.drawBehind { drawRoundRect(color, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)) }
