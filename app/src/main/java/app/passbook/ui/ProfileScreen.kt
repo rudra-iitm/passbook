@@ -106,7 +106,7 @@ private fun bankOfName(account: String): String = Brands.bank(account)?.name ?: 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
-    dao: PassbookDao, billsDao: BillsDao, onClose: () -> Unit, openSources: () -> Unit, openInvest: () -> Unit, openLedger: () -> Unit,
+    dao: PassbookDao, billsDao: BillsDao, open: (String) -> Unit = {}, onClose: () -> Unit, openSources: () -> Unit, openInvest: () -> Unit, openLedger: () -> Unit,
     openCards: () -> Unit, openNetWorth: () -> Unit, openBills: () -> Unit, openPreview: () -> Unit, openBackup: () -> Unit = {}, openDocuments: () -> Unit = {},
 ) {
     val c = LocalPb.current
@@ -164,6 +164,18 @@ fun ProfileScreen(
             SettingRow(null, "Categorised", pct(rows.count { it.categoryId != null }), openLedger)
             SettingRow(null, "Payee named", pct(rows.count { it.payee != null || it.isOwnTransfer }), openLedger)
             SettingRow(null, "Confirmed by a statement", pct(rows.count { it.inStatement }), openSources, last = true)
+        }
+        // Pages reached by name, so a new one needs no new parameter here.
+        group("Planning") {
+            SettingRow(Glyph.Chart, "Budget", "", { open("budget") })
+            SettingRow(Glyph.Clock, "Regular money", "", { open("recurring") })
+            SettingRow(Glyph.Chart, "Goals", "", { open("goals") })
+            SettingRow(Glyph.Person, "Owed to you", "", { open("owed") })
+            SettingRow(Glyph.Doc, "Tax year", "", { open("tax") }, last = true)
+        }
+        group("Keeping it right") {
+            SettingRow(Glyph.Person, "Payees", "", { open("payees") })
+            SettingRow(Glyph.Info, "Ledger health", "", { open("health") }, last = true)
         }
         group("Safekeeping") {
             SettingRow(Glyph.Copy, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)

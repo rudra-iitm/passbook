@@ -119,4 +119,24 @@ object Reconcile {
         }
         return out
     }
+
+    /** A balance a bank stated at a moment, and a movement on the same account. Amounts are signed like the ledger. */
+    class Stated(val at: Long, val balanceMinor: Long)
+    class Moved(val at: Long, val amountMinor: Long)
+    /** Between two stated balances the movements seen came to [seenMinor], but the balance changed by [changedMinor]. */
+    data class Drift(val fromAt: Long, val toAt: Long, val seenMinor: Long, val changedMinor: Long) { val gapMinor: Long get() = changedMinor - seenMinor }
+
+    /**
+     * Where a bank's own balances disagree with the payments read between them. Each pair of consecutive stated balances is
+     * checked: the second should be the first plus everything that moved in between. A gap means money moved that no alert or
+     * statement row announced (or one was read twice). Only gaps are returned, oldest first. Nothing is assumed about the gap.
+     */
+    fun drift(stated: List<Stated>, moved: List<Moved>): List<Drift> {
+        val s = stated.sortedBy { it.at }
+        return s.zipWithNext().mapNotNull { (a, b) ->
+            if (a.at == b.at) return@mapNotNull null
+            val seen = moved.filter { it.at > a.at && it.at <= b.at }.sumOf { it.amountMinor }
+            Drift(a.at, b.at, seen, b.balanceMinor - a.balanceMinor).takeIf { it.gapMinor != 0L }
+        }
+    }
 }

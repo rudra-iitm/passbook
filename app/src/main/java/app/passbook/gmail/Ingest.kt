@@ -28,7 +28,9 @@ object Ingest {
 
     /** [matched]: statement rows that confirmed an alert, per statement. [added]: rows no alert had announced. */
     data class Result(val emails: Int, val transactions: Int, val accounts: Int, val fundBuys: Int, val matched: Map<String, Int> = emptyMap(), val added: Map<String, Int> = emptyMap(),
-        val unsettled: List<app.passbook.ai.PayeeJudge.Question> = emptyList(), val settled: List<app.passbook.ai.PayeeJudge.Example> = emptyList())
+        val unsettled: List<app.passbook.ai.PayeeJudge.Question> = emptyList(), val settled: List<app.passbook.ai.PayeeJudge.Example> = emptyList(),
+        /** Per account ("name|masked"), where its stated balances and the payments read between them disagree. */
+        val drifts: Map<String, List<Reconcile.Drift>> = emptyMap())
 
     /** One line of a read statement. [amountMinor] is signed like the ledger. */
     class StatementLine(val day: LocalDate, val amountMinor: Long, val description: String, val payee: String?, val category: String?, val mode: String?, val reference: String?, val balanceMinor: Long?, val number: Int)
@@ -279,6 +281,12 @@ object Ingest {
         dao.applyTxnChoices()   // and so do categories chosen for single transactions that name no payee
         dao.applyTxnIdChoices()
         if (manual != null) app.passbook.data.Manual.apply(dao, manual)   // what the owner typed in is laid back over the rebuilt ledger
-        return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled)
+        // The banks' own balances, set against the payments read between them.
+        val drifts = read.mapNotNull { (e, r) -> (r as? Readers.Balance)?.let { b -> (accountIds["${b.institution}|${b.last4}"] ?: return@mapNotNull null) to Reconcile.Stated(e.receivedAt, b.balanceMinor) } }
+            .groupBy({ it.first }, { it.second }).mapNotNull { (accountId, stated) ->
+                val a = accounts.getValue(accountId)
+                Reconcile.drift(stated, pending.filter { it.accountId == accountId }.map { Reconcile.Moved(it.postedAt, it.reading.amountMinor) }).takeIf { it.isNotEmpty() }?.let { "${a.name}|${a.masked}" to it }
+            }.toMap()
+        return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled, drifts)
     }
 }

@@ -1,0 +1,112 @@
+package app.passbook.data
+
+import app.passbook.gmail.PayeeKey
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlin.math.pow
+
+/** Money that comes or goes on a rhythm: subscriptions on one side, salary and other regular income on the other. Pure. */
+object Recurring {
+    /** [everyDays] is the usual gap between payments; [nextDue] is one gap after the last. [late]: due more than five days ago. */
+    data class Series(val key: String, val name: String, val typicalMinor: Long, val count: Int, val everyDays: Int, val lastAt: Long, val nextDue: LocalDate, val late: Boolean) {
+        /** What a year of it comes to at the usual amount and rhythm. */
+        val yearlyMinor: Long get() = typicalMinor * 365 / everyDays.coerceAtLeast(1)
+    }
+
+    /**
+     * Payees paid (or paying) at least three times, a steady number of days apart (within a fifth of the usual gap) and for a
+     * steady amount (within [amountSlack] of the usual one). Weekly to yearly rhythms count. The steadiest come first.
+     */
+    fun find(rows: List<TxnRow>, outgoing: Boolean, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), amountSlack: Double = 0.15): List<Series> =
+        rows.filter { (it.amountMinor < 0) == outgoing && it.categoryKind != "transfer" && it.categorySource != "transfer" && (it.payeeRaw ?: it.payee) != null }
+            .groupBy { PayeeKey.of(it.payeeRaw ?: it.payee) }.mapNotNull { (key, list) ->
+                if (key == null || list.size < 3) return@mapNotNull null
+                val byDate = list.sortedBy { it.postedAt }
+                val days = byDate.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }
+                val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }.filter { it > 0 }
+                if (gaps.size < 2) return@mapNotNull null
+                val every = gaps.sorted()[gaps.size / 2]
+                if (every !in 6..370 || gaps.count { abs(it - every) <= maxOf(3, every / 5) } * 10 < gaps.size * 7) return@mapNotNull null
+                val amounts = byDate.map { abs(it.amountMinor) }.sorted()
+                val typical = amounts[amounts.size / 2]
+                if (amounts.count { abs(it - typical) <= typical * amountSlack } * 10 < amounts.size * 7) return@mapNotNull null
+                val next = days.last().plusDays(every.toLong())
+                Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, typical, list.size, every, byDate.last().postedAt, next, next.plusDays(5).isBefore(today))
+            }.sortedByDescending { it.yearlyMinor }
+
+    fun rhythm(everyDays: Int): String = when (everyDays) { in 6..8 -> "every week"; in 13..16 -> "every two weeks"; in 26..35 -> "every month"; in 80..100 -> "every three months"; in 170..195 -> "every six months"; in 350..370 -> "every year"; else -> "every $everyDays days" }
+}
+
+/** The yearly rate of return that makes a set of dated payments worth what they are worth now (XIRR). Pure arithmetic. */
+object Xirr {
+    /**
+     * [flows]: each purchase as a day and the amount put in (positive). [valueMinor] is what it is all worth on [today].
+     * Returns the rate as a fraction (0.12 is 12% a year), or null when it cannot be worked out: nothing invested, a first
+     * purchase less than a month old (a rate over so short a time means nothing), or no rate between -99% and +1000% fits.
+     */
+    fun rate(flows: List<Pair<LocalDate, Long>>, valueMinor: Long, today: LocalDate): Double? {
+        val paid = flows.filter { it.second > 0 }
+        val first = paid.minOfOrNull { it.first } ?: return null
+        if (ChronoUnit.DAYS.between(first, today) < 30 || valueMinor <= 0) return null
+        fun worth(r: Double) = paid.sumOf { (day, amount) -> amount * (1.0 + r).pow(ChronoUnit.DAYS.between(day, today) / 365.0) } - valueMinor
+        var lo = -0.99; var hi = 10.0
+        if (worth(lo) > 0 || worth(hi) < 0) return null
+        repeat(80) { val mid = (lo + hi) / 2; if (worth(mid) > 0) hi = mid else lo = mid }
+        return (lo + hi) / 2
+    }
+}
+
+/** What kind of fund a scheme is, from its name alone. A name that says nothing is "Equity", the commonest kind. */
+object FundKinds {
+    private val debt = Regex("(?i)\\b(liquid|debt|bond|gilt|money market|overnight|ultra short|low duration|short duration|corporate|credit risk|banking and psu|floater|income fund|fixed maturity|arbitrage)\\b")
+    private val gold = Regex("(?i)\\b(gold|silver|commodit)")
+    private val hybrid = Regex("(?i)\\b(hybrid|balanced|multi asset|asset allocation|equity savings|retirement|children)\\b")
+    private val taxSaver = Regex("(?i)\\b(elss|tax saver|tax saving|taxsaver|long term equity)\\b")
+
+    fun of(scheme: String): String = when { gold.containsMatchIn(scheme) -> "Gold and silver"; debt.containsMatchIn(scheme) -> "Debt"; hybrid.containsMatchIn(scheme) -> "Hybrid"; else -> "Equity" }
+    fun isTaxSaver(scheme: String): Boolean = taxSaver.containsMatchIn(scheme)
+
+    /** A fund bought at least three times, about a month apart, for the same amount: a monthly instalment plan. Returns scheme to instalment. */
+    fun sips(buys: List<FundBuy>, zone: ZoneId = ZoneId.systemDefault()): Map<String, Long> = buys.groupBy { it.scheme }.mapNotNull { (scheme, list) ->
+        if (list.size < 3) return@mapNotNull null
+        val days = list.sortedBy { it.at }.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+        val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }
+        val amount = list.groupingBy { it.amountMinor }.eachCount().maxBy { it.value }
+        if (gaps.count { it in 25..36 } * 10 >= gaps.size * 7 && amount.value * 10 >= list.size * 7) scheme to amount.key else null
+    }.toMap()
+}
+
+/** Totals for an Indian financial year (1 April to 31 March) that are commonly needed at tax time. Sums only; no advice. */
+object TaxYear {
+    data class Line(val title: String, val about: String, val totalMinor: Long, val count: Int)
+
+    private val insurer = Regex("(?i)\\b(lic|life insurance|hdfc life|icici prudential|sbi life|max life|tata aia|bajaj allianz|star health|niva bupa|care health|hdfc ergo|icici lombard|digit insurance|go digit|acko|policybazaar|insurance|assurance)\\b")
+    private val nps = Regex("(?i)\\b(nps|national pension|pension fund)\\b")
+    private val interest = Regex("(?i)\\b(interest|int\\.? ?pd|int\\.? ?cr)\\b")
+    private val dividend = Regex("(?i)\\bdividend\\b")
+
+    /** The financial year [day] falls in, as its first calendar year: 15 Feb 2026 is in the year that began in 2025. */
+    fun of(day: LocalDate): Int = if (day.monthValue >= 4) day.year else day.year - 1
+    fun label(start: Int): String = "April $start to March ${start + 1}"
+
+    fun lines(rows: List<TxnRow>, buys: List<FundBuy>, start: Int, zone: ZoneId = ZoneId.systemDefault()): List<Line> {
+        fun inYear(ms: Long) = of(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()) == start
+        val mine = rows.filter { inYear(it.postedAt) }
+        fun out(title: String, about: String, test: (TxnRow) -> Boolean) = mine.filter { it.amountMinor < 0 && test(it) }.let { Line(title, about, it.sumOf { r -> -r.amountMinor }, it.size) }
+        fun inn(title: String, about: String, test: (TxnRow) -> Boolean) = mine.filter { it.amountMinor > 0 && test(it) }.let { Line(title, about, it.sumOf { r -> r.amountMinor }, it.size) }
+        val saver = buys.filter { inYear(it.at) && FundKinds.isTaxSaver(it.scheme) }
+        return listOf(
+            Line("Tax-saving funds (ELSS)", "Fund purchases whose scheme name says ELSS or tax saver.", saver.sumOf { it.amountMinor }, saver.size),
+            out("Insurance premiums", "Payments to a payee whose name is an insurer's.") { insurer.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
+            out("Pension (NPS)", "Payments to the National Pension System.") { nps.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
+            out("Rent paid", "Payments you have filed under Rent.") { it.categoryName == "Rent" },
+            out("Health costs", "Payments filed under Health.") { it.categoryName == "Health" && !insurer.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
+            inn("Interest received", "Money in whose description says interest.") { interest.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
+            inn("Dividends received", "Money in whose description says dividend.") { dividend.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
+            inn("Salary", "Money in filed under Salary.") { it.categoryName == "Salary" },
+        )
+    }
+}

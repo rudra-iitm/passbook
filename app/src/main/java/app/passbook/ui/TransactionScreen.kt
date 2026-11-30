@@ -110,6 +110,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // Where this came from, as one short list: a line per source. An alert email opens in Gmail; the exact text that was read
         // from every source is kept behind one line at the foot, for checking.
         // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
+        item(key = "yours") { TxnNotes(t) }
         if (records.isNotEmpty()) section(if (records.size == 1) "Source" else "Sources")
         if (records.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -200,6 +201,38 @@ private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, onPick: (L
             FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 Seed.categories.filter { if (t.amountMinor < 0) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
                     ChoiceChip(cat.name, selected = cat.id == picked, onClick = { onPick(cat.id) })
+                }
+            }
+        }
+    }
+}
+
+/** What the owner adds to a transaction: a note, tags to find it by, and a share someone else owes. Saved as it is typed. */
+@Composable
+private fun TxnNotes(t: app.passbook.data.TxnRow) {
+    val c = LocalPb.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val extras by TxnExtras.all.collectAsStateWithLifecycle()
+    val x = extras[t.id] ?: TxnExtras.Extra()
+    var note by remember(t.id) { mutableStateOf(x.note) }
+    var tags by remember(t.id) { mutableStateOf(x.tags.joinToString(" ")) }
+    var who by remember(t.id) { mutableStateOf(x.owedBy) }
+    var share by remember(t.id) { mutableStateOf(if (x.owedMinor > 0) (x.owedMinor / 100).toString() else "") }
+    var open by remember(t.id) { mutableStateOf(!x.empty) }
+    fun save() = TxnExtras.set(context, t.id, x.copy(note = note.trim(), tags = TxnExtras.tags(tags), owedBy = who.trim(), owedMinor = ((share.toLongOrNull() ?: 0) * 100).coerceAtMost(kotlin.math.abs(t.amountMinor))))
+    Card {
+        if (!open) { QuietButton("Add a note, tags or someone's share", { open = true }); return@Card }
+        Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            EntryField(note, { note = it.take(200); save() }, "Note")
+            EntryField(tags, { tags = it.take(80); save() }, "Tags, separated by spaces")
+            if (t.amountMinor < 0) {
+                Rule()
+                T("If part of this was for someone else, say who and how much. It is listed under Owed to you until they pay it back.", PbType.caption, c.inkMuted)
+                EntryField(who, { who = it.take(30); save() }, "Who owes you")
+                EntryField(share, { share = it.filter(Char::isDigit).take(9); save() }, "Their share in rupees", number = true)
+                if (x.owedMinor > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    T(if (x.settled) "Marked as paid back." else "${Money.plain(x.owedMinor)} still owed.", PbType.caption, if (x.settled) c.gain else c.inkMuted, Modifier.weight(1f))
+                    QuietButton(if (x.settled) "Not paid back yet" else "Paid back", { TxnExtras.set(context, t.id, x.copy(settled = !x.settled)) })
                 }
             }
         }

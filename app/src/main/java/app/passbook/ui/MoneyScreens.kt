@@ -1,0 +1,273 @@
+package app.passbook.ui
+
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.backup.BackupFormat
+import app.passbook.data.PassbookDao
+import app.passbook.data.Recurring
+import app.passbook.data.TaxYear
+import app.passbook.data.TxnRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val dayMonthYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+
+/**
+ * What the owner adds to a transaction: a note, tags, and a share of it someone else owes. Kept by the transaction's lasting id,
+ * so it stays with the transaction when the ledger is rebuilt. Stored on the phone and carried in backups with the profile.
+ */
+object TxnExtras {
+    private const val PREFS = "passbook-extras"
+    data class Extra(val note: String = "", val tags: List<String> = emptyList(), val owedBy: String = "", val owedMinor: Long = 0, val settled: Boolean = false) {
+        val owing: Boolean get() = owedMinor > 0 && !settled
+        val empty: Boolean get() = note.isEmpty() && tags.isEmpty() && owedMinor <= 0
+    }
+    val all = MutableStateFlow<Map<Long, Extra>>(emptyMap())
+
+    internal fun encode(e: Extra): String = listOf(e.note, e.tags.joinToString(","), e.owedBy, e.owedMinor.toString(), if (e.settled) "1" else "0").joinToString("\u001F") { it.replace("\u001F", " ") }
+    internal fun decode(text: String): Extra? = text.split("\u001F").takeIf { it.size == 5 }?.let { p -> Extra(p[0], p[1].split(",").filter { it.isNotBlank() }, p[2], p[3].toLongOrNull() ?: 0, p[4] == "1") }
+    /** Tags as typed: split on commas and spaces, a leading # dropped, lower case, no repeats. */
+    fun tags(text: String): List<String> = text.split(',', ' ', '\n').map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }.distinct().take(8)
+
+    fun load(context: Context) {
+        all.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> val id = k.toLongOrNull(); val e = (v as? String)?.let(::decode); if (id != null && e != null) id to e else null }.toMap()
+    }
+    fun set(context: Context, id: Long, extra: Extra) {
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (extra.empty) e.remove(id.toString()) else e.putString(id.toString(), encode(extra))
+        e.apply(); load(context)
+    }
+}
+
+/** Savings targets. Each is measured against the balance of the accounts it names, so nothing has to be typed in as it grows. */
+object GoalStore {
+    private const val PREFS = "passbook-goals"
+    /** [accountId] 0 means every bank account together. */
+    data class Goal(val id: Long, val name: String, val targetMinor: Long, val by: LocalDate, val accountId: Long)
+    data class Progress(val haveMinor: Long, val leftMinor: Long, val share: Float, val monthsLeft: Int, val perMonthMinor: Long, val reached: Boolean)
+    val goals = MutableStateFlow<List<Goal>>(emptyList())
+
+    fun load(context: Context) {
+        goals.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+            val p = (v as? String)?.split("\t") ?: return@mapNotNull null
+            runCatching { Goal(k.toLong(), p[0], p[1].toLong(), LocalDate.ofEpochDay(p[2].toLong()), p[3].toLong()) }.getOrNull()
+        }.sortedBy { it.by }
+    }
+    fun save(context: Context, g: Goal) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(g.id.toString(), listOf(g.name.replace("\t", " "), g.targetMinor, g.by.toEpochDay(), g.accountId).joinToString("\t")).apply(); load(context) }
+    fun remove(context: Context, id: Long) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(id.toString()).apply(); load(context) }
+
+    /** How a goal stands with [haveMinor] in its accounts today. What is needed each month spreads the rest over the months left, this one included. */
+    fun progress(g: Goal, haveMinor: Long, today: LocalDate): Progress {
+        val left = (g.targetMinor - haveMinor).coerceAtLeast(0)
+        val months = (java.time.temporal.ChronoUnit.MONTHS.between(today.withDayOfMonth(1), g.by.withDayOfMonth(1)).toInt() + 1).coerceAtLeast(1)
+        return Progress(haveMinor, left, if (g.targetMinor <= 0) 0f else (haveMinor.toFloat() / g.targetMinor).coerceIn(0f, 1f), months, left / months, left == 0L)
+    }
+}
+
+/** Transactions as a spreadsheet anyone can open: one row each, amounts in rupees with a sign. */
+object TxnCsv {
+    fun of(rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra> = emptyMap()): String = BackupFormat.csv(
+        listOf("date", "account", "payee", "amount_rupees", "category", "in_statement", "note", "tags"),
+        rows.map { r -> val x = extras[r.id]; listOf(Dates.shortDateTime(r.postedAt), r.accountLabel, r.payee.orEmpty(), java.math.BigDecimal(r.amountMinor).movePointLeft(2).toPlainString(), r.categoryName.orEmpty(), if (r.inStatement) "yes" else "no", x?.note.orEmpty(), x?.tags?.joinToString(" ").orEmpty()) })
+}
+
+@Composable
+private fun Bar(share: Float, over: Boolean = false) {
+    val c = LocalPb.current
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised)) { Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (over) c.stale else c.accent)) }
+}
+
+/** Subscriptions and other regular payments with what each costs a year, and regular income with when the next is expected. */
+@Composable
+fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
+    val c = LocalPb.current
+    val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
+    val today = remember { LocalDate.now() }
+    Screen(c.toneHome, "Regular money", root = false, onBack = onBack) {
+        val all = rows
+        if (all == null) { pageSkeleton(); return@Screen }
+        val out = Recurring.find(all, outgoing = true, today = today)
+        val inn = Recurring.find(all, outgoing = false, today = today, amountSlack = 0.25)
+        if (out.isEmpty() && inn.isEmpty()) { item(key = "none") { EmptyState(Glyph.Clock, "Nothing regular found yet", "A payee paid or paying at least three times, at a steady gap and amount, appears here.", PbData.hues(c)[0]) }; return@Screen }
+        if (inn.isNotEmpty()) {
+            section("Regular income")
+            item(key = "in") { Card(padded = false) { inn.forEachIndexed { i, s -> if (i > 0) Rule(); SeriesRow(s, income = true) } } }
+        }
+        if (out.isNotEmpty()) {
+            section("Subscriptions and regular payments")
+            item(key = "year") { T("Together these come to about ${Money.plain(out.sumOf { it.yearlyMinor })} a year at their usual amounts.", PbType.caption, c.inkMuted) }
+            item(key = "out") { Card(padded = false) { out.forEachIndexed { i, s -> if (i > 0) Rule(); SeriesRow(s, income = false) } } }
+        }
+        item(key = "note") { T("Found from the dates and amounts of past payments. A payee seen fewer than three times, or at an uneven gap, is not listed.", PbType.caption, c.inkMuted) }
+    }
+}
+
+@Composable
+private fun SeriesRow(s: Recurring.Series, income: Boolean) {
+    val c = LocalPb.current
+    ValueRow(brandAlias(s.name) ?: s.name,
+        "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
+        subtitleColor = if (s.late) c.stale else null, leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
+        trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.yearlyMinor, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
+}
+
+/** Savings targets against the money actually in the accounts. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
+    val goals by GoalStore.goals.collectAsStateWithLifecycle()
+    val today = remember { LocalDate.now() }
+    var editing by remember { mutableStateOf<GoalStore.Goal?>(null) }
+    val banks = accounts.filter { it.kind == "bank" }
+    fun have(g: GoalStore.Goal) = (if (g.accountId == 0L) banks else banks.filter { it.id == g.accountId }).mapNotNull { it.balanceMinor }.sum()
+
+    Screen(c.toneHome, "Goals", root = false, onBack = onBack, trailing = { QuietButton("Add", { editing = GoalStore.Goal(System.currentTimeMillis(), "", 0, today.plusMonths(12), 0) }) }) {
+        if (goals.isEmpty()) item(key = "none") { EmptyState(Glyph.Chart, "No goals yet", "Name an amount and a date. Passbook measures it against what is in your bank accounts, so there is nothing to keep up to date.", PbData.hues(c)[0]) }
+        goals.forEach { g ->
+            item(key = "goal-${g.id}") {
+                val p = GoalStore.progress(g, have(g), today)
+                Card(onClick = { editing = g }) {
+                    Row { T(g.name, PbType.heading, modifier = Modifier.weight(1f)); T("by " + g.by.format(dayMonthYear), PbType.caption, c.inkMuted) }
+                    Gap(PbSpace.s2)
+                    Bar(p.share)
+                    Gap(PbSpace.s2)
+                    T("${Money.plain(p.haveMinor)} of ${Money.plain(g.targetMinor)}" + if (g.accountId == 0L) " across your bank accounts" else " in ${banks.firstOrNull { it.id == g.accountId }?.let { bankOf(it) + " ··" + it.masked } ?: "an account no longer listed"}", PbType.body)
+                    T(when { p.reached -> "Reached."; g.by.isBefore(today) -> "The date has passed with ${Money.plain(p.leftMinor)} to go."; else -> "${Money.plain(p.perMonthMinor)} a month for ${p.monthsLeft} month${if (p.monthsLeft == 1) "" else "s"} gets there." },
+                        PbType.caption, if (p.reached) c.gain else if (g.by.isBefore(today)) c.stale else c.inkMuted)
+                }
+            }
+        }
+        if (goals.isNotEmpty()) item(key = "note") { T("A goal counts the whole balance of its accounts, including money you may need for other things.", PbType.caption, c.inkMuted) }
+    }
+
+    editing?.let { g ->
+        var name by remember(g.id) { mutableStateOf(g.name) }
+        var amount by remember(g.id) { mutableStateOf(if (g.targetMinor > 0) (g.targetMinor / 100).toString() else "") }
+        var months by remember(g.id) { mutableStateOf(java.time.temporal.ChronoUnit.MONTHS.between(today, g.by).toInt().coerceIn(1, 120).toString()) }
+        var account by remember(g.id) { mutableStateOf(g.accountId) }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
+            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                T("Goal", PbType.section)
+                EntryField(name, { name = it.take(40) }, "What it is for")
+                EntryField(amount, { amount = it.filter(Char::isDigit).take(10) }, "Amount in rupees", number = true)
+                EntryField(months, { months = it.filter(Char::isDigit).take(3) }, "Months from now", number = true)
+                if (banks.size > 1) Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    ChoiceChip("All accounts", account == 0L, { account = 0 })
+                    banks.take(3).forEach { a -> ChoiceChip(bankOf(a) + " ··" + a.masked, account == a.id, { account = a.id }) }
+                }
+                val ok = name.isNotBlank() && (amount.toLongOrNull() ?: 0) > 0 && (months.toIntOrNull() ?: 0) > 0
+                PrimaryButton("Save", { GoalStore.save(context, g.copy(name = name.trim(), targetMinor = amount.toLong() * 100, by = today.plusMonths(months.toLong()), accountId = account)); editing = null }, enabled = ok)
+                if (goals.any { it.id == g.id }) QuietButton("Remove this goal", { GoalStore.remove(context, g.id); editing = null }, danger = true)
+            }
+        }
+    }
+}
+
+/** Totals for a financial year that are often needed at tax time, with the rows behind them as a spreadsheet. Sums only. */
+@Composable
+fun TaxScreen(dao: PassbookDao, onBack: () -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
+    val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
+    val thisYear = remember { TaxYear.of(LocalDate.now()) }
+    var year by rememberSaveable { mutableStateOf(thisYear) }
+    var said by remember { mutableStateOf<String?>(null) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val mine = rows.orEmpty().filter { TaxYear.of(java.time.Instant.ofEpochMilli(it.postedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()) == year }
+        scope.launch {
+            said = try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(TxnCsv.of(mine, TxnExtras.all.value).toByteArray()) } }; "Saved ${mine.size} transactions." }
+            catch (e: Exception) { "The file could not be written." }
+        }
+    }
+    Screen(c.toneNeutral, "Tax year", root = false, onBack = onBack) {
+        val all = rows
+        if (all == null) { pageSkeleton(); return@Screen }
+        item(key = "year") {
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                listOf(thisYear, thisYear - 1).forEach { y -> ChoiceChip(TaxYear.label(y), y == year, { year = y }) }
+            }
+        }
+        val lines = TaxYear.lines(all, buys, year)
+        item(key = "lines") {
+            Card(padded = false) {
+                lines.forEachIndexed { i, l ->
+                    if (i > 0) Rule()
+                    ValueRow(l.title, l.about + if (l.count > 0) " ${l.count} found." else " None found.", trailing = { if (l.count > 0) Amount(l.totalMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint) })
+                }
+            }
+        }
+        item(key = "export") {
+            Card {
+                T("Every transaction of this year as a spreadsheet, with your categories, notes and tags.", PbType.body, c.inkMuted)
+                Gap(PbSpace.s3)
+                PrimaryButton("Save as a spreadsheet", { save.launch("passbook-${year}-${year + 1}.csv") })
+                said?.let { Gap(PbSpace.s2); T(it, PbType.caption, c.inkMuted) }
+            }
+        }
+        item(key = "note") { T("These are sums of what Passbook has read, found by name and category. They can miss things and are not tax advice; check them against your own records.", PbType.caption, c.inkMuted) }
+    }
+}
+
+/** Shares of payments that someone else owes the owner, until each is marked as paid back. */
+@Composable
+fun OwedScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
+    val extras by TxnExtras.all.collectAsStateWithLifecycle()
+    Screen(c.toneTxn, "Owed to you", root = false, onBack = onBack) {
+        val all = rows
+        if (all == null) { pageSkeleton(); return@Screen }
+        val open = all.filter { extras[it.id]?.owing == true }
+        if (open.isEmpty()) { item(key = "none") { EmptyState(Glyph.Person, "Nobody owes you anything", "On a payment you made partly for someone else, add their share under Notes. It is listed here until you mark it paid back.", PbData.hues(c)[0]) }; return@Screen }
+        item(key = "hero") { PageHero("Owed to you in all") { Amount(open.sumOf { extras.getValue(it.id).owedMinor }, PbType.amountDisplay, showPaise = false) } }
+        open.groupBy { extras.getValue(it.id).owedBy.trim().ifEmpty { "Someone" } }.forEach { (who, list) ->
+            section("$who · ${Money.plain(list.sumOf { extras.getValue(it.id).owedMinor })}")
+            item(key = "who-$who") {
+                Card(padded = false) {
+                    list.forEachIndexed { i, t ->
+                        if (i > 0) Rule()
+                        val x = extras.getValue(t.id)
+                        ValueRow(t.payee ?: "Unknown payee", "${Money.plain(x.owedMinor)} of ${Money.plain(-t.amountMinor)} · ${Dates.dayMonth(t.postedAt)}", onClick = { openTxn(t.id) },
+                            trailing = { QuietButton("Paid back", { TxnExtras.set(context, t.id, x.copy(settled = true)) }) })
+                    }
+                }
+            }
+        }
+    }
+}

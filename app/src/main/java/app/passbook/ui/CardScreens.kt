@@ -245,6 +245,10 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                     line("Total due", Money.plain(f.totalDueMinor, true))
                     f.minDueMinor?.let { line("Minimum due", Money.plain(it, true)) }
                     f.dueDate?.let { line("Due date", it.format(dm)) }
+                    // The cycle ahead, taken as one month on from the last: an estimate, and labelled as one.
+                    f.to?.let { line("Next statement, about", it.plusMonths(1).format(dm)) }
+                    f.dueDate?.let { d -> val next = d.plusMonths(1); val days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), next)
+                        if (days > 0) line("A purchase today would be due about", "${next.format(dm)}, in $days days") }
                     if (f.from != null && f.to != null) line("Statement period", "${f.from.format(dm)} – ${f.to.format(dm)}")
                     if (v.paidSinceMinor > 0) line("Paid since", Money.plain(v.paidSinceMinor, true))
                 }

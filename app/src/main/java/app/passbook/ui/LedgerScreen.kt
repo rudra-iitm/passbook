@@ -84,7 +84,15 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     val query = LedgerQuery(text, filter, direction, accountSel.split(';').filter { it.isNotEmpty() }.toSet(), categorySel.split(';').filter { it.isNotEmpty() }.toSet(), months, band)
 
     val pairs = remember(rows) { Transfers.counterparts(rows.orEmpty()) }
-    val found = remember(rows, query) { rows.orEmpty().filter(query::matches) }
+    val extras by TxnExtras.all.collectAsStateWithLifecycle()
+    val found = remember(rows, query, extras) { rows.orEmpty().filter { r -> query.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) } }
+    // What is found can be saved as a spreadsheet, for a claim or an accountant.
+    val exportContext = androidx.compose.ui.platform.LocalContext.current
+    val export = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) runCatching { exportContext.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(TxnCsv.of(found, extras).toByteArray()) } }
+            .onFailure { android.widget.Toast.makeText(exportContext, "The file could not be written.", android.widget.Toast.LENGTH_LONG).show() }
+            .onSuccess { android.widget.Toast.makeText(exportContext, "Saved ${found.size} transactions.", android.widget.Toast.LENGTH_SHORT).show() }
+    }
     // Month, then day within it. Grouped once per result, not on every recomposition.
     val zone = remember { java.time.ZoneId.systemDefault() }
     val groups = remember(found) {
@@ -119,6 +127,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val net = found.sumOf { it.amountMinor }
                     T("${found.size} transaction${if (found.size == 1) "" else "s"} · net ${Money.plain(net)}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                    QuietButton("Export", { export.launch("passbook-transactions.csv") }, enabled = found.isNotEmpty())
                     QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any })
                 }
             }

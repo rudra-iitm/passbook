@@ -114,6 +114,8 @@ class PassbookApp : Application() {
         app.passbook.ui.Profile.load(this)
         app.passbook.ui.AppLock.onCreate()
         app.passbook.ui.BudgetStore.load(this)
+        app.passbook.ui.DriftStore.load(this)
+        app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
         SyncWork.schedule(this)
         app.passbook.backup.DriveBackup.schedule(this)
     }
@@ -185,7 +187,7 @@ class MainActivity : ComponentActivity() {
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
                 if (shut) app.passbook.ui.LockCover(unlock)
                 }
             }
@@ -304,13 +306,18 @@ fun AppRoot(
             }
             composable("profile") {
                 val tab = { t: Tab -> nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }
-                app.passbook.ui.ProfileScreen(dao, billsDao, onClose = { nav.popBackStack() }, openSources = { tab(Tab.Sources) }, openInvest = { tab(Tab.Invest) }, openLedger = { tab(Tab.Ledger) },
+                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openSources = { tab(Tab.Sources) }, openInvest = { tab(Tab.Invest) }, openLedger = { tab(Tab.Ledger) },
                     openCards = { go("cards") }, openNetWorth = { go("networth") }, openBills = { go("bills") }, openPreview = { go("workflow") }, openBackup = { go("backup") }, openDocuments = { go("documents") })
             }
             composable("review") {
                 app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true } })
             }
+            composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") }) }
+            composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }) }
+            composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
+            composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }
+            composable("owed") { app.passbook.ui.OwedScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { nav.popBackStack() }) }
             composable("payees") { app.passbook.ui.PayeesScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide) }
             composable("documents") { app.passbook.ui.DocumentsScreen(onBack = { nav.popBackStack() }) }

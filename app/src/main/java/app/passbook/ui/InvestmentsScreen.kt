@@ -99,6 +99,31 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         if (!loaded) return@Screen
         section("Funds")
         item(key = "funds") { Card(padded = false) { portfolio.holdings.forEachIndexed { i, h -> if (i > 0) Rule(); FundRow(h, today) } } }
+        item(key = "depth") {
+            val all = buys.orEmpty()
+            val zone = java.time.ZoneId.systemDefault()
+            val rate = portfolio.valueMinor?.takeIf { portfolio.excluded == 0 }?.let { v -> app.passbook.data.Xirr.rate(all.map { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() to it.amountMinor }, v, today) }
+            val kinds = portfolio.holdings.filter { it.valueMinor != null }.groupBy { app.passbook.data.FundKinds.of(it.scheme) }.mapValues { it.value.sumOf { h -> h.valueMinor!! } }.entries.sortedByDescending { it.value }
+            val total = kinds.sumOf { it.value }
+            val sips = app.passbook.data.FundKinds.sips(all)
+            Card {
+                Label("A closer look")
+                Gap(PbSpace.s2)
+                Row { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f)); T(rate?.let { java.math.BigDecimal(it * 100).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%" } ?: "Not enough yet", PbType.bodyStrong) }
+                T(if (rate == null) "Worked out once every fund has a price and the first purchase is a month old." else "The yearly rate at which your purchases, on their own dates, would have grown to today's value.", PbType.caption, c.inkFaint)
+                if (total > 0) {
+                    Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
+                    kinds.forEach { (kind, value) -> Row { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f)); T("${value * 100 / total}%  ·  ${Money.plain(value)}", PbType.bodyStrong) } }
+                    T("Sorted by each scheme's name; a fund that mixes kinds is counted under one.", PbType.caption, c.inkFaint)
+                }
+                if (sips.isNotEmpty()) {
+                    Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
+                    T("Monthly instalments", PbType.body, c.inkMuted)
+                    sips.forEach { (scheme, amount) -> Row { T(scheme, PbType.caption, modifier = Modifier.weight(1f), maxLines = 1); T(Money.plain(amount) + " a month", PbType.caption, c.inkMuted) } }
+                    T("${Money.plain(sips.values.sum())} a month in all, going by purchases made about a month apart for the same amount.", PbType.caption, c.inkFaint)
+                }
+            }
+        }
     }
 }
 

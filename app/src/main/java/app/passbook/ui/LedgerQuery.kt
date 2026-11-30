@@ -45,7 +45,8 @@ data class LedgerQuery(
     /** The search words, split once per query rather than once per row. */
     private val words: List<String> = text.trim().lowercase().split(whitespace).filter { it.isNotEmpty() }.map { it.replace(",", "").removePrefix("₹") }
 
-    fun matches(r: TxnRow): Boolean {
+    /** [yours]: the owner's own note and tags for this transaction, which the search also looks in. */
+    fun matches(r: TxnRow, yours: String = ""): Boolean {
         when (show) {
             LedgerFilter.All -> {}
             LedgerFilter.Attention -> if (!r.needsAttention) return false
@@ -57,7 +58,7 @@ data class LedgerQuery(
         if (months != null && r.cashflowMonth !in months) return false
         if (!band.holds(r.amountMinor)) return false
         if (words.isEmpty()) return true
-        val hay = listOfNotNull(r.payee, r.payeeRaw, brandAlias(r.payee), r.categoryName, r.accountName, r.masked, (abs(r.amountMinor) / 100).toString()).joinToString(" ").lowercase()
+        val hay = listOfNotNull(r.payee, r.payeeRaw, brandAlias(r.payee), r.categoryName, r.accountName, r.masked, (abs(r.amountMinor) / 100).toString(), yours).joinToString(" ").lowercase()
         return words.all { w -> hay.contains(w) }
     }
 }

@@ -319,6 +319,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             SyncState.reader.value = shown
             if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext)) } ?: rebuilt
         }
+        if (rebuilt != null) app.passbook.ui.DriftStore.save(applicationContext, rebuilt.drifts)
         if (rebuilt != null) statements.forEach { sdao.setCounts(it.docId, rebuilt.matched[it.docId] ?: 0, rebuilt.added[it.docId] ?: 0) }
         // HOOK(lead): refresh fund prices here, after the ledger and fund purchases are rebuilt — e.g. Prices.refresh(...).
         app.passbook.prices.Prices.refresh((applicationContext as PassbookApp).db.priceDao())
