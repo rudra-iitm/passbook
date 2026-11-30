@@ -52,4 +52,10 @@ class TagsTest {
         val back = java.util.Properties().apply { load(text.reader()) }
         assertEquals(x, TxnExtras.decode(back.getProperty("-42")))
     }
+
+    @Test fun entriesSavedInTheOlderFormAreStillRead() {
+        val old = listOf("A note", "Goa trip,Work", "Asha", "40000", "0").joinToString("\u001F")
+        assertEquals(TxnExtras.Extra("A note", listOf("Goa trip", "Work"), "Asha", 40_000, false), TxnExtras.decode(old))
+        assertTrue('\t' in TxnExtras.encode(TxnExtras.Extra("A note")))
+    }
 }

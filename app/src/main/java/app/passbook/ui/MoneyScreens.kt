@@ -53,8 +53,10 @@ object TxnExtras {
     }
     val all = MutableStateFlow<Map<Long, Extra>>(emptyMap())
 
-    internal fun encode(e: Extra): String = listOf(e.note, e.tags.joinToString(","), e.owedBy, e.owedMinor.toString(), if (e.settled) "1" else "0").joinToString("\u001F") { it.replace("\u001F", " ") }
-    internal fun decode(text: String): Extra? = text.split("\u001F").takeIf { it.size == 5 }?.let { p -> Extra(p[0], p[1].split(",").filter { it.isNotBlank() }, p[2], p[3].toLongOrNull() ?: 0, p[4] == "1") }
+    // Fields are separated by a tab, which every XML reader accepts. Entries written earlier used the unit-separator character,
+    // which is not strictly legal in the settings file's format; those are still read.
+    internal fun encode(e: Extra): String = listOf(e.note, e.tags.joinToString(","), e.owedBy, e.owedMinor.toString(), if (e.settled) "1" else "0").joinToString("\t") { it.replace("\t", " ").replace("\u001F", " ") }
+    internal fun decode(text: String): Extra? = text.split(if ('\u001F' in text) "\u001F" else "\t").takeIf { it.size == 5 }?.let { p -> Extra(p[0], p[1].split(",").filter { it.isNotBlank() }, p[2], p[3].toLongOrNull() ?: 0, p[4] == "1") }
     /** One tag as it is kept: a leading # dropped, spaces tidied, at most 24 letters. A tag may be several words ("Goa trip"). */
     fun tag(text: String): String = text.trim().removePrefix("#").replace(Regex("\\s+"), " ").replace(",", " ").trim().take(24)
     /** Tags as typed in one line, separated by commas. The same tag in another case is the same tag; the first spelling is kept. */
