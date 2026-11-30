@@ -227,7 +227,7 @@ fun SourcesScreen(
                     onClick = openStatements, leading = { IconTile(Glyph.Doc, PbData.hues(c)[1]) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
-                    leading = { IconTile(Glyph.Spark, PbData.hues(c)[0]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    leading = { IconTile(Glyph.Scan, PbData.hues(c)[0]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 if (senders.isNotEmpty()) {
                     Rule()
                     ValueRow("Senders", "${plural(senders.size, "sender")} · ${plural(count, "email")}", onClick = openSenders,

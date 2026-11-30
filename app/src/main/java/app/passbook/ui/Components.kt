@@ -262,7 +262,7 @@ fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifi
 
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
 
-enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Spark }
+enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan }
 
 @Composable
 fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -292,11 +292,8 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.CardIcon -> { m(3.5f, 6f); l(20.5f, 6f); l(20.5f, 18f); l(3.5f, 18f); p.close(); m(3.5f, 10f); l(20.5f, 10f); m(7f, 14.5f); l(10.5f, 14.5f) }
             Glyph.Doc -> { m(6f, 3.5f); l(14f, 3.5f); l(18.5f, 8f); l(18.5f, 20.5f); l(6f, 20.5f); p.close(); m(9f, 12f); l(15.5f, 12f); m(9f, 16f); l(15.5f, 16f) }
             Glyph.Bell -> { m(4.5f, 17f); l(19.5f, 17f); m(6.5f, 17f); l(6.5f, 10.5f); p.cubicTo(6.5f * u, 2.5f * u, 17.5f * u, 2.5f * u, 17.5f * u, 10.5f * u); l(17.5f, 17f); m(10.5f, 20.5f); l(13.5f, 20.5f) }
-            Glyph.Spark -> {
-                // A four-pointed star with pinched sides: the mark for words a model wrote.
-                m(12f, 3f); p.quadraticTo(12f * u, 12f * u, 21f * u, 12f * u); p.quadraticTo(12f * u, 12f * u, 12f * u, 21f * u)
-                p.quadraticTo(12f * u, 12f * u, 3f * u, 12f * u); p.quadraticTo(12f * u, 12f * u, 12f * u, 3f * u); p.close()
-            }
+            // A frame with a line across it: something being read.
+            Glyph.Scan -> { m(4f, 9f); l(4f, 5f); l(8f, 5f); m(16f, 5f); l(20f, 5f); l(20f, 9f); m(20f, 15f); l(20f, 19f); l(16f, 19f); m(8f, 19f); l(4f, 19f); l(4f, 15f); m(7.5f, 12f); l(16.5f, 12f) }
             Glyph.Plus -> { m(12f, 5f); l(12f, 19f); m(5f, 12f); l(19f, 12f) }
             Glyph.Close -> { m(6f, 6f); l(18f, 18f); m(18f, 6f); l(6f, 18f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }

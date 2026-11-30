@@ -105,8 +105,7 @@ fun BriefCard(facts: BriefFacts?, title: String) {
             T(text, PbType.lead, modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.then(if (s.writing && !calm) Modifier.sweep(c.accent, c.gain) else Modifier))
         }
         if (s.byModel || s.writing) Row(Modifier.padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
-            LineIcon(Glyph.Spark, c.accent, 14.dp)
-            T(if (s.writing) "Writing on this phone" else "Worded on this phone by Gemini Nano", PbType.caption, c.inkMuted, Modifier.padding(start = 6.dp), maxLines = 1)
+            T(if (s.writing) "Writing on this phone" else "Worded on this phone by Gemini Nano", PbType.caption, c.inkMuted, maxLines = 1)
         }
     }
 }
