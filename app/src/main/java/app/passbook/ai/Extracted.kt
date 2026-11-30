@@ -51,7 +51,8 @@ object Verify {
         val received = Instant.ofEpochMilli(email.receivedAt).atZone(IST)
         return when (x.type.lowercase()) {
             "none" -> EmailReading(email.id, readBy, "none")
-            "transaction" -> {
+            // A payment the bank refused moved no money, whatever a model made of it.
+            "transaction" -> if (Readers.refused(text)) EmailReading(email.id, readBy, "none") else {
                 val amount = money(x.amount) ?: return null
                 if (!amountInText(amount, text)) return null
                 val last4 = x.last4.filter(Char::isDigit)

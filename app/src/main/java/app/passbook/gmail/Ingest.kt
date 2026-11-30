@@ -70,7 +70,8 @@ object Ingest {
             val rules = if (stored.readBy != "rules" && stored.agreesWithRules != null) runCatching { app.passbook.ai.Verify.fromRules(e) }.getOrNull() else null
             val x = app.passbook.ai.Verify.settle(stored, rules, e)
             val reading: Readers.Reading? = when (x.kind) {
-                "txn" -> Readers.BankTxn(bank(e.sender, x.institution, x.accountKind) ?: return@mapNotNull null, x.accountKind ?: "bank", x.last4.orEmpty(), x.amountMinor ?: return@mapNotNull null,
+                // A payment the bank refused moved no money; this also drops such readings stored before that check was made.
+                "txn" -> if (Readers.refused(app.passbook.ai.Verify.normalise(e))) null else Readers.BankTxn(bank(e.sender, x.institution, x.accountKind) ?: return@mapNotNull null, x.accountKind ?: "bank", x.last4.orEmpty(), x.amountMinor ?: return@mapNotNull null,
                     x.atMs, java.time.LocalDate.parse(x.day ?: return@mapNotNull null), x.payee, null, x.mode ?: "OTHER", x.reference, x.source.orEmpty()).also {
                     labels[it] = x.category to x.readBy
                     if (x.readBy != "rules" && rules == null && !Readers.saysDirection(app.passbook.ai.Verify.normalise(e), it.amountMinor < 0)) doubtful += it

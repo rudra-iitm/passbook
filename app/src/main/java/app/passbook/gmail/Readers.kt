@@ -74,11 +74,19 @@ object Readers {
 
     fun read(sender: String, subject: String, body: String): Reading? {
         val text = body.replace(Regex("[\\s\\u00A0\\u200B\\u200C\\uFEFF]+"), " ").trim()
-        return when {
-            // Who sent it is decided by the full sender domain; mail that only mentions a bank in its address is not read at all.
-            else -> when (val who = Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); null -> null; else -> general(who, text) }
-        }
+        // Who sent it is decided by the full sender domain; mail that only mentions a bank in its address is not read at all.
+        val r = when (val who = Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); null -> null; else -> general(who, text) }
+        // A payment the bank refused moved no money, however much of a normal alert's wording it shares.
+        return if (r is BankTxn && refused("$subject $text")) null else r
     }
+
+    private val refusedWords = Regex("(?i)\\b(?:transaction|txn|payment|purchase|request)\\b(?:[^.]|\\.(?=[0-9])){0,120}?\\b(?:has been|have been|was|is|got)\\s+(?:declined|failed|unsuccessful|not successful|rejected)\\b" +
+        "|\\bcould not be (?:processed|completed)\\b|\\b(?:transaction|txn|payment) (?:declined|failed|unsuccessful)\\b")
+    /**
+     * The alert says the payment was declined, failed or could not be processed. Small print about failed payments in general
+     * ("in case of failed transactions, the amount is reversed") does not count.
+     */
+    fun refused(text: String): Boolean = refusedWords.containsMatchIn(text)
 
     // ---- Any other bank ----
 

@@ -272,6 +272,13 @@ class LedgerEndToEndTest {
         assertEquals("alert email plus 2 alerts since", a.balanceSource)
     }
 
+    @Test fun aRefusedPaymentReadBeforeTheCheckExistedIsLeftOut() = runBlocking {
+        // Stored by an older version of the app, which took the cloud's word that this was a payment.
+        alert(12, -1_500, "Amazon", "Shopping", body = "Dear Customer, your transaction of INR 1,500.00 on ICICI Bank Credit Card XX4821 at AMAZON on 12-03-2026 has been declined due to incorrect PIN.")
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), rows())
+    }
+
     @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {
         // The same alert read from two linked Gmail accounts: no reference, the same moment to the second.
         alert(7, -40, "Cafe Aroma", "Eating out", hour = 9); alert(7, -40, "Cafe Aroma", "Eating out", hour = 9)
