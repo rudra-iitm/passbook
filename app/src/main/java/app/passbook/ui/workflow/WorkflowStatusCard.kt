@@ -120,31 +120,9 @@ internal fun DrawScope.drawMarkAt(which: Mark, size: Float, ink: Color) {
     }
 }
 
-/**
- * One stage's drawn scene, on the card's own surface. Scenes change by fading through, each with its own clock, so the one
- * leaving keeps moving while the next arrives and the stage is never empty.
- * Decorative: the words beneath carry the meaning, so it is hidden from screen readers.
- */
+/** The moving figure above a stage's words. */
 @Composable
-fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier) {
-    val c = LocalPb.current
-    val still = reducedMotion()
-    val hue = if (state == OpState.Failed || state == OpState.Empty) c.stale else if (stage == WorkflowStage.Complete || stage.connected) c.gain else hueOf(stage.group)
-    AnimatedContent(Triple(stage, state, hue), modifier.fillMaxWidth().aspectRatio(STORY_W / STORY_H).clearAndSetSemantics { }, transitionSpec = {
-        val ms = if (still) 0 else 260
-        fadeIn(tween(ms, delayMillis = ms / 3)) togetherWith fadeOut(tween(ms))
-    }, label = "story") { (shown, shownState, shownHue) ->
-        var t by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-        if (!still) LaunchedEffect(Unit) {
-            val start = androidx.compose.runtime.withFrameNanos { it }
-            while (true) androidx.compose.runtime.withFrameNanos { t = (it - start) / 1_000_000_000f }
-        }
-        Canvas(Modifier.fillMaxWidth().aspectRatio(STORY_W / STORY_H)) {
-            val k = size.width / STORY_W
-            withTransform({ scale(k, k, Offset.Zero) }) { Story(this, c, shownHue, t, still).draw(shown, shownState) }
-        }
-    }
-}
+fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier, progress: Float? = null) = CoinArc(state, progress, modifier)
 
 private fun markOf(stage: WorkflowStage): Mark = when (stage) {
     WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive -> Mark.Drive
@@ -284,7 +262,9 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, pa
     val finished = stage == WorkflowStage.Complete && status.state == OpState.Done
     // A connection that has just succeeded gets its moment: the ring closes and the tick is drawn, then the next stage sets it circling again.
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        StoryScene(stage, status.state)
+        Gap(PbSpace.s3)
+        StoryScene(stage, status.state, progress = status.progress)
+        Gap(PbSpace.s3)
         // Where the run has got to: one short segment for each of its four chapters, the current one named.
         Row(Modifier.padding(top = PbSpace.s1, bottom = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WorkflowGroup.entries.forEach { g ->
@@ -309,10 +289,6 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, pa
             }
         }
         if (running && status.progressLabel != null) T(status.progressLabel, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
-        // Its place is kept whether or not it is drawn, so nothing beneath it moves from stage to stage.
-        if (!finished && status.state != OpState.Failed && status.state != OpState.Empty) Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
-            if (running && status.progress != null) WavyBar(status.progress, Modifier.semantics { contentDescription = status.headline })
-        }
         if (status.totals.isNotEmpty()) {
             Gap(PbSpace.s3)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
