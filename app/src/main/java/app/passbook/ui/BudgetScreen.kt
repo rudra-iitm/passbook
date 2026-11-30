@@ -80,7 +80,8 @@ object Budgets {
 
     /** "₹1,200 more than by this day last month", in words, since spending is never shown in red or green. */
     fun against(now: Long, before: Long): String = when {
-        before == 0L && now == 0L -> "Nothing either month"
+        // Only up to this day of the month: last month in full, said beneath, may well have something.
+        before == 0L && now == 0L -> "Nothing yet, nor by this day last month"
         before == 0L -> "Nothing by this day last month"
         now == before -> "The same as by this day last month"
         now > before -> Money.plain(now - before) + " more than by this day last month"
