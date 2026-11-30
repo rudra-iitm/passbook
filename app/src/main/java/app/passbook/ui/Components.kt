@@ -573,3 +573,26 @@ fun PassbookMark(size: Dp = 56.dp, modifier: Modifier = Modifier) {
         drawLine(Color.White, androidx.compose.ui.geometry.Offset(189f * k, 153f * k), androidx.compose.ui.geometry.Offset(189f * k, 359f * k), w, androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }
+
+// ---- Shared elements: a thing on one page that travels to become the same thing on the next ----
+
+/** Set around the navigation host, and by each page that takes part. Absent in previews and on pages that do not take part. */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+val LocalShared = androidx.compose.runtime.compositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
+val LocalPageScope = androidx.compose.runtime.compositionLocalOf<androidx.compose.animation.AnimatedVisibilityScope?> { null }
+
+/** The last transaction row that was tapped, so its page can draw the first frame with it instead of waiting for the database. */
+object TxnPeek { var row: app.passbook.data.TxnRow? = null }
+
+/**
+ * Marks this as the same object as whatever carries [key] on the page being left or entered: on navigation it travels from its
+ * old place and size to its new one on a spring, rather than one fading out as another fades in. Without a host it does nothing.
+ */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.shared(key: String): Modifier {
+    val host = LocalShared.current ?: return this
+    val page = LocalPageScope.current ?: return this
+    if (reducedMotion()) return this
+    return with(host) { this@shared.sharedElement(rememberSharedContentState(key), page, boundsTransform = { _, _ -> androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f) }) }
+}

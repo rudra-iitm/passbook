@@ -258,6 +258,8 @@ fun AppRoot(
         val tabs = remember { Tab.entries.map { it.route }.toSet() }
         val fade = androidx.compose.animation.core.tween<Float>(220, easing = app.passbook.ui.PbMotion.standard)
         val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
+        androidx.compose.animation.SharedTransitionLayout {
+        androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this) {
         NavHost(nav, startDestination = start,
             enterTransition = {
                 if (targetState.destination.route in tabs && initialState.destination.route in tabs) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
@@ -313,7 +315,7 @@ fun AppRoot(
             composable("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 app.passbook.ui.BillDetailScreen(billsDao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
             }
-            composable(Tab.Ledger.route) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) }
+            composable(Tab.Ledger.route) { androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) } }
             // 0 adds a new entry; any other id edits the entry typed in earlier.
             composable("manual/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onDone = { nav.popBackStack() },
@@ -322,7 +324,9 @@ fun AppRoot(
             }
             composable("add-bill") { app.passbook.ui.ManualBillScreen(billsDao, onDone = { nav.popBackStack() }) }
             composable("txn/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") })
+                androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) {
+                    TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") })
+                }
             }
             composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
             composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, openSender = { go("emails/" + android.net.Uri.encode(it)) }, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, openPreview = { go("workflow") },
@@ -332,6 +336,8 @@ fun AppRoot(
             composable("senders") { app.passbook.ui.SendersScreen(dao, onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
             composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }
             composable("emails/{sender}") { e -> EmailsScreen(dao, e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }
+        }
+        }
         }
         if (Tab.entries.any { it.route == route }) {
             app.passbook.ui.BarScrim(Modifier.align(Alignment.BottomCenter))

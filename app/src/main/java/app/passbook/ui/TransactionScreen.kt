@@ -33,7 +33,7 @@ import app.passbook.data.TxnRow
 @Composable
 fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCategory: (TxnRow, Long) -> Unit, onEdit: (Long) -> Unit = {}) {
     val c = LocalPb.current
-    val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(null)
+    val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(TxnPeek.row?.takeIf { it.id == id })
     val records by androidx.compose.runtime.remember(dao, id) { dao.records(id) }.collectAsStateWithLifecycle(emptyList())
     val note by androidx.compose.runtime.remember(dao, id) { dao.txnNote(id) }.collectAsStateWithLifecycle(null)
     val all by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
@@ -57,7 +57,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
             Column {
             // Who and how much, centred on the page; the card beneath carries the particulars.
             Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (transfer) TransferTile(64.dp) else Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?", size = 64.dp)
+                if (transfer) TransferTile(64.dp) else Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?", size = 64.dp, modifier = Modifier.shared("txn-logo-${t.id}"))
                 Gap(PbSpace.s3)
                 T(when { transfer -> "Between your accounts"; t.isRefund -> "Refund from"; out -> "Paid to"; else -> "Received from" }, PbType.caption, c.inkMuted)
                 val centred = androidx.compose.ui.text.style.TextAlign.Center

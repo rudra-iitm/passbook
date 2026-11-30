@@ -70,7 +70,7 @@ object Transfers {
 fun MerchantTile(row: TxnRow, size: Dp = 40.dp, badge: Dp = 18.dp) {
     val c = LocalPb.current
     Box(Modifier.size(size + 6.dp)) {
-        Logo(Brands.merchant(row.payee), fallback = row.payee ?: "?", size = size)
+        Logo(Brands.merchant(row.payee), fallback = row.payee ?: "?", size = size, modifier = Modifier.shared("txn-logo-${row.id}"))
         // The ring separates the badge from the tile beneath it.
         Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
             Logo(Brands.bank(row.accountName), fallback = row.accountName, size = badge)
@@ -134,7 +134,7 @@ fun TxnRowItem(row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null) {
     val account = row.accountShort
     val what = when { transfer -> "Own transfer"; row.isRefund -> "Refund"; else -> row.categoryName }
     ValueRow(
-        title, (what ?: "Add category") + " · " + account, onClick = onClick, subtitleColor = if (what == null) c.accent else null,
+        title, (what ?: "Add category") + " · " + account, onClick = { TxnPeek.row = row; onClick() }, subtitleColor = if (what == null) c.accent else null,
         leading = { if (transfer) TransferTile() else MerchantTile(row) },
         trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (!out && !transfer) c.gain else null) },
     )
