@@ -45,15 +45,17 @@ val PaperColors = PbColors(
 )
 
 /**
- * The family every style uses. Pixel phones carry Google Sans as a system family, so there the app is set in the same face as the
- * rest of the phone; anywhere else the name is unknown, the system answers with its default (Roboto), and nothing is bundled or downloaded.
+ * The family every style uses: Google Sans Flex, bundled (open-licensed, see docs/licenses), so the app is set in the same face on
+ * every phone. It is one variable file; each weight the styles use is a setting of its weight axis.
  */
 object PbFont {
+    @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
     val sans: FontFamily by lazy {
         runCatching {
-            val wanted = android.graphics.Typeface.create("google-sans", android.graphics.Typeface.NORMAL)
-            if (wanted != null && wanted != android.graphics.Typeface.DEFAULT) FontFamily(wanted) else FontFamily.Default
-        }.getOrDefault(FontFamily.Default)   // plain unit tests have no Typeface
+            FontFamily(listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
+                androidx.compose.ui.text.font.Font(app.passbook.R.font.google_sans_flex, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
+            })
+        }.getOrDefault(FontFamily.Default)
     }
 }
 

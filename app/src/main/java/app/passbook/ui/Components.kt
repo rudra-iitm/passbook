@@ -79,7 +79,7 @@ fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSig
         if (showPaise) withStyle(muted.copy(fontSize = 0.6.em)) { append(".%02d".format(abs(minor) % 100)) }
     }
     // A figure that does not fit its slot is drawn smaller, never cut: a clipped amount reads as a different, smaller number.
-    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) }, style.copy(color = tint ?: c.ink, fontFeatureSettings = "tnum"), maxLines = 1,
+    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = style.fontSize * 0.5f, maxFontSize = style.fontSize, stepSize = 1.sp))
 }
 
