@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.alpha
@@ -396,8 +397,8 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = if (second) c.surfaceRaised else c.ink, contentColor = if (second) c.ink else c.bg, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
     ) {
         if (loading) {
-            Loader(22.dp, c.inkMuted)
-            GapW(PbSpace.s2)
+            PulseDots(c.inkMuted)
+            GapW(PbSpace.s3)
         }
         androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1)
     }
@@ -535,5 +536,24 @@ fun DetailLine(label: String, value: String, copy: String? = null, valueColor: C
         T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
         T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), valueColor ?: c.ink, maxLines = 1)
         if (copy != null) androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copy)) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.inkMuted, 18.dp) }
+    }
+}
+
+/**
+ * Three dots that swell one after another: "working" inside a button, where a spinner would crowd the label.
+ * In the label's own colour, so it keeps the button's contrast. Still when the phone asks for less motion.
+ */
+@Composable
+fun PulseDots(color: Color, dot: Dp = 6.dp) {
+    val still = reducedMotion()
+    val t = if (still) 0.5f else androidx.compose.animation.core.rememberInfiniteTransition(label = "dots")
+        .animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1050, easing = androidx.compose.animation.core.LinearEasing)), label = "dots-t").value
+    Row(Modifier.clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(dot * 0.7f), verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { i ->
+            // Each dot peaks a fifth of a cycle after the one before it.
+            val phase = ((t - i * 0.18f) % 1f + 1f) % 1f
+            val k = if (still) 0.6f else (1f - kotlin.math.abs(phase - 0.25f) / 0.25f).coerceIn(0f, 1f)
+            Box(Modifier.size(dot).graphicsLayer { val s = 0.7f + 0.5f * k; scaleX = s; scaleY = s; alpha = 0.4f + 0.6f * k }.clip(CircleShape).background(color))
+        }
     }
 }
