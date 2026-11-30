@@ -202,7 +202,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
         Valuation.State.STALE -> "$units · NAV is ${h.navAgeDays} days old"
         Valuation.State.NO_PRICE -> "$units · ${h.reason ?: "no price yet"}"
     }
-    ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(null, h.scheme) }, trailing = {
+    ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(Brands.fund(h.scheme), h.scheme) }, trailing = {
         Column(horizontalAlignment = Alignment.End) {
             if (priced) {
                 Amount(h.valueMinor!!, PbType.rowAmount, showPaise = false)

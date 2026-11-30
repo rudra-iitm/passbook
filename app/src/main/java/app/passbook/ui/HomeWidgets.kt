@@ -125,8 +125,9 @@ fun InvestWidget(title: String, totalMinor: Long?, caption: String, lines: List<
                     if (lines.any { it.gainPct != null }) T("Return", PbType.caption, c.inkMuted, Modifier.width(76.dp).padding(start = PbSpace.s3))
                 }
                 lines.take(5).forEach { l ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        T(l.name, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Logo(Brands.fund(l.name) ?: Brands.merchant(l.name), l.name, size = 28.dp)
+                        T(l.name, PbType.body, modifier = Modifier.weight(1f).padding(start = PbSpace.s2, end = PbSpace.s3), maxLines = 1)
                         T(Money.plain(l.valueMinor), PbType.body.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
                         // The sign and the colour both say which way; no pill, so a long percentage is never cut.
                         if (l.gainPct != null) androidx.compose.foundation.layout.Box(Modifier.width(76.dp).padding(start = PbSpace.s3), contentAlignment = Alignment.CenterEnd) {

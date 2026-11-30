@@ -178,9 +178,12 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
                     })
                     Rule(Modifier.padding(start = 68.dp))
                 }
-                ValueRow("Investments", "From the ${n.investedFrom}", onClick = openInvest, leading = { IconTile(Glyph.Chart, c.accent) }, trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                ValueRow("Investments", "From the ${n.investedFrom}", onClick = openInvest, leading = { Logo(Brands.bank("groww"), "Groww") }, trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule(Modifier.padding(start = 68.dp))
-                ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", onClick = openCards, leading = { IconTile(Glyph.CardIcon, c.loss) }, trailing = {
+                ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", onClick = openCards, leading = {
+                    // One card: its bank's mark. Several: the card icon, since no one mark would be right.
+                    accounts.filter { it.kind == "card" }.singleOrNull()?.let { Logo(Brands.bank(it.name), it.name) } ?: IconTile(Glyph.CardIcon, c.loss)
+                }, trailing = {
                     Amount(-n.owedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
             }

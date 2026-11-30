@@ -35,9 +35,39 @@ object Brands {
         // and a bundled mark needs no network request.
         "axis" to Brand("Axis Bank", "axisbank.com", res = app.passbook.R.drawable.logo_axis), "hdfc" to Brand("HDFC Bank", "hdfcbank.com", res = app.passbook.R.drawable.logo_hdfc),
         "baroda" to Brand("Bank of Baroda", "bankofbaroda.in", res = app.passbook.R.drawable.logo_bob), "icici" to Brand("ICICI Bank", "icicibank.com", res = app.passbook.R.drawable.logo_icici),
-        "state bank" to Brand("State Bank of India", "sbi.co.in", res = app.passbook.R.drawable.logo_sbi), "kotak" to Brand("Kotak Mahindra Bank", "kotak.com"),
+        "state bank" to Brand("State Bank of India", "sbi.co.in", res = app.passbook.R.drawable.logo_sbi), "kotak" to Brand("Kotak Mahindra Bank", "kotakmf.com"),
         "groww" to Brand("Groww", "groww.in", res = app.passbook.R.drawable.logo_groww),
+        // The rest come from the icon service. Each domain was checked to serve an icon of at least 32px; banks whose
+        // site serves only a 16px icon are left out and show their initials.
+        "indusind" to Brand("IndusInd Bank", "indusind.com"), "idfc" to Brand("IDFC First Bank", "idfcfirstbank.com"), "canara" to Brand("Canara Bank", "canarabank.com"),
+        "au small" to Brand("AU Small Finance Bank", "aubank.in"), "rbl" to Brand("RBL Bank", "rblbank.com"), "hsbc" to Brand("HSBC", "hsbc.co.in"),
+        "standard chartered" to Brand("Standard Chartered", "sc.com"), "american express" to Brand("American Express", "americanexpress.com"), "amex" to Brand("American Express", "americanexpress.com"),
+        "dbs" to Brand("DBS Bank", "dbs.com"), "paytm" to Brand("Paytm", "paytm.com"),
     )
+
+    /**
+     * Fund houses, matched on how a scheme name begins ("Parag Parikh Flexi Cap Fund" is PPFAS). Where the fund house shares its
+     * bank's mark, the bundled bank mark is used. Each domain was checked to serve an icon of at least 24px; houses whose site
+     * serves less (UTI, Mirae, Franklin) are left out and show their initials.
+     */
+    private val funds = listOf(
+        "parag parikh" to Brand("PPFAS Mutual Fund", "amc.ppfas.com"), "ppfas" to Brand("PPFAS Mutual Fund", "amc.ppfas.com"),
+        "hdfc" to Brand("HDFC Mutual Fund", "hdfcfund.com"), "sbi" to Brand("SBI Mutual Fund", "sbimf.com", res = app.passbook.R.drawable.logo_sbi),
+        "icici prudential" to Brand("ICICI Prudential Mutual Fund", "www.icicipruamc.com"), "nippon" to Brand("Nippon India Mutual Fund", "mf.nipponindiaim.com"),
+        "axis" to Brand("Axis Mutual Fund", "axismf.com"), "kotak" to Brand("Kotak Mutual Fund", "kotakmf.com"), "motilal oswal" to Brand("Motilal Oswal Mutual Fund", "motilaloswalmf.com"),
+        "quant" to Brand("quant Mutual Fund", "quantmutual.com"), "dsp" to Brand("DSP Mutual Fund", "dspim.com"), "aditya birla" to Brand("Aditya Birla Sun Life Mutual Fund", "adityabirlacapital.com"),
+        "tata" to Brand("Tata Mutual Fund", "tatamutualfund.com"), "bandhan" to Brand("Bandhan Mutual Fund", "bandhanmutual.com"), "canara robeco" to Brand("Canara Robeco Mutual Fund", "canararobeco.com"),
+        "edelweiss" to Brand("Edelweiss Mutual Fund", "edelweissmf.com"), "invesco" to Brand("Invesco Mutual Fund", "invescomutualfund.com"), "navi" to Brand("Navi Mutual Fund", "navi.com"),
+        "zerodha" to Brand("Zerodha Fund House", "zerodhafundhouse.com"), "groww" to Brand("Groww Mutual Fund", "groww.in", res = app.passbook.R.drawable.logo_groww),
+        "pgim" to Brand("PGIM India Mutual Fund", "pgim.com"), "lic" to Brand("LIC Mutual Fund", "licmf.com"), "bajaj finserv" to Brand("Bajaj Finserv Mutual Fund", "bajajamc.com"),
+        "mahindra manulife" to Brand("Mahindra Manulife Mutual Fund", "mahindramanulife.com"), "whiteoak" to Brand("WhiteOak Capital Mutual Fund", "whiteoakamc.com"), "hsbc" to Brand("HSBC Mutual Fund", "assetmanagement.hsbc.co.in"),
+    )
+
+    /** The fund house behind a scheme name; null when the name does not begin with one that is known. */
+    fun fund(scheme: String?): Brand? {
+        val words = scheme?.lowercase()?.split(Regex("[^a-z0-9]+"))?.filter { it.isNotEmpty() } ?: return null
+        return funds.firstOrNull { (phrase, _) -> phrase.split(" ").let { p -> words.size >= p.size && words.subList(0, p.size) == p } }?.second
+    }
 
     /** The institution behind an account name such as "Axis Bank Card". */
     fun bank(accountName: String?): Brand? = accountName?.lowercase()?.let { n -> banks.firstOrNull { n.contains(it.first) }?.second }

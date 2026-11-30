@@ -106,7 +106,7 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             Card(padded = false) {
                 group.forEachIndexed { i, v ->
                     if (i > 0) Rule()
-                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false) })
+                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", leading = { app.passbook.statements.HoldingNames.of(v.h, live).let { n -> Logo(Brands.fund(n) ?: Brands.merchant(n), n) } }, trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false) })
                 }
             }
         }
