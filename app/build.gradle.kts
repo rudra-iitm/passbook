@@ -49,7 +49,7 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
-    testOptions { unitTests.all { it.testLogging { showStandardStreams = true } } }
+    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.testLogging { showStandardStreams = true } } }
 }
 // Room writes each database version's exact schema here. The files are part of the source: migrations are checked against them.
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
@@ -79,4 +79,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The Android jar's org.json is an empty stub in unit tests; this is the real one, so the Drive client can be tested against a local server.
     testImplementation("org.json:json:20240303")
+    // Runs Android code on the JVM, so the whole ledger build can be tested against a real (in-memory) Room database.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }

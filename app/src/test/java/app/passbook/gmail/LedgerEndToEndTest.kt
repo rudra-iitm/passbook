@@ -1,0 +1,119 @@
+package app.passbook.gmail
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import app.passbook.data.Email
+import app.passbook.data.EmailReading
+import app.passbook.data.PassbookDb
+import app.passbook.data.Seed
+import app.passbook.data.TxnRow
+import app.passbook.data.decide
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * The whole ledger build, from stored email readings to the rows a screen shows, against a real Room database held in memory.
+ * Every name and amount here is invented.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class LedgerEndToEndTest {
+    private lateinit var db: PassbookDb
+    private val zone = ZoneId.of("Asia/Kolkata")
+    private var n = 0
+
+    @Before fun open() { db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), PassbookDb::class.java).allowMainThreadQueries().build() }
+    @After fun close() { db.close() }
+
+    private fun at(day: Int, hour: Int = 10) = LocalDate.of(2026, 3, day).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+    /** One alert email and what a reader made of it. A negative [rupees] is money out. */
+    private suspend fun alert(day: Int, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10, mode: String = "UPI", body: String = "Dear Customer, your account was used.") {
+        val id = "m${++n}"
+        db.dao().insertEmails(listOf(Email(id = id, sender = "alerts@axisbank.com", senderName = "Axis Bank", subject = "Alert", receivedAt = at(day, hour), body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
+        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour), payee, payee, mode, null, category, source = "INR ${kotlin.math.abs(rupees)} $payee")))
+    }
+
+    private suspend fun rows(): List<TxnRow> = db.dao().allTxns().first()
+    private suspend fun rebuild(from: LocalDate? = null) = Ingest.rebuild(db.dao(), from = from)
+
+    @Test fun aTransactionKeepsItsIdWhenOlderMailTurnsUp() = runBlocking {
+        alert(10, -450, "Cafe Aroma", "Eating out"); alert(12, -900, "Corner Depot", "Groceries")
+        rebuild()
+        val before = rows().associate { it.payee to it.id }
+        alert(3, -120, "Green Leaf", "Eating out")       // an older payment arrives late
+        rebuild()
+        val after = rows().associate { it.payee to it.id }
+        assertEquals(before["Cafe Aroma"], after["Cafe Aroma"]); assertEquals(before["Corner Depot"], after["Corner Depot"])
+        assertEquals(3, after.size); assertTrue(after.values.all { it < 0 })
+    }
+
+    @Test fun aPayeeReadThreeWaysEndsUpWithOneCategoryAndOneName() = runBlocking {
+        alert(4, -300, "Corner Depot", "Groceries"); alert(8, -310, "CORNER DEPOT", "Groceries"); alert(15, -290, "Corner Depot", "Shopping"); alert(20, -305, "Corner Depot", null)
+        rebuild()
+        assertEquals(setOf("Groceries"), rows().map { it.categoryName }.toSet())
+        assertEquals(setOf("Corner Depot"), rows().map { it.payee }.toSet())
+    }
+
+    @Test fun aPersonIsFiledUnderPeopleUntilTheOwnerSaysWhoTheyAre() = runBlocking {
+        alert(5, -2000, "Vikram Nair", "Family and friends"); alert(18, -500, "VIKRAM NAIR", "People")
+        rebuild()
+        assertEquals(setOf("People"), rows().map { it.categoryName }.toSet())
+        db.dao().decide(rows().first(), 16L)             // the owner: this is family
+        rebuild()
+        assertEquals(setOf("Family and friends"), rows().map { it.categoryName }.toSet())   // both spellings, after a rebuild
+        assertEquals(setOf("you"), rows().map { it.categorySource }.toSet())
+    }
+
+    @Test fun moneyBackFromAShopIsThatPaymentsRefund() = runBlocking {
+        alert(6, -1299, "Corner Depot", "Shopping"); alert(9, -80, "Corner Depot", "Shopping"); alert(14, 1299, "Corner Depot", "Other income")
+        rebuild()
+        val back = rows().single { it.amountMinor > 0 }
+        assertEquals("Refund", back.categoryName); assertEquals("refund", back.categorySource)
+    }
+
+    @Test fun twoIdenticalPaymentsAreDecidedSeparately() = runBlocking {
+        alert(7, -40, null, null, hour = 9); alert(7, -40, null, null, hour = 9)   // the same account, moment and amount, naming nobody
+        rebuild()
+        val twins = rows()
+        assertEquals(2, twins.size); assertNotEquals(twins[0].id, twins[1].id)
+        db.dao().decide(twins[0], 4L, applyToSimilar = false, name = "Bus")
+        rebuild()
+        val after = rows().associateBy { it.id }
+        assertEquals("Transport", after.getValue(twins[0].id).categoryName); assertEquals("Bus", after.getValue(twins[0].id).payee)
+        assertNull(after.getValue(twins[1].id).categoryName)
+    }
+
+    @Test fun paymentsBeforeTheChosenFirstDayAreLeftOut() = runBlocking {
+        alert(2, -100, "Cafe Aroma", "Eating out"); alert(20, -200, "Cafe Aroma", "Eating out")
+        rebuild(from = LocalDate.of(2026, 3, 10))
+        assertEquals(listOf(-20_000L), rows().map { it.amountMinor })
+        rebuild()                                           // moving the day back brings the earlier one in again, from the stored mail
+        assertEquals(2, rows().size)
+    }
+
+    @Test fun cashFromAMachineIsNotSpending() = runBlocking {
+        alert(11, -5000, null, null, mode = "ATM")
+        rebuild()
+        val r = rows().single()
+        assertEquals("Cash withdrawal", r.categoryName); assertEquals("transfer", r.categoryKind)
+    }
+
+    @Test fun moneyMovedBetweenTheOwnersAccountsIsATransferOnBothSides() = runBlocking {
+        alert(13, -7000, "Self", null, last4 = "4821", hour = 10); alert(13, 7000, "Self", null, last4 = "0937", hour = 11)
+        rebuild()
+        assertEquals(setOf(Seed.OWN_TRANSFER), rows().map { it.categoryId }.toSet())
+    }
+}
