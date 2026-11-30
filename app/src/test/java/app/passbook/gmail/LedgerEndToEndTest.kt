@@ -162,6 +162,16 @@ class LedgerEndToEndTest {
         assertNotEquals("Other income", r.categoryName)      // a category for money coming in does not fit money going out
     }
 
+    @Test fun rebuildingTheLedgerNeverChangesAStoredReading() = runBlocking {
+        val body = "Rs.2500.00 is debited from your account ending 4321 towards VPA ******9@okbank (MEERA K) on 10-11-26. UPI transaction reference no.: 630177419824. If you did not"
+        cloudRead("alerts@hdfcbank.bank.in", on(LocalDate.of(2026, 11, 10), 13), body, app.passbook.ai.Extracted("transaction", direction = "in", amount = "2500.00", last4 = "4321",
+            institution = "HDFC Bank", date = "2026-11-10", time = "13:05", payee = "Meera K", payeeRaw = "MEERA K", category = "Other income"))
+        alert(12, -450, "Cafe Aroma", "Eating out")
+        val before = db.dao().allReadings().sortedBy { it.emailId }
+        rebuild(); rebuild()
+        assertEquals(before, db.dao().allReadings().sortedBy { it.emailId })
+    }
+
     @Test fun aCloudReadingWhoseDirectionTheEmailDoesNotSupportIsKeptButFlagged() = runBlocking {
         // Kotak's wording is not one the exact rules know, so only the cloud read it. The email says "sent"; the cloud said "in".
         val body = "Rs.500.00 sent from Kotak Bank A/c X4821 to ravi@okaxis via UPI. UPI Ref 612345678901. Not you? Call 18602662666"

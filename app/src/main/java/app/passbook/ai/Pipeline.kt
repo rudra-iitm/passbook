@@ -58,6 +58,15 @@ object Pipeline {
     /** The exact rules must never stop a run: a date or number they cannot parse means "not a wording the rules know". */
     private fun rulesReading(email: Email): EmailReading? = try { Verify.fromRules(email) } catch (e: RuntimeException) { null }
 
+    /**
+     * What is kept of a reading: exactly what the reader said. A stored reading is source data, like the email itself; where it
+     * and the exact rules differ, [Verify.settle] combines them in memory each time the ledger is built, and never writes back.
+     * Only two marks are added: whether a model agreed with the rules, and that the cloud was asked and gave nothing usable.
+     */
+    internal fun stored(reading: EmailReading, rules: EmailReading?, cloudUnusable: Boolean): EmailReading =
+        if (reading.readBy == "rules") (if (cloudUnusable) reading.copy(agreesWithRules = false) else reading)
+        else reading.copy(agreesWithRules = reading.agreesWithRules ?: Verify.agree(reading, rules))
+
     suspend fun run(dao: PassbookDao, apiKey: String?, model: String, onProgress: (Status) -> Unit): Status {
         val hasKey = !apiKey.isNullOrBlank()
         val existing = dao.allReadings().associateBy { it.emailId }
@@ -116,9 +125,7 @@ object Pipeline {
                     }
                 }
                 if (reading == null) reading = rules ?: EmailReading(email.id, "rules", "none")
-                // Where the rules read a payment, its money is theirs whatever a model said ([Verify.settle]); whether the model agreed is kept.
-                if (reading.readBy != "rules") reading = Verify.settle(reading.copy(agreesWithRules = reading.agreesWithRules ?: Verify.agree(reading, rules)), rules, email)
-                readings += if (reading.readBy == "rules" && cloudUnusable) reading.copy(agreesWithRules = false) else reading
+                readings += stored(reading, rules, cloudUnusable)
             }
             dao.insertReadings(readings)
             done += chunk.size
