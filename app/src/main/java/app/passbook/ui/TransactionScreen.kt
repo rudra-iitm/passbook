@@ -102,11 +102,12 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         item(key = "attachments") { TxnAttachments(app.passbook.data.RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor)) }
         // Where this came from, as one short list: a line per source. An alert email opens in Gmail; the exact text that was read
         // from every source is kept behind one line at the foot, for checking.
+        // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
+        if (records.isNotEmpty()) section(if (records.size == 1) "Source" else "Sources")
         if (records.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
             var showText by remember(t.id) { mutableStateOf(false) }
             Column {
-                T(if (records.size == 1) "Source" else "Sources", PbType.section, modifier = Modifier.padding(top = PbSpace.s3, bottom = PbSpace.s3))
                 Card(padded = false) {
                     records.forEach { r ->
                         val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
