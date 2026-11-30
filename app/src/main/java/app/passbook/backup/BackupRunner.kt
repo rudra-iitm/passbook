@@ -30,6 +30,8 @@ object BackupRunner {
     private val OWNER_PREFS = listOf("extras.properties" to "passbook-extras", "goals.properties" to "passbook-goals", "budget.properties" to "passbook-budget", "held.properties" to "passbook-held", "stated.properties" to "passbook-stated")
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
+    /** A backup bound for Google Drive is never sent unlocked. Not an IOException: trying again cannot help until a password is set. */
+    class NoPassword : Exception("Backups sent to Google Drive must be locked with a backup password first.")
     class Busy : Exception("A sync is running. Try again when it has finished.")
     /** The restore failed after the app's databases were closed, and the earlier data was put back. The app must still be restarted. */
     class RolledBack(cause: Exception) : Exception("The backup could not be put in place (${cause.message ?: cause.javaClass.simpleName}).", cause)
@@ -48,17 +50,20 @@ object BackupRunner {
         db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
     }
 
-    private fun prefsText(context: Context, name: String): String =
-        BackupFormat.propertiesText(context.getSharedPreferences(name, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+    private fun prefsText(context: Context, name: String): String = BackupFormat.prefsText(context.getSharedPreferences(name, Context.MODE_PRIVATE).all)
+
+    /** Settings a restore leaves as this phone has them, whatever the backup says: security is this phone's own business. */
+    private val KEPT_ON_RESTORE = mapOf(PROFILE_PREFS to setOf("lock"))
 
     /** Writes a backup to [uri] (a file the owner picked) and returns what went into it. */
     suspend fun export(app: PassbookApp, uri: Uri): BackupFormat.Manifest =
         export(app, record = true) { app.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The chosen file could not be opened for writing.") }
 
-    /** Writes a backup to a file in the app's own storage, on its way to somewhere else (Google Drive). */
-    suspend fun exportTo(app: PassbookApp, file: File): BackupFormat.Manifest = export(app, record = false) { file.outputStream() }
+    /** Writes a backup to a file in the app's own storage, on its way to somewhere else (Google Drive). Refused without a backup password. */
+    suspend fun exportTo(app: PassbookApp, file: File): BackupFormat.Manifest = export(app, record = false, mustLock = true) { file.outputStream() }
 
-    private suspend fun export(app: PassbookApp, record: Boolean, open: () -> java.io.OutputStream): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+    private suspend fun export(app: PassbookApp, record: Boolean, mustLock: Boolean = false, open: () -> java.io.OutputStream): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+        if (mustLock && Secrets(app).backupPassword == null) throw NoPassword()
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-out").apply { deleteRecursively(); mkdirs() }
         try {
@@ -139,6 +144,20 @@ object BackupRunner {
         catch (e: java.io.IOException) { if (BackupCrypto.wrong(e)) throw BackupCrypto.WrongPassword() else throw e }
     }
 
+    /**
+     * A backup's ledger names the file of each document. Any name that is not a plain file name (one that could point outside the
+     * documents folder) is blanked before the ledger is put in place, so that document simply shows as missing.
+     */
+    private fun forgetOddDocumentNames(ledger: File) {
+        val db = android.database.sqlite.SQLiteDatabase.openDatabase(ledger.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)
+        try {
+            val odd = try {
+                db.rawQuery("SELECT id, fileName FROM Document", null).use { c -> buildList { while (c.moveToNext()) if (!DocumentFiles.plainName(c.getString(1).orEmpty())) add(c.getLong(0)) } }
+            } catch (e: android.database.sqlite.SQLiteException) { emptyList() }   // a ledger from before documents existed
+            odd.forEach { db.execSQL("UPDATE Document SET fileName = '' WHERE id = ?", arrayOf(it)) }
+        } finally { db.close() }
+    }
+
     suspend fun restore(app: PassbookApp, uri: Uri, password: String? = null): BackupFormat.Manifest = withContext(Dispatchers.IO) {
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
@@ -149,6 +168,7 @@ object BackupRunner {
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
             // The files must be what the description says they are: real databases, at the versions it names.
             if (DbFiles.userVersion(ledger) != m.ledgerVersion || DbFiles.userVersion(statements) != m.statementsVersion) throw BackupFormat.BadBackup("The backup's data files are damaged.")
+            forgetOddDocumentNames(ledger)
 
             val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)
             checkpoint(app.db); checkpoint(app.statements)
@@ -192,8 +212,10 @@ object BackupRunner {
                     if (!f.isFile) continue
                     runCatching {
                         val p = Properties().apply { f.inputStream().use { load(it) } }
-                        val e = app.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear()
-                        p.stringPropertyNames().forEach { e.putString(it, p.getProperty(it)) }
+                        val shared = app.getSharedPreferences(prefs, Context.MODE_PRIVATE)
+                        val values = BackupFormat.restoredPrefs(BackupFormat.prefsValues(p), shared.all, KEPT_ON_RESTORE[prefs].orEmpty())
+                        val e = shared.edit().clear()
+                        values.forEach { (k, v) -> if (v is Boolean) e.putBoolean(k, v) else e.putString(k, v.toString()) }
                         e.commit()
                     }
                 }
@@ -201,6 +223,7 @@ object BackupRunner {
             m
         } finally {
             work.deleteRecursively()
+            DriveBackup.discardDownload(app, uri)   // a backup brought down from Drive is not kept once it has been used
             if (!swapped) SyncState.lock.unlock()
         }
     }

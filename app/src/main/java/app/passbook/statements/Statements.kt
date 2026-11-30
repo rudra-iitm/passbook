@@ -44,6 +44,16 @@ object Statements {
     /** The sender recorded for a statement the owner added from a file. */
     const val ADDED = "added by you"
 
+    /**
+     * Written on a statement just before its PDF is opened, and cleared by whatever the opening comes to. Still there at the next
+     * run means the app was stopped inside the PDF reader (a crash the code could not catch, or the system ending the sync).
+     */
+    private const val OPENING = "Being opened on the phone, attempt "
+    /** Openings that never finished before the statement is given up on, so one bad file cannot stop every sync after it. */
+    private const val MAX_ATTEMPTS = 2
+    internal fun opening(n: Int): String = "$OPENING$n."
+    internal fun attempts(note: String?): Int = if (note?.startsWith(OPENING) == true) note.removePrefix(OPENING).trimEnd('.').toIntOrNull() ?: 1 else 0
+
     /** What can be said of a file before it is accepted as a statement. Null when it is fine. */
     internal fun refusal(head: ByteArray, size: Long): String? = when {
         size > 12L * 1024 * 1024 -> "The file is larger than a statement can be (12 MB)."
@@ -130,6 +140,9 @@ object Statements {
             onProgress(n, waiting.size)
             val f = file(context, doc.id)
             if (!f.exists()) { dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "The downloaded file is missing.")); continue }
+            val tried = attempts(doc.note)
+            if (tried >= MAX_ATTEMPTS) { dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "This PDF stopped Passbook each time it was opened, so it is not tried again.")); continue }
+            dao.upsert(doc.copy(note = opening(tried + 1)))
             // One sender can use more than one password (a monthly statement and one asked for on demand), so every saved one is tried.
             // A statement added by hand is tried with its own saved passwords and then with those already saved for the same bank's emails.
             val saved = secrets.statementPasswords(doc.sender) + (if (doc.sender != ADDED) emptyList() else
@@ -141,7 +154,7 @@ object Statements {
                 if (r is PdfText.Result.NeedsPassword) { dao.upsert(doc.copy(status = StatementDoc.WRONG, note = "The saved password did not open this file.")); continue }
             }
             when (r) {
-                is PdfText.Result.NeedsPassword -> Unit   // stays locked until a password is saved
+                is PdfText.Result.NeedsPassword -> dao.upsert(doc.copy(note = null))   // stays locked until a password is saved
                 is PdfText.Result.Failed -> dao.upsert(doc.copy(status = StatementDoc.FAILED, note = "Could not open the PDF: ${r.why}"))
                 is PdfText.Result.Pages -> dao.upsert(doc.copy(status = StatementDoc.TEXT, pages = r.pages.size, text = r.pages.joinToString("\u000C"), note = null))
             }
@@ -204,10 +217,25 @@ $part
      * Reads up to [max] opened statements with Gemini. Returns how many were read and, if the cloud gave up, why.
      * A statement the cloud could not get to stays as it is and is tried again on the next run.
      */
-    suspend fun read(dao: StatementDao, key: String?, model: String, max: Int = 6, onPart: (fraction: Float, name: String) -> Unit = { _, _ -> }, onProgress: (String) -> Unit = {}): Pair<Int, String?> {
+    /**
+     * Why opened statements are not being read, in words for the place statements are listed; null when they will be read at the next sync.
+     * Statements are read only by Gemini cloud, so without a key, or with sending them switched off, they wait.
+     */
+    fun notReadWhy(hasKey: Boolean, sendStatements: Boolean): String? = when {
+        !hasKey -> "Not read: statements are read by Gemini cloud, and no Gemini key is saved."
+        !sendStatements -> "Not read: \"Send statements to Gemini cloud\" is off in the email reader's settings."
+        else -> null
+    }
+
+    /**
+     * [sendToCloud] is the owner's "Send statements to Gemini cloud" setting. Off, nothing here sends anything: the statements stay
+     * opened and waiting, and the answer says why.
+     */
+    suspend fun read(dao: StatementDao, key: String?, model: String, sendToCloud: Boolean, max: Int = 6, onPart: (fraction: Float, name: String) -> Unit = { _, _ -> }, onProgress: (String) -> Unit = {}): Pair<Int, String?> {
         val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind != HOLDINGS }.sortedByDescending { it.receivedAt }.take(max)
         if (todo.isEmpty()) return 0 to null
-        if (key.isNullOrBlank()) return 0 to "Statements are waiting for a Gemini key."
+        notReadWhy(!key.isNullOrBlank(), sendToCloud)?.let { return 0 to it }
+        if (key.isNullOrBlank()) return 0 to null
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
         var done = 0
         for (doc in todo) {
@@ -273,9 +301,10 @@ $part
     }
 
     /** Reads opened holdings statements: what is held, how much, and the statement's value for each line. */
-    suspend fun readHoldings(dao: StatementDao, key: String?, model: String, onProgress: (String) -> Unit = {}): String? {
+    suspend fun readHoldings(dao: StatementDao, key: String?, model: String, sendToCloud: Boolean, onProgress: (String) -> Unit = {}): String? {
         val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind == HOLDINGS }.sortedByDescending { it.receivedAt }.take(3)
         if (todo.isEmpty() || key.isNullOrBlank()) return null
+        if (!sendToCloud) return notReadWhy(hasKey = true, sendStatements = false)
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
         for (doc in todo) {
             val text = doc.text!!.replace('\u000C', '\n')
@@ -354,8 +383,8 @@ ${text.take(30000)}
      * Holdings AMFI does not list (shares, mostly) keep the statement's abbreviation. Gemini is asked to write those names out in full;
      * an answer is used only if it plausibly expands the printed name. Returns how many were named.
      */
-    suspend fun nameHoldings(context: Context, dao: StatementDao, key: String?, model: String): Int {
-        if (key.isNullOrBlank()) return 0
+    suspend fun nameHoldings(context: Context, dao: StatementDao, key: String?, model: String, sendToCloud: Boolean): Int {
+        if (key.isNullOrBlank() || !sendToCloud) return 0   // what is held is statement data too
         val missing = dao.latestHoldingsNow().filter { it.isin !in HoldingNames.names.value }
         if (missing.isEmpty()) return 0
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()

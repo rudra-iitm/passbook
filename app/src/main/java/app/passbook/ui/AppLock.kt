@@ -25,10 +25,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /**
  * The lock on the app's door. When it is on, opening Passbook, or returning to it after more than a minute away, asks for the
  * phone's own fingerprint, face or screen lock. Passbook keeps no PIN of its own: the phone already has one the owner knows.
- * While shut, the page behind is covered and nothing on it can be touched; the app's picture in the recent-apps list is blank.
+ * While shut, the app's pages are not drawn at all, only the lock: nothing on them can be touched or read by another app, and the
+ * app's picture in the recent-apps list is blank.
  */
 object AppLock {
     private const val AWAY_MS = 60_000L
+    /**
+     * What may open the lock: a fingerprint or face the phone rates as strong, or the phone's PIN, pattern or password. A weak face
+     * unlock (one a photo can fool on some phones) is not enough for a ledger of every payment.
+     */
+    const val ALLOWED = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     val shut = MutableStateFlow(false)
     private var leftAt = 0L
 
@@ -46,7 +52,7 @@ object AppLock {
     fun ask(activity: Activity, title: String = "Unlock Passbook", done: (Boolean) -> Unit) {
         if (!possible(activity)) { done(false); return }
         val builder = BiometricPrompt.Builder(activity).setTitle(title)
-        if (Build.VERSION.SDK_INT >= 30) builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        if (Build.VERSION.SDK_INT >= 30) builder.setAllowedAuthenticators(ALLOWED)
         else @Suppress("DEPRECATION") builder.setDeviceCredentialAllowed(true)
         builder.build().authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(true)

@@ -162,6 +162,12 @@ class DriveTest {
         assertTrue(DrivePolicy.explain(java.net.UnknownHostException("www.googleapis.com")).contains("No connection"))
     }
 
+    @Test fun `nothing goes to Drive unlocked, and the owner is told what to do`() {
+        val e = BackupRunner.NoPassword()
+        assertFalse("not a passing failure: retrying cannot help until a password is set", e is java.io.IOException)
+        assertTrue(DrivePolicy.explain(e).contains("backup password"))
+    }
+
     @Test fun `backup names carry the minute, and sizes read plainly`() {
         val ist = ZoneId.of("Asia/Kolkata")
         val at = Instant.parse("2026-11-14T09:12:00Z").toEpochMilli()

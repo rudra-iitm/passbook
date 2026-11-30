@@ -74,11 +74,22 @@ object DriveBackup {
 
     suspend fun list(token: String): List<DriveApi.Remote> = withContext(Dispatchers.IO) { DriveApi(token).let { it.list(it.folder()) } }
 
-    /** Brings one backup down into the app's own storage, where the ordinary restore reads it. The copy is removed by the restore or the next download. */
+    private fun downloaded(context: Context) = File(context.cacheDir, "drive-in.zip")
+
+    /**
+     * Brings one backup down into the app's own storage, where the ordinary restore reads it. The copy is removed as soon as it has been
+     * used: after a restore, when the owner backs out, and in any case the next time the app starts.
+     */
     suspend fun fetch(app: PassbookApp, token: String, remote: DriveApi.Remote): Uri = withContext(Dispatchers.IO) {
-        val file = File(app.cacheDir, "drive-in.zip")
+        val file = downloaded(app)
         DriveApi(token).download(remote.id, file)
         Uri.fromFile(file)
+    }
+
+    /** Removes the downloaded copy, if there is one. [uri] limits it to when that copy is the file in hand. */
+    fun discardDownload(context: Context, uri: Uri? = null) {
+        val file = downloaded(context)
+        if (uri == null || uri == Uri.fromFile(file)) file.delete()
     }
 
     /** Turns the daily backup on or off. It runs about once a day while there is a network and the battery is not low. */

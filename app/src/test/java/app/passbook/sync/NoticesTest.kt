@@ -43,6 +43,22 @@ class NoticesTest {
         assertTrue(decide(emptyList(), lastGood = at(today.minusDays(5)), failing = false).isEmpty())
     }
 
+    @Test fun theLockScreenShowsOnlyWhatKindOfNoticeItIs() {
+        val paid = decide(listOf(row(today, -25_000, "Corner Depot"))).single()
+        val public = Notices.publicVersion(paid)
+        assertEquals("New payment", public.title)
+        listOf("25,000", "Corner Depot", "Kaveri", "4821").forEach { assertFalse("$it must not be on the lock screen", public.title.contains(it) || public.text.contains(it)) }
+        assertEquals("About this month's budget", Notices.publicVersion(decide(emptyList(), spent = 3_100_000, limit = 3_000_000).single()).title)
+        assertEquals("A payment is due tomorrow", Notices.publicVersion(decide((1..4).map { row(today.plusDays(1).minusMonths(it.toLong()), -499, "Streamly") }).single()).title)
+        assertEquals("Bank mail is not being read", Notices.publicVersion(decide(emptyList(), lastGood = at(today.minusDays(5)), failing = true).single()).title)
+    }
+
+    @Test fun withTheAppLockOnEvenTheUnlockedPhoneShowsOnlyTheGenericNotice() {
+        val paid = decide(listOf(row(today, -25_000, "Corner Depot"))).single()
+        assertEquals(paid, Notices.shown(paid, appLocked = false))
+        assertEquals(Notices.publicVersion(paid), Notices.shown(paid, appLocked = true))
+    }
+
     @Test fun oneSearchFindsPayeesTransactionsAndTheOwnersNotes() {
         val rows = listOf(row(today, -450, "Cafe Aroma", category = "Eating out"), row(today, -900, "Corner Depot", category = "Groceries"))
         val extras = mapOf(rows[1].id to TxnExtras.Extra(note = "birthday cake", tags = listOf("party")))
