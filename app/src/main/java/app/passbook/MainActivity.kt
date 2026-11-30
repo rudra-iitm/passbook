@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "flow/this", "breakdown/this", "add-bill", "lottie") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
             }
         }
         // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.
@@ -331,6 +331,7 @@ fun AppRoot(
             composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
             composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, openSender = { go("emails/" + android.net.Uri.encode(it)) }, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, openPreview = { go("workflow") },
                 openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") }) }
+            composable("lottie") { app.passbook.ui.LottieGalleryScreen(onBack = { nav.popBackStack() }) }
             composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }) }
             composable("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { nav.popBackStack() }) }
             composable("senders") { app.passbook.ui.SendersScreen(dao, onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
