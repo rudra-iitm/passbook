@@ -172,7 +172,8 @@ fun ProfileScreen(
         if (rows.isNotEmpty()) group("How complete the ledger is") {
             SettingRow(null, "Categorised", pct(rows.count { it.categoryId != null }), openLedger)
             SettingRow(null, "Payee named", pct(rows.count { it.payee != null || it.isOwnTransfer }), openLedger)
-            SettingRow(null, "Confirmed by a statement", pct(rows.count { it.inStatement }), openSources, last = true)
+            // Counted, not a percentage: the same "109 of 140" Ledger health and the account pages give.
+            SettingRow(null, "Confirmed by a statement", "${rows.count { it.inStatement }} of ${rows.size}", openSources, last = true)
         }
         // Pages reached by name, so a new one needs no new parameter here.
         group("Planning") {

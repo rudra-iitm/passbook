@@ -232,7 +232,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
             // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
-            if ((application as PassbookApp).demo) (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
+            if ((application as PassbookApp).demo) {
+                val seeded = (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
+                // The sample statements live in the sample statements file, written once the ledger they describe is in place.
+                val sdao = (application as PassbookApp).statements.dao()
+                if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
+            }
             // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
             // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
             else if (dao.emailCountNow() == 0) (application as PassbookApp).db.let { db ->

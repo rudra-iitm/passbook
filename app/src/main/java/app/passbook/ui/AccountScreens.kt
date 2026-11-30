@@ -58,6 +58,11 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     var held by remember { mutableStateOf<TrendPoint?>(null) }
     val a = account
     val card = a?.kind == "card"
+    // The statements read for this account, matched as Ledger health and the proof page match them.
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp
+    val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
+    val mineDocs = remember(a, docs) { if (a == null) emptyList() else Proof.docsFor(a, docs) }
+    val provedTo = remember(a, docs) { a?.let { Proof.addsUpTo(it, docs) } }
 
     val missing = rememberMissing(a != null)
     var correcting by remember { mutableStateOf(false) }
@@ -119,7 +124,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 line("Bank", bankOf(a), copy = bankOf(a))
                 line("Type", if (card) "Credit card" else "Bank account")
                 line(if (card) "Owed from" else "Balance from", (a.balanceSource ?: "not known yet").replaceFirstChar { it.uppercase() })
-                line("Statement to", a.reconciledTo?.let { Dates.dayMonth(it) } ?: "None read")
+                line("Statement to", provedTo?.short() ?: "None read")
                 // When the figure here and the bank's own app disagree, the owner can say what the bank shows.
                 QuietButton(if (card) "Correct what is owed" else "Correct this balance", { correcting = true }, Modifier.offset(x = (-12).dp))
             }
@@ -140,8 +145,13 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         item(key = "record") {
             Card(padded = false) {
                 val inStatement = rows.count { it.inStatement }
-                ValueRow("Statements", if (a.reconciledTo != null) "Confirmed to ${Dates.dayMonth(a.reconciledTo)}" else "None read for this account yet",
-                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size}", PbType.caption, c.inkMuted) })
+                ValueRow("Statements", when {
+                    mineDocs.isEmpty() -> "None read for this account yet"
+                    mineDocs.any { it.balanced == false } -> "${mineDocs.size} read · ${mineDocs.count { it.balanced == false }} not adding up"
+                    provedTo != null -> "${mineDocs.size} read · adds up to ${provedTo.short()}"
+                    else -> "${mineDocs.size} read · no totals to check"
+                }, subtitleColor = if (mineDocs.any { it.balanced == false }) c.stale else null,
+                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size} rows", PbType.caption, c.inkMuted) })
             }
         }
         if (rows.isNotEmpty()) {

@@ -55,7 +55,8 @@ object LedgerHealth {
             val mine = rows.filter { it.accountName == a.name && it.masked == a.masked }
             val first = mine.minOfOrNull { it.postedAt }?.let { YearMonth.from(Instant.ofEpochMilli(it).atZone(zone)) } ?: return@mapNotNull null
             val last = YearMonth.from(today).minusMonths(1)
-            val periods = docs.filter { it.status == StatementDoc.READ && it.accountKind == a.kind && (it.last4?.let { d -> a.masked.endsWith(d) || d.endsWith(a.masked) } ?: (a.name.startsWith(it.institution.orEmpty()) && it.institution != null)) }
+            // The same statements the account's own page and the proof page count as this account's.
+            val periods = Proof.docsFor(a, docs)
                 .mapNotNull { d -> val f = d.periodFrom?.let(LocalDate::parse); val t = d.periodTo?.let(LocalDate::parse); if (f != null && t != null) f to t else null }
             val missing = generateSequence(first) { it.plusMonths(1) }.takeWhile { !it.isAfter(last) }.filter { m -> periods.none { (f, t) -> !f.isAfter(m.atEndOfMonth()) && !t.isBefore(m.atDay(1)) } }.toList()
             if (missing.isEmpty()) null else a to missing
@@ -130,7 +131,9 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
                     T("The sum of ${spend.size} payment${if (spend.size == 1) "" else "s"} out this month: ${Money.plain(spend.sumOf { -it.amountMinor })}. Transfers between your own accounts, card bill payments, investments and cash withdrawals are not spending and are left out.", PbType.caption, c.inkMuted)
                     Gap(PbSpace.s3)
                     T("Confirmed by a statement", PbType.bodyStrong)
-                    T("${all.count { it.inStatement }} of ${all.size} transactions also appear in a statement that was read. The rest come from an alert email only.", PbType.caption, c.inkMuted)
+                    val read = docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != app.passbook.statements.Statements.HOLDINGS }
+                    T(if (read == 0) "No statement has been read yet, so every transaction comes from an alert email alone."
+                        else "${all.count { it.inStatement }} of ${all.size} transactions also appear in one of the $read statements read. The rest come from an alert email only.", PbType.caption, c.inkMuted)
                 }
             }
         }
