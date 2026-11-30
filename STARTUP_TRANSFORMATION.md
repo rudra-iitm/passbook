@@ -7,7 +7,16 @@ Last updated: 1 Dec 2026 (session 1, audit complete, fixes starting).
 
 ## Current phase
 
-P0 — critical foundations (financial correctness, security, build). Audit done; implementation starting.
+P0 and P1 in progress. Three lines of work, each on its own branch until reviewed and merged into `overnight/polish`:
+
+| Work | Where | State (1 Dec, mid-session) |
+|---|---|---|
+| Financial fixes F1–F7, F11–F16 | main checkout, `overnight/polish` | In progress; commits landing one per fix |
+| Security fixes S1–S4, S7–S9, S11, S12 | branch `worktree-agent-a75a09d3dbc68b4fc` | Done there: 346 tests pass, debug build passes. Reviewed by the lead. **Not merged yet** |
+| Design batch 1 (statement proof page, Home proof line, misleading figures, search, icons) | a second worktree, built on the security branch | In progress |
+
+Merge order: security → design → then re-run all tests on `overnight/polish` with the financial fixes.
+The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
 
 ## Environment facts (1 Dec 2026)
 
