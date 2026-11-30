@@ -1,6 +1,7 @@
 package app.passbook.ui
 
 import android.app.PendingIntent
+import app.passbook.data.MoneyTime
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -62,7 +63,7 @@ class PassbookWidget : AppWidgetProvider() {
             val month = Dates.monthKey(Dates.currentMonth())
             val spent = app.db.homeDao().spend(listOf(month)).first()
             val banks = app.db.dao().accounts().first().filter { it.kind == "bank" }.mapNotNull { it.balanceMinor }
-            val shown = WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.sum(), LocalDate.now())
+            val shown = WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.sum(), MoneyTime.today())
             val views = RemoteViews(context.packageName, R.layout.widget).apply {
                 setTextViewText(R.id.widget_label, shown.label); setTextViewText(R.id.widget_figure, shown.figure); setTextViewText(R.id.widget_line, shown.line)
                 setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

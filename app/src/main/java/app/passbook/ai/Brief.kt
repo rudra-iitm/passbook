@@ -33,7 +33,7 @@ data class BriefFacts(
          * [rows] are this month's and last month's spending. [historyStart] is the first day the ledger covers: a comparison is made only
          * when the whole of last month's span is on record, so a ledger that begins mid-month is never read as a cheap month.
          */
-        fun of(rows: List<Spend>, today: LocalDate, zone: ZoneId, historyStart: LocalDate?): BriefFacts {
+        fun of(rows: List<Spend>, today: LocalDate, zone: ZoneId = app.passbook.data.MoneyTime.zone, historyStart: LocalDate?): BriefFacts {
             val thisMonth = YearMonth.from(today); val lastMonth = thisMonth.minusMonths(1)
             fun day(r: Spend) = Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
             val now = rows.filter { YearMonth.from(day(it)) == thisMonth && !day(it).isAfter(today) }

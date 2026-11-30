@@ -80,7 +80,7 @@ private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 
 /** Said wherever a period reaches back past the first transaction on record, so a short history is not read as a quiet month. */
 private fun historyNote(earliestMs: Long?, period: Period, now: YearMonth): String? {
-    val first = earliestMs?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() } ?: return null
+    val first = earliestMs?.let { Instant.ofEpochMilli(it).atZone(app.passbook.data.MoneyTime.zone).toLocalDate() } ?: return null
     return if (first.isAfter(period.start(now))) "Transactions on record start on ${first.short()}. Earlier days in this period are not included." else null
 }
 
@@ -117,7 +117,7 @@ fun HomeScreen(
 
     val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle<Long?>(null)
     val flowRows by remember(months) { homeDao.flowRows(months) }.collectAsStateWithLifecycle(null)
-    val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it, ZoneId.systemDefault()) } ?: CashFlow.Empty }
+    val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it) } ?: CashFlow.Empty }
     val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
     val investedMinor by remember(months) { homeDao.invested(months) }.collectAsStateWithLifecycle<Long?>(null)
     // Coming back to Home, the first frame is drawn with what was last shown, so the page is as tall as it was and the saved scroll position still fits.
@@ -148,7 +148,7 @@ fun HomeScreen(
     val briefMonths = remember(now) { listOf(Dates.monthKey(now.minusMonths(1)), Dates.monthKey(now)) }
     val spendRows by remember(briefMonths) { homeDao.spendRows(briefMonths) }.collectAsStateWithLifecycle(null)
     val briefFacts = remember(spendRows, earliest) {
-        val zone = ZoneId.systemDefault()
+        val zone = app.passbook.data.MoneyTime.zone   // months are Indian, whatever zone the phone is set to
         spendRows?.let { app.passbook.ai.BriefFacts.of(it, LocalDate.now(zone), zone, earliest?.let { e -> Instant.ofEpochMilli(e).atZone(zone).toLocalDate() }) }
     }
     val breakdown by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())

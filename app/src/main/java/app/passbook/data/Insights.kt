@@ -108,7 +108,7 @@ object TaxYear {
     fun of(day: LocalDate): Int = if (day.monthValue >= 4) day.year else day.year - 1
     fun label(start: Int): String = "April $start to March ${start + 1}"
 
-    fun lines(rows: List<TxnRow>, buys: List<FundBuy>, start: Int, zone: ZoneId = ZoneId.systemDefault()): List<Line> {
+    fun lines(rows: List<TxnRow>, buys: List<FundBuy>, start: Int, zone: ZoneId = MoneyTime.zone): List<Line> {
         fun inYear(ms: Long) = of(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()) == start
         val mine = rows.filter { inYear(it.postedAt) }
         fun out(title: String, about: String, test: (TxnRow) -> Boolean) = mine.filter { it.amountMinor < 0 && test(it) }.let { Line(title, about, it.sumOf { r -> -r.amountMinor }, it.size) }

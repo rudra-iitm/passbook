@@ -64,7 +64,7 @@ data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val
     companion object {
         val Empty = CashFlow(0, 0, 0, 0, emptyList())
 
-        fun of(rows: List<FlowRow>, zone: ZoneId): CashFlow {
+        fun of(rows: List<FlowRow>, zone: ZoneId = MoneyTime.zone): CashFlow {
             var inSum = 0L; var outSum = 0L; var inN = 0; var outN = 0
             val byDay = sortedMapOf<LocalDate, Long>()
             for (r in rows) {

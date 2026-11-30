@@ -31,7 +31,7 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
     var key by rememberSaveable { mutableStateOf(periodKey) }
     val period = Period.of(key)
     val months = remember(period, now) { period.monthKeys(now) }
-    val zone = remember { ZoneId.systemDefault() }
+    val zone = app.passbook.data.MoneyTime.zone   // a day of cash flow is an Indian day, as its month is
     val flowRows by remember(months) { homeDao.flowRows(months) }.collectAsStateWithLifecycle(null)
     val top by remember(months) { homeDao.flowTxns(months) }.collectAsStateWithLifecycle(emptyList())
     val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it, zone) } ?: CashFlow.Empty }

@@ -268,12 +268,12 @@ fun TaxScreen(dao: PassbookDao, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
-    val thisYear = remember { TaxYear.of(LocalDate.now()) }
+    val thisYear = remember { TaxYear.of(app.passbook.data.MoneyTime.today()) }
     var year by rememberSaveable { mutableStateOf(thisYear) }
     var said by remember { mutableStateOf<String?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val mine = rows.orEmpty().filter { TaxYear.of(java.time.Instant.ofEpochMilli(it.postedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()) == year }
+        val mine = rows.orEmpty().filter { TaxYear.of(java.time.Instant.ofEpochMilli(it.postedAt).atZone(app.passbook.data.MoneyTime.zone).toLocalDate()) == year }
         scope.launch {
             said = try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(TxnCsv.of(mine, TxnExtras.all.value).toByteArray()) } }; "Saved ${mine.size} transactions." }
             catch (e: Exception) { "The file could not be written." }

@@ -79,10 +79,11 @@ object Dates {
     fun monthName(ym: YearMonth): String = ym.format(monthOnly)
     fun monthYear(key: String): String = YearMonth.parse(key).format(monthYear)
     fun monthName(key: String): String = YearMonth.parse(key).format(monthOnly)
-    fun currentMonth(): YearMonth = YearMonth.now(zone)
+    /** The open month of the ledger, which counts in Indian months ([app.passbook.data.MoneyTime]). */
+    fun currentMonth(): YearMonth = app.passbook.data.MoneyTime.thisMonth()
     /** "1–14 Nov" for the open month, "1–31 Oct" for a closed one. */
     fun span(ym: YearMonth): String {
-        val today = LocalDate.now(zone)
+        val today = app.passbook.data.MoneyTime.today()
         val last = if (YearMonth.from(today) == ym) today.dayOfMonth else ym.lengthOfMonth()
         return "1–$last ${ym.atDay(1).format(DateTimeFormatter.ofPattern("MMM", en))}"
     }

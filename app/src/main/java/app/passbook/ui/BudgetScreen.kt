@@ -65,7 +65,7 @@ object Budgets {
     data class Line(val name: String, val now: Long, val byThisDayLast: Long, val lastWhole: Long, val limit: Long?)
 
     /** Categories with any spending in either month, the largest this month first. Uncategorised spending is one line of its own. */
-    fun lines(thisMonth: List<Spend>, lastMonth: List<Spend>, today: LocalDate, limits: Map<String, Long>, zone: ZoneId = ZoneId.systemDefault()): List<Line> {
+    fun lines(thisMonth: List<Spend>, lastMonth: List<Spend>, today: LocalDate, limits: Map<String, Long>, zone: ZoneId = app.passbook.data.MoneyTime.zone): List<Line> {
         fun name(s: Spend) = s.category ?: UNSORTED
         // The last day of a short month stands in for later days: 31 March is compared with all of February.
         val lastLength = YearMonth.from(today).minusMonths(1).lengthOfMonth()
@@ -97,7 +97,7 @@ object Budgets {
 fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
     val c = LocalPb.current
     val context = LocalContext.current
-    val today = remember { LocalDate.now() }
+    val today = remember { app.passbook.data.MoneyTime.today() }
     val thisKey = remember { Dates.monthKey(Dates.currentMonth()) }
     val lastKey = remember { YearMonth.from(today).minusMonths(1).toString() }
     val nowRows by remember(homeDao) { homeDao.spendRows(listOf(thisKey)) }.collectAsStateWithLifecycle(null as List<Spend>?)
