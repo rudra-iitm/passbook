@@ -46,6 +46,14 @@ class LedgerEndToEndTest {
         db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour), payee, payee, mode, null, category, source = "INR ${kotlin.math.abs(rupees)} $payee")))
     }
 
+    /** An HDFC Bank email, read by the exact rules as the app reads it. [received] is the moment it arrived. */
+    private suspend fun hdfc(received: Long, body: String, sender: String = "alerts@hdfcbank.bank.in") {
+        val e = Email(id = "h${++n}", sender = sender, senderName = "HDFC Bank", subject = "Alert", receivedAt = received, body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)
+        db.dao().insertEmails(listOf(e))
+        db.dao().insertReadings(listOf(app.passbook.ai.Verify.fromRules(e)!!))
+    }
+    private fun on(date: LocalDate, hour: Int = 10) = date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
     private suspend fun rows(): List<TxnRow> = db.dao().allTxns().first()
     private suspend fun rebuild(from: LocalDate? = null) = Ingest.rebuild(db.dao(), from = from)
 
@@ -115,6 +123,21 @@ class LedgerEndToEndTest {
         alert(13, -7000, "Self", null, last4 = "4821", hour = 10); alert(13, 7000, "Self", null, last4 = "0937", hour = 11)
         rebuild()
         assertEquals(setOf(Seed.OWN_TRANSFER), rows().map { it.categoryId }.toSet())
+    }
+
+    @Test fun aMonthlyMandateDebitIsCountedEveryMonth() = runBlocking {
+        // A SIP taken under one standing mandate: the UMRN is the mandate's, the same every month.
+        val nov = LocalDate.of(2026, 11, 5); val dec = LocalDate.of(2026, 12, 5)
+        for (d in listOf(nov, dec)) hdfc(on(d, 9), "Rs.5000.00 has been debited from HDFC Bank Account Number XXXXXXXXXX4321 towards ICICI Prudential MF/1234567890 with UMRN HDFC0000000012345678 on ${d.format(java.time.format.DateTimeFormatter.ofPattern("dd-MMM-yyyy", java.util.Locale.ENGLISH))}. Assuring")
+        rebuild()
+        assertEquals(listOf(-500_000L, -500_000L), rows().map { it.amountMinor })
+    }
+
+    @Test fun oneMandateDebitAnnouncedTwiceIsCountedOnce() = runBlocking {
+        val body = "Rs.5000.00 has been debited from HDFC Bank Account Number XXXXXXXXXX4321 towards ICICI Prudential MF/1234567890 with UMRN HDFC0000000012345678 on 05-Nov-2026. Assuring"
+        hdfc(on(LocalDate.of(2026, 11, 5), 9), body); hdfc(on(LocalDate.of(2026, 11, 5), 11), "Reminder: $body")
+        rebuild()
+        assertEquals(1, rows().size)
     }
 
     @Test fun aBalanceTheOwnerEntersIsUsedAndWhatIsReadLaterIsAddedOnTop() = runBlocking {

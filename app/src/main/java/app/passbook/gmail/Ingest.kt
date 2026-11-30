@@ -95,8 +95,9 @@ object Ingest {
             if (r !is Readers.BankTxn) continue
             val accountId = homeAccount(r) ?: if (r.last4.isNotEmpty()) accountFor(r.institution, r.accountKind, r.last4)
             else accounts.values.singleOrNull { it.name == r.institution }?.id ?: continue   // account not named and not unique: leave unread
-            // The same event can be announced by two emails; the reference tells them apart.
-            if (r.reference != null && !seen.add("$accountId|${r.amountMinor}|${r.reference}")) continue
+            // The same event can be announced by two emails; the reference tells them apart. The day is part of it: a mandate's
+            // UMRN is printed as the reference on every month's debit, and next month's debit is a payment of its own.
+            if (r.reference != null && !seen.add("$accountId|${r.amountMinor}|${r.reference}|${r.day}")) continue
             val received = Instant.ofEpochMilli(e.receivedAt).atZone(IST)
             val postedAt = r.at ?: if (received.toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
