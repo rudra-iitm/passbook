@@ -29,6 +29,10 @@ object Reconcile {
      * True when [payee] is the owner's own name: the same words, or at least two of them with nothing foreign
      * ("Rudra P Singh" would not pass; "RUDRA PRATAP SINGH" and "Mr Rudra Pratap Singh" do).
      */
+    /** What banks write for money moved between the owner's own accounts, in place of a name. */
+    private val self = Regex("""(?i)^\s*(self|own (?:account|a/c)|to self|by self)\s*$""")
+    fun isSelf(payee: String?): Boolean = payee != null && self.matches(payee)
+
     fun isOwner(payee: String?, owners: Set<Set<String>>): Boolean {
         val w = words(payee ?: return false).toSet()
         if (w.size < 2) return false

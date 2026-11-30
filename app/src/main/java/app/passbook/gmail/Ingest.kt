@@ -159,9 +159,14 @@ object Ingest {
             }
         }
 
-        // Money leaving one of your accounts and arriving in another within a day and a half is your own transfer.
-        val incoming = pending.filter { it.reading.amountMinor > 0 }.toMutableList()
-        for (out in pending.filter { it.reading.amountMinor < 0 }) {
+        // Money leaving one of your accounts and arriving in another within a day and a half is your own transfer. Not when either
+        // side shows otherwise: a purchase on a credit card is spending, a credit that names someone other than the owner is their
+        // money, and a debit to a shop the merchant table knows is a purchase. Equal amounts on one day are common enough.
+        val owners = Reconcile.ownerNames(emails.asSequence().map { it.body })
+        fun shop(payee: String?) = payee != null && (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) })?.let { it !in Categoriser.moneyDecides } == true
+        fun someoneElse(payee: String?) = payee != null && !Reconcile.isOwner(payee, owners) && !Reconcile.isSelf(payee)
+        val incoming = pending.filter { it.reading.amountMinor > 0 && !someoneElse(it.reading.payee) }.toMutableList()
+        for (out in pending.filter { it.reading.amountMinor < 0 && accounts.getValue(it.accountId).kind != "card" && !shop(it.reading.payee) }) {
             val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.
             val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
@@ -169,7 +174,6 @@ object Ingest {
         }
 
         // Money to or from the owner's own name is theirs even when only one side of it was seen.
-        val owners = Reconcile.ownerNames(emails.asSequence().map { it.body })
         for (p in pending) if (p.source != "transfer" && Reconcile.isOwner(p.reading.payee, owners)) { p.categoryId = Seed.OWN_TRANSFER; p.source = "transfer" }
 
         // A bank debit that paid for a fund purchase is an investment, and says which fund. One debit can cover several purchases.

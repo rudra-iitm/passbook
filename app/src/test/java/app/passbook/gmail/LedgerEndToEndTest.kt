@@ -41,10 +41,10 @@ class LedgerEndToEndTest {
 
     /** One alert email and what a reader made of it. A negative [rupees] is money out. */
     private suspend fun alert(day: Int, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10, mode: String = "UPI", body: String = "Dear Customer, INR ${kotlin.math.abs(rupees)} was ${if (rupees < 0) "debited from" else "credited to"} your account.",
-                              timed: Boolean = true, source: String = "INR ${kotlin.math.abs(rupees)} $payee", sender: String = "alerts@axisbank.com") {
+                              timed: Boolean = true, source: String = "INR ${kotlin.math.abs(rupees)} $payee", sender: String = "alerts@axisbank.com", kind: String = "bank") {
         val id = "m${++n}"
         db.dao().insertEmails(listOf(Email(id = id, sender = sender, senderName = "Axis Bank", subject = "Alert", receivedAt = at(day, hour), body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
-        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour).takeIf { timed }, payee, payee, mode, null, category, source = source)))
+        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", kind, last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour).takeIf { timed }, payee, payee, mode, null, category, source = source)))
     }
 
     /** An HDFC Bank email, read by the exact rules as the app reads it. [received] is the moment it arrived. */
@@ -205,6 +205,43 @@ class LedgerEndToEndTest {
         alert(10, -5_000, "ICICI Prudential Mutual Fund", "Investment"); alert(11, -3_000, "Kotak Mahindra Mutual Fund", "Shopping")
         rebuild()
         assertEquals(setOf("Investment"), rows().map { it.categoryName }.toSet())
+    }
+
+    private suspend fun transfers() = rows().filter { it.categoryId == Seed.OWN_TRANSFER || it.categoryName == "Card payment" }
+
+    @Test fun aCardPurchaseAndAFriendRepayingTheSameAmountAreNotATransfer() = runBlocking {
+        alert(15, -500, "Cafe Aroma", "Eating out", last4 = "7788", kind = "card", hour = 13)   // lunch on the credit card
+        alert(15, 500, "Ananya Iyer", "Other income", last4 = "4821", hour = 18)                // a friend pays back her half into the bank account
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+    }
+
+    @Test fun aCardPurchaseIsNeverTheOutgoingSideOfATransfer() = runBlocking {
+        alert(15, -500, "Cafe Aroma", "Eating out", last4 = "7788", kind = "card", hour = 13)
+        alert(15, 500, null, null, last4 = "4821", hour = 18)
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+    }
+
+    @Test fun moneyFromANamedPersonIsNotTheOwnersTransfer() = runBlocking {
+        alert(15, -500, null, null, last4 = "4821", hour = 13)
+        alert(15, 500, "Ananya Iyer", null, last4 = "0937", hour = 18)
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+    }
+
+    @Test fun aPaymentToAShopIsNotTheOwnersTransfer() = runBlocking {
+        alert(15, -500, "Swiggy", null, last4 = "4821", hour = 13)
+        alert(15, 500, null, null, last4 = "0937", hour = 18)
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+    }
+
+    @Test fun aCardBillPaidFromTheBankIsACardPaymentOnBothSides() = runBlocking {
+        alert(15, -12_000, null, null, last4 = "4821", hour = 13)
+        alert(15, 12_000, null, null, last4 = "7788", kind = "card", hour = 14)
+        rebuild()
+        assertEquals(setOf("Card payment"), rows().map { it.categoryName }.toSet())
     }
 
     @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {
