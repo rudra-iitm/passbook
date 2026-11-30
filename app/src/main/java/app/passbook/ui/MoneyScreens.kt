@@ -55,8 +55,26 @@ object TxnExtras {
 
     internal fun encode(e: Extra): String = listOf(e.note, e.tags.joinToString(","), e.owedBy, e.owedMinor.toString(), if (e.settled) "1" else "0").joinToString("\u001F") { it.replace("\u001F", " ") }
     internal fun decode(text: String): Extra? = text.split("\u001F").takeIf { it.size == 5 }?.let { p -> Extra(p[0], p[1].split(",").filter { it.isNotBlank() }, p[2], p[3].toLongOrNull() ?: 0, p[4] == "1") }
-    /** Tags as typed: split on commas and spaces, a leading # dropped, lower case, no repeats. */
-    fun tags(text: String): List<String> = text.split(',', ' ', '\n').map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }.distinct().take(8)
+    /** One tag as it is kept: a leading # dropped, spaces tidied, at most 24 letters. A tag may be several words ("Goa trip"). */
+    fun tag(text: String): String = text.trim().removePrefix("#").replace(Regex("\\s+"), " ").replace(",", " ").trim().take(24)
+    /** Tags as typed in one line, separated by commas. The same tag in another case is the same tag; the first spelling is kept. */
+    fun tags(text: String): List<String> = text.split(',', '\n').map(::tag).filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(8)
+    /** The tag a bookmark is kept under, so bookmarked transactions are one more group and need nothing of their own. */
+    const val BOOKMARK = "Bookmarked"
+
+    /** Adds or removes [name] on one transaction, leaving its note and anything owed as they are. */
+    fun toggle(context: Context, id: Long, name: String) {
+        val t = tag(name); if (t.isEmpty()) return
+        val x = all.value[id] ?: Extra()
+        set(context, id, x.copy(tags = if (x.tags.any { it.equals(t, true) }) x.tags.filterNot { it.equals(t, true) } else (x.tags + t).take(8)))
+    }
+    /** Gives every transaction tagged [old] the tag [new] instead; an empty [new] removes the tag everywhere. */
+    fun rename(context: Context, old: String, new: String) {
+        val to = tag(new)
+        all.value.filter { (_, x) -> x.tags.any { it.equals(old, true) } }.forEach { (id, x) ->
+            set(context, id, x.copy(tags = (x.tags.filterNot { it.equals(old, true) } + listOfNotNull(to.takeIf { it.isNotEmpty() })).distinctBy { it.lowercase() }))
+        }
+    }
 
     fun load(context: Context) {
         all.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> val id = k.toLongOrNull(); val e = (v as? String)?.let(::decode); if (id != null && e != null) id to e else null }.toMap()

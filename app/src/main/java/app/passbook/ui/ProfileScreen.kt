@@ -182,6 +182,7 @@ fun ProfileScreen(
             SettingRow(Glyph.Doc, "Tax year", "", { open("tax") }, last = true)
         }
         group("Keeping it right") {
+            SettingRow(Glyph.List, "Tags", "", { open("tags") })
             SettingRow(Glyph.Person, "Payees", "", { open("payees") })
             SettingRow(Glyph.Info, "Ledger health", "", { open("health") })
             SettingRow(Glyph.Doc, "Activity log", "", { open("log") }, last = true)

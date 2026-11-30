@@ -39,12 +39,12 @@ object BudgetStore {
     val limits = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     fun load(context: Context) {
-        limits.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? Long)?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
+        limits.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
     }
     /** A null or zero [minor] removes the limit. */
     fun set(context: Context, key: String, minor: Long?) {
         val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-        if (minor == null || minor <= 0) e.remove("limit.$key") else e.putLong("limit.$key", minor)
+        if (minor == null || minor <= 0) e.remove("limit.$key") else e.putString("limit.$key", minor.toString())   // kept as text, so it travels in a backup with the other settings
         e.commit(); load(context)
         PassbookWidget.refresh(context)
     }

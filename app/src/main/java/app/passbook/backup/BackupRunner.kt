@@ -26,6 +26,8 @@ object BackupRunner {
     internal const val PREFS = "passbook-backup"
     private const val PROFILE_PREFS = "passbook-profile"
     private const val NAMES_PREFS = "passbook-holding-names"
+    /** What the owner has added on top of the ledger: tags, notes and shares; goals; budget limits. Each travels as its own file. */
+    private val OWNER_PREFS = listOf("extras.properties" to "passbook-extras", "goals.properties" to "passbook-goals", "budget.properties" to "passbook-budget")
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     class Busy : Exception("A sync is running. Try again when it has finished.")
@@ -88,6 +90,7 @@ object BackupRunner {
                 documents.forEach { add(BackupFormat.Entry(BackupFormat.DOC_DIR + it.name, it)) }
                 add(BackupFormat.Entry(BackupFormat.PREFS_DIR + "profile.properties", prefsText(app, PROFILE_PREFS)))
                 add(BackupFormat.Entry(BackupFormat.PREFS_DIR + "holding-names.properties", prefsText(app, NAMES_PREFS)))
+                OWNER_PREFS.forEach { (file, prefs) -> add(BackupFormat.Entry(BackupFormat.PREFS_DIR + file, prefsText(app, prefs))) }
                 add(BackupFormat.Entry(BackupFormat.CSV_DIR + "transactions.csv", BackupFormat.csv(
                     listOf("date", "account", "account_ending", "amount_rupees", "payee", "payee_as_written", "category", "category_set_by", "in_statement", "month"),
                     txns.map { listOf(time(it.postedAt), it.accountName, it.masked, rupees(it.amountMinor), it.payee, it.payeeRaw, it.categoryName, it.categorySource, if (it.inStatement) "yes" else "no", it.cashflowMonth) })))
@@ -184,7 +187,7 @@ object BackupRunner {
                 val aside = File(keep, "documents").apply { deleteRecursively(); mkdirs() }
                 docs.listFiles().orEmpty().forEach { if (!it.renameTo(File(aside, it.name))) it.delete() }
                 File(work, BackupFormat.DOC_DIR).listFiles().orEmpty().forEach { f -> runCatching { f.copyTo(File(docs, f.name), overwrite = true) } }
-                for ((file, prefs) in listOf("profile.properties" to PROFILE_PREFS, "holding-names.properties" to NAMES_PREFS)) {
+                for ((file, prefs) in listOf("profile.properties" to PROFILE_PREFS, "holding-names.properties" to NAMES_PREFS) + OWNER_PREFS) {
                     val f = File(work, BackupFormat.PREFS_DIR + file)
                     if (!f.isFile) continue
                     runCatching {

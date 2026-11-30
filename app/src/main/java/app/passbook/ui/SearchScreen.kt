@@ -16,8 +16,8 @@ import app.passbook.data.TxnRow
 
 /** One search over everything the app holds, apart from the screen so it is tested. Every word typed must be found. */
 object Finder {
-    class Found(val payees: List<PayeeGroup>, val txns: List<TxnRow>, val bills: List<Bill>, val documents: List<Document>) {
-        val empty: Boolean get() = payees.isEmpty() && txns.isEmpty() && bills.isEmpty() && documents.isEmpty()
+    class Found(val payees: List<PayeeGroup>, val txns: List<TxnRow>, val bills: List<Bill>, val documents: List<Document>, val tags: List<Tags.Group> = emptyList()) {
+        val empty: Boolean get() = payees.isEmpty() && txns.isEmpty() && bills.isEmpty() && documents.isEmpty() && tags.isEmpty()
     }
 
     private fun words(text: String) = text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -32,6 +32,7 @@ object Finder {
             rows.filter { r -> q.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) }.take(30),
             bills.filter { has(it.name, w) }.take(6),
             documents.filter { has(it.title + " " + it.kind + " " + (it.note ?: ""), w) }.take(6),
+            Tags.groups(rows, extras).filter { has(it.name, w) }.take(6),
         )
     }
 }
@@ -52,6 +53,12 @@ fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
         item(key = "field") { SearchField(text, { text = it }) }
         if (text.isBlank()) { item(key = "hint") { T("Search payees, amounts, categories, your notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
         if (found.empty) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }
+        if (found.tags.isNotEmpty()) {
+            section("Tags")
+            item(key = "tags") { Card(padded = false) { found.tags.forEachIndexed { i, g -> if (i > 0) Rule()
+                ValueRow(g.name, if (g.rows.size == 1) "1 transaction" else "${g.rows.size} transactions", onClick = { open("tag/" + android.net.Uri.encode(g.name)) }, leading = { IconTile(Glyph.List, PbData.hueFor(g.name, c)) },
+                    trailing = { Amount(g.spentMinor, PbType.rowAmount, showPaise = false) }) } } }
+        }
         if (found.payees.isNotEmpty()) {
             section("Payees")
             item(key = "payees") { Card(padded = false) { found.payees.forEachIndexed { i, g -> if (i > 0) Rule()

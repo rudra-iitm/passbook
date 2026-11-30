@@ -99,7 +99,7 @@ class InsightsTest {
     @Test fun notesTagsAndSharesSurviveBeingStored() {
         val x = TxnExtras.Extra("Team lunch, split", listOf("work", "claim"), "Asha", 40_000, false)
         assertEquals(x, TxnExtras.decode(TxnExtras.encode(x)))
-        assertEquals(listOf("work", "claim"), TxnExtras.tags("#Work, claim  work"))
+        assertEquals(listOf("Work", "Goa trip"), TxnExtras.tags("#Work,  Goa   trip , work"))
         assertTrue(x.owing); assertFalse(x.copy(settled = true).owing); assertTrue(TxnExtras.Extra().empty)
     }
 }

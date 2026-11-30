@@ -36,6 +36,10 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     val c = LocalPb.current
     val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(TxnPeek.row?.takeIf { it.id == id })
     val records by androidx.compose.runtime.remember(dao, id) { dao.records(id) }.collectAsStateWithLifecycle(emptyList())
+    // Tags already in use anywhere, offered on this transaction so a group is one tap to add to.
+    val everyRow by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    val everyExtra by TxnExtras.all.collectAsStateWithLifecycle()
+    val tagNames = remember(everyRow, everyExtra) { Tags.suggestions(everyRow, everyExtra) }
     val note by androidx.compose.runtime.remember(dao, id) { dao.txnNote(id) }.collectAsStateWithLifecycle(null)
     val all by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
     val t = row
@@ -120,7 +124,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 QuietButton("Undo", { undo?.let { before -> picked = before; onPickCategory(t, before) }; undo = null })
             }
         }
-        item(key = "yours") { TxnNotes(t) }
+        item(key = "yours") { TxnNotes(t, tagNames) }
         if (records.isNotEmpty()) section(if (records.size == 1) "Source" else "Sources")
         if (records.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -219,22 +223,23 @@ private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, onPick: (L
 
 /** What the owner adds to a transaction: a note, tags to find it by, and a share someone else owes. Saved as it is typed. */
 @Composable
-private fun TxnNotes(t: app.passbook.data.TxnRow) {
+private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>) {
     val c = LocalPb.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
     val x = extras[t.id] ?: TxnExtras.Extra()
     var note by remember(t.id) { mutableStateOf(x.note) }
-    var tags by remember(t.id) { mutableStateOf(x.tags.joinToString(" ")) }
     var who by remember(t.id) { mutableStateOf(x.owedBy) }
     var share by remember(t.id) { mutableStateOf(if (x.owedMinor > 0) (x.owedMinor / 100).toString() else "") }
-    var open by remember(t.id) { mutableStateOf(!x.empty) }
-    fun save() = TxnExtras.set(context, t.id, x.copy(note = note.trim(), tags = TxnExtras.tags(tags), owedBy = who.trim(), owedMinor = ((share.toLongOrNull() ?: 0) * 100).coerceAtMost(kotlin.math.abs(t.amountMinor))))
+    var open by remember(t.id) { mutableStateOf(x.note.isNotEmpty() || x.owedMinor > 0) }
+    fun save() = TxnExtras.set(context, t.id, x.copy(note = note.trim(), owedBy = who.trim(), owedMinor = ((share.toLongOrNull() ?: 0) * 100).coerceAtMost(kotlin.math.abs(t.amountMinor))))
     Card {
-        if (!open) { QuietButton("Add a note, tags or someone's share", { open = true }); return@Card }
+        // Tags are always in reach; the note and a share someone owes open on request.
         Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            if (!open) { TagChips(t, suggestions); QuietButton("Add a note or someone's share", { open = true }); return@Card }
             EntryField(note, { note = it.take(200); save() }, "Note")
-            EntryField(tags, { tags = it.take(80); save() }, "Tags, separated by spaces")
+            TagChips(t, suggestions)
+            Rule()
             if (t.amountMinor < 0) {
                 Rule()
                 T("If part of this was for someone else, say who and how much. It is listed under Owed to you until they pay it back.", PbType.caption, c.inkMuted)
