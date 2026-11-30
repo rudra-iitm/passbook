@@ -41,6 +41,7 @@ object PayeeKey {
  * A language model reads each email on its own, so the same shop comes back as "Groceries" on Monday and "Shopping" on Friday.
  * Here the payments are first grouped by payee ([PayeeKey]) and direction, and one answer is chosen for the group, from the
  * strongest evidence there is. In order:
+ *  0. what the owner has already said about this payee, under any spelling of its name;
  *  1. a merchant in the app's own table (Swiggy is eating out, whatever a model said);
  *  2. what the readers said, when at least two readings agree and they are 60% or more of the group;
  *  3. a telling word in the name ("pharmacy", "petrol", "salary"), where the readers gave nothing firm;
@@ -75,6 +76,35 @@ object Categoriser {
         put("Health", "PharmEasy", "Tata 1mg", "Apollo Pharmacy", "Netmeds", "Practo", "cult.fit")
         put("Investment", "Groww", "Zerodha", "Upstox")
         put("Card payment", "CRED")
+    }
+
+    /**
+     * Chains, utilities and services known by name, with no logo to show for them. A payee is one of these when its name begins
+     * with the phrase, whole words only, after any gateway prefix has been dropped by [PayeeKey].
+     */
+    private val chains: List<Pair<List<String>, String>> = buildList {
+        fun put(category: String, vararg names: String) { for (n in names) add(n.split(' ') to category) }
+        put("Groceries", "bigbasket", "big basket", "reliance fresh", "reliance smart", "more supermarket", "spencers", "star bazaar", "big bazaar", "lulu hypermarket", "ratnadeep", "nilgiris", "licious", "freshtohome", "fresh to home", "milkbasket", "dunzo", "heritage fresh", "vishal mega mart", "smart bazaar")
+        put("Eating out", "cafe coffee day", "chaayos", "chai point", "subway", "barbeque nation", "taco bell", "baskin robbins", "naturals ice cream", "faasos", "rebel foods", "biryani by kilo", "a2b", "adyar ananda bhavan", "saravana bhavan", "mtr", "paradise biryani", "bikanervala", "chaipoint", "dunkin")
+        put("Transport", "hindustan petroleum", "hpcl", "ola", "ani technologies", "blusmart", "bmtc", "best undertaking", "dmrc", "delhi metro", "bmrcl", "namma metro", "mumbai metro", "hyderabad metro", "chennai metro", "kochi metro", "netc fastag", "fastag", "paytm fastag", "yulu", "bounce", "zoomcar", "revv")
+        put("Travel", "irctc", "indian railways", "redbus", "yatra", "vistara", "air india express", "treebo", "fabhotels", "taj hotels", "marriott", "ksrtc", "msrtc", "tsrtc", "apsrtc")
+        put("Bills", "bescom", "tneb", "tangedco", "msedcl", "mahadiscom", "bses", "adani electricity", "torrent power", "cesc", "kseb", "tsspdcl", "apspdcl", "uppcl", "pspcl", "dhbvn", "jvvnl", "mahanagar gas", "indraprastha gas", "gujarat gas", "bharat gas", "hp gas", "indane", "bsnl", "mtnl", "hathway", "excitel", "tata play", "dish tv", "airtel digital tv", "d2h", "bwssb", "delhi jal board", "lic", "life insurance corporation", "hdfc life", "icici prudential", "sbi life", "max life", "star health", "niva bupa", "care health", "hdfc ergo", "icici lombard", "bajaj allianz", "digit insurance", "go digit")
+        put("Health", "apollo hospitals", "fortis", "manipal hospitals", "max healthcare", "narayana health", "aster", "medplus", "wellness forever", "thyrocare", "dr lal pathlabs", "lal pathlabs", "metropolis", "healthians", "truemeds", "frank ross", "guardian pharmacy")
+        put("Shopping", "zara", "h m", "uniqlo", "westside", "pantaloons", "lifestyle", "shoppers stop", "max fashion", "reliance trends", "bata", "nike", "adidas", "puma", "titan", "tanishq", "pepperfry", "urban ladder", "home centre", "miniso", "mr diy", "fabindia", "biba", "levis", "marks spencer", "boat lifestyle", "purplle", "mamaearth", "bewakoof", "the souled store", "caratlane")
+        put("Subscriptions", "zoho", "notion", "dropbox", "hostinger", "godaddy", "amazon web services", "aws", "google cloud", "digitalocean", "cloudflare", "figma", "slack", "zoom", "atlassian", "jetbrains", "medium", "substack", "the hindu", "times prime", "kuku fm", "pocket fm", "duolingo", "headspace", "tinder", "bumble")
+        put("Entertainment", "cinepolis", "miraj cinemas", "wonderla", "imagicaa", "smaaash", "timezone", "district by zomato", "paytm insider", "insider in")
+        put("Investment", "indmoney", "kuvera", "coin by zerodha", "smallcase", "paytm money", "angel one", "icici direct", "hdfc securities", "kotak securities", "5paisa", "dhan", "nps trust", "cams", "kfintech", "bse star mf", "nse clearing", "indian clearing corporation")
+        put("Fees and charges", "nsdl", "income tax", "gst payment", "passport seva", "parivahan", "mca21")
+    }.sortedByDescending { it.first.size }
+
+    private val company = setOf("india", "cabs", "mobility", "money", "electric", "limited", "ltd", "store", "stores", "technologies", "corporation", "payments", "bill", "recharge", "premium", "insurance", "retail", "online")
+
+    internal fun fromChains(key: String, outgoing: Boolean): String? {
+        if (!outgoing) return null
+        val w = key.split(' ')
+        // A short single word ("ola", "lic") is also a first name or a set of initials, so it counts only alone or before a company word.
+        return chains.firstOrNull { (phrase, _) -> phrase.size <= w.size && phrase.indices.all { phrase[it] == w[it] } &&
+            (phrase.size > 1 || phrase[0].length > 4 || w.size == 1 || w[1] in company) }?.second
     }
 
     /** Words that say what a place sells. Whole words only; the first list that has one of the payee's words wins. */
@@ -115,9 +145,10 @@ object Categoriser {
 
     /**
      * [guesses]: stored answers from the payee judge, by `out|key` or `in|key`; a null value means the judge was asked and could
-     * not say. [allowedOut] and [allowedIn] are the category names a reader may give for each direction.
+     * not say. [allowedOut] and [allowedIn] are the category names a reader may give for each direction. [owner]: the owner's
+     * own choices, by the same `out|key` form, as category names; any category is allowed there.
      */
-    fun decide(items: List<Item>, guesses: Map<String, String?>, allowedOut: List<String>, allowedIn: List<String>): List<Decision> {
+    fun decide(items: List<Item>, guesses: Map<String, String?>, allowedOut: List<String>, allowedIn: List<String>, owner: Map<String, String> = emptyMap()): List<Decision> {
         val firstKeys = items.map { PayeeKey.of(it.payeeRaw ?: it.payee) }
         val final = PayeeKey.merge(firstKeys.filterNotNull().toSet())
         val keys = firstKeys.map { it?.let(final::getValue) }
@@ -137,10 +168,13 @@ object Categoriser {
             val votes = free.mapNotNull { (if (it.category == FRIENDS) PEOPLE else it.category)?.takeIf { c -> c in allowed } }.groupingBy { it }.eachCount()
             val top = votes.maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             val agreed = top != null && top.value >= 2 && top.value * 10 >= votes.values.sum() * 6
-            val merchant = members.firstNotNullOfOrNull { it.payeeRaw?.let { r -> fromMerchant(r, outgoing) } }?.takeIf { it in allowed }
+            val merchant = (members.firstNotNullOfOrNull { it.payeeRaw?.let { r -> fromMerchant(r, outgoing) } } ?: fromChains(key, outgoing))?.takeIf { it in allowed }
+            // What the owner said about this payee, under any spelling of it, comes before everything.
+            val yours = owner[group]
             val word = fromWords(key, outgoing)?.takeIf { it in allowed }
             val guess = guesses[group]?.takeIf { it in allowed }
             val (category, source, unsettled) = when {
+                yours != null -> Triple(yours, "you", false)
                 merchant != null -> Triple(merchant, "merchant", false)
                 agreed && !(top!!.key == PEOPLE && word != null) -> Triple(top.key, null, false)
                 // A telling word settles a payee no reader placed, one read only as "a person", or one the readers split on.

@@ -60,7 +60,7 @@ private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n 
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, Boolean, String?) -> Unit, openTxn: (Long) -> Unit, openList: () -> Unit) {
+fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, Boolean, String?) -> Unit, openTxn: (Long) -> Unit, openList: () -> Unit, openPayees: () -> Unit = {}) {
     val c = LocalPb.current
     val loaded by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val rows = loaded
@@ -86,6 +86,8 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
                     T("All caught up", PbType.heading)
                     Gap(PbSpace.s2)
                     T("Every transaction has a category and a payee. New ones that need a decision will appear here and on Home.", PbType.body, c.inkMuted)
+                    Gap(PbSpace.s3)
+                    QuietButton("Sort by payee", openPayees)
                 }
             }
             return@Screen
@@ -149,6 +151,7 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
         item(key = "skip") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 QuietButton("Show all as a list", openList)
+                QuietButton("Sort by payee", openPayees)
                 if (waiting.size > 1) QuietButton("Skip for now", { skippedIds = skippedIds - t.id + t.id; lastFiled = null })
             }
         }

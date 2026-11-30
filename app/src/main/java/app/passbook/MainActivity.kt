@@ -173,7 +173,7 @@ class MainActivity : ComponentActivity() {
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "flow/this", "breakdown/this", "add-bill") || Regex("(account|card|txn|bill|manual)/\\d+").matches(it))) } ?: Tab.Home.route)
             }
         }
         // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.
@@ -294,9 +294,10 @@ fun AppRoot(
                     openCards = { go("cards") }, openNetWorth = { go("networth") }, openBills = { go("bills") }, openPreview = { go("workflow") }, openBackup = { go("backup") }, openDocuments = { go("documents") })
             }
             composable("review") {
-                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") },
+                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true } })
             }
+            composable("payees") { app.passbook.ui.PayeesScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide) }
             composable("documents") { app.passbook.ui.DocumentsScreen(onBack = { nav.popBackStack() }) }
             composable("backup") { app.passbook.ui.BackupScreen(onBack = { nav.popBackStack() }) }
             composable("networth") {

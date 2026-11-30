@@ -143,4 +143,49 @@ class CategoriserTest {
         assertTrue(Reconcile.refunds(listOf(move(1, "asha rao", -500, 2, free = false), move(2, "asha rao", 500, 9))).isEmpty())
         assertTrue(Reconcile.refunds(listOf(move(1, null, -500, 2), move(2, null, 500, 9))).isEmpty())
     }
+
+    @Test fun lessComingBackThanWasPaidIsAPartRefund() {
+        val moves = listOf(move(1, "corner depot", -900, 2), move(2, "corner depot", 300, 6), move(3, "corner depot", 400, 8), move(4, "corner depot", 400, 9))
+        // 300 and 400 fit inside the 900 paid; a further 400 would come to more than was paid.
+        assertEquals(mapOf(2 to 1, 3 to 1), Reconcile.partRefunds(moves, emptyMap()))
+    }
+
+    @Test fun aPaymentAlreadyRefundedInFullIsNotPartRefundedToo() {
+        val moves = listOf(move(1, "corner depot", -500, 2), move(2, "corner depot", 500, 4), move(3, "corner depot", 100, 5))
+        val exact = Reconcile.refunds(moves)
+        assertEquals(mapOf(2 to 1), exact)
+        assertTrue(Reconcile.partRefunds(moves, exact).isEmpty())
+    }
+
+    private fun raw(key: Int, rupees: Long, day: Int, text: String, named: Boolean = false, account: Long = 1) = Reconcile.Raw(key, account, rupees * 100, LocalDate.of(2026, 3, day), named, text, true)
+
+    @Test fun aNamelessCreditThatSaysReversalUndoesTheSamePayment() {
+        val r = Reconcile.reversals(listOf(raw(1, -250, 3, "UPI payment", named = true), raw(2, 250, 4, "UPI reversal credited back")))
+        assertEquals(mapOf(2 to 1), r)
+    }
+
+    @Test fun aCreditIsNotAReversalWithoutSayingSoOrOnAnotherAccountOrTooLate() {
+        assertTrue(Reconcile.reversals(listOf(raw(1, -250, 3, "UPI payment", named = true), raw(2, 250, 4, "Credit received"))).isEmpty())
+        assertTrue(Reconcile.reversals(listOf(raw(1, -250, 3, "UPI payment", named = true), raw(2, 250, 4, "Reversal", account = 2))).isEmpty())
+        assertTrue(Reconcile.reversals(listOf(raw(1, -250, 3, "UPI payment", named = true), raw(2, 250, 12, "Reversal"))).isEmpty())
+        assertTrue(Reconcile.reversals(listOf(raw(1, -250, 3, "UPI payment", named = true), raw(2, 250, 4, "Refund from shop", named = true))).isEmpty())
+    }
+
+    @Test fun aChainKnownByNameIsPlaced() {
+        assertEquals("Bills", decide(item("BESCOM", null)).single().category)
+        assertEquals("Groceries", decide(item("Reliance Fresh Indiranagar", "Shopping")).single().category)
+        assertEquals("Travel", decide(item("IRCTC WEB", null)).single().category)
+    }
+
+    @Test fun aShortChainNameIsNotAPersonsFirstName() {
+        assertNull(decide(item("Ola Fernandes", null)).single().category)
+        assertEquals("Transport", decide(item("OLA", null)).single().category)
+        assertEquals("Transport", decide(item("Ola Cabs", null)).single().category)
+    }
+
+    @Test fun whatTheOwnerSaidCoversEverySpellingAndBeatsEverything() {
+        val d = Categoriser.decide(listOf(item("Swiggy", "Eating out"), item("SWIGGY PVT LTD", null)), emptyMap(), Categories.outgoing, Categories.incoming, owner = mapOf("out|swiggy" to "Family and friends"))
+        assertEquals(setOf("Family and friends"), d.map { it.category }.toSet())
+        assertEquals(setOf("you"), d.map { it.source }.toSet())
+    }
 }

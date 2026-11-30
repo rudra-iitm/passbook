@@ -42,7 +42,7 @@ object PayeeJudge {
     internal fun prompt(q: Question, examples: List<Example>): String = buildString {
         append("## Categories\n").append(allowed(q).joinToString("\n")).append("\nUnsure\n\n")
         // A few of each category at most, so one busy category does not crowd out the rest.
-        val shown = examples.filter { it.outgoing == q.outgoing && it.category in allowed(q) }.groupBy { it.category }.flatMap { it.value.take(2) }.take(10)
+        val shown = examples.filter { it.outgoing == q.outgoing && it.category in allowed(q) }.groupBy { it.category }.flatMap { it.value.take(2) }.take(12)
         if (shown.isNotEmpty()) { append("## How this account sorts payees it knows\n"); shown.forEach { append(it.name.take(40)).append(" -> ").append(it.category).append('\n') }; append('\n') }
         append("## Payee\n").append(q.name.take(60)).append('\n')
         append(if (q.outgoing) "Paid " else "Received ").append(if (q.count == 1) "once" else "${q.count} times").append(", usually about ").append(Money.plain(q.typicalMinor, false))

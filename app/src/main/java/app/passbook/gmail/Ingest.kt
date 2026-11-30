@@ -165,11 +165,17 @@ object Ingest {
         // Categories, decided per payee from everything known about it (see [Categoriser]). What the money itself settled above
         // (own transfers, card payments, fund purchases) is left alone.
         val settledBy = setOf("transfer", "match", "rule")
-        val judged = dao.rules().filter { it.key.startsWith(app.passbook.ai.PayeeJudge.PREFIX) }
+        val rules = dao.rules()
+        // The owner's choice for a payee is stored against the exact text it was made on; here it is carried to every spelling of that payee.
+        val yours = rules.filter { it.origin == "you" && (it.key.startsWith("out|") || it.key.startsWith("in|")) && it.categoryId != null }.mapNotNull { rule ->
+            val name = Seed.categories.firstOrNull { it.id == rule.categoryId }?.name ?: return@mapNotNull null
+            PayeeKey.of(rule.key.substringAfter('|'))?.let { rule.key.substringBefore('|') + "|" + it to name }
+        }.toMap()
+        val judged = rules.filter { it.key.startsWith(app.passbook.ai.PayeeJudge.PREFIX) }
             .associate { it.key.removePrefix(app.passbook.ai.PayeeJudge.PREFIX) to Seed.categories.firstOrNull { c -> c.id == it.categoryId }?.name }
         val decisions = Categoriser.decide(
             pending.map { p -> Categoriser.Item(p.reading.payee, p.reading.payee, p.reading.amountMinor < 0, Seed.categories.firstOrNull { it.id == p.categoryId }?.name, p.source, locked = p.categoryId != null && p.source in settledBy) },
-            judged, app.passbook.ai.Categories.outgoing, app.passbook.ai.Categories.incoming)
+            judged, app.passbook.ai.Categories.outgoing, app.passbook.ai.Categories.incoming, yours)
         pending.forEachIndexed { i, p ->
             val d = decisions[i]
             p.display = d.payee
@@ -211,7 +217,10 @@ object Ingest {
                     at.groupingBy { pending[it].reading.mode }.eachCount().maxBy { it.value }.key, at.mapNotNull { decisions[it].category }.distinct())
             }.sortedByDescending { it.count }
         val settled = pending.indices.filter { decisions[it].source in setOf("merchant", "payee", "you") && decisions[it].payee != null && decisions[it].category != null }
-            .groupBy { decisions[it].key }.entries.sortedByDescending { it.value.size }.map { (_, at) -> app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, decisions[at.first()].category!!, pending[at.first()].reading.amountMinor < 0) }
+            .groupBy { decisions[it].key }.entries
+            // The owner's own choices lead: they are the best statement of how this ledger is sorted. Then the most-paid payees.
+            .sortedWith(compareByDescending<Map.Entry<String?, List<Int>>> { decisions[it.value.first()].source == "you" }.thenByDescending { it.value.size })
+            .map { (_, at) -> app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, decisions[at.first()].category!!, pending[at.first()].reading.amountMinor < 0) }
 
         for ((e, r) in read) {
             if (r !is Readers.Balance) continue
