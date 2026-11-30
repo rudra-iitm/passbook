@@ -143,6 +143,8 @@ object Brief {
         if (otherSpan.containsMatchIn(text)) return null
         if ((saysMore.containsMatchIn(text) || saysLess.containsMatchIn(text) || Regex("\\b(same as|compared|than)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) &&
             !(f.beforeMonth != null && text.contains(f.beforeMonth, ignoreCase = true)) && !Regex("\\blast month\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
+        // The comparison is with everything spent up to this day of that month. "On this day in October" would be one day's spending.
+        if (Regex("\\bon (this|the same|that) (day|date)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
         // "the 30th" names a date; the facts speak of a day only as "by this day".
         if (Regex("\\b[0-9]{1,2}(st|nd|rd|th)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
         when (f.trend) {

@@ -102,5 +102,7 @@ class BriefTest {
         assertNull(Brief.accept("You've spent ₹14,450 so far this November, ₹2,950 more than last week.", facts))
         assertNull(Brief.accept("You've spent ₹14,450 so far this November, which is ₹2,950 more than usual for you.", facts))   // compares, with nothing named
         assertNotNull(Brief.accept("You've spent ₹14,450 so far this November, ₹2,950 more than by the same day last month.", facts))
+        // Also from the real run: "on this day" turns a running total into one day's spending.
+        assertNull(Brief.accept("You've spent ₹14,450 so far in November, across 4 payments. This is ₹2,950 more than you spent on this day in October.", facts))
     }
 }
