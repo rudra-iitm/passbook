@@ -143,6 +143,15 @@ class MainActivity : ComponentActivity() {
         // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         if (debuggable && intent?.getBooleanExtra("demo", false) == true) (application as PassbookApp).useDemo()
+        // Also a developer's tool, and only on sample data: holds the sync's reported state at one stage so the real screens can be
+        // looked at mid-sync. Nothing is fetched or read; the values exist only in memory and go when the app is closed.
+        if (debuggable && intent?.getBooleanExtra("demo", false) == true) when (intent?.getStringExtra("pretend")) {
+            "connect" -> { SyncState.step.value = app.passbook.sync.SyncStep.Fetching; SyncState.gmail.value = app.passbook.ui.GmailStatus.Connecting }
+            "fetch" -> { SyncState.step.value = app.passbook.sync.SyncStep.Fetching; SyncState.gmail.value = app.passbook.ui.GmailStatus.Syncing(7, 12) }
+            "read" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.reader.value = app.passbook.ai.Pipeline.Status.Working(5, 12, "rules") }
+            "files" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.phase.value = app.passbook.sync.SyncPhase(app.passbook.sync.SyncPhase.Kind.Parsing, fraction = 0.6f, name = "Sample statement") }
+            "ledger" -> SyncState.step.value = app.passbook.sync.SyncStep.Updating
+        }
         hasKey = secrets.geminiKey != null
         setContent {
             val gmail by SyncState.gmail.collectAsState()
