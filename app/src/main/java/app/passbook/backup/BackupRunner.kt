@@ -48,8 +48,10 @@ object BackupRunner {
         db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
     }
 
-    private fun prefsText(context: Context, name: String): String =
-        BackupFormat.propertiesText(context.getSharedPreferences(name, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+    private fun prefsText(context: Context, name: String): String = BackupFormat.prefsText(context.getSharedPreferences(name, Context.MODE_PRIVATE).all)
+
+    /** Settings a restore leaves as this phone has them, whatever the backup says: security is this phone's own business. */
+    private val KEPT_ON_RESTORE = mapOf(PROFILE_PREFS to setOf("lock"))
 
     /** Writes a backup to [uri] (a file the owner picked) and returns what went into it. */
     suspend fun export(app: PassbookApp, uri: Uri): BackupFormat.Manifest =
@@ -192,8 +194,10 @@ object BackupRunner {
                     if (!f.isFile) continue
                     runCatching {
                         val p = Properties().apply { f.inputStream().use { load(it) } }
-                        val e = app.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear()
-                        p.stringPropertyNames().forEach { e.putString(it, p.getProperty(it)) }
+                        val shared = app.getSharedPreferences(prefs, Context.MODE_PRIVATE)
+                        val values = BackupFormat.restoredPrefs(BackupFormat.prefsValues(p), shared.all, KEPT_ON_RESTORE[prefs].orEmpty())
+                        val e = shared.edit().clear()
+                        values.forEach { (k, v) -> if (v is Boolean) e.putBoolean(k, v) else e.putString(k, v.toString()) }
                         e.commit()
                     }
                 }

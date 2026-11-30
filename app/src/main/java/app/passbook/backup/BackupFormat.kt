@@ -146,6 +146,30 @@ object BackupFormat {
 
     fun propertiesText(values: Map<String, String>): String =
         ByteArrayOutputStream().also { out -> Properties().apply { values.forEach { (k, v) -> setProperty(k, v) } }.store(out, null) }.toString("ISO-8859-1")
+
+    /**
+     * Switches (on/off settings) are written beside the text settings, each under this prefix with "true" or "false". Backups made
+     * before switches travelled have none, and restore exactly as before; an older app reading a newer file sees only unknown names.
+     */
+    const val SWITCH_PREFIX = "switch:"
+
+    /** One group of settings as a backup file: text settings as they are, switches under [SWITCH_PREFIX]. Numbers are counters and stamps of this phone and stay behind. */
+    fun prefsText(values: Map<String, Any?>): String = propertiesText(values.mapNotNull { (k, v) ->
+        when (v) { is String -> k to v; is Boolean -> SWITCH_PREFIX + k to v.toString(); else -> null }
+    }.toMap())
+
+    /** The settings in one backup file, text and switches, ready to be written back. */
+    fun prefsValues(p: Properties): Map<String, Any> = p.stringPropertyNames().associate { k ->
+        val v = p.getProperty(k)
+        if (k.startsWith(SWITCH_PREFIX) && (v == "true" || v == "false")) k.removePrefix(SWITCH_PREFIX) to v.toBoolean() else k to v
+    }
+
+    /**
+     * What a restore writes into one group of settings: the backup's, except the [kept] names, which keep this phone's own value or stay
+     * unset. That is how a restore can never switch off this phone's app lock, nor switch on a lock this phone may not be able to open.
+     */
+    fun restoredPrefs(backup: Map<String, Any>, current: Map<String, *>, kept: Set<String>): Map<String, Any> =
+        backup.filterKeys { it !in kept } + kept.mapNotNull { k -> (current[k] as? Any)?.let { k to it } }
 }
 
 private val plainNumber = Regex("[+-]?[0-9]+(\\.[0-9]+)?")
