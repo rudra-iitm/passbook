@@ -62,7 +62,7 @@ fun T(text: String, style: TextStyle, color: Color = LocalPb.current.ink, modifi
 }
 
 @Composable
-fun Label(text: String, modifier: Modifier = Modifier) = T(text.uppercase(), PbType.label, LocalPb.current.inkMuted, modifier)
+fun Label(text: String, modifier: Modifier = Modifier) = T(text, PbType.cardTitle, LocalPb.current.inkMuted, modifier)
 
 /**
  * Money. The whole-rupee digits carry the weight: the sign, the rupee symbol and the paise are
@@ -390,8 +390,8 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean) {
     val c = LocalPb.current
     androidx.compose.material3.Button(
-        onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().height(PbSpace.s8), shape = CircleShape,
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
+        onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().height(56.dp), shape = CircleShape,
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
     ) {
         if (loading) {
             Loader(22.dp, c.inkMuted)

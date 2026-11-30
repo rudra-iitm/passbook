@@ -55,7 +55,7 @@ private val BottomClearance = 104.dp
 @Composable
 fun Screen(
     tone: Color, title: String, root: Boolean, onBack: (() -> Unit)? = null,
-    trailing: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit,
+    trailing: @Composable () -> Unit = {}, header: (@Composable () -> Unit)? = null, content: LazyListScope.() -> Unit,
 ) {
     val c = LocalPb.current
     Box(Modifier.fillMaxSize().background(c.bg).backdrop(tone, c)) {
@@ -67,7 +67,7 @@ fun Screen(
             verticalArrangement = Arrangement.spacedBy(PbSpace.s3),
         ) {
             item(key = "top") {
-                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).padding(bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+                if (header != null) header() else Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).padding(bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                     if (onBack != null) {
                         androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Back" }) {
                             LineIcon(Glyph.Back, c.accent)
@@ -88,8 +88,8 @@ fun Screen(
  */
 internal fun Modifier.backdrop(tone: Color, c: PbColors): Modifier = drawBehind {
     val h = minOf(size.height, 560.dp.toPx())
-    drawRect(Brush.verticalGradient(0f to lerp(c.bg, tone, 0.55f), 1f to c.bg, startY = 0f, endY = h), size = size.copy(height = h))
-    drawRect(Brush.radialGradient(listOf(tone.copy(alpha = 0.95f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.12f, -h * 0.08f), radius = size.width * 0.95f), size = size.copy(height = h))
+    drawRect(Brush.verticalGradient(0f to lerp(c.bg, tone, 0.62f), 0.7f to lerp(c.bg, tone, 0.10f), 1f to c.bg, startY = 0f, endY = h), size = size.copy(height = h))
+    drawRect(Brush.radialGradient(listOf(tone.copy(alpha = 0.95f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, -h * 0.10f), radius = size.width * 1.05f), size = size.copy(height = h))
     drawRect(Brush.radialGradient(listOf(lerp(tone, c.accent, 0.45f).copy(alpha = 0.34f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 1.02f, h * 0.10f), radius = size.width * 0.70f), size = size.copy(height = h))
 }
 
@@ -122,8 +122,8 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
     ) {
         Tab.entries.forEach { tab ->
             val on = tab.route == current
-            val fill by androidx.compose.animation.animateColorAsState(if (on) c.accentSoft else Color.Transparent, PbMotion.effects(), label = "tab-fill")
-            val ink by androidx.compose.animation.animateColorAsState(if (on) c.accent else c.inkMuted, PbMotion.effects(), label = "tab-ink")
+            val fill by androidx.compose.animation.animateColorAsState(if (on) c.ink else Color.Transparent, PbMotion.effects(), label = "tab-fill")
+            val ink by androidx.compose.animation.animateColorAsState(if (on) c.bg else c.inkMuted, PbMotion.effects(), label = "tab-ink")
             Row(
                 Modifier.height(PbSpace.s8).clip(CircleShape).background(fill)
                     .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab, onClick = { onSelect(tab) })
@@ -144,5 +144,5 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
 @Composable
 fun BarScrim(modifier: Modifier = Modifier) {
     val c = LocalPb.current
-    Box(modifier.fillMaxWidth().height(148.dp).background(Brush.verticalGradient(0f to c.bg.copy(alpha = 0f), 0.55f to c.bg.copy(alpha = 0.86f), 1f to c.bg)))
+    Box(modifier.fillMaxWidth().height(148.dp).background(Brush.verticalGradient(0f to c.bg.copy(alpha = 0f), 0.38f to c.bg.copy(alpha = 0.92f), 0.6f to c.bg, 1f to c.bg)))
 }

@@ -23,24 +23,24 @@ data class PbColors(
 )
 
 val InkColors = PbColors(
-    bg = Color(0xFF000000), surface = Color(0xFF1A1A1C), glass = Color(0x14FFFFFF), bar = Color(0xFF1C1C1E),
-    surfaceRaised = Color(0x1AFFFFFF), hairline = Color(0x1AFFFFFF), borderControl = Color(0xFF8A8F9A),
-    ink = Color(0xFFF4F5F7), inkMuted = Color(0xFFB9BDC5), inkFaint = Color(0xFFA6ABB4),
-    accent = Color(0xFF6EA8FF), onAccent = Color(0xFF00122E), accentSoft = Color(0xFF0F2444),
+    bg = Color(0xFF07070A), surface = Color(0xFF16161B), glass = Color(0xFF16161B), bar = Color(0xFF202027),
+    surfaceRaised = Color(0x17FFFFFF), hairline = Color(0x14FFFFFF), borderControl = Color(0xFF8A8F9A),
+    ink = Color(0xFFFFFFFF), inkMuted = Color(0xFFA9ACB8), inkFaint = Color(0xFF9296A3),
+    accent = Color(0xFFA3ADFF), onAccent = Color(0xFF0B0E33), accentSoft = Color(0xFF20244F),
     gain = Color(0xFF4CC9B0), gainSoft = Color(0xFF10302B), loss = Color(0xFFFF8F6B), lossSoft = Color(0xFF3A1E16),
     stale = Color(0xFFF0B354), staleSoft = Color(0xFF33270F), scrim = Color(0x99000000),
-    toneNeutral = Color(0xFF2A2D36), toneHome = Color(0xFF173A2D), toneTxn = Color(0xFF15294D),
-    toneInvest = Color(0xFF35204A), toneSources = Color(0xFF0E3840), toneWarn = Color(0xFF43310F),
+    toneNeutral = Color(0xFF2A2D36), toneHome = Color(0xFF2E2A8C), toneTxn = Color(0xFF123F7A),
+    toneInvest = Color(0xFF5A2470), toneSources = Color(0xFF0C5158), toneWarn = Color(0xFF43310F),
 )
 
 val PaperColors = PbColors(
     bg = Color(0xFFF5F5F3), surface = Color(0xFFFFFFFF), glass = Color(0xB8FFFFFF), bar = Color(0xFFFFFFFF),
     surfaceRaised = Color(0x0F000000), hairline = Color(0x1A000000), borderControl = Color(0xFF7A7A76),
     ink = Color(0xFF131416), inkMuted = Color(0xFF595B61), inkFaint = Color(0xFF5F6167),
-    accent = Color(0xFF1F5FD0), onAccent = Color(0xFFFFFFFF), accentSoft = Color(0xFFE2ECFC),
+    accent = Color(0xFF3F4BD8), onAccent = Color(0xFFFFFFFF), accentSoft = Color(0xFFE4E6FB),
     gain = Color(0xFF0B7A6B), gainSoft = Color(0xFFDDF3EE), loss = Color(0xFFB8401A), lossSoft = Color(0xFFFBE6DE),
     stale = Color(0xFF8A5A00), staleSoft = Color(0xFFF8ECD2), scrim = Color(0x6616171C),
-    toneNeutral = Color(0xFFDFE0DC), toneHome = Color(0xFFCFE6D8), toneTxn = Color(0xFFCFDCF3),
+    toneNeutral = Color(0xFFDFE0DC), toneHome = Color(0xFFD6D8F6), toneTxn = Color(0xFFCFDCF3),
     toneInvest = Color(0xFFE3D3EE), toneSources = Color(0xFFCDE6E8), toneWarn = Color(0xFFF3E3C0),
 )
 
@@ -63,11 +63,15 @@ object PbFont {
  */
 object PbType {
     private val sans get() = PbFont.sans
-    val amountHero get() = TextStyle(fontFamily = sans, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.03).em)
-    val amountLg get() = TextStyle(fontFamily = sans, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.02).em)
-    val titleRoot get() = TextStyle(fontFamily = sans, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.02).em)
-    val title get() = TextStyle(fontFamily = sans, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.01).em)
-    val section get() = TextStyle(fontFamily = sans, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.01).em)
+    /** The one figure a page is about, set alone on the page. */
+    val amountDisplay get() = TextStyle(fontFamily = sans, fontSize = 60.sp, lineHeight = 64.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.04).em)
+    val amountHero get() = TextStyle(fontFamily = sans, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.03).em)
+    val amountLg get() = TextStyle(fontFamily = sans, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.025).em)
+    val titleRoot get() = TextStyle(fontFamily = sans, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.025).em)
+    val title get() = TextStyle(fontFamily = sans, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.015).em)
+    val section get() = TextStyle(fontFamily = sans, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
+    /** The name of a card, in sentence case: says what the card is without shouting. */
+    val cardTitle get() = TextStyle(fontFamily = sans, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.005).em)
     val heading get() = TextStyle(fontFamily = sans, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
     /** A sentence meant to be read, not scanned: the Home summary. */
     val lead get() = TextStyle(fontFamily = sans, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.005).em)
@@ -82,7 +86,14 @@ object PbType {
 
 object PbSpace { val s1 = 4.dp; val s2 = 8.dp; val s3 = 12.dp; val s4 = 16.dp; val s5 = 24.dp; val s6 = 32.dp; val s8 = 48.dp }
 /** Corners: sm for small fills inside a row, md for controls and inset blocks, lg for cards, xl for sheets and the hero surface. */
-object PbRadius { val sm = 8.dp; val md = 12.dp; val lg = 22.dp; val xl = 28.dp }
+object PbRadius { val sm = 8.dp; val md = 12.dp; val lg = 26.dp; val xl = 30.dp }
+
+/** Hues for parts of a whole (categories in a bar). Chosen to stay apart from each other and from the gain and loss colours. */
+object PbData {
+    private val onInk = listOf(Color(0xFFA3ADFF), Color(0xFFFFC857), Color(0xFFFF8FC0), Color(0xFF63D2E8))
+    private val onPaper = listOf(Color(0xFF3F4BD8), Color(0xFFC98A00), Color(0xFFCB3F7F), Color(0xFF0E8CA6))
+    fun hues(c: PbColors): List<Color> = if (c === InkColors) onInk else onPaper
+}
 
 /**
  * Motion tokens. Things that move or resize use a spring (they can be interrupted and keep their speed); things that only fade use a

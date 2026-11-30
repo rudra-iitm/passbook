@@ -63,18 +63,21 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
     }
 }
 
-/** A figure with its label above, for a strip of supporting numbers. */
+/** A figure with its label above, for a strip of supporting numbers. A [tint] puts a small dot of that colour before the label. */
 @Composable
 internal fun Stat(value: Long?, label: String, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null) {
     Column(modifier) {
-        T(label, PbType.caption, tint ?: LocalPb.current.inkMuted, maxLines = 1)
-        PendingAmount(value, PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), Modifier.padding(top = 2.dp), showPaise = false)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (tint != null) Box(Modifier.padding(end = 6.dp).width(8.dp).height(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tint))
+            T(label, PbType.caption, LocalPb.current.inkMuted, maxLines = 1)
+        }
+        PendingAmount(value, PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), Modifier.padding(top = 2.dp), showPaise = false)
     }
 }
 
 /**
- * The first thing on Home, set straight on the page rather than in a card: net worth, how the bank side closed each day lately,
- * and what the figure is made of. The whole block opens the net worth page.
+ * The first thing on Home, set alone on the page and centred: net worth, and how the bank side has moved lately.
+ * The whole block opens the net worth page, where the line and every part of the figure are.
  */
 @Composable
 fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
@@ -83,22 +86,52 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
     val change = if (recent.size > 1) recent.last().value - recent.first().value else null
     Column(
         Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open net worth", onClick = onClick).padding(horizontal = PbSpace.s1, vertical = PbSpace.s2),
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open net worth", onClick = onClick).padding(top = PbSpace.s5, bottom = PbSpace.s3),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         T("Net worth", PbType.control, c.inkMuted)
-        Amount(n.totalMinor, PbType.amountHero, Modifier.padding(top = 2.dp), showPaise = false)
-        if (change != null) Row(Modifier.padding(top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+        Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showPaise = false)
+        if (change != null) {
             val up = change >= 0
-            T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontFeatureSettings = "tnum"), if (up) c.gain else c.loss, maxLines = 1)
-            T("  in bank since ${Dates.dayMonth(recent.first().at)}", PbType.caption, c.inkMuted, maxLines = 1)
+            Row(
+                Modifier.padding(top = PbSpace.s3).clip(androidx.compose.foundation.shape.CircleShape).background(if (up) c.gainSoft else c.lossSoft).padding(horizontal = PbSpace.s3, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.loss, maxLines = 1)
+                T("  in bank since ${Dates.dayMonth(recent.first().at)}", PbType.caption, c.ink.copy(alpha = 0.78f), maxLines = 1)
+            }
         }
-        if (recent.size > 1) Sparkline(recent, Modifier.fillMaxWidth().height(96.dp).padding(top = PbSpace.s3), color = c.gain, endDot = true)
-        else Gap(PbSpace.s4)
-        Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
-            Stat(n.bankMinor, "In bank", Modifier.weight(1f))
-            Stat(n.investedMinor, "Invested", Modifier.weight(1f))
-            Stat(n.owedMinor, "On cards", Modifier.weight(1f))
+    }
+}
+
+/** What net worth is made of, as three tiles in a row. Each opens the page that explains its figure. */
+@Composable
+fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, openCards: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+        listOf(Triple("In bank", n.bankMinor, openBank), Triple("Invested", n.investedMinor, openInvest), Triple("On cards", n.owedMinor, openCards)).forEachIndexed { i, (label, value, open) ->
+            Column(
+                Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(c.glass)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = PbSpace.s3),
+            ) {
+                Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i])
+            }
         }
+    }
+}
+
+/** One of the round shortcuts under the hero: an icon in a circle with its name beneath. */
+@Composable
+fun QuickAction(glyph: Glyph, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Column(
+        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).pressScale(source, 0.94f)
+            .clickable(interactionSource = source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = label, onClick = onClick).padding(vertical = PbSpace.s1),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.width(56.dp).height(56.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.ink.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) { LineIcon(glyph, c.ink, 24.dp) }
+        T(label, PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.ink, Modifier.padding(top = PbSpace.s2), maxLines = 1)
     }
 }
 

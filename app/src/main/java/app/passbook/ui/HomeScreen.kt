@@ -166,9 +166,19 @@ fun HomeScreen(
     val syncStep by app.passbook.sync.SyncState.step.collectAsStateWithLifecycle()
     val syncing = syncStep != app.passbook.sync.SyncStep.Idle
 
-    Screen(c.toneHome, "Home", root = true, trailing = {
-        // Freshness lives in the status pill above the navigation bar; this corner is for you. Opens the profile page.
-        Avatar(onClick = openProfile)
+    val ownerName by Profile.name.collectAsStateWithLifecycle()
+    Screen(c.toneHome, "Home", root = true, header = {
+        // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
+        Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).semantics(mergeDescendants = false) {}, verticalAlignment = Alignment.CenterVertically) {
+            Avatar(onClick = openProfile, size = 44.dp)
+            Column(Modifier.weight(1f).padding(horizontal = PbSpace.s3)) {
+                T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
+                T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
+            }
+            Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)).clickable(role = Role.Button, onClickLabel = "Search transactions", onClick = openLedger).semantics { contentDescription = "Search" }, contentAlignment = Alignment.Center) {
+                LineIcon(Glyph.Search, c.ink, 22.dp)
+            }
+        }
     }) {
         // A new install has nothing to show yet. It gets one page that says what the app does and offers the two ways in, rather
         // than a dashboard of empty cards.
@@ -181,6 +191,15 @@ fun HomeScreen(
             Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
         }
         if (accounts.isNotEmpty()) item(key = "networth") { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) }
+        if (accounts.isNotEmpty()) item(key = "actions") {
+            Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
+                QuickAction(Glyph.Plus, "Add", onAdd)
+                QuickAction(Glyph.List, "Activity", openLedger)
+                QuickAction(Glyph.Bell, "Bills", openBills)
+                QuickAction(Glyph.Mail, "Sync", openSources)
+            }
+        }
+        if (accounts.isNotEmpty()) item(key = "parts") { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) }
         if (accounts.isNotEmpty()) item(key = "brief") { BriefCard(briefFacts, "${Dates.monthName(now)} so far") }
         item(key = "period") { PeriodChips(period) { periodKey = it.key } }
         item(key = "flow") {
@@ -213,8 +232,8 @@ fun HomeScreen(
                 // Three figures, one question each: what came in, what went out, what was put away.
                 Row {
                     Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f), tint = c.gain)
-                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f))
-                    Stat(investedMinor, "Invested", Modifier.weight(1f))
+                    Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f), tint = c.loss)
+                    Stat(investedMinor, "Invested", Modifier.weight(1f), tint = c.accent)
                 }
             }
         }
@@ -228,19 +247,20 @@ fun HomeScreen(
                 // Where it went: one bar split by category, largest first, and the names of the three largest beneath it.
                 val total = spend ?: 0L
                 if (total > 0 && breakdown.isNotEmpty()) {
-                    val shades = listOf(c.accent, c.gain, c.stale, c.inkFaint)
+                    val shades = PbData.hues(c)
                     val top = breakdown.take(3)
                     val rest = total - top.sumOf { it.totalMinor }
-                    Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3).height(8.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.01f)).fillMaxHeight().background(shades[i])) }
-                        if (rest > 0) Box(Modifier.weight((rest.toFloat() / total).coerceAtLeast(0.01f)).fillMaxHeight().background(c.surfaceRaised))
+                    Row(Modifier.fillMaxWidth().padding(top = PbSpace.s4).height(14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(shades[i])) }
+                        if (rest > 0) Box(Modifier.weight((rest.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(c.surfaceRaised))
                     }
-                    Column(Modifier.padding(top = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(top = PbSpace.s4), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         top.forEachIndexed { i, r ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(shades[i]))
+                                Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(shades[i]))
                                 T(r.name ?: "Uncategorised", PbType.body, if (r.name == null) c.inkMuted else c.ink, Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
-                                T(Money.plain(r.totalMinor), PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+                                T("${Math.round(r.totalMinor * 100f / total)}%", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, Modifier.padding(end = PbSpace.s3), maxLines = 1)
+                                T(Money.plain(r.totalMinor), PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
                             }
                         }
                     }
@@ -274,6 +294,8 @@ fun HomeScreen(
         }
     }
 }
+
+internal fun greeting(hour: Int): String = when (hour) { in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; else -> "Good evening" }
 
 /** Says the figures are generated, and offers the way back to your own. */
 @Composable
