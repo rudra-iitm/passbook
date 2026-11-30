@@ -214,10 +214,10 @@ fun HomeScreen(
                 QuickAction(Glyph.Plus, "Add", onAdd)
                 // It opens the review queue, so it is named for that. Transactions already have their own tab in the bar below;
                 // what had no way in from here was the list of rows waiting for a category or a payee.
-                QuickAction(Glyph.List, "Review", openLedger)
-                QuickAction(Glyph.Bell, "Bills", openBills)
+                QuickAction(Glyph.Tag, "Review", openLedger)
+                QuickAction(Glyph.Receipt, "Bills", openBills)
                 // Sync has its own tab in the bar below; this place goes to the month's budget.
-                QuickAction(Glyph.Chart, "Budget", openBudget)
+                QuickAction(Glyph.Wallet, "Budget", openBudget)
             }
         } }
         if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) } }

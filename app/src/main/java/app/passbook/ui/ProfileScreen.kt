@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -162,11 +163,11 @@ fun ProfileScreen(
             SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), { open("accounts") }, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
             SettingRow(Glyph.CardIcon, "Cards", cards.size.toString(), openCards, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
             SettingRow(Glyph.Chart, "Investments", if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest)
-            SettingRow(Glyph.Bell, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
+            SettingRow(Glyph.Receipt, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
         }
         group("Where it comes from") {
             SettingRow(Glyph.Mail, "Gmail", if (connected) "Connected" else "Not connected", openSources, valueColor = if (connected) c.gain else c.stale)
-            SettingRow(Glyph.Search, "Email reader", if (hasKey) "Gemini" else "On this phone", openSources)
+            SettingRow(Glyph.Scan, "Email reader", if (hasKey) "Gemini" else "On this phone", openSources)
             SettingRow(Glyph.Doc, "Statements", docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }.let { if (it == 0) "None read" else "$it read" }, openSources, last = true)
         }
         if (rows.isNotEmpty()) group("How complete the ledger is") {
@@ -177,26 +178,26 @@ fun ProfileScreen(
         }
         // Pages reached by name, so a new one needs no new parameter here.
         group("Planning") {
-            SettingRow(Glyph.Chart, "Budget", "", { open("budget") })
-            SettingRow(Glyph.Clock, "Regular money", "", { open("recurring") })
-            SettingRow(Glyph.Chart, "Goals", "", { open("goals") })
-            SettingRow(Glyph.Person, "Owed to you", "", { open("owed") })
-            SettingRow(Glyph.Doc, "Tax year", "", { open("tax") }, last = true)
+            SettingRow(Glyph.Wallet, "Budget", "", { open("budget") })
+            SettingRow(Glyph.History, "Regular money", "", { open("recurring") })
+            SettingRow(Glyph.Target, "Goals", "", { open("goals") })
+            SettingRow(Glyph.Hourglass, "Owed to you", "", { open("owed") })
+            SettingRow(Glyph.Calendar, "Tax year", "", { open("tax") }, last = true)
         }
         group("Keeping it right") {
-            SettingRow(Glyph.List, "Tags", "", { open("tags") })
+            SettingRow(Glyph.Tag, "Tags", "", { open("tags") })
             SettingRow(Glyph.Person, "Payees", "", { open("payees") })
-            SettingRow(Glyph.Info, "Ledger health", "", { open("health") })
-            SettingRow(Glyph.Doc, "Activity log", "", { open("log") }, last = true)
+            SettingRow(Glyph.Check, "Ledger health", "", { open("health") })
+            SettingRow(Glyph.List, "Activity log", "", { open("log") }, last = true)
         }
         group("Safekeeping") {
-            SettingRow(Glyph.Copy, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
-            SettingRow(Glyph.Doc, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments)
-            SettingRow(Glyph.Info, "Delete all my data", "", { sheet = "wipe" }, last = true)
+            SettingRow(Glyph.Archive, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
+            SettingRow(Glyph.Copy, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments)
+            SettingRow(Glyph.Trash, "Delete all my data", "", { sheet = "wipe" }, last = true)
         }
         group("App") {
             SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
-            SettingRow(Glyph.Person, "App lock", if (lockOn) "On" else "Off", {
+            SettingRow(Glyph.Lock, "App lock", if (lockOn) "On" else "Off", {
                 val activity = context as? android.app.Activity
                 when {
                     lockOn -> Profile.setLock(context, false)
@@ -210,11 +211,11 @@ fun ProfileScreen(
                 else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
                 else askNotices.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             })
-            SettingRow(Glyph.Search, "Merchant logos", if (logosOn) "From the internet" else "Off", { Profile.setWebLogos(context, !logosOn) })
+            SwitchRow(Glyph.Image, "Merchant logos", if (logosOn) "Fetched from the internet" else "Initials only", logosOn) { Profile.setWebLogos(context, it) }
             // The stage-by-stage preview is a developer's tool with test chips, so only a debuggable build lists it, and says so.
             val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
             SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" }, last = !debuggable)
-            if (debuggable) SettingRow(Glyph.Hourglass, "Sync stages (developer preview)", "", openPreview, last = true)
+            if (debuggable) SettingRow(Glyph.Clock, "Sync stages (developer preview)", "", openPreview, last = true)
         }
         item(key = "foot") {
             Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) {
@@ -294,6 +295,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, 
             Card(padded = false) { rows() }
         }
     }
+}
+
+/** A setting that is on or off: the whole row flips it, and a switch (not a chevron) says so. [caption] says what "on" means now. */
+@Composable
+private fun SwitchRow(glyph: Glyph, title: String, caption: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+        .padding(start = PbSpace.s4, end = PbSpace.s3).height(62.dp), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
+        Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
+            T(title, PbType.body, maxLines = 1)
+            T(caption, PbType.caption, c.inkMuted, maxLines = 1)
+        }
+        // Drawn only: the row above takes the touch, so the switch and its label are one target.
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised, uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
+    }
+    if (!last) Rule(Modifier.padding(start = 52.dp))
 }
 
 /** One line of a settings group: a line icon, what it is, its current value at the trailing edge, and a chevron. */
