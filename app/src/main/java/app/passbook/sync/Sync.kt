@@ -353,6 +353,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     private fun publish(outcome: SyncOutcome) {
         saveOutcome(applicationContext, outcome)
+        app.passbook.ui.PassbookWidget.refresh(applicationContext)
         SyncState.outcome.value = outcome
     }
 

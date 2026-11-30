@@ -43,7 +43,8 @@ object BudgetStore {
     fun set(context: Context, key: String, minor: Long?) {
         val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         if (minor == null || minor <= 0) e.remove("limit.$key") else e.putLong("limit.$key", minor)
-        e.apply(); load(context)
+        e.commit(); load(context)
+        PassbookWidget.refresh(context)
     }
 }
 
@@ -131,14 +132,14 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
             Card(padded = false) {
                 lines.forEachIndexed { i, l ->
                     if (i > 0) Rule()
-                    Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s4, vertical = PbSpace.s3)) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3)) {
                         ValueRow(l.name, Budgets.against(l.now, l.byThisDayLast), Modifier.padding(0.dp), onClick = { editing = l.name },
                             trailing = { Amount(l.now, PbType.rowAmount, showPaise = false) })
                         if (l.limit != null) {
-                            Meter(l.now, l.limit)
-                            T(if (l.now <= l.limit) "${Money.plain(l.limit - l.now)} left of ${Money.plain(l.limit)}" else "Over ${Money.plain(l.limit)} by ${Money.plain(l.now - l.limit)}", PbType.caption, if (l.now > l.limit) c.stale else c.inkMuted, Modifier.padding(top = PbSpace.s1))
+                            Box(Modifier.padding(horizontal = PbSpace.s4)) { Meter(l.now, l.limit) }
+                            T(if (l.now <= l.limit) "${Money.plain(l.limit - l.now)} left of ${Money.plain(l.limit)}" else "Over ${Money.plain(l.limit)} by ${Money.plain(l.now - l.limit)}", PbType.caption, if (l.now > l.limit) c.stale else c.inkMuted, Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s1))
                         }
-                        T("Last month in full: ${Money.plain(l.lastWhole)}", PbType.caption, c.inkFaint)
+                        T("Last month in full: ${Money.plain(l.lastWhole)}", PbType.caption, c.inkFaint, Modifier.padding(horizontal = PbSpace.s4))
                     }
                 }
             }
