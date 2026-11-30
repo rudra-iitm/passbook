@@ -141,6 +141,20 @@ object BackupRunner {
         catch (e: java.io.IOException) { if (BackupCrypto.wrong(e)) throw BackupCrypto.WrongPassword() else throw e }
     }
 
+    /**
+     * A backup's ledger names the file of each document. Any name that is not a plain file name (one that could point outside the
+     * documents folder) is blanked before the ledger is put in place, so that document simply shows as missing.
+     */
+    private fun forgetOddDocumentNames(ledger: File) {
+        val db = android.database.sqlite.SQLiteDatabase.openDatabase(ledger.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)
+        try {
+            val odd = try {
+                db.rawQuery("SELECT id, fileName FROM Document", null).use { c -> buildList { while (c.moveToNext()) if (!DocumentFiles.plainName(c.getString(1).orEmpty())) add(c.getLong(0)) } }
+            } catch (e: android.database.sqlite.SQLiteException) { emptyList() }   // a ledger from before documents existed
+            odd.forEach { db.execSQL("UPDATE Document SET fileName = '' WHERE id = ?", arrayOf(it)) }
+        } finally { db.close() }
+    }
+
     suspend fun restore(app: PassbookApp, uri: Uri, password: String? = null): BackupFormat.Manifest = withContext(Dispatchers.IO) {
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
@@ -151,6 +165,7 @@ object BackupRunner {
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
             // The files must be what the description says they are: real databases, at the versions it names.
             if (DbFiles.userVersion(ledger) != m.ledgerVersion || DbFiles.userVersion(statements) != m.statementsVersion) throw BackupFormat.BadBackup("The backup's data files are damaged.")
+            forgetOddDocumentNames(ledger)
 
             val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)
             checkpoint(app.db); checkpoint(app.statements)
