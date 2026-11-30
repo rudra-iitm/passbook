@@ -55,6 +55,10 @@ object Ingest {
     /** The category source of a transaction kept as filed but waiting in the review queue for the owner to confirm it. */
     const val CHECK = "check"
 
+    private val umrn = Regex("(?i)\\bUMRN\\b")
+    /** The reference is a standing mandate's (its UMRN), the same on every debit it takes, not one payment's own. */
+    private fun mandate(r: Readers.BankTxn) = r.mode == "MANDATE" || umrn.containsMatchIn(r.source)
+
     private fun bank(sender: String, said: String?, kind: String?): String? =
         // Only the sender's address names the institution. A reader's own idea of the bank ([said]) is not used: it comes from the
         // email's text, which anyone can write, and an unknown sender must never be able to open an account in the ledger.
@@ -116,13 +120,14 @@ object Ingest {
             if (r !is Readers.BankTxn) continue
             val accountId = homeAccount(r) ?: if (r.last4.isNotEmpty()) accountFor(r.institution, r.accountKind, r.last4)
             else accounts.values.singleOrNull { it.name == r.institution }?.id ?: continue   // account not named and not unique: leave unread
-            // The same event can be announced by two emails; the reference tells them apart. The day is part of it: a mandate's
-            // UMRN is printed as the reference on every month's debit, and next month's debit is a payment of its own.
-            if (r.reference != null && !seen.add("$accountId|${r.amountMinor}|${r.reference}|${r.day}")) continue
-            // The same alert stored twice (read from two linked Gmail accounts) names no reference: it repeats the moment to the
-            // second, or, where no time is printed, the very words. Two equal payments in a day differ in one or the other.
+            // The same event can be announced by two emails; a payment's own reference (UPI, IMPS, NEFT, an order id) tells them apart
+            // whatever day each was read as: one alert on 31 July and a second read on 1 August are one payment. A mandate's UMRN is
+            // different: it is printed on every month's debit, and next month's debit is a payment of its own, so its day is part of it.
+            if (r.reference != null && !seen.add("$accountId|${r.amountMinor}|${r.reference}" + (if (mandate(r)) "|${r.day}" else ""))) continue
+            // The same alert stored twice (read from two linked Gmail accounts) and naming no reference repeats the moment to the second.
+            // Where no time is printed, nothing stored proves two emails are one message (neither the mailbox nor the Message-ID is
+            // kept), and two ₹120 metro fares on one day are worded alike: such alerts are all counted.
             if (r.at != null && !seen.add("at|$accountId|${r.amountMinor}|${r.at}")) continue
-            if (r.at == null && r.source.isNotBlank() && !seen.add("text|$accountId|${r.amountMinor}|${r.day}|${r.source}")) continue
             val postedAt = anchor ?: r.at ?: if (Instant.ofEpochMilli(e.receivedAt).atZone(IST).toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
             pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy, standing = Reconcile.isStanding(r.source), doubtful = r in doubtful)

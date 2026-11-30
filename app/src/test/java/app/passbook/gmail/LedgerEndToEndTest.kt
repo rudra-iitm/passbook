@@ -301,8 +301,26 @@ class LedgerEndToEndTest {
         assertEquals(1, rows().size)
     }
 
-    @Test fun oneUntimedAlertStoredTwiceIsCountedOnce() = runBlocking {
-        alert(7, -40, null, null, hour = 9, timed = false); alert(7, -40, null, null, hour = 15, timed = false)
+    @Test fun twoMetroFaresWithTheSameWordingOnOneDayAreBothCounted() = runBlocking {
+        // Two ₹120 fares on one card, same merchant, same day: the bank prints no time and no reference, so the alerts read alike.
+        val words = "Dear Customer, Rs.120.00 has been debited from your account XX4821 for DMRC on 07-03-26."
+        alert(7, -120, "DMRC", "Transport", hour = 9, timed = false, body = words, source = words); alert(7, -120, "DMRC", "Transport", hour = 19, timed = false, body = words, source = words)
+        rebuild()
+        assertEquals(2, rows().size)                          // two emails in one mailbox are two payments; only a provably identical message is one
+    }
+
+    /** A cloud reading that names a reference, for an email that arrived on [received]. */
+    private suspend fun referenced(received: LocalDate, hour: Int, day: LocalDate, rupees: Long, reference: String, source: String, mode: String = "UPI") {
+        val id = "r${++n}"
+        db.dao().insertEmails(listOf(Email(id = id, sender = "alerts@axisbank.com", senderName = "Axis Bank", subject = "Alert", receivedAt = on(received, hour), body = source, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
+        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", "4821", rupees * 100, day.toString(), null, "Meera K", "MEERA K", mode, reference, null, source = source)))
+    }
+
+    @Test fun onePaymentAnnouncedOnTheLastOfTheMonthAndAgainNextMorningIsCountedOnce() = runBlocking {
+        val jul31 = LocalDate.of(2026, 7, 31); val aug1 = LocalDate.of(2026, 8, 1)
+        referenced(jul31, 23, jul31, -2_500, "630177419824", "INR 2500.00 debited from A/c XX4821 to MEERA K. UPI Ref 630177419824")
+        // The second email, read just after midnight, was dated by the reader from the day it arrived.
+        referenced(aug1, 7, aug1, -2_500, "630177419824", "Reminder: INR 2500.00 debited from A/c XX4821 to MEERA K. UPI Ref 630177419824")
         rebuild()
         assertEquals(1, rows().size)
     }
