@@ -62,14 +62,15 @@ private fun coinColour(face: Int, i: Int, state: OpState, ink: Color, gain: Colo
     if (state == OpState.Failed || state == OpState.Empty) return lerp(Color.Black, ink, 0.45f)
     val f = i / (COINS - 1f)
     fun shade(a: Color, b: Color, c3: Color): Color { val stops = listOf(a, b, c3); val x = f * (stops.size - 1); val n = x.toInt().coerceAtMost(stops.size - 2); return lerp(stops[n], stops[n + 1], x - n) }
-    return when (face) {
+    // The mark's colours at full strength shout next to the mark itself, so the coins wear them softened halfway toward the page's ink.
+    return lerp(when (face) {
         Mark.Gmail.ordinal -> when { i <= 2 -> Color(0xFF4285F4); i <= 6 -> Color(0xFFEA4335); i <= 7 -> Color(0xFFFBBC04); else -> Color(0xFF34A853) }
         Mark.Drive.ordinal -> when { i <= 3 -> Color(0xFF0F9D58); i <= 6 -> Color(0xFFFBBC04); else -> Color(0xFF4285F4) }
         Mark.Gemini.ordinal -> shade(Color(0xFF9D68DC), Color(0xFF4285F4), Color(0xFFAD83CD))
         Mark.Book.ordinal -> shade(Color(0xFF5750E6), Color(0xFF8C8AF5), Color(0xFFA9B2FF))
         TICK -> gain
         else -> ink
-    }
+    }, ink, 0.52f)
 }
 
 /**
@@ -213,8 +214,8 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 val at = Offset(mid.x + ring * cos(a), mid.y - ring * sin(a))
                 val phi = turn[i] * PI.toFloat()
                 val bright = Color(tint[i * 3].coerceIn(0f, 1f), tint[i * 3 + 1].coerceIn(0f, 1f), tint[i * 3 + 2].coerceIn(0f, 1f))
-                val dim = lerp(c.bg, bright, 0.24f)
-                val rim = lerp(c.bg, bright, 0.58f)
+                val dim = lerp(c.bg, bright, 0.18f)
+                val rim = lerp(c.bg, bright, 0.5f)
                 val face = cos(phi)                       // 1 bright face on, -1 dim face on, 0 edge on
                 val tilt = abs(sin(phi))
                 val lift = 1f + 0.10f * tilt              // a coin in mid-turn comes a little toward you
