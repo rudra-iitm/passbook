@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -64,7 +65,7 @@ fun balanceSeries(a: Account, newestFirst: List<TxnRow>): List<TrendPoint> {
  * One point per calendar day: the last value that day reached. A transfer between two of your own accounts leaves one a minute
  * before it lands in the other, and at full resolution that minute shows as a spike in the total; a day's closing value does not.
  */
-fun dailyClose(points: List<TrendPoint>, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<TrendPoint> {
+fun dailyClose(points: List<TrendPoint>, zone: java.time.ZoneId = MoneyTime.zone): List<TrendPoint> {
     val out = ArrayList<TrendPoint>()
     var lastDay: java.time.LocalDate? = null
     for (p in points) {

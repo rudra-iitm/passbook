@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.ui.unit.em
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.verticalScroll
@@ -100,7 +101,7 @@ fun rememberCards(dao: PassbookDao): List<CardView> {
     return remember(accounts, all, docs) {
         val cards = accounts.filter { it.kind == "card" }
         val cardDocs = docs.filter { it.accountKind == "card" && it.status == StatementDoc.READ }
-        val zone = ZoneId.systemDefault()
+        val zone = MoneyTime.zone
         cards.map { a ->
             val mine = cardDocs.filter { d -> d.last4?.let { a.masked.endsWith(it) || it.endsWith(a.masked) } ?: (cards.size == 1) }
                 .map { it to CardFacts.of(it) }.sortedByDescending { it.second.to ?: LocalDate.MIN }
@@ -250,7 +251,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                     f.dueDate?.let { line("Due date", it.format(dm)) }
                     // The cycle ahead, taken as one month on from the last: an estimate, and labelled as one.
                     f.to?.let { line("Next statement, about", it.plusMonths(1).format(dm)) }
-                    f.dueDate?.let { d -> val next = d.plusMonths(1); val days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), next)
+                    f.dueDate?.let { d -> val next = d.plusMonths(1); val days = java.time.temporal.ChronoUnit.DAYS.between(MoneyTime.today(), next)
                         if (days > 0) line("A purchase today would be due about", "${next.format(dm)}, in $days days") }
                     if (f.from != null && f.to != null) line("Statement period", "${f.from.format(dm)} – ${f.to.format(dm)}")
                     if (v.paidSinceMinor > 0) line("Paid since", Money.plain(v.paidSinceMinor, true))
@@ -267,7 +268,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
         if (v.rows.isNotEmpty()) {
             item(key = "search") { SearchField(text, { text = it }) }
             val found = v.rows.filter(LedgerQuery(text)::matches)
-            val zone = ZoneId.systemDefault()
+            val zone = MoneyTime.zone
             if (found.isEmpty()) item(key = "nothing") { T("Nothing matches.", PbType.caption, c.inkMuted) }
             found.take(80).groupBy { java.time.Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }.forEach { (day, list) ->
                 item(key = "d-$day") { T(Dates.longDate(list.first().postedAt).substringBeforeLast(" "), PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1)) }

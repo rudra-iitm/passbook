@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,7 +43,7 @@ object DriftStore {
 /** Checks of the ledger against itself, apart from the screen so each is tested. None of them changes anything. */
 object LedgerHealth {
     /** Payments that look the same and that no statement has confirmed: the same account, day and amount, two or more times. */
-    fun possibleDuplicates(rows: List<TxnRow>, zone: ZoneId = ZoneId.systemDefault()): List<List<TxnRow>> =
+    fun possibleDuplicates(rows: List<TxnRow>, zone: ZoneId = MoneyTime.zone): List<List<TxnRow>> =
         rows.filter { !it.inStatement }.groupBy { Triple(it.accountLabel, Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate(), it.amountMinor) }
             .values.filter { it.size >= 2 }.sortedByDescending { it.first().postedAt }
 
@@ -50,7 +51,7 @@ object LedgerHealth {
      * For each account, the whole months between its first payment and last month that no read statement covers. In those months
      * the ledger rests on alert emails alone. A statement covers a month when its period overlaps any day of it.
      */
-    fun statementGaps(accounts: List<Account>, rows: List<TxnRow>, docs: List<StatementDoc>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Map<Account, List<YearMonth>> =
+    fun statementGaps(accounts: List<Account>, rows: List<TxnRow>, docs: List<StatementDoc>, today: LocalDate, zone: ZoneId = MoneyTime.zone): Map<Account, List<YearMonth>> =
         accounts.filter { it.kind == "bank" || it.kind == "card" }.mapNotNull { a ->
             val mine = rows.filter { it.accountName == a.name && it.masked == a.masked }
             val first = mine.minOfOrNull { it.postedAt }?.let { YearMonth.from(Instant.ofEpochMilli(it).atZone(zone)) } ?: return@mapNotNull null
@@ -75,7 +76,7 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
     val drifts by DriftStore.found.collectAsStateWithLifecycle()
-    val today = remember { LocalDate.now() }
+    val today = remember { MoneyTime.today() }
     val months = remember { java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH) }
 
     Screen(c.toneNeutral, "Ledger health", root = false, onBack = onBack) {

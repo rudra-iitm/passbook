@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -81,7 +82,7 @@ private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 
 /** Said wherever a period reaches back past the first transaction on record, so a short history is not read as a quiet month. */
 private fun historyNote(earliestMs: Long?, period: Period, now: YearMonth): String? {
-    val first = earliestMs?.let { Instant.ofEpochMilli(it).atZone(app.passbook.data.MoneyTime.zone).toLocalDate() } ?: return null
+    val first = earliestMs?.let { Instant.ofEpochMilli(it).atZone(MoneyTime.zone).toLocalDate() } ?: return null
     return if (first.isAfter(period.start(now))) "Transactions on record start on ${first.short()}. Earlier days in this period are not included." else null
 }
 
@@ -153,7 +154,7 @@ fun HomeScreen(
     val briefMonths = remember(now) { listOf(Dates.monthKey(now.minusMonths(1)), Dates.monthKey(now)) }
     val spendRows by remember(briefMonths) { homeDao.spendRows(briefMonths) }.collectAsStateWithLifecycle(null)
     val briefFacts = remember(spendRows, earliest) {
-        val zone = app.passbook.data.MoneyTime.zone   // months are Indian, whatever zone the phone is set to
+        val zone = MoneyTime.zone   // months are Indian, whatever zone the phone is set to
         spendRows?.let { app.passbook.ai.BriefFacts.of(it, LocalDate.now(zone), zone, earliest?.let { e -> Instant.ofEpochMilli(e).atZone(zone).toLocalDate() }) }
     }
     val breakdown by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())
@@ -323,13 +324,13 @@ fun HomeScreen(
             if (held.isNotEmpty()) {
                 val values = held.map { HoldingValue(it, asOn, enteredValues[it.isin]) }.sortedByDescending { it.valueMinor }
                 val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
-                val since = BoughtSince.of(buys, asOn, fundPrices, java.time.LocalDate.now())
+                val since = BoughtSince.of(buys, asOn, fundPrices, MoneyTime.today())
                 InvestWidget("Holdings", values.sumOf { it.valueMinor } + since.valueMinor,
                     (if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks + since.valueMinor)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: "")) +
                         if (since.buys.isNotEmpty()) " · includes ${since.buys.size} bought since" else "",
                     values.map { InvestLine(app.passbook.statements.HoldingNames.of(it.h, holdingNames), it.valueMinor, null, true) }, openInvest)
             } else {
-                val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, java.time.LocalDate.now())
+                val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, MoneyTime.today())
                 InvestWidget("Purchases read from email", p.valueMinor, "${Money.plain(p.investedCountedMinor)} invested",
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }

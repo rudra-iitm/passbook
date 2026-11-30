@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -189,7 +190,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         }
         if (rows.isNotEmpty()) {
             section("Transactions")
-            val zone = java.time.ZoneId.systemDefault()
+            val zone = MoneyTime.zone
             rows.take(60).groupBy { java.time.Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }.forEach { (day, list) ->
                 item(key = "d-$day") { T(Dates.longDate(list.first().postedAt).substringBeforeLast(" "), PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1)) }
                 item(key = "dc-$day") { Card(padded = false) { list.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }) } } }

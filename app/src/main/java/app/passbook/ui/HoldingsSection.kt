@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -41,7 +42,7 @@ object HeldValues {
         }.toMap()
     }
     /** A null [minor] goes back to the statement's own value. */
-    fun set(context: android.content.Context, isin: String, minor: Long?, today: LocalDate = LocalDate.now()) {
+    fun set(context: android.content.Context, isin: String, minor: Long?, today: LocalDate = MoneyTime.today()) {
         val e = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
         if (minor == null) e.remove(isin) else e.putString(isin, "$minor\t${today.toEpochDay()}")
         e.commit(); load(context)
@@ -69,7 +70,7 @@ internal class HoldingValue(val h: Holding, asOn: LocalDate?, entered: HeldValue
 class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Long) {
     val paidMinor: Long get() = buys.sumOf { it.amountMinor }
     companion object {
-        fun of(buys: List<app.passbook.data.FundBuy>, asOn: LocalDate?, prices: List<app.passbook.prices.FundPrice>, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): BoughtSince {
+        fun of(buys: List<app.passbook.data.FundBuy>, asOn: LocalDate?, prices: List<app.passbook.prices.FundPrice>, today: LocalDate, zone: java.time.ZoneId = MoneyTime.zone): BoughtSince {
             if (asOn == null) return BoughtSince(emptyList(), 0)
             val after = buys.filter { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate().isAfter(asOn) }
             if (after.isEmpty()) return BoughtSince(emptyList(), 0)

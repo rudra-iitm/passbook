@@ -43,4 +43,12 @@ class IndianMonthsTest {
         val rent = TaxYear.lines(listOf(row(at("2026-04-01", 0, 30), -25_000, "Rent")), emptyList(), 2026).single { it.title == "Rent paid" }
         assertEquals(2_500_000L, rent.totalMinor)
     }
+
+    @Test fun theLedgersDaysAndDatesAreIndian() {
+        // 20:00 on 31 October and 00:30 on 1 November in India are both 31 October in London: two days, not one payment seen twice.
+        val rows = listOf(row(at("2026-10-31", 20), -500, null), row(at("2026-11-01", 0, 30), -500, null))
+        assertEquals(emptyList<List<TxnRow>>(), app.passbook.ui.LedgerHealth.possibleDuplicates(rows))
+        assertEquals("Sun, 1 Nov 2026", app.passbook.ui.Dates.longDate(at("2026-11-01", 0, 30)))
+        assertEquals("1 Nov, 12:30 am", app.passbook.ui.Dates.shortDateTime(at("2026-11-01", 0, 30)))
+    }
 }

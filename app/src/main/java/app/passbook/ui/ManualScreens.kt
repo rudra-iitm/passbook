@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
@@ -122,7 +123,7 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
     val c = LocalPb.current
     val app = LocalContext.current.applicationContext as PassbookApp
     val scope = rememberCoroutineScope()
-    val zone = remember { ZoneId.systemDefault() }
+    val zone = remember { MoneyTime.zone }
     val today = remember { LocalDate.now(zone) }
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val places = remember(accounts) { listOf(ManualForm.Where.Cash) + accounts.filter { it.kind != Manual.KIND_CASH }.map { ManualForm.Where(it.name, it.kind, it.masked) } }
@@ -244,7 +245,7 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
 fun ManualBillScreen(billsDao: BillsDao, onDone: () -> Unit) {
     val c = LocalPb.current
     val scope = rememberCoroutineScope()
-    val today = remember { LocalDate.now(ZoneId.systemDefault()) }
+    val today = remember { LocalDate.now(MoneyTime.zone) }
     var name by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
     var cadence by rememberSaveable { mutableStateOf(Cadence.Monthly) }

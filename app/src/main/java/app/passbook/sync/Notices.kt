@@ -1,5 +1,6 @@
 package app.passbook.sync
 
+import app.passbook.data.MoneyTime
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -25,7 +26,7 @@ object Notices {
 
     const val LARGE_MINOR = 1_000_000L   // a payment of ₹10,000 or more
 
-    fun decide(rows: List<TxnRow>, sinceMs: Long, spentThisMonthMinor: Long, limitMinor: Long?, month: String, lastGoodSyncAt: Long?, failing: Boolean, now: Long, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Notice> = buildList {
+    fun decide(rows: List<TxnRow>, sinceMs: Long, spentThisMonthMinor: Long, limitMinor: Long?, month: String, lastGoodSyncAt: Long?, failing: Boolean, now: Long, today: LocalDate, zone: ZoneId = MoneyTime.zone): List<Notice> = buildList {
         // Large payments read since the last time notices were worked out. Transfers between the owner's own accounts are not news.
         rows.filter { it.postedAt > sinceMs && it.amountMinor <= -LARGE_MINOR && it.categoryKind != "transfer" && it.categorySource != "transfer" }.take(3).forEach {
             add(Notice("large|${it.id}", "${Money.plain(-it.amountMinor)} paid" + (it.payee?.let { p -> " to $p" } ?: ""), "From ${it.accountName} ··${it.masked}."))
@@ -71,7 +72,7 @@ object Notices {
         prefs.edit().putLong("since", now).apply()
         if (since == 0L || !enabled(context) || !allowed(context)) return
         val said = prefs.getStringSet("said", emptySet()).orEmpty()
-        val fresh = decide(rows, since, spentThisMonthMinor, BudgetStore.limits.value[BudgetStore.TOTAL], month, lastGoodSyncAt, failing, now, LocalDate.now()).filter { it.key !in said }
+        val fresh = decide(rows, since, spentThisMonthMinor, BudgetStore.limits.value[BudgetStore.TOTAL], month, lastGoodSyncAt, failing, now, MoneyTime.today()).filter { it.key !in said }
         if (fresh.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Passbook", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Large payments, budgets, payments due and sync problems" })

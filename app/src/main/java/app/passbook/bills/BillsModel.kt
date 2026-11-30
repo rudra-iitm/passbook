@@ -1,5 +1,6 @@
 package app.passbook.bills
 
+import app.passbook.data.MoneyTime
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -69,7 +70,7 @@ data class BillsUi(
 class BillsViewModel(private val dao: BillsDao) : ViewModel() {
     /** null until the first read finishes. */
     val ui: StateFlow<BillsUi?> = combine(dao.bills(), dao.outgoing()) { bills, txns ->
-        val zone = ZoneId.systemDefault()
+        val zone = MoneyTime.zone
         BillsUi.build(bills, txns, LocalDate.now(zone), zone)
     }
         .flowOn(Dispatchers.Default)

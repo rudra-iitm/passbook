@@ -24,7 +24,7 @@ object Recurring {
      * Payees paid (or paying) at least three times, a steady number of days apart (within a fifth of the usual gap) and for a
      * steady amount (within [amountSlack] of the usual one). Weekly to yearly rhythms count. The steadiest come first.
      */
-    fun find(rows: List<TxnRow>, outgoing: Boolean, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), amountSlack: Double = 0.15): List<Series> =
+    fun find(rows: List<TxnRow>, outgoing: Boolean, today: LocalDate, zone: ZoneId = MoneyTime.zone, amountSlack: Double = 0.15): List<Series> =
         rows.filter { (it.amountMinor < 0) == outgoing && it.categoryKind != "transfer" && it.categorySource != "transfer" && (it.payeeRaw ?: it.payee) != null }
             // One payee under every spelling: a name the bank cut short is joined to its full form before the payments are counted.
             .let { mine -> val same = PayeeKey.merge(mine.mapNotNull { PayeeKey.of(it.payeeRaw ?: it.payee) }.toSet()); mine.groupBy { r -> PayeeKey.of(r.payeeRaw ?: r.payee)?.let { same[it] ?: it } } }
@@ -86,7 +86,7 @@ object FundKinds {
     fun isTaxSaver(scheme: String): Boolean = taxSaver.containsMatchIn(scheme)
 
     /** A fund bought at least three times, about a month apart, for the same amount: a monthly instalment plan. Returns scheme to instalment. */
-    fun sips(buys: List<FundBuy>, zone: ZoneId = ZoneId.systemDefault()): Map<String, Long> = buys.groupBy { it.scheme }.mapNotNull { (scheme, list) ->
+    fun sips(buys: List<FundBuy>, zone: ZoneId = MoneyTime.zone): Map<String, Long> = buys.groupBy { it.scheme }.mapNotNull { (scheme, list) ->
         if (list.size < 3) return@mapNotNull null
         val days = list.sortedBy { it.at }.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
         val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }

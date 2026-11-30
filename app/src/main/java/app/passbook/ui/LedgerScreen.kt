@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,7 +95,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
             .onSuccess { android.widget.Toast.makeText(exportContext, "Saved ${found.size} transactions.", android.widget.Toast.LENGTH_SHORT).show() }
     }
     // Month, then day within it. Grouped once per result, not on every recomposition.
-    val zone = remember { java.time.ZoneId.systemDefault() }
+    val zone = remember { MoneyTime.zone }
     val groups = remember(found) {
         found.groupBy { it.cashflowMonth }.toSortedMap(compareByDescending<String> { it })
             .mapValues { (_, list) -> list to list.groupBy { java.time.Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() } }

@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -158,7 +159,7 @@ private fun Bar(share: Float, over: Boolean = false) {
 fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
     val c = LocalPb.current
     val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
-    val today = remember { LocalDate.now() }
+    val today = remember { MoneyTime.today() }
     Screen(c.toneHome, "Regular money", root = false, onBack = onBack) {
         val all = rows
         if (all == null) { pageSkeleton(); return@Screen }
@@ -201,7 +202,7 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
     val context = LocalContext.current
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val goals by GoalStore.goals.collectAsStateWithLifecycle()
-    val today = remember { LocalDate.now() }
+    val today = remember { MoneyTime.today() }
     var editing by remember { mutableStateOf<GoalStore.Goal?>(null) }
     val banks = accounts.filter { it.kind == "bank" }
     // Each goal's share of the bank balance, earliest goal first, so no rupee is counted towards two goals.
@@ -268,12 +269,12 @@ fun TaxScreen(dao: PassbookDao, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
-    val thisYear = remember { TaxYear.of(app.passbook.data.MoneyTime.today()) }
+    val thisYear = remember { TaxYear.of(MoneyTime.today()) }
     var year by rememberSaveable { mutableStateOf(thisYear) }
     var said by remember { mutableStateOf<String?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val mine = rows.orEmpty().filter { TaxYear.of(java.time.Instant.ofEpochMilli(it.postedAt).atZone(app.passbook.data.MoneyTime.zone).toLocalDate()) == year }
+        val mine = rows.orEmpty().filter { TaxYear.of(java.time.Instant.ofEpochMilli(it.postedAt).atZone(MoneyTime.zone).toLocalDate()) == year }
         scope.launch {
             said = try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(TxnCsv.of(mine, TxnExtras.all.value).toByteArray()) } }; "Saved ${mine.size} transactions." }
             catch (e: Exception) { "The file could not be written." }

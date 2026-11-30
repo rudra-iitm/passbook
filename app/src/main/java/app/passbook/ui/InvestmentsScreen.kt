@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -65,7 +66,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
     val heldHistory = remember(allDocs) {
         allDocs.filter { it.accountKind == app.passbook.statements.Statements.HOLDINGS && it.status == app.passbook.statements.StatementDoc.READ && it.rows > 0 }.mapNotNull { d ->
             val day = d.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
-            TrendPoint(day.atTime(18, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), d.closingMinor ?: return@mapNotNull null)
+            TrendPoint(day.atTime(18, 0).atZone(MoneyTime.zone).toInstant().toEpochMilli(), d.closingMinor ?: return@mapNotNull null)
         }
     }
 
@@ -75,7 +76,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
     LaunchedEffect(requested) { if (requested) { delay(60_000); requested = false } }
     val busy = requested || refresh is RefreshState.Working
 
-    val today = remember { LocalDate.now() }
+    val today = remember { MoneyTime.today() }
     val loaded = buys != null && priceRows != null
     val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val portfolio = remember(buys, priceRows, today) { Valuation.portfolio(buys.orEmpty(), priceRows.orEmpty(), today) }
@@ -98,7 +99,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         item(key = "funds") { Card(padded = false) { portfolio.holdings.forEachIndexed { i, h -> if (i > 0) Rule(); FundRow(h, today) } } }
         item(key = "depth") {
             val all = buys.orEmpty()
-            val zone = java.time.ZoneId.systemDefault()
+            val zone = MoneyTime.zone
             val rate = portfolio.valueMinor?.takeIf { portfolio.excluded == 0 }?.let { v -> app.passbook.data.Xirr.rate(all.map { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() to it.amountMinor }, v, today) }
             val kinds = portfolio.holdings.filter { it.valueMinor != null }.groupBy { app.passbook.data.FundKinds.of(it.scheme) }.mapValues { it.value.sumOf { h -> h.valueMinor!! } }.entries.sortedByDescending { it.value }
             val total = kinds.sumOf { it.value }

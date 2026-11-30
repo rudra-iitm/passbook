@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -248,4 +249,4 @@ private val shortFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val shortFormatYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
 /** "5 Nov", with the year only when it is not this year. */
-fun LocalDate.shortDate(): String = format(if (year == LocalDate.now().year) shortFormat else shortFormatYear)
+fun LocalDate.shortDate(): String = format(if (year == MoneyTime.today().year) shortFormat else shortFormatYear)

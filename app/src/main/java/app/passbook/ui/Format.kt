@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -60,7 +61,7 @@ object Money {
 }
 
 object Dates {
-    private val zone: ZoneId get() = ZoneId.systemDefault()
+    private val zone: ZoneId get() = MoneyTime.zone
     private val en = Locale.ENGLISH
     private val dateTime = DateTimeFormatter.ofPattern("d MMM, h:mm a", en)
     private val longDate = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", en)
@@ -80,10 +81,10 @@ object Dates {
     fun monthYear(key: String): String = YearMonth.parse(key).format(monthYear)
     fun monthName(key: String): String = YearMonth.parse(key).format(monthOnly)
     /** The open month of the ledger, which counts in Indian months ([app.passbook.data.MoneyTime]). */
-    fun currentMonth(): YearMonth = app.passbook.data.MoneyTime.thisMonth()
+    fun currentMonth(): YearMonth = MoneyTime.thisMonth()
     /** "1–14 Nov" for the open month, "1–31 Oct" for a closed one. */
     fun span(ym: YearMonth): String {
-        val today = app.passbook.data.MoneyTime.today()
+        val today = MoneyTime.today()
         val last = if (YearMonth.from(today) == ym) today.dayOfMonth else ym.lengthOfMonth()
         return "1–$last ${ym.atDay(1).format(DateTimeFormatter.ofPattern("MMM", en))}"
     }

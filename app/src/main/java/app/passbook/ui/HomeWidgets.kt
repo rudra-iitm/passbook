@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -81,7 +82,7 @@ fun BillsWidget(ui: BillsUi?, onClick: () -> Unit) {
         WidgetHeader("Bills", ui?.takeIf { it.dueSoon.isNotEmpty() }?.let { Money.plain(it.dueSoonMinor) + " in ${app.passbook.bills.BillsUi.HORIZON_DAYS} days" })
         if (next.isEmpty()) {
             Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-              val today = java.time.LocalDate.now()
+              val today = MoneyTime.today()
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
                   T(today.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH), PbType.bodyStrong)
                   T(today.year.toString(), PbType.label, c.inkMuted)

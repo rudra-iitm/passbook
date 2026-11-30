@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -139,7 +140,7 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
             Box(Modifier.size(1.dp, 88.dp).background(c.hairline))
             Field(
                 "Next due", if (ignored) "Not tracked" else s.nextDue.format(longFormat), Modifier.weight(1f).padding(PbSpace.s4),
-                caption = if (ignored) " " else java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), s.nextDue).let(BillStates::dueWords),
+                caption = if (ignored) " " else java.time.temporal.ChronoUnit.DAYS.between(MoneyTime.today(), s.nextDue).let(BillStates::dueWords),
             )
         }
         Rule()
