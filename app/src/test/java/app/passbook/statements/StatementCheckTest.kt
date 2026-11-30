@@ -92,4 +92,11 @@ class ColumnTagTest {
         assertEquals(listOf(-125000L, 125000L, -50000L), a.rows.map { it.amountMinor })
         assertEquals(true, a.balanced)
     }
+
+    @Test fun amountsAreReadInTheWaysIndianStatementsPrintThem() {
+        val table = listOf("Rs. 1,234.00" to 123_400L, "Rs.1,23,456.78" to 12_345_678L, "INR 1,234" to 123_400L, "₹1,234.5" to 123_450L, "INR1,234.00" to 123_400L,
+            "1,234.00 Cr" to 123_400L, "1,234.00 Dr" to 123_400L, "1,234.00 CR" to 123_400L, "(1,234.00)" to -123_400L, "-1,234.00" to -123_400L, "1,234.00" to 123_400L)
+        for ((printed, minor) in table) assertEquals(printed, minor, StatementCheck.money(printed))
+        assertNull(StatementCheck.money("1,234.567")); assertNull(StatementCheck.money("Rs."))
+    }
 }

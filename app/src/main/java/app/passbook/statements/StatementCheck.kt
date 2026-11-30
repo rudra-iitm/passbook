@@ -48,11 +48,20 @@ object StatementCheck {
         return out.map { it.toString() }
     }
 
+    private val currency = Regex("(?i)^(?:inr|rs)\\.?\\s*|\\s*(?:inr|rs)\\.?$")
+    private val side = Regex("(?i)\\s*\\b(?:cr|dr)\\.?$")
+
+    /**
+     * An amount as statements print it: "Rs. 1,234.00", "Rs.1,23,456.78", "INR 1,234", "₹1,234.5", "1,234.00 Cr". Cr and Dr are dropped
+     * (the column or the running balance says which way it went); "(1,234.00)" and "-1,234.00" are negative.
+     */
     fun money(s: String): Long? {
-        val clean = s.replace(Regex("\\[[a-z]+]"), "").replace(",", "").replace("₹", "").replace(Regex("(?i)\\b(inr|rs\\.?|cr|dr)\\b"), "").trim()
-        val v = clean.toBigDecimalOrNull() ?: return null
+        var t = s.replace(Regex("\\[[a-z]+]"), "").replace(",", "").replace("₹", "").trim().replace(side, "").replace(currency, "").trim()
+        val bracketed = t.length > 2 && t.startsWith("(") && t.endsWith(")")
+        if (bracketed) t = t.substring(1, t.length - 1).trim()
+        val v = t.toBigDecimalOrNull() ?: return null
         if (v.scale() > 2) return null
-        return v.movePointRight(2).toLong()
+        return v.movePointRight(2).toLong().let { if (bracketed) -it else it }
     }
 
     private fun flat(text: String) = text.replace(",", "").replace(Regex("[\\s\\u00A0]+"), " ").lowercase()
