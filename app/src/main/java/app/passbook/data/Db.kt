@@ -207,6 +207,8 @@ interface PassbookDao {
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE) suspend fun insertEmails(items: List<Email>)
     @Query("SELECT id FROM Email") suspend fun emailIds(): List<String>
+    /** The Gmail message a source record was read from: the same sender at the same moment. Null when the email is no longer stored. */
+    @Query("SELECT id FROM Email WHERE sender = :sender AND receivedAt = :at LIMIT 1") suspend fun emailIdFor(sender: String, at: Long): String?
     @Query("SELECT COUNT(*) FROM Email") fun emailCount(): Flow<Int>
     @Query("SELECT MAX(receivedAt) FROM Email") fun latestEmailAt(): Flow<Long?>
     @Query("SELECT sender, MAX(senderName) AS senderName, COUNT(*) AS total, SUM(CASE WHEN kind = 'candidate' THEN 1 ELSE 0 END) AS candidates, MAX(receivedAt) AS latest FROM Email GROUP BY sender ORDER BY total DESC")

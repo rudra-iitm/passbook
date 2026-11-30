@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -203,7 +204,9 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
                 Label(if (outgoing) "Paid from" else "Received in")
                 Gap(PbSpace.s2)
                 FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    choices.forEach { p -> ChoiceChip(p.label, p.label == where.label, { whereLabel = p.label }) }
+                    // Each account wears its bank's mark, so the right one is picked by sight; cash has none.
+                    choices.forEach { p -> ChoiceChip(p.label, p.label == where.label, { whereLabel = p.label }, Modifier.heightIn(min = 44.dp),
+                        leading = if (p.kind == Manual.KIND_CASH) null else ({ p.label.substringBefore(" ··").let { name -> Logo(Brands.bank(name), name, size = 26.dp) } })) }
                 }
                 if (where.kind != Manual.KIND_CASH) {
                     Gap(PbSpace.s3)

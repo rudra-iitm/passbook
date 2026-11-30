@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,7 +102,22 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         item(key = "attachments") { TxnAttachments(app.passbook.data.RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor)) }
         section(if (records.size == 1) "Source" else "Sources")
         items(records, key = { "r-${it.id}" }) { r ->
-            Card {
+            // An alert email is shown as the email it is, with a way to open it in Gmail; the text that was read from it is one tap
+            // further, for checking. Anything else (a statement row, a typed entry) has no message to open and shows its text.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
+            var showText by remember(r.id) { mutableStateOf(false) }
+            val id = emailId
+            if (id != null) Card(padded = false) {
+                ValueRow("Alert email", "Received ${Dates.shortDateTime(r.receivedAt)}", leading = { Logo(Brands.gmail, "Gmail") },
+                    onClick = { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(gmailLink(id))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+                    trailing = { T("Open in Gmail", PbType.control, c.accent, maxLines = 1); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                Rule(Modifier.padding(start = 68.dp))
+                Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { showText = !showText }.padding(horizontal = PbSpace.s4).heightIn(min = PbSpace.s8), verticalAlignment = Alignment.CenterVertically) {
+                    T(if (showText) "Hide the text that was read" else "Show the text that was read", PbType.control, c.inkMuted, Modifier.weight(1f))
+                }
+                if (showText) Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s4)) { SourceBlock(r.origin, r.rawText) }
+            } else Card {
                 Row {
                     T(when (r.kind) { "email" -> "Alert email"; "manual" -> "Typed in"; else -> "Statement row" }, PbType.bodyStrong, modifier = Modifier.weight(1f).padding(end = PbSpace.s2))
                     T(r.locator ?: Dates.shortDateTime(r.receivedAt), PbType.caption, c.inkMuted)
@@ -115,6 +131,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         if (note != null) item(key = "match") { T(note!!, PbType.caption, if (note!!.startsWith("No matching")) c.stale else c.inkMuted) }
     }
 }
+
+/** The address that opens one message in Gmail, by the id Gmail gave it. */
+internal fun gmailLink(messageId: String): String = "https://mail.google.com/mail/u/0/#all/" + android.net.Uri.encode(messageId)
 
 /** One account with its bank's logo. [missing] is said in its place when that end was never seen. */
 @Composable

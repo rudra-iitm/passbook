@@ -414,10 +414,10 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 
 /** One of a small set of exclusive choices: a Material 3 filter chip, filled when selected. Put the set in a row with selectableGroup(). */
 @Composable
-fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
     val c = LocalPb.current
     androidx.compose.material3.FilterChip(
-        selected = selected, onClick = onClick, modifier = modifier.heightIn(min = 36.dp), shape = CircleShape, border = null,
+        selected = selected, onClick = onClick, modifier = modifier.heightIn(min = if (leading != null) 44.dp else 36.dp), shape = CircleShape, border = null, leadingIcon = leading,
         label = { androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp)) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             containerColor = c.surfaceRaised, labelColor = c.ink, selectedContainerColor = c.ink, selectedLabelColor = c.bg,
