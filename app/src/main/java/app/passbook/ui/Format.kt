@@ -21,10 +21,12 @@ object Money {
         return parts.joinToString(",") + "," + last3
     }
 
+    /** Whole rupees in [minor], ignoring its sign, rounded half up: ₹1,234.99 is ₹1,235, never cut to ₹1,234. A minus sign goes in front. */
+    fun rupees(minor: Long): Long = (abs(minor) + 50) / 100
+
     fun plain(minor: Long, paise: Boolean = false): String {
         val sign = if (minor < 0) "−" else ""
-        val dec = if (paise) ".%02d".format(abs(minor) % 100) else ""
-        return sign + "₹" + groupIndian(abs(minor) / 100) + dec
+        return sign + "₹" + if (paise) groupIndian(abs(minor) / 100) + ".%02d".format(abs(minor) % 100) else groupIndian(rupees(minor))
     }
 
     /** "59K", "1.4L", "2.3Cr": for chart axes, where the full figure would not fit. */
@@ -53,7 +55,7 @@ object Money {
     /** For screen readers. Says the paise when the figure on screen shows them and they are not zero. */
     fun spoken(minor: Long, paise: Boolean = false): String {
         val p = abs(minor) % 100
-        return (if (minor < 0) "minus " else "") + groupIndian(abs(minor) / 100) + " rupees" + (if (paise && p != 0L) " and $p paise" else "")
+        return (if (minor < 0) "minus " else "") + groupIndian(if (paise) abs(minor) / 100 else rupees(minor)) + " rupees" + (if (paise && p != 0L) " and $p paise" else "")
     }
 }
 

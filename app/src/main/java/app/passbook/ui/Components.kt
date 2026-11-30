@@ -77,7 +77,7 @@ fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSig
     val text = buildAnnotatedString {
         if (minor < 0) withStyle(muted) { append("− ") } else if (showSign && minor > 0) withStyle(muted) { append("+ ") }
         withStyle(muted.copy(fontSize = 0.55.em, baselineShift = BaselineShift(0.55f))) { append("₹") }
-        append(Money.groupIndian(abs(minor) / 100))
+        append(Money.groupIndian(if (showPaise) abs(minor) / 100 else Money.rupees(minor)))   // with no paise shown, rounded, not cut
         if (showPaise) withStyle(muted.copy(fontSize = 0.6.em)) { append(".%02d".format(abs(minor) % 100)) }
     }
     // A figure that does not fit its slot is drawn smaller, never cut: a clipped amount reads as a different, smaller number.

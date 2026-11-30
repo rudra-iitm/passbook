@@ -57,7 +57,7 @@ data class BriefFacts(
  */
 object Brief {
     private fun rupees(minor: Long): String {
-        val s = (abs(minor) / 100).toString()
+        val s = app.passbook.ui.Money.rupees(minor).toString()
         if (s.length <= 3) return "₹$s"
         var rest = s.dropLast(3); val parts = ArrayDeque<String>()
         while (rest.length > 2) { parts.addFirst(rest.takeLast(2)); rest = rest.dropLast(2) }
@@ -125,7 +125,7 @@ object Brief {
         if ('%' in text || Regex("\\bper ?cent", RegexOption.IGNORE_CASE).containsMatchIn(text) || advice.containsMatchIn(text)) return null
         if (!text.contains(rupees(f.spentMinor))) return null
         // An amount (a number after ₹) must be one of the ledger's amounts; a bare number may only be the day or the payment count.
-        val amounts = listOfNotNull(f.spentMinor, f.topCategoryMinor.takeIf { it > 0 }, f.biggestMinor.takeIf { it > 0 }, f.differenceMinor?.let { abs(it) }?.takeIf { it > 0 }).map { (it / 100).toString() }.toSet()
+        val amounts = listOfNotNull(f.spentMinor, f.topCategoryMinor.takeIf { it > 0 }, f.biggestMinor.takeIf { it > 0 }, f.differenceMinor?.let { abs(it) }?.takeIf { it > 0 }).map { app.passbook.ui.Money.rupees(it).toString() }.toSet()
         val counts = setOf(f.day.toString(), f.count.toString())
         for (m in number.findAll(text)) {
             if (m.value.contains('.')) return null
