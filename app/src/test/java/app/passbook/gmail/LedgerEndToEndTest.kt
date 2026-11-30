@@ -40,7 +40,7 @@ class LedgerEndToEndTest {
     private fun at(day: Int, hour: Int = 10) = LocalDate.of(2026, 3, day).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
 
     /** One alert email and what a reader made of it. A negative [rupees] is money out. */
-    private suspend fun alert(day: Int, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10, mode: String = "UPI", body: String = "Dear Customer, your account was used.",
+    private suspend fun alert(day: Int, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10, mode: String = "UPI", body: String = "Dear Customer, INR ${kotlin.math.abs(rupees)} was ${if (rupees < 0) "debited from" else "credited to"} your account.",
                               timed: Boolean = true, source: String = "INR ${kotlin.math.abs(rupees)} $payee", sender: String = "alerts@axisbank.com") {
         val id = "m${++n}"
         db.dao().insertEmails(listOf(Email(id = id, sender = sender, senderName = "Axis Bank", subject = "Alert", receivedAt = at(day, hour), body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
@@ -140,6 +140,47 @@ class LedgerEndToEndTest {
         hdfc(on(LocalDate.of(2026, 11, 5), 9), body); hdfc(on(LocalDate.of(2026, 11, 5), 11), "Reminder: $body")
         rebuild()
         assertEquals(1, rows().size)
+    }
+
+    /** An email read by the cloud, stored as the reading pipeline stores it (compared with the exact rules where they read it). */
+    private suspend fun cloudRead(sender: String, received: Long, body: String, said: app.passbook.ai.Extracted): Email {
+        val e = Email(id = "c${++n}", sender = sender, senderName = "Bank", subject = "Alert", receivedAt = received, body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)
+        db.dao().insertEmails(listOf(e))
+        val r = app.passbook.ai.Verify.toReading(said, e, "cloud")!!
+        db.dao().insertReadings(listOf(r.copy(agreesWithRules = app.passbook.ai.Verify.agree(r, app.passbook.ai.Verify.fromRules(e)))))
+        return e
+    }
+
+    @Test fun theRulesDecideWhichWayTheMoneyWentWhenTheCloudReadsItTheOtherWay() = runBlocking {
+        val body = "Rs.2500.00 is debited from your account ending 4321 towards VPA ******9@okbank (MEERA K) on 10-11-26. UPI transaction reference no.: 630177419824. If you did not"
+        cloudRead("alerts@hdfcbank.bank.in", on(LocalDate.of(2026, 11, 10), 13), body, app.passbook.ai.Extracted("transaction", direction = "in", amount = "2500.00", last4 = "4321",
+            institution = "HDFC Bank", date = "2026-11-10", payee = "Meera K", payeeRaw = "MEERA K", mode = "UPI", category = "Other income"))
+        rebuild()
+        val r = rows().single()
+        assertEquals(-250_000L, r.amountMinor)
+        assertEquals("Meera K", r.payee)
+        assertNotEquals("Other income", r.categoryName)      // a category for money coming in does not fit money going out
+    }
+
+    @Test fun aCloudReadingWhoseDirectionTheEmailDoesNotSupportIsKeptButFlagged() = runBlocking {
+        // Kotak's wording is not one the exact rules know, so only the cloud read it. The email says "sent"; the cloud said "in".
+        val body = "Rs.500.00 sent from Kotak Bank A/c X4821 to ravi@okaxis via UPI. UPI Ref 612345678901. Not you? Call 18602662666"
+        cloudRead("alerts@kotak.com", on(LocalDate.of(2026, 11, 12), 13), body, app.passbook.ai.Extracted("transaction", direction = "in", amount = "500.00", last4 = "4821",
+            institution = "Kotak Mahindra Bank", date = "2026-11-12", mode = "UPI", category = "Other income"))
+        rebuild()
+        val r = rows().single()
+        assertEquals(50_000L, r.amountMinor)                  // kept as read, not silently turned round
+        assertNull(r.categoryName)                            // so it waits in the review queue
+        assertTrue(db.dao().txnNote(r.id).first()!!.contains("check", ignoreCase = true))
+    }
+
+    @Test fun aCloudReadingTheEmailSupportsIsNotFlagged() = runBlocking {
+        val body = "Rs.500.00 sent from Kotak Bank A/c X4821 to ravi@okaxis via UPI. UPI Ref 612345678901. Not you? Call 18602662666"
+        cloudRead("alerts@kotak.com", on(LocalDate.of(2026, 11, 12), 13), body, app.passbook.ai.Extracted("transaction", direction = "out", amount = "500.00", last4 = "4821",
+            institution = "Kotak Mahindra Bank", date = "2026-11-12", mode = "UPI", category = "People"))
+        rebuild()
+        val r = rows().single()
+        assertEquals(-50_000L, r.amountMinor); assertNull(db.dao().txnNote(r.id).first())
     }
 
     @Test fun oneAlertStoredTwiceIsCountedOnce() = runBlocking {

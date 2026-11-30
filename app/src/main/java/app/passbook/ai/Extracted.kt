@@ -110,6 +110,22 @@ object Verify {
         null -> null
     }
 
+    /**
+     * A model's reading of an email the exact rules also read as a payment. The rules read every word, so the money is theirs: the
+     * amount, which way it went, the account and the day. The model adds only what the rules cannot know, the payee and a category
+     * that fits the direction, and a time only when that time is printed in the email.
+     */
+    fun settle(ai: EmailReading, rules: EmailReading?, email: Email): EmailReading {
+        if (rules?.kind != "txn" || ai.readBy == "rules") return ai
+        if (ai.kind != "txn") return rules.copy(agreesWithRules = false)
+        val allowed = if ((rules.amountMinor ?: 0) < 0) Categories.outgoing else Categories.incoming
+        val text = normalise(email)
+        val printed = ai.atMs?.takeIf { rules.atMs == null }?.let { Instant.ofEpochMilli(it).atZone(IST).toLocalTime() }
+            ?.takeIf { t -> listOf("HH:mm", "hh:mm", "h:mm").any { text.contains(t.format(java.time.format.DateTimeFormatter.ofPattern(it))) } }
+        return rules.copy(readBy = ai.readBy, payee = ai.payee ?: rules.payee, payeeRaw = ai.payeeRaw ?: rules.payeeRaw, category = ai.category?.takeIf { it in allowed },
+            atMs = rules.atMs ?: printed?.let { LocalDate.parse(rules.day).atTime(it).atZone(IST).toInstant().toEpochMilli() }, agreesWithRules = ai.agreesWithRules ?: agree(ai, rules))
+    }
+
     fun agree(a: EmailReading, rules: EmailReading?): Boolean? = when {
         rules == null -> null
         a.kind != rules.kind -> false

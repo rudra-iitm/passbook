@@ -116,7 +116,9 @@ object Pipeline {
                     }
                 }
                 if (reading == null) reading = rules ?: EmailReading(email.id, "rules", "none")
-                readings += reading.copy(agreesWithRules = if (reading.readBy == "rules") (if (cloudUnusable) false else reading.agreesWithRules) else Verify.agree(reading, rules))
+                // Where the rules read a payment, its money is theirs whatever a model said ([Verify.settle]); whether the model agreed is kept.
+                if (reading.readBy != "rules") reading = Verify.settle(reading.copy(agreesWithRules = reading.agreesWithRules ?: Verify.agree(reading, rules)), rules, email)
+                readings += if (reading.readBy == "rules" && cloudUnusable) reading.copy(agreesWithRules = false) else reading
             }
             dao.insertReadings(readings)
             done += chunk.size

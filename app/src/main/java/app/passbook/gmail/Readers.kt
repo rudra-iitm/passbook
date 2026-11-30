@@ -85,6 +85,10 @@ object Readers {
     private const val MONEY = """(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
     private const val DIGITS = """(?:a/c|acct?|account|card)(?: no\.?| number)?[ :]*(?:ending(?: with| in)?[ :]*)?(?:[Xx*]+[ -]?)*([0-9]{3,6})\b"""
     private const val MOVED = """(debited|credited|spent|withdrawn|deposited)"""
+    private val outWords = Regex("(?i)\\b(debited|spent|withdrawn|deducted|paid|sent|charged)\\b")
+    private val inWords = Regex("(?i)\\b(credited|deposited|received|refunded|reversed)\\b")
+    /** Whether the email's own words say money went that way: "debited", "spent", "sent" for out; "credited", "received" for in. */
+    fun saysDirection(text: String, outgoing: Boolean): Boolean = (if (outgoing) outWords else inWords).containsMatchIn(text)
     /** "INR 450.00 debited from A/c XX1234": the amount, then what happened, then the account, in one sentence. */
     private val amountFirst = Regex("(?i)$MONEY (?:has been |is |was |have been )?$MOVED\\b[^.]{0,90}?$DIGITS")
     /** "Your A/c XX1234 is debited for Rs 450.00": the account, then what happened, then the amount. */

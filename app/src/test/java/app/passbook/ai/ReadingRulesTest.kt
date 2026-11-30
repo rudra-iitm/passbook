@@ -45,4 +45,12 @@ class ReadingRulesTest {
         assertEquals("2026-11-14T01:30 IST", receivedText(ms))
         assertNotNull(receivedText(0))
     }
+
+    @Test fun `a model's time is kept only when the email prints it`() {
+        val upi = Email("m2", "alerts@hdfcbank.bank.in", "HDFC Bank", "Alert", 1_794_000_000_000L, "Rs.2500.00 is debited from your account ending 4321 towards VPA ******9@okbank (MEERA K) on 10-11-26. UPI transaction reference no.: 630177419824.", false, "candidate", null, null)
+        val said = Extracted("transaction", direction = "out", amount = "2500.00", last4 = "4321", institution = "HDFC Bank", date = "2026-11-10", time = "14:05", payee = "Meera K", payeeRaw = "MEERA K")
+        val settled = Verify.settle(Verify.toReading(said, upi, "cloud")!!, Verify.fromRules(upi), upi)
+        assertNull(settled.atMs)                                  // no time is printed in the email
+        assertEquals("2026-11-10", settled.day); assertEquals(-250_000L, settled.amountMinor); assertEquals("Meera K", settled.payee)
+    }
 }
