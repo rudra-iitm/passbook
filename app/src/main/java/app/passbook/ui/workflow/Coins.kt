@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -151,6 +152,10 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
 
     val paper = c.ink
     val paperRim = lerp(c.bg, c.ink, 0.52f)
+    // The middle coin is white in both themes, because every service's mark is drawn to sit on white; on a light page a darker rim sets it off.
+    val disc = Color.White
+    val discRim = Color(0xFF9A9AA6)
+    val markInk = Color(0xFF14141C)
     val hair = c.ink.copy(alpha = 0.35f)
     Box(modifier.fillMaxWidth().clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(width = width, height = width * (176f / 236f))) {
@@ -178,15 +183,16 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mar
                 val thick = big * 0.16f * tilt
                 val quiet = nowState == OpState.Failed || nowState == OpState.Empty
                 if (thick > 0.3f) {
-                    drawOval(paperRim, Offset(mid.x - w + thick, mid.y - big), Size(w * 2, big * 2))
-                    drawRect(paperRim, Offset(mid.x, mid.y - big * faceBand(w, big)), Size(thick, big * 2 * faceBand(w, big)))
+                    drawOval(discRim, Offset(mid.x - w + thick, mid.y - big), Size(w * 2, big * 2))
+                    drawRect(discRim, Offset(mid.x, mid.y - big * faceBand(w, big)), Size(thick, big * 2 * faceBand(w, big)))
                 }
-                drawOval(lerp(if (quiet) paperRim else paper, paperRim, 0.30f * tilt), Offset(mid.x - w, mid.y - big), Size(w * 2, big * 2))
+                drawOval(lerp(if (quiet) discRim else disc, discRim, 0.30f * tilt), Offset(mid.x - w, mid.y - big), Size(w * 2, big * 2))
+                if (c.bg.luminance() > 0.5f) drawOval(discRim.copy(alpha = 0.55f), Offset(mid.x - w, mid.y - big), Size(w * 2, big * 2), style = Stroke(1.dp.toPx()))
                 val art = big * 1.06f
                 val shown = if (lap in 0.0001f..0.5f) centre[0] else if (lap > 0.5f) centre[1] else centre[0]
                 withTransform({ scale(w / big, 1f, mid); translate(mid.x - art / 2f, mid.y - art / 2f) }) {
-                    if (shown == TICK) drawPath(Path().apply { moveTo(art * 0.24f, art * 0.52f); lineTo(art * 0.43f, art * 0.70f); lineTo(art * 0.78f, art * 0.32f) }, c.bg, style = Stroke(art * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    else if (shown != NONE) drawMarkAt(Mark.entries[shown], art, c.bg)
+                    if (shown == TICK) drawPath(Path().apply { moveTo(art * 0.24f, art * 0.52f); lineTo(art * 0.43f, art * 0.70f); lineTo(art * 0.78f, art * 0.32f) }, markInk, style = Stroke(art * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    else if (shown != NONE) drawMarkAt(Mark.entries[shown], art, markInk)
                 }
             }
             if (lap > 0f) {

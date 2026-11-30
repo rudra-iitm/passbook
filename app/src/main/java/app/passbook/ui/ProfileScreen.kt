@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
 import app.passbook.ai.Secrets
@@ -144,7 +145,7 @@ fun ProfileScreen(
             Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(size = 88.dp, onClick = { sheet = "name" })
                 Gap(PbSpace.s3)
-                T(name.ifBlank { "Add your name" }, PbType.title, if (name.isBlank()) c.accent else c.ink, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }.padding(horizontal = PbSpace.s2), maxLines = 1)
+                T(name.ifBlank { "Add your name" }, PbType.title, if (name.isBlank()) c.accent else c.ink, Modifier.androidxMinTouch().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }.padding(horizontal = PbSpace.s2), maxLines = 1)
                 T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions · kept on this phone", PbType.caption, c.inkMuted, Modifier.padding(top = 2.dp))
             }
         }
@@ -267,3 +268,7 @@ private fun LookChoice(key: String, label: String, selected: Boolean, modifier: 
         T(label, PbType.control, if (selected) c.ink else c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
     }
 }
+
+/** At least 48dp to touch, however small the text inside is. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun Modifier.androidxMinTouch(): Modifier = this.then(Modifier.minimumInteractiveComponentSize())

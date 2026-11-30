@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.ai.Spend
@@ -166,7 +168,8 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
 private fun Meter(spent: Long, limit: Long) {
     val c = LocalPb.current
     val share = if (limit <= 0) 0f else (spent.toFloat() / limit).coerceIn(0f, 1f)
-    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised)) {
+    // Read out as a share of the limit, since the bar itself says nothing to a screen reader.
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = "${(share * 100).toInt()} percent of the limit used" }) {
         Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape).background(if (spent > limit) c.stale else c.accent))
     }
 }
