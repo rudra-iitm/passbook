@@ -49,6 +49,29 @@ object Statements {
         // newest one is wanted however recent the first day is.
         val mails = (if (days == null) Gmail.statementMails(token, known) else Gmail.statementMails(token, known, days = days)).map { it to false } +
             (if (days == null) Gmail.holdingMails(token, known) else Gmail.holdingMails(token, known, days = maxOf(days, 45))).map { it to true }
+        // Statements sent as a link. Each is fetched from the bank's own site; one that cannot be is remembered with the reason,
+        // except when the connection dropped, which is worth another try at the next sync.
+        val linked = try { if (days == null) Gmail.linkedStatementMails(token, known) else Gmail.linkedStatementMails(token, known, days = days) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
+        for (m in linked) {
+            val e = m.email; val id = "${e.id}:0"
+            if (m.links.isEmpty()) {
+                dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, "", e.receivedAt, null, StatementDoc.FAILED,
+                    note = if (m.linkHosts.isEmpty()) "The email has no PDF attached and no link." else "The statement is behind a link to ${m.linkHosts.take(3).joinToString(", ")}, which is not the bank's own address, so it was not followed."))
+                continue
+            }
+            var why: String? = null; var dropped = false
+            val bytes = m.links.take(3).firstNotNullOfOrNull { link ->
+                try { Gmail.download(link, e.sender) } catch (x: kotlinx.coroutines.CancellationException) { throw x }
+                catch (x: java.net.UnknownHostException) { dropped = true; null } catch (x: java.net.SocketTimeoutException) { dropped = true; null }
+                catch (x: java.io.IOException) { why = x.message; null }
+            }
+            if (bytes != null) {
+                withContext(Dispatchers.IO) { file(context, id).writeBytes(bytes) }
+                dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, "statement.pdf", e.receivedAt, passwordHint(e.body), StatementDoc.LOCKED))
+                added++
+            } else if (!dropped || why != null) dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, "", e.receivedAt, null, StatementDoc.FAILED, note = "The statement is a link in the email and could not be fetched: ${why ?: "no answer"}."))
+        }
         val total = mails.sumOf { it.first.pdfs.size }
         for ((m, holdings) in mails) {
             val e = m.email

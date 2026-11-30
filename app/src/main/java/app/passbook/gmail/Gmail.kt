@@ -86,7 +86,8 @@ object Gmail {
         }
 
     /** A statement email and its PDF attachments (file name to Gmail attachment id). */
-    class StatementMail(val email: Email, val pdfs: List<Pair<String, String>>)
+    /** [links]: where a statement sent as a link can be fetched from. [linkHosts]: every host the message links to, for saying why none was usable. */
+    class StatementMail(val email: Email, val pdfs: List<Pair<String, String>>, val links: List<String> = emptyList(), val linkHosts: List<String> = emptyList())
 
     /** Bank and card statement emails with a PDF attached, newest first, skipping messages in [known]. */
     suspend fun statementMails(token: String, known: Set<String>, days: Int = 400, max: Int = 40): List<StatementMail> =
@@ -95,6 +96,56 @@ object Gmail {
     /** Groww's monthly statement of what is held (units and shares). Its weekly ledgers, contract notes and margin reports are left alone. */
     suspend fun holdingMails(token: String, known: Set<String>, days: Int = 200, max: Int = 8): List<StatementMail> =
         mailsWithPdf(token, "from:groww has:attachment filename:pdf subject:\"Transaction and Holding Statement\" newer_than:${days}d", known, max)
+
+    /**
+     * Statements a bank sends as a link and not as an attachment (HDFC's "SmartStatement"). The message carries no PDF; its
+     * button leads to one on the bank's own site. Returned with the links found in it, for [download].
+     */
+    suspend fun linkedStatementMails(token: String, known: Set<String>, days: Int = 400, max: Int = 14): List<StatementMail> = withContext(Dispatchers.IO) {
+        val q = URLEncoder.encode("from:hdfcbanksmartstatement subject:\"Account Statement\" newer_than:${days}d", "UTF-8")
+        val ids = mutableListOf<String>()
+        get(token, "/messages?maxResults=100&q=$q").optJSONArray("messages")?.let { a -> for (i in 0 until a.length()) ids += a.getJSONObject(i).getString("id") }
+        ids.filter { it !in known }.take(max).map { id ->
+            val m = get(token, "/messages/$id?format=full")
+            val html = StringBuilder()
+            fun walk(part: JSONObject) {
+                val data = part.optJSONObject("body")?.optString("data").orEmpty()
+                if (data.isNotEmpty() && part.optString("mimeType") == "text/html") html.append(String(Base64.decode(data, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
+                part.optJSONArray("parts")?.let { for (i in 0 until it.length()) walk(it.getJSONObject(i)) }
+            }
+            walk(m.getJSONObject("payload"))
+            val e = toEmail(m)
+            StatementMail(e, emptyList(), Links.statement(html.toString(), e.sender), Links.hosts(html.toString()))
+        }.filter { Institutions.of(it.email.sender) != null }
+    }
+
+    /**
+     * Fetches a statement PDF from a link. Only https, only the hosts [Links.allowed] passes for [sender], at every step of a
+     * redirect; the answer must be a PDF and no larger than an attachment may be. No cookies and no sign-in: if the bank wants
+     * either, this fails and says so.
+     */
+    suspend fun download(url: String, sender: String): ByteArray = withContext(Dispatchers.IO) {
+        var at = url
+        repeat(6) {
+            val u = URL(at)
+            if (!Links.allowed(at, sender)) throw java.io.IOException("the link leads to ${u.host}, which is not the bank's own address")
+            val c = u.openConnection() as HttpURLConnection
+            try {
+                c.instanceFollowRedirects = false; c.connectTimeout = 20000; c.readTimeout = 60000
+                c.setRequestProperty("Accept", "application/pdf,*/*")
+                val code = c.responseCode
+                if (code in 300..399) { at = URL(u, c.getHeaderField("Location") ?: throw java.io.IOException("the bank's site redirected nowhere")).toString(); return@repeat }
+                if (code !in 200..299) throw java.io.IOException("the bank's site answered $code")
+                if (c.contentLengthLong > MAX_PDF_BYTES) throw java.io.IOException("the file is too large to be a statement")
+                val bytes = c.inputStream.use { input -> val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
+                    while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); if (out.size() > MAX_PDF_BYTES) throw java.io.IOException("the file is too large to be a statement") }
+                    out.toByteArray() }
+                if (bytes.size < 5 || String(bytes, 0, 5, Charsets.ISO_8859_1) != "%PDF-") throw java.io.IOException("the link opened a web page, not a PDF (the bank may want it opened in a browser)")
+                return@withContext bytes
+            } finally { c.disconnect() }
+        }
+        throw java.io.IOException("the link redirected too many times")
+    }
 
     private suspend fun mailsWithPdf(token: String, query: String, known: Set<String>, max: Int): List<StatementMail> = withContext(Dispatchers.IO) {
         val q = URLEncoder.encode(query, "UTF-8")
@@ -162,6 +213,28 @@ object Gmail {
             kind = read.kind, amountMinor = read.amountMinor, accountLast4 = read.last4,
         )
     }
+}
+
+/** The links in a message, and which of them may be followed. Pure, so it is tested without a network. */
+object Links {
+    private val href = Regex("""(?is)<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""")
+    private fun host(url: String): String? = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull()
+
+    /** True for an https address on a host that belongs to the same institution as [sender]. Anything else is never fetched. */
+    fun allowed(url: String, sender: String): Boolean {
+        if (!url.trim().startsWith("https://", ignoreCase = true)) return false
+        val h = host(url) ?: return false
+        val bank = Institutions.of(sender) ?: return false
+        return Institutions.of("x@$h") == bank
+    }
+
+    /** Links that may be followed and whose own words speak of a statement, in the order they appear; each once. */
+    fun statement(html: String, sender: String): List<String> = href.findAll(html)
+        .map { it.groupValues[1].replace("&amp;", "&").trim() to it.groupValues[2].replace(Regex("<[^>]+>"), " ") }
+        .filter { (url, words) -> allowed(url, sender) && Regex("(?i)statement").containsMatchIn(words) }
+        .map { it.first }.distinct().toList()
+
+    fun hosts(html: String): List<String> = href.findAll(html).mapNotNull { host(it.groupValues[1].replace("&amp;", "&")) }.distinct().toList()
 }
 
 /**
