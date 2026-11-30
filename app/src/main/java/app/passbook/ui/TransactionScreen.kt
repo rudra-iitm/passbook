@@ -53,26 +53,26 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         }
         val out = t.amountMinor < 0
         item(key = "facts") {
-            Card(padded = false) {
-                // Who
-                Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                    if (transfer) TransferTile(48.dp) else Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?", size = 48.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-                        Label(when { transfer -> "Between your accounts"; t.isRefund -> "Refund from"; out -> "Paid to"; else -> "Received from" })
-                        when {
-                            transfer -> T("Own transfer", PbType.heading, maxLines = 2)
-                            t.payee != null -> { val alias = brandAlias(t.payee); T(alias ?: t.payee, PbType.heading, maxLines = 2); if (alias != null) T("Written by the bank as ${t.payee}", PbType.caption, c.inkMuted, maxLines = 2) }
-                            else -> T(if (out) "Paid to?" else "Received from?", PbType.heading.copy(fontWeight = PbType.body.fontWeight), c.inkFaint)
-                        }
+            Column {
+            // Who and how much, centred on the page; the card beneath carries the particulars.
+            Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (transfer) TransferTile(64.dp) else Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?", size = 64.dp)
+                Gap(PbSpace.s3)
+                T(when { transfer -> "Between your accounts"; t.isRefund -> "Refund from"; out -> "Paid to"; else -> "Received from" }, PbType.caption, c.inkMuted)
+                val centred = androidx.compose.ui.text.style.TextAlign.Center
+                when {
+                    transfer -> T("Own transfer", PbType.section, maxLines = 2)
+                    t.payee != null -> {
+                        val alias = brandAlias(t.payee)
+                        androidx.compose.foundation.text.BasicText(alias ?: t.payee, Modifier.padding(horizontal = PbSpace.s4), PbType.section.copy(color = c.ink, textAlign = centred), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if (alias != null) androidx.compose.foundation.text.BasicText("Written by the bank as ${t.payee}", Modifier.padding(horizontal = PbSpace.s4), PbType.caption.copy(color = c.inkMuted, textAlign = centred), maxLines = 2)
                     }
+                    else -> T(if (out) "Paid to?" else "Received from?", PbType.section.copy(fontWeight = PbType.body.fontWeight), c.inkFaint)
                 }
-                Rule()
-                // How much
-                Column(Modifier.padding(PbSpace.s4)) {
-                    Label(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" })
-                    Amount(t.amountMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showSign = true)
-                }
-                Rule()
+                Amount(t.amountMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s3, start = PbSpace.s2, end = PbSpace.s2), showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (!out && !transfer) c.gain else null)
+                DeltaPill(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" }, Dates.shortDateTime(t.postedAt), modifier = Modifier.padding(top = PbSpace.s3))
+            }
+            Card(padded = false) {
                 // Which account, and for a transfer, both ends
                 if (transfer) {
                     val from = if (out) t else other
@@ -83,8 +83,6 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 } else {
                     AccountLine(if (out) "From" else "To", t, "")
                 }
-                Rule()
-                Field("On", Dates.shortDateTime(t.postedAt), Modifier.padding(PbSpace.s4))
                 if (t.categorySource != "transfer") {
                     Rule()
                     // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
@@ -96,6 +94,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                     onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 else ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
                     trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
+            }
             }
         }
         section("Attachments")

@@ -511,3 +511,15 @@ fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.c
         if (action != null) { Gap(PbSpace.s5); action() }
     }
 }
+
+/** One fact on a detail page: what it is on the left in plain words, its value on the right, and a copy button when [copy] is given. */
+@Composable
+fun DetailLine(label: String, value: String, copy: String? = null, valueColor: Color? = null) {
+    val c = LocalPb.current
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
+        T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), valueColor ?: c.ink, maxLines = 1)
+        if (copy != null) androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copy)) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.inkMuted, 18.dp) }
+    }
+}

@@ -81,8 +81,8 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 Gap(PbSpace.s3)
                 T((if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + (held?.at ?: a.balanceAsOf ?: series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
                 val figure = held?.value ?: a.balanceMinor?.let { if (card) abs(it) else it } ?: series.lastOrNull()?.value
-                if (figure != null) Amount(figure, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showSign = a.balanceMinor == null, showPaise = false)
-                else T("—", PbType.amountHero, c.inkFaint)
+                if (figure != null) Amount(figure, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showSign = a.balanceMinor == null, showPaise = false)
+                else T("—", PbType.amountDisplay, c.inkFaint)
             }
         }
         item(key = "range") {
@@ -91,22 +91,18 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
             }
         }
         item(key = "chart") {
-            TrendChart(shown, "${if (card) "Amount owed" else "Balance"} over time, ${shown.size} points", height = 248.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it })
+            // One point per day, the closing figure: money passing through within a day is not a change in the balance.
+            val daily = remember(shown) { dailyClose(shown) }
+            Card { TrendChart(daily, "${if (card) "Amount owed" else "Balance"} over time, ${daily.size} days", height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }) }
         }
         item(key = "details") {
-            val clip = androidx.compose.ui.platform.LocalClipboardManager.current
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    T("Account details", PbType.heading, modifier = Modifier.weight(1f))
+                    Label("Account details", Modifier.weight(1f))
                     InfoButton(if (card) "Amount owed" else "Balance", listOf(provenance(a), "The line is worked back from the current figure by undoing each transaction in turn, so it only reaches as far as the transactions that have been read."))
                 }
-                Rule(); Gap(PbSpace.s2)
                 // [copy] is what goes to the clipboard: the digits themselves, not the dots drawn in front of them.
-                @Composable fun line(label: String, value: String, copy: String? = null) = Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(label.uppercase(), PbType.label, c.inkMuted, Modifier.weight(1f), maxLines = 1)
-                    T(value, PbType.bodyStrong, maxLines = 1)
-                    if (copy != null) androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copy)) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.accent, 18.dp) }
-                }
+                @Composable fun line(label: String, value: String, copy: String? = null) = DetailLine(label, value, copy)
                 line(if (card) "Card ending" else "Account ending", "•••• ${a.masked}", copy = a.masked.takeIf { it.any(Char::isDigit) })
                 line("Bank", bankOf(a), copy = bankOf(a))
                 line("Type", if (card) "Credit card" else "Bank account")

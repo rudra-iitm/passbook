@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import androidx.compose.ui.unit.em
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Canvas
@@ -197,15 +199,18 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
         val f = v.latest
         item(key = "tile") {
             // The card itself: bank mark and digits along the top, the outstanding figure at the bottom.
-            Box(Modifier.fillMaxWidth().heightIn(min = 204.dp).clip(RoundedCornerShape(24.dp)).background(c.surface).border(1.dp, c.hairline, RoundedCornerShape(24.dp)).padding(PbSpace.s5)) {
+            // Shaped and proportioned like the card in your wallet, washed in a colour of its own so two cards are told apart.
+            val hue = PbData.hueFor(v.account.name, c)
+            val face = androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.lerp(c.surface, hue, 0.55f), androidx.compose.ui.graphics.lerp(c.surface, hue, 0.14f)))
+            Box(Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(24.dp)).background(c.surface).background(face).padding(PbSpace.s5)) {
                 Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    Logo(Brands.bank(v.account.name), v.account.name, size = 30.dp)
-                    T(bankOf(v.account).uppercase(), PbType.label, c.inkMuted)
+                    Logo(Brands.bank(v.account.name), v.account.name, size = 32.dp)
+                    T(bankOf(v.account), PbType.bodyStrong, c.ink)
                 }
-                T("•• ${v.account.masked}", PbType.bodyStrong, c.ink, Modifier.align(Alignment.TopEnd))
+                T("••  ${v.account.masked}", PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
                 Column(Modifier.align(Alignment.BottomStart)) {
-                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero) else T("—", PbType.amountHero, c.inkFaint)
-                    T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.body, c.inkMuted)
+                    T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
+                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
                 }
             }
         }
@@ -233,9 +238,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                 }
                 if (f?.totalDueMinor != null) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s2)
-                    @Composable fun line(label: String, value: String) = Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
-                        T(label.uppercase(), PbType.label, c.inkMuted, Modifier.weight(1f), maxLines = 1); T(value, PbType.bodyStrong, maxLines = 1)
-                    }
+                    @Composable fun line(label: String, value: String) = DetailLine(label, value)
                     line("Total due", Money.plain(f.totalDueMinor, true))
                     f.minDueMinor?.let { line("Minimum due", Money.plain(it, true)) }
                     f.dueDate?.let { line("Due date", it.format(dm)) }
