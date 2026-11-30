@@ -155,6 +155,12 @@ fun HomeScreen(
     val syncStep by app.passbook.sync.SyncState.step.collectAsStateWithLifecycle()
     val syncing = syncStep != app.passbook.sync.SyncStep.Idle
 
+    // What the statements prove, for the line under net worth.
+    val statementDocs by remember(sdao) { sdao.docs() }.collectAsStateWithLifecycle(emptyList())
+    val statementRows by remember(sdao) { sdao.rows() }.collectAsStateWithLifecycle(emptyList())
+    val proofLine = remember(accounts, statementDocs, statementRows) {
+        Proof.line(accounts, statementDocs, statementRows.groupBy { it.docId }.mapValues { (_, r) -> r.sumOf { it.amountMinor } })
+    }
     val ownerName by Profile.name.collectAsStateWithLifecycle()
     Screen(c.toneHome, "Home", root = true, header = {
         // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
@@ -196,7 +202,9 @@ fun HomeScreen(
                 QuietButton("Done", { Profile.setGuided(context0, true) })
             }
         }
-        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) } }
+        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            HomeHero(rememberNetWorth(dao, accounts, allRows), proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") })
+        } }
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Glyph.Plus, "Add", onAdd)
@@ -301,6 +309,47 @@ fun HomeScreen(
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
+    }
+}
+
+/**
+ * The first thing on Home, set alone and centred: net worth, and under it the one line that says whether the ledger behind it has
+ * been checked against the banks' own statements. The figure opens net worth; the line opens the proof (or Statements, when there
+ * is nothing to prove yet). The bank-only change that used to sit here is gone: under net worth it read as a change in net worth.
+ */
+@Composable
+private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, openProof: () -> Unit, openStatements: () -> Unit) {
+    val c = LocalPb.current
+    Column(Modifier.fillMaxWidth().padding(top = PbSpace.s4, bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
+                .clickable(role = Role.Button, onClickLabel = "Open net worth", onClick = openNetWorth).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            T("Net worth", PbType.control, c.inkMuted)
+            Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
+            if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+        }
+        Gap(PbSpace.s1)
+        val (tone, text, open) = when (line) {
+            is Proof.Line.AddsUp -> Triple(ProofTone.Ok,
+                (if (line.covered == line.of) "Adds up to your bank statements" else "${line.covered} of ${line.of} accounts add up") + " · to ${line.to.short()}", openProof)
+            is Proof.Line.Off -> Triple(ProofTone.Off, "${line.bank}, ${line.month} is off" + (line.gapMinor?.takeIf { it != 0L }?.let { " by ${Money.plain(it, paise = it % 100 != 0L)}" } ?: ""), openProof)
+            is Proof.Line.Locked -> Triple(ProofTone.Off, if (line.count == 1) "1 statement needs its password" else "${line.count} statements need their password", openStatements)
+            Proof.Line.NotChecked -> Triple(ProofTone.Unknown, "Not checked against a statement yet", openStatements)
+        }
+        Row(
+            Modifier.heightIn(min = PbSpace.s8).clip(CircleShape).clickable(role = Role.Button, onClickLabel = if (open === openProof) "See how it adds up" else "Open Statements", onClick = open)
+                .padding(horizontal = PbSpace.s3),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2),
+        ) {
+            // The mark grows with the text, so at large text sizes it still reads as part of the line.
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+            ProofMark(tone, 20.dp * scale)
+            // Centred like the figure above it, so a line that wraps at large text still sits under the figure.
+            T(text, PbType.control.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), when (tone) { ProofTone.Ok -> c.ink; ProofTone.Off -> c.stale; ProofTone.Unknown -> c.inkMuted }, Modifier.weight(1f, fill = false), maxLines = 2)
+            LineIcon(Glyph.Chevron, c.inkFaint, 16.dp)
+        }
     }
 }
 
