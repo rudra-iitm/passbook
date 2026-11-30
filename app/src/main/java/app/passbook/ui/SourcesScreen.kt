@@ -143,6 +143,7 @@ private fun rememberSourcesDao(): SourcesDao {
     return remember(app) { app.db.sourcesDao() }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesScreen(
     dao: PassbookDao, status: GmailStatus, onSync: () -> Unit, openSender: (String) -> Unit,
@@ -178,6 +179,8 @@ fun SourcesScreen(
     val startDay by app.passbook.sync.SyncStart.day.collectAsStateWithLifecycle()
     var askingStart by remember { mutableStateOf(false) }
     val firstConnect = count == 0 && !needsApproval && view !is SyncView.Failed
+    val extraAccounts by app.passbook.sync.GmailAccounts.extra.collectAsStateWithLifecycle()
+    var accountsSheet by remember { mutableStateOf(false) }
     val readAgain = { if (!busy) { tapped = true; onReadAgain() } }
 
     Screen(c.toneSources, "Sources", root = true) {
@@ -235,6 +238,11 @@ fun SourcesScreen(
                 Rule()
                 ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
                     leading = { IconTile(Glyph.Scan, PbData.hues(c)[0]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                if (count > 0) {
+                    Rule()
+                    ValueRow("Gmail accounts", if (extraAccounts.isEmpty()) "One. Add another if your banks write to a second address." else "${extraAccounts.size + 1} accounts", onClick = { accountsSheet = true },
+                        leading = { IconTile(Glyph.Person, PbData.hues(c)[4]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                }
                 Rule()
                 ValueRow("Start from", startDay?.let { startFormat.format(it) } ?: "Not chosen: the last four months of mail", onClick = { askingStart = true },
                     leading = { IconTile(Glyph.Clock, PbData.hues(c)[2]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
@@ -244,6 +252,18 @@ fun SourcesScreen(
                         leading = { IconTile(Glyph.Mail, PbData.hues(c)[3]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 }
             }
+        }
+    }
+    if (accountsSheet) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { accountsSheet = false }, containerColor = c.surface, contentColor = c.ink) {
+        Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
+            T("Gmail accounts", PbType.section)
+            Gap(PbSpace.s1)
+            T("The account you first connected is always read. Others are read after it on every sync, each with its own approval, into the same ledger.", PbType.body, c.inkMuted)
+            Gap(PbSpace.s3)
+            extraAccounts.forEach { email -> Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8), verticalAlignment = Alignment.CenterVertically) { T(email, PbType.body, modifier = Modifier.weight(1f), maxLines = 1); QuietButton("Remove", { app.passbook.sync.GmailAccounts.remove(context, email) }, danger = true) } }
+            if (extraAccounts.isNotEmpty()) T("Removing an account stops new mail being read from it. Mail already stored stays in the ledger.", PbType.caption, c.inkMuted)
+            Gap(PbSpace.s3)
+            PrimaryButton("Add another Gmail account", { accountsSheet = false; app.passbook.sync.GmailAccounts.ask?.invoke() })
         }
     }
     if (askingStart) StartFromSheet(startDay, connecting = firstConnect, onDismiss = { askingStart = false }) { picked ->

@@ -32,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import app.passbook.ErrorLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -173,7 +174,7 @@ object SyncWork {
                 // Give the queue observer a moment to report the new work before "starting" is dropped, so the screen never blinks back to idle.
                 if (shown) Thread.sleep(HANDOVER_MS)
             } catch (e: Exception) {
-                android.util.Log.w("Passbook", "Sync could not be queued: ${e.javaClass.simpleName}")
+                android.util.Log.w("Passbook", "Sync could not be queued: ${e.javaClass.simpleName}").also { ErrorLog.note("Sync could not be queued", e) }
             } finally {
                 if (shown) SyncState.requested.update { (it - 1).coerceAtLeast(0) }
             }
@@ -253,7 +254,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: CancellationException) {
             throw e   // replaced by a newer request or stopped by the system; the finally below clears the working state
         } catch (e: Exception) {
-            android.util.Log.w("Passbook", "Sync stopped: ${e.javaClass.simpleName}")
+            android.util.Log.w("Passbook", "Sync stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Sync stopped", e) }
             publish(SyncOutcome(System.currentTimeMillis(), fetch, failure = "The sync stopped unexpectedly.", failureDetail = "Nothing was lost; the stored emails are unchanged. (${e.javaClass.simpleName})"))
             return Result.failure()
         } finally {
@@ -303,7 +304,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             SyncState.phase.value = null
             listOfNotNull(moved, held).distinct().joinToString(" ").ifEmpty { null }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            android.util.Log.w("Passbook", "Statements stopped: ${e.javaClass.simpleName}")
+            android.util.Log.w("Passbook", "Statements stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Statements stopped", e) }
             "Statements could not be processed (${e.javaClass.simpleName})."
         }
         val statements = try { Statements.forLedger(sdao) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
@@ -316,7 +317,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (rebuilt != null && rebuilt.unsettled.isNotEmpty()) {
             val shown = SyncState.reader.value
             val placed = try { app.passbook.ai.PayeeJudge.run(dao, rebuilt.unsettled, rebuilt.settled) { done, total -> SyncState.reader.value = Pipeline.Status.Working(done, total, "on-device Gemini") } }
-                catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Payee judge stopped: ${e.javaClass.simpleName}"); 0 }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Payee judge stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Payee judge stopped", e) }; 0 }
             SyncState.reader.value = shown
             if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext)) } ?: rebuilt
         }
@@ -363,7 +364,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             app.passbook.ui.BudgetStore.load(applicationContext)
             Notices.post(applicationContext, rows, rows.filter { it.cashflowMonth == month && it.amountMinor < 0 && it.categoryKind != "transfer" && it.categoryKind != "income" && it.categorySource != "transfer" }.sumOf { -it.amountMinor },
                 month, SyncState.lastSyncAt.value, failing = !outcome.ok)
-        } catch (e: Exception) { android.util.Log.w("Passbook", "Notices not posted: ${e.javaClass.simpleName}") }
+        } catch (e: Exception) { android.util.Log.w("Passbook", "Notices not posted: ${e.javaClass.simpleName}").also { ErrorLog.note("Notices not posted", e) } }
         SyncState.outcome.value = outcome
     }
 
@@ -388,7 +389,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).build()
         suspend fun authorize(): String? = Identity.getAuthorizationClient(applicationContext).authorize(request).await().takeUnless { it.hasResolution() }?.accessToken
         var token = try { authorize() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            android.util.Log.w("Passbook", "Gmail authorisation could not be asked for: ${e.javaClass.simpleName}")
+            android.util.Log.w("Passbook", "Gmail authorisation could not be asked for: ${e.javaClass.simpleName}").also { ErrorLog.note("Gmail authorisation could not be asked for", e) }
             return if (periodic) { SyncState.gmail.value = GmailStatus.Idle; Fetched(quiet = true) }
             else failed("Google sign-in could not be reached.", "Nothing was fetched. Emails already stored were still read. Try again in a few minutes.")
         }
@@ -418,8 +419,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // Statement PDFs are a bonus on top of the alerts: a failure here never fails the sync.
             SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding)
             try { Statements.fetch(applicationContext, live, (applicationContext as PassbookApp).statements.dao(), days = back) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Finding, done, total) } }
-            catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Statement fetch stopped: ${e.javaClass.simpleName}") }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Statement fetch stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Statement fetch stopped", e) } }
             finally { SyncState.phase.value = null }
+            // Any further Gmail accounts, each with its own approval. They add mail to the same ledger; one failing does not stop the rest.
+            for (email in GmailAccounts.list(applicationContext)) try {
+                val other = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).setAccount(android.accounts.Account(email, "com.google")).build()
+                val t = Identity.getAuthorizationClient(applicationContext).authorize(other).await().takeUnless { it.hasResolution() }?.accessToken
+                if (t == null) { ErrorLog.note("A second Gmail account needs approving again", note = "Open Sources and add it once more."); continue }
+                if (back == null) Gmail.sync(t, dao) else Gmail.sync(t, dao, days = back, max = SyncStart.maxEmails(back))
+                Statements.fetch(applicationContext, t, (applicationContext as PassbookApp).statements.dao(), days = back)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { ErrorLog.note("A second Gmail account was not read", e) }
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastSyncAt", now).putBoolean("needsApproval", false).apply()
             SyncState.lastSyncAt.value = now; SyncState.needsApproval.value = false
@@ -430,7 +439,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (e.code == 403) failed("Gmail asked the app to slow down (403).", "Some emails were fetched; the rest will come at the next sync. If nothing ever arrives, check that the Gmail API is enabled for this app's Google project.")
             else failed("Gmail could not be read (${e.code}).", "Emails already stored were still read. Try again in a few minutes.")
         } catch (e: java.io.IOException) {
-            android.util.Log.w("Passbook", "Gmail sync stopped: ${e.javaClass.simpleName}")
+            android.util.Log.w("Passbook", "Gmail sync stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Gmail sync stopped", e) }
             if (periodic) {
                 // A dropped connection in the background is not news; the next run is at most half an hour away.
                 SyncState.gmail.value = GmailStatus.Idle
@@ -454,7 +463,7 @@ fun loadSyncState(context: Context) {
         try {
             WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(SyncWork.NOW).collect { infos -> SyncState.queued.value = SyncWork.active(infos).firstOrNull() }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            android.util.Log.w("Passbook", "Sync queue cannot be followed: ${e.javaClass.simpleName}")
+            android.util.Log.w("Passbook", "Sync queue cannot be followed: ${e.javaClass.simpleName}").also { ErrorLog.note("Sync queue cannot be followed", e) }
         }
     }
 }

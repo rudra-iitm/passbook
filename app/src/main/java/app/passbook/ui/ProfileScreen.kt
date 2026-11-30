@@ -183,7 +183,8 @@ fun ProfileScreen(
         }
         group("Keeping it right") {
             SettingRow(Glyph.Person, "Payees", "", { open("payees") })
-            SettingRow(Glyph.Info, "Ledger health", "", { open("health") }, last = true)
+            SettingRow(Glyph.Info, "Ledger health", "", { open("health") })
+            SettingRow(Glyph.Doc, "Activity log", "", { open("log") }, last = true)
         }
         group("Safekeeping") {
             SettingRow(Glyph.Copy, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)

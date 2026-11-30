@@ -97,6 +97,7 @@ class PassbookApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ErrorLog.install(this)
         demo = getSharedPreferences(APP_PREFS, MODE_PRIVATE).getBoolean("demo", false)
         // Gemini Nano answers only for the app in front; this is how the rest of the app knows whether that is us.
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -114,6 +115,7 @@ class PassbookApp : Application() {
         app.passbook.ui.Profile.load(this)
         app.passbook.ui.AppLock.onCreate()
         app.passbook.ui.BudgetStore.load(this)
+        app.passbook.sync.GmailAccounts.load(this)
         app.passbook.ui.DriftStore.load(this)
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
         SyncWork.schedule(this)
@@ -130,6 +132,29 @@ class MainActivity : ComponentActivity() {
     private var hasKey by mutableStateOf(false)
 
     /** Shown by Google when it needs the user to approve read-only Gmail access. */
+    // ---- A further Gmail account: Google's chooser names it, then it is approved like the first. ----
+    private var adding: String? = null
+    private val consentExtra = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val email = adding; adding = null
+        val ok = try { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data).accessToken != null } catch (e: ApiException) { false }
+        if (ok && email != null) { app.passbook.sync.GmailAccounts.add(this, email); SyncWork.now(this, fetch = true) }
+    }
+    private val chooseAccount = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val email = app.passbook.sync.GmailAccounts.clean(result.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)) ?: return@registerForActivityResult
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).setAccount(android.accounts.Account(email, "com.google")).build()
+        Identity.getAuthorizationClient(this).authorize(request)
+            .addOnSuccessListener { r ->
+                val pending = r.pendingIntent
+                if (r.hasResolution() && pending != null) { adding = email; consentExtra.launch(IntentSenderRequest.Builder(pending.intentSender).build()) }
+                else if (r.accessToken != null) { app.passbook.sync.GmailAccounts.add(this, email); SyncWork.now(this, fetch = true) }
+            }
+            .addOnFailureListener { e -> ErrorLog.note("A second Gmail account could not be added", e) }
+    }
+    private fun addGmailAccount() {
+        val options = com.google.android.gms.common.AccountPicker.AccountChooserOptions.Builder().setAllowableAccountsTypes(listOf("com.google")).setAlwaysShowAccountPicker(true).build()
+        chooseAccount.launch(com.google.android.gms.common.AccountPicker.newChooseAccountIntent(options))
+    }
+
     private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         try {
             val token = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data).accessToken
@@ -142,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() { super.onStart(); app.passbook.ui.AppLock.onStart() }
     override fun onStop() { super.onStop(); app.passbook.ui.AppLock.onStop() }
+    override fun onDestroy() { app.passbook.sync.GmailAccounts.ask = null; super.onDestroy() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -160,6 +186,7 @@ class MainActivity : ComponentActivity() {
             "ledger" -> SyncState.step.value = app.passbook.sync.SyncStep.Updating
         }
         app.passbook.sync.SyncStart.load(this)
+        app.passbook.sync.GmailAccounts.ask = ::addGmailAccount
         hasKey = secrets.geminiKey != null
         setContent {
             val gmail by SyncState.gmail.collectAsState()
@@ -314,6 +341,7 @@ fun AppRoot(
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true } })
             }
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") }) }
+            composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
             composable("search") { app.passbook.ui.SearchScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }) }
             composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }

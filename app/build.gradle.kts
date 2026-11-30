@@ -49,7 +49,12 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.testLogging { showStandardStreams = true } } }
+    testOptions { unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.testLogging { showStandardStreams = true }
+            // `-PrecordShots` redraws the kept pictures; without it every screenshot test compares against them and fails on a difference.
+            it.systemProperty(if (project.hasProperty("recordShots")) "roborazzi.test.record" else "roborazzi.test.verify", "true")
+        } }
 }
 // Room writes each database version's exact schema here. The files are part of the source: migrations are checked against them.
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
@@ -83,4 +88,9 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Draws real screens on the JVM and compares them with pictures kept in src/test/snapshots.
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.26.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.26.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

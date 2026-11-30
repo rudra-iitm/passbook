@@ -61,7 +61,8 @@ fun Screen(
     Box(Modifier.fillMaxSize().background(c.bg).backdrop(tone, c)) {
         LazyColumn(
             // imePadding keeps a field being typed in above the keyboard; the bottom clearance is the floating bar plus the system's own bar.
-            Modifier.fillMaxSize().statusBarsPadding().imePadding(),
+            // On a tablet or a phone on its side the column keeps a readable width and sits in the middle; the backdrop still fills the screen.
+            Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).fillMaxSize().statusBarsPadding().imePadding(),
             contentPadding = PaddingValues(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s4,
                 bottom = BottomClearance + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(PbSpace.s3),
