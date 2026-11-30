@@ -119,6 +119,8 @@ class PassbookApp : Application() {
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
         SyncWork.schedule(this)
         app.passbook.backup.DriveBackup.schedule(this)
+        // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept.
+        app.passbook.backup.DriveBackup.discardDownload(this)
     }
 }
 

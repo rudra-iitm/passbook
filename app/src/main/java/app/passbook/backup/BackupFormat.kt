@@ -202,11 +202,16 @@ object DbFiles {
 
     /**
      * Called before a database is opened. If the file on disk is from an older schema version, the app is about to migrate it:
-     * a copy is kept first, so a migration that goes wrong can be undone by hand. One copy per database and version.
+     * a copy is kept first, so a migration that goes wrong can be undone by hand. Only the newest copy of each database is kept:
+     * every older one is a whole earlier ledger left lying in storage.
      */
     fun keepCopyBeforeUpgrade(db: File, currentVersion: Int, dir: File): File? {
         val onDisk = userVersion(db) ?: return null
         if (onDisk <= 0 || onDisk >= currentVersion) return null
-        return try { copyInto(db, dir, "${db.name}.v$onDisk") } catch (e: IOException) { null }   // a full disk must not stop the app opening
+        val copy = try { copyInto(db, dir, "${db.name}.v$onDisk") } catch (e: IOException) { null } ?: return null   // a full disk must not stop the app opening
+        val older = Regex(Regex.escape(db.name) + "\\.v[0-9]+(-wal|-shm)?")
+        val mine = family(copy).map { it.name }.toSet()
+        dir.listFiles().orEmpty().filter { older.matches(it.name) && it.name !in mine }.forEach { it.delete() }
+        return copy
     }
 }

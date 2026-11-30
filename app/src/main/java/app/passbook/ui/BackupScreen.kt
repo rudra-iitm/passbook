@@ -87,7 +87,7 @@ fun BackupScreen(onBack: () -> Unit) {
         try {
             val (m, refusal) = BackupRunner.inspect(app, uri, password)
             filePassword = password; locked = null
-            if (refusal != null) restoreError = refusal else chosen = uri to m
+            if (refusal != null) { restoreError = refusal; DriveBackup.discardDownload(app, uri) } else chosen = uri to m
         } catch (e: BackupCrypto.NeedsPassword) { locked = uri }
         catch (e: BackupCrypto.WrongPassword) { locked = uri; restoreError = e.message }
     }
@@ -181,14 +181,14 @@ fun BackupScreen(onBack: () -> Unit) {
 
     locked?.let { uri ->
         var draft by remember(uri) { mutableStateOf("") }
-        androidx.compose.material3.AlertDialog(onDismissRequest = { locked = null }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+        androidx.compose.material3.AlertDialog(onDismissRequest = { DriveBackup.discardDownload(app, uri); locked = null }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("This backup is locked", style = PbType.heading) },
             text = { Column { androidx.compose.material3.Text("Type the backup password that was set on the phone that made it.", style = PbType.body); Gap(PbSpace.s3); EntryField(draft, { draft = it }, "Backup password", secret = true) } },
             confirmButton = { QuietButton("Open", enabled = draft.isNotEmpty() && !reading, onClick = {
                 reading = true; restoreError = null
                 scope.launch { try { look(uri, draft) } catch (e: CancellationException) { throw e } catch (e: Exception) { restoreError = reason(e); locked = null } finally { reading = false } }
             }) },
-            dismissButton = { QuietButton("Cancel", onClick = { locked = null }) })
+            dismissButton = { QuietButton("Cancel", onClick = { DriveBackup.discardDownload(app, uri); locked = null }) })
     }
     if (settingPassword) {
         var draft by remember { mutableStateOf("") }
@@ -218,7 +218,7 @@ fun BackupScreen(onBack: () -> Unit) {
 
     chosen?.let { (uri, m) ->
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { if (!restoring) chosen = null },
+            onDismissRequest = { if (!restoring) { DriveBackup.discardDownload(app, uri); chosen = null } },
             containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("Replace what is on this phone?", style = PbType.heading) },
             text = {
@@ -261,7 +261,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     }
                 })
             },
-            dismissButton = { QuietButton("Cancel", enabled = !restoring, onClick = { chosen = null }) },
+            dismissButton = { QuietButton("Cancel", enabled = !restoring, onClick = { DriveBackup.discardDownload(app, uri); chosen = null }) },
         )
     }
 

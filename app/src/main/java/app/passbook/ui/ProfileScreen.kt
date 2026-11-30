@@ -46,6 +46,7 @@ import app.passbook.data.PassbookDao
 import app.passbook.statements.StatementDoc
 import app.passbook.sync.SyncState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /** The one thing the app keeps about its owner: the name to show. Stored in preferences on this phone only. */
 object Profile {
@@ -189,7 +190,8 @@ fun ProfileScreen(
         }
         group("Safekeeping") {
             SettingRow(Glyph.Copy, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
-            SettingRow(Glyph.Doc, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last = true)
+            SettingRow(Glyph.Doc, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments)
+            SettingRow(Glyph.Info, "Delete all my data", "", { sheet = "wipe" }, last = true)
         }
         group("App") {
             SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
@@ -225,6 +227,21 @@ fun ProfileScreen(
                     T("App lock", PbType.section)
                     T("This phone has no screen lock. Set a PIN, pattern or fingerprint in the phone's settings first; Passbook uses that and keeps no password of its own.", PbType.body, c.inkMuted)
                     PrimaryButton("OK", { sheet = null })
+                }
+                "wipe" -> {
+                    // Two steps: the sheet says what goes, and the button works only once the word is typed.
+                    var typed by remember { mutableStateOf("") }
+                    var wiping by remember { mutableStateOf(false) }
+                    T("Delete all my data", PbType.section)
+                    T("Everything Passbook holds on this phone is deleted: emails and what was read from them, transactions, rules, bills, budgets, goals, statements and their PDFs, documents, the copies kept before restores and updates, the Gemini key, statement passwords and the backup password. Google is asked to withdraw the Gmail and Drive access you gave. Passbook then starts again as if newly installed.", PbType.body)
+                    T("This cannot be undone. Backup files you saved elsewhere or in Google Drive are not touched; delete those yourself if you want them gone.", PbType.body, c.inkMuted)
+                    EntryField(typed, { typed = it }, "Type DELETE to confirm")
+                    QuietButton(if (wiping) "Deleting…" else "Delete everything", danger = true, enabled = !wiping && typed.trim() == "DELETE", onClick = {
+                        wiping = true
+                        // Not tied to this screen: once begun it runs to the restart.
+                        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) { Wipe.everything(host) }
+                    })
                 }
                 "name" -> {
                     var draft by remember { mutableStateOf(name) }

@@ -223,6 +223,7 @@ object BackupRunner {
             m
         } finally {
             work.deleteRecursively()
+            DriveBackup.discardDownload(app, uri)   // a backup brought down from Drive is not kept once it has been used
             if (!swapped) SyncState.lock.unlock()
         }
     }

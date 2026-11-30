@@ -133,4 +133,15 @@ class BackupFormatTest {
         assertEquals("passbook.db.v6", copy.name)
         assertArrayEquals(db.readBytes(), copy.readBytes())
         assertEquals("wal", File(copy.path + "-wal").readText())
+    }
+
+    @Test fun `only the newest copy from before an upgrade is kept`() {
+        val db = tmp.newFile("passbook.db").apply { writeBytes(fakeDb(5)) }
+        val other = tmp.newFile("statements.db").apply { writeBytes(fakeDb(4)) }
+        val keep = File(tmp.root, "backups/before-upgrade")
+        DbFiles.keepCopyBeforeUpgrade(db, 6, keep)
+        DbFiles.keepCopyBeforeUpgrade(other, 5, keep)
+        db.writeBytes(fakeDb(6)); File(keep, "passbook.db.v5-wal").writeText("wal")
+        DbFiles.keepCopyBeforeUpgrade(db, 7, keep)
+        assertEquals(listOf("passbook.db.v6", "statements.db.v4"), keep.list()!!.sorted())
     }}
