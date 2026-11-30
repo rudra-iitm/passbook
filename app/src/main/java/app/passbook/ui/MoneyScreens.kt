@@ -49,7 +49,7 @@ object TxnExtras {
     private const val PREFS = "passbook-extras"
     data class Extra(val note: String = "", val tags: List<String> = emptyList(), val owedBy: String = "", val owedMinor: Long = 0, val settled: Boolean = false) {
         val owing: Boolean get() = owedMinor > 0 && !settled
-        val empty: Boolean get() = note.isEmpty() && tags.isEmpty() && owedMinor <= 0
+        val empty: Boolean get() = note.isEmpty() && tags.isEmpty() && owedMinor <= 0 && owedBy.isEmpty()   // a name typed before its amount is kept
     }
     val all = MutableStateFlow<Map<Long, Extra>>(emptyMap())
 
