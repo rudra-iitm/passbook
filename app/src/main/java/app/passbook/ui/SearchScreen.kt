@@ -47,11 +47,21 @@ fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
     val documents by remember(host) { host.db.documentDao().all() }.collectAsStateWithLifecycle(emptyList())
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
     var text by rememberSaveable { mutableStateOf("") }
-    val found = remember(text, rows, bills, documents, extras) { Finder.search(text, rows, extras, bills, documents) }
+    // The search runs off the main thread, a moment after typing pauses, so each key press stays instant however large the
+    // ledger. Until the new results arrive the last ones stay on screen rather than the page going blank.
+    var results by remember { mutableStateOf<Pair<String, Finder.Found>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(text, rows, bills, documents, extras) {
+        if (text.isBlank()) { results = null; return@LaunchedEffect }
+        if (results != null) kotlinx.coroutines.delay(150)
+        val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Finder.search(text, rows, extras, bills, documents) }
+        results = text to f
+    }
+    val found = results?.second
 
     Screen(c.toneTxn, "Search", root = false, onBack = onBack) {
         item(key = "field") { SearchField(text, { text = it }) }
         if (text.isBlank()) { item(key = "hint") { T("Search payees, amounts, categories, your notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
+        if (found == null) return@Screen
         if (found.empty) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }
         if (found.tags.isNotEmpty()) {
             section("Tags")
