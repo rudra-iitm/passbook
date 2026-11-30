@@ -114,4 +114,25 @@ class InsightsTest {
         val b = row(LocalDate.of(2026, 3, 16), -89, "Stream Play").copy(payeeRaw = "Stream Pl", mode = "MANDATE")
         assertEquals(2, Recurring.find(listOf(a, b), outgoing = true, today = LocalDate.of(2026, 3, 20), zone = zone).single().count)
     }
+
+    private fun goal(id: Long, rupees: Long, month: Int, account: Long = 0, saved: Long? = null) = GoalStore.Goal(id, "g$id", rupees * 100, LocalDate.of(2027, month, 28), account, saved?.times(100))
+
+    @Test fun theBalanceIsSharedAcrossGoalsEarliestFirstAndNeverCountedTwice() {
+        val goals = listOf(goal(1, 300_000, 11), goal(2, 85_000, 2), goal(3, 270_000, 3), goal(4, 275_000, 8))
+        val shares = GoalStore.allocate(goals) { 345_000_00 }
+        assertEquals(85_000_00L, shares[2]); assertEquals(260_000_00L, shares[3]); assertEquals(0L, shares[4]); assertEquals(0L, shares[1])
+        assertEquals(345_000_00L, shares.values.sum())
+    }
+
+    @Test fun anAmountTheOwnerTypedIsUsedAndComesOutOfWhatIsLeftForTheRest() {
+        val goals = listOf(goal(1, 100_000, 2), goal(2, 200_000, 3, saved = 150_000), goal(3, 500_000, 9))
+        val shares = GoalStore.allocate(goals) { 300_000_00 }
+        assertEquals(100_000_00L, shares[1]); assertEquals(150_000_00L, shares[2]); assertEquals(50_000_00L, shares[3])
+    }
+
+    @Test fun aGoalTiedToOneAccountDrawsOnlyOnThatAccount() {
+        val goals = listOf(goal(1, 100_000, 2, account = 7), goal(2, 400_000, 3))
+        val shares = GoalStore.allocate(goals) { id -> if (id == 7L) 30_000_00 else 300_000_00 }
+        assertEquals(30_000_00L, shares[1]); assertEquals(270_000_00L, shares[2])
+    }
 }
