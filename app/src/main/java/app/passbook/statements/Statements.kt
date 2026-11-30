@@ -217,10 +217,25 @@ $part
      * Reads up to [max] opened statements with Gemini. Returns how many were read and, if the cloud gave up, why.
      * A statement the cloud could not get to stays as it is and is tried again on the next run.
      */
-    suspend fun read(dao: StatementDao, key: String?, model: String, max: Int = 6, onPart: (fraction: Float, name: String) -> Unit = { _, _ -> }, onProgress: (String) -> Unit = {}): Pair<Int, String?> {
+    /**
+     * Why opened statements are not being read, in words for the place statements are listed; null when they will be read at the next sync.
+     * Statements are read only by Gemini cloud, so without a key, or with sending them switched off, they wait.
+     */
+    fun notReadWhy(hasKey: Boolean, sendStatements: Boolean): String? = when {
+        !hasKey -> "Not read: statements are read by Gemini cloud, and no Gemini key is saved."
+        !sendStatements -> "Not read: \"Send statements to Gemini cloud\" is off in the email reader's settings."
+        else -> null
+    }
+
+    /**
+     * [sendToCloud] is the owner's "Send statements to Gemini cloud" setting. Off, nothing here sends anything: the statements stay
+     * opened and waiting, and the answer says why.
+     */
+    suspend fun read(dao: StatementDao, key: String?, model: String, sendToCloud: Boolean, max: Int = 6, onPart: (fraction: Float, name: String) -> Unit = { _, _ -> }, onProgress: (String) -> Unit = {}): Pair<Int, String?> {
         val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind != HOLDINGS }.sortedByDescending { it.receivedAt }.take(max)
         if (todo.isEmpty()) return 0 to null
-        if (key.isNullOrBlank()) return 0 to "Statements are waiting for a Gemini key."
+        notReadWhy(!key.isNullOrBlank(), sendToCloud)?.let { return 0 to it }
+        if (key.isNullOrBlank()) return 0 to null
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
         var done = 0
         for (doc in todo) {
@@ -286,9 +301,10 @@ $part
     }
 
     /** Reads opened holdings statements: what is held, how much, and the statement's value for each line. */
-    suspend fun readHoldings(dao: StatementDao, key: String?, model: String, onProgress: (String) -> Unit = {}): String? {
+    suspend fun readHoldings(dao: StatementDao, key: String?, model: String, sendToCloud: Boolean, onProgress: (String) -> Unit = {}): String? {
         val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind == HOLDINGS }.sortedByDescending { it.receivedAt }.take(3)
         if (todo.isEmpty() || key.isNullOrBlank()) return null
+        if (!sendToCloud) return notReadWhy(hasKey = true, sendStatements = false)
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
         for (doc in todo) {
             val text = doc.text!!.replace('\u000C', '\n')
@@ -367,8 +383,8 @@ ${text.take(30000)}
      * Holdings AMFI does not list (shares, mostly) keep the statement's abbreviation. Gemini is asked to write those names out in full;
      * an answer is used only if it plausibly expands the printed name. Returns how many were named.
      */
-    suspend fun nameHoldings(context: Context, dao: StatementDao, key: String?, model: String): Int {
-        if (key.isNullOrBlank()) return 0
+    suspend fun nameHoldings(context: Context, dao: StatementDao, key: String?, model: String, sendToCloud: Boolean): Int {
+        if (key.isNullOrBlank() || !sendToCloud) return 0   // what is held is statement data too
         val missing = dao.latestHoldingsNow().filter { it.isin !in HoldingNames.names.value }
         if (missing.isEmpty()) return 0
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()

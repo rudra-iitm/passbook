@@ -109,6 +109,8 @@ class PassbookApp : Application() {
         loadSyncState(this)
         app.passbook.statements.HoldingNames.load(this)
         app.passbook.ui.Profile.load(this)
+        // Before any sync is scheduled: settles, once, whether statements go to Gemini cloud (see GeminiConsent.firstStatements).
+        app.passbook.ai.GeminiConsent.load(this)
         app.passbook.ui.AppLock.onCreate()
         app.passbook.ui.BudgetStore.load(this)
         app.passbook.ui.HeldValues.load(this)

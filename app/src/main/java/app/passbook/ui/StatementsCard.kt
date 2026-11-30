@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
+import app.passbook.ai.GeminiConsent
 import app.passbook.ai.Secrets
 import app.passbook.gmail.Institutions
 import app.passbook.statements.StatementDoc
@@ -53,6 +54,9 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
     val docs by androidx.compose.runtime.remember(dao) { dao.docs() }.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var showAll by remember { mutableStateOf(full) }
+    // Opened statements are read only by Gemini cloud; when that cannot happen, each one says why instead of "waiting".
+    val sendOn by GeminiConsent.statements.collectAsStateWithLifecycle()
+    val heldBack = remember(sendOn) { Statements.notReadWhy(Secrets(app).geminiKey != null, sendOn) }
     val real = docs.filter { it.filename.isNotEmpty() }
     // The Statements page with nothing found yet says so as a page, not as a nearly empty card.
     if (full && real.isEmpty()) { EmptyState(Glyph.Doc, "No statements yet", "Statement emails with a PDF attached are picked up at the next sync, opened on this phone and checked against their own totals.", PbData.hues(c)[1]); return }
@@ -71,7 +75,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
             InfoButton("Statements", listOf(
                 "PDFs your banks and Groww email you are opened on this phone, read by Gemini and checked against their own text.",
                 "“Adds up” means the opening balance plus every row equals the closing balance printed on the statement.",
-                "A PDF and its password never leave the phone; only the statement's text goes to Gemini.",
+                "A PDF and its password never leave the phone. The statement's text goes to Gemini cloud only while \"Send statements to Gemini cloud\" is on in the email reader's settings.",
             ))
         }
         if (real.isEmpty()) {
@@ -112,7 +116,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false) {
                         val line = when (d.status) {
                             StatementDoc.READ -> if (d.accountKind == Statements.HOLDINGS) listOfNotNull(d.periodTo?.let { "As on " + LocalDate.parse(it).format(dayMonthYear) }, "${d.rows} holdings").joinToString(" · ")
                                 else listOfNotNull(period(d), "${d.rows} rows").joinToString(" · ")
-                            StatementDoc.TEXT -> "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
+                            StatementDoc.TEXT -> if (heldBack != null) "Opened · ${d.pages} pages · $heldBack" else "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
                             StatementDoc.LOCKED -> "Received ${Dates.shortDateTime(d.receivedAt)} · locked"
                             StatementDoc.WRONG -> "Received ${Dates.shortDateTime(d.receivedAt)} · password did not work"
                             else -> "Received ${Dates.shortDateTime(d.receivedAt)}"
