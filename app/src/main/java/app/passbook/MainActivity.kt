@@ -233,9 +233,15 @@ class MainActivity : ComponentActivity() {
             // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
             // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
             if ((application as PassbookApp).demo) {
-                val seeded = (application as PassbookApp).db.withTransaction { FakeData.seedIfEmpty(dao) }
-                // The sample statements live in the sample statements file, written once the ledger they describe is in place.
                 val sdao = (application as PassbookApp).statements.dao()
+                // The two sample files are written one after the other. A sample ledger left without its statements (the app was
+                // closed between the two writes) is made again whole, so the sample never claims statements it does not have.
+                val orphaned = dao.txnCount() > 0 && sdao.allDocs().isEmpty()
+                val seeded = (application as PassbookApp).db.withTransaction {
+                    if (orphaned) { dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys() }
+                    FakeData.seedIfEmpty(dao)
+                }
+                // The sample statements live in the sample statements file, written once the ledger they describe is in place.
                 if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
             }
             // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
@@ -375,6 +381,7 @@ fun AppRoot(
             composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 app.passbook.ui.AccountScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openProof = { go("proof/$it") })
             }
+            composable("accounts") { app.passbook.ui.AccountsScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }) }
             composable("cards") {
                 app.passbook.ui.CardsScreen(dao, onBack = { nav.popBackStack() }, openCard = { go("card/$it") })
             }

@@ -159,7 +159,7 @@ fun ProfileScreen(
             }
         }
         group("Your money") {
-            SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), openNetWorth, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+            SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), { open("accounts") }, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
             SettingRow(Glyph.CardIcon, "Cards", cards.size.toString(), openCards, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
             SettingRow(Glyph.Chart, "Investments", if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest)
             SettingRow(Glyph.Bell, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
@@ -211,8 +211,10 @@ fun ProfileScreen(
                 else askNotices.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             })
             SettingRow(Glyph.Search, "Merchant logos", if (logosOn) "From the internet" else "Off", { Profile.setWebLogos(context, !logosOn) })
-            SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" })
-            SettingRow(Glyph.Hourglass, "How a sync works", "", openPreview, last = true)
+            // The stage-by-stage preview is a developer's tool with test chips, so only a debuggable build lists it, and says so.
+            val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
+            SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" }, last = !debuggable)
+            if (debuggable) SettingRow(Glyph.Hourglass, "Sync stages (developer preview)", "", openPreview, last = true)
         }
         item(key = "foot") {
             Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) {

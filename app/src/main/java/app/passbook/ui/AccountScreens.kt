@@ -28,6 +28,38 @@ private val kindWords = setOf("card", "savings", "current", "salary", "account")
 internal fun bankOf(a: Account): String = Brands.bank(a.name)?.name ?: a.name.trim().split(" ").dropLastWhile { it.lowercase() in kindWords }.joinToString(" ").ifEmpty { a.name }
 internal fun accountLine(a: Account): String = (if (a.kind == "card") "Card" else "Account") + if (a.masked.isNotEmpty()) " ··${a.masked}" else ""
 
+/**
+ * Every bank account, opened from Profile's "Accounts": each with its balance and whether its statements add up, each opening its
+ * own page. Cards have a page of their own.
+ */
+@Composable
+fun AccountsScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> Unit) {
+    val c = LocalPb.current
+    val loaded by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<Account>?>(null)
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp
+    val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
+    Screen(c.toneHome, "Accounts", root = false, onBack = onBack) {
+        val banks = loaded?.filter { it.kind == "bank" } ?: run { pageSkeleton(); return@Screen }
+        if (banks.isEmpty()) { item(key = "none") { EmptyState(Glyph.Bank, "No accounts yet", "A bank account appears here once one of its alerts or statements has been read.", c.gain) }; return@Screen }
+        item(key = "list") {
+            Card(padded = false) {
+                banks.forEachIndexed { i, a ->
+                    if (i > 0) Rule(Modifier.padding(start = 68.dp))
+                    val mine = Proof.docsFor(a, docs); val to = Proof.addsUpTo(a, docs)
+                    ValueRow(bankOf(a), accountLine(a) + " · " + when {
+                        mine.any { it.balanced == false } -> "a statement does not add up"
+                        to != null -> "adds up to ${to.short()}"
+                        else -> "no statement yet"
+                    }, onClick = { openAccount(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+                        if (a.balanceMinor != null) Amount(a.balanceMinor, PbType.rowAmount, showPaise = false) else T("Not known", PbType.caption, c.inkMuted)
+                        LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+                    })
+                }
+            }
+        }
+    }
+}
+
 /** How far back the balance line reaches. */
 private enum class Reach(val label: String, val days: Long?) { Month("M", 30), Quarter("3M", 90), All("All time", null) }
 

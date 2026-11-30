@@ -212,7 +212,9 @@ fun HomeScreen(
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Glyph.Plus, "Add", onAdd)
-                QuickAction(Glyph.List, "Activity", openLedger)
+                // It opens the review queue, so it is named for that. Transactions already have their own tab in the bar below;
+                // what had no way in from here was the list of rows waiting for a category or a payee.
+                QuickAction(Glyph.List, "Review", openLedger)
                 QuickAction(Glyph.Bell, "Bills", openBills)
                 // Sync has its own tab in the bar below; this place goes to the month's budget.
                 QuickAction(Glyph.Chart, "Budget", openBudget)
