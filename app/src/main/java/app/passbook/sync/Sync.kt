@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -355,6 +356,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun publish(outcome: SyncOutcome) {
         saveOutcome(applicationContext, outcome)
         app.passbook.ui.PassbookWidget.refresh(applicationContext)
+        // Notices are a convenience on top of the sync; whatever goes wrong here must never fail it.
+        try {
+            val rows: List<app.passbook.data.TxnRow> = kotlinx.coroutines.runBlocking { (applicationContext as PassbookApp).db.dao().allTxns().first() }
+            val month = app.passbook.ui.Dates.monthKey(app.passbook.ui.Dates.currentMonth())
+            app.passbook.ui.BudgetStore.load(applicationContext)
+            Notices.post(applicationContext, rows, rows.filter { it.cashflowMonth == month && it.amountMinor < 0 && it.categoryKind != "transfer" && it.categoryKind != "income" && it.categorySource != "transfer" }.sumOf { -it.amountMinor },
+                month, SyncState.lastSyncAt.value, failing = !outcome.ok)
+        } catch (e: Exception) { android.util.Log.w("Passbook", "Notices not posted: ${e.javaClass.simpleName}") }
         SyncState.outcome.value = outcome
     }
 

@@ -1,0 +1,74 @@
+package app.passbook.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.PassbookApp
+import app.passbook.bills.Bill
+import app.passbook.data.Document
+import app.passbook.data.PassbookDao
+import app.passbook.data.TxnRow
+
+/** One search over everything the app holds, apart from the screen so it is tested. Every word typed must be found. */
+object Finder {
+    class Found(val payees: List<PayeeGroup>, val txns: List<TxnRow>, val bills: List<Bill>, val documents: List<Document>) {
+        val empty: Boolean get() = payees.isEmpty() && txns.isEmpty() && bills.isEmpty() && documents.isEmpty()
+    }
+
+    private fun words(text: String) = text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    private fun has(hay: String, words: List<String>) = hay.lowercase().let { h -> words.all { h.contains(it) } }
+
+    fun search(text: String, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, bills: List<Bill>, documents: List<Document>): Found {
+        val w = words(text)
+        if (w.isEmpty()) return Found(emptyList(), emptyList(), emptyList(), emptyList())
+        val q = LedgerQuery(text)
+        return Found(
+            Payees.groups(rows).filter { has(it.name + " " + it.key, w) }.take(6),
+            rows.filter { r -> q.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) }.take(30),
+            bills.filter { has(it.name, w) }.take(6),
+            documents.filter { has(it.title + " " + it.kind + " " + (it.note ?: ""), w) }.take(6),
+        )
+    }
+}
+
+/** Search across payees, transactions (including your notes and tags), bills and documents. */
+@Composable
+fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
+    val c = LocalPb.current
+    val host = LocalContext.current.applicationContext as PassbookApp
+    val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    val bills by remember(host) { host.db.billsDao().bills() }.collectAsStateWithLifecycle(emptyList())
+    val documents by remember(host) { host.db.documentDao().all() }.collectAsStateWithLifecycle(emptyList())
+    val extras by TxnExtras.all.collectAsStateWithLifecycle()
+    var text by rememberSaveable { mutableStateOf("") }
+    val found = remember(text, rows, bills, documents, extras) { Finder.search(text, rows, extras, bills, documents) }
+
+    Screen(c.toneTxn, "Search", root = false, onBack = onBack) {
+        item(key = "field") { SearchField(text, { text = it }) }
+        if (text.isBlank()) { item(key = "hint") { T("Search payees, amounts, categories, your notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
+        if (found.empty) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }
+        if (found.payees.isNotEmpty()) {
+            section("Payees")
+            item(key = "payees") { Card(padded = false) { found.payees.forEachIndexed { i, g -> if (i > 0) Rule()
+                ValueRow(brandAlias(g.name) ?: g.name, (if (g.rows.size == 1) "1 payment" else "${g.rows.size} payments") + " · " + Money.plain(g.totalMinor), onClick = { open("txn/${g.rows.first().id}") },
+                    leading = { Logo(Brands.merchant(g.name), fallback = g.name) }, trailing = { g.categoryName?.let { Chip(it) } }) } } }
+        }
+        if (found.bills.isNotEmpty()) {
+            section("Bills")
+            item(key = "bills") { Card(padded = false) { found.bills.forEachIndexed { i, b -> if (i > 0) Rule(); ValueRow(b.name, Money.plain(b.expectedAmountMinor) + " · " + b.cadence, onClick = { open("bill/${b.id}") }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint) }) } } }
+        }
+        if (found.documents.isNotEmpty()) {
+            section("Documents")
+            item(key = "docs") { Card(padded = false) { found.documents.forEachIndexed { i, d -> if (i > 0) Rule(); ValueRow(d.title, d.kind, onClick = { open("documents") }, leading = { IconTile(Glyph.Doc, PbData.hues(c)[1]) }) } } }
+        }
+        if (found.txns.isNotEmpty()) {
+            section(if (found.txns.size == 30) "Transactions, newest 30" else "Transactions")
+            item(key = "txns") { Card(padded = false) { found.txns.forEachIndexed { i, t -> if (i > 0) Rule(); TxnLine(t) { open("txn/${t.id}") } } } }
+        }
+    }
+}

@@ -116,9 +116,11 @@ private var lastHomeRows: List<TxnRow> = emptyList()
 fun HomeScreen(
     dao: PassbookDao, homeDao: HomeDao, openBreakdown: (periodKey: String) -> Unit, openLedger: () -> Unit, openBills: () -> Unit,
     billsDao: app.passbook.bills.BillsDao? = null, openFlow: (periodKey: String) -> Unit = {}, openAccount: (Long) -> Unit = {}, openCards: () -> Unit = {}, openInvest: () -> Unit = {},
-    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, onAdd: () -> Unit = {}, openBudget: () -> Unit = {},
+    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, onAdd: () -> Unit = {}, openBudget: () -> Unit = {}, open: (String) -> Unit = {},
 ) {
     val c = LocalPb.current
+    val context0 = androidx.compose.ui.platform.LocalContext.current
+    val guided by Profile.guided.collectAsStateWithLifecycle()
     val now = remember { Dates.currentMonth() }
     var periodKey by rememberSaveable { mutableStateOf(Period.ThisMonth.key) }
     val period = Period.of(periodKey)
@@ -175,7 +177,7 @@ fun HomeScreen(
                 T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
                 T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
             }
-            Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)).clickable(role = Role.Button, onClickLabel = "Search transactions", onClick = openLedger).semantics { contentDescription = "Search" }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)).clickable(role = Role.Button, onClickLabel = "Search transactions", onClick = { open("search") }).semantics { contentDescription = "Search" }, contentAlignment = Alignment.Center) {
                 LineIcon(Glyph.Search, c.ink, 22.dp)
             }
         }
@@ -189,6 +191,23 @@ fun HomeScreen(
         if (host.demo) item(key = "demo") { DemoBanner(onLeave = { host.restartWithDemo(false) }) }
         else if (daysQuiet != null && daysQuiet >= 3) item(key = "stale") {
             Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
+        }
+        // Shown once, after the first mail has been read: what was found and the three things most worth doing next.
+        if (accounts.isNotEmpty() && !guided && !host.demo) item(key = "guide") {
+            val toSort = remember(allRows) { Payees.groups(allRows).count { it.toSort } }
+            Card {
+                T("Your ledger is ready", PbType.heading)
+                Gap(PbSpace.s1)
+                T("${allRows.size} transactions were read across ${accounts.size} account${if (accounts.size == 1) "" else "s"}. Three things make it more useful:", PbType.body, c.inkMuted)
+                Gap(PbSpace.s2)
+                ListRow(if (toSort == 0) "Payees are all sorted" else "Sort $toSort payee${if (toSort == 1) "" else "s"}", caption = "One tap files every payment to a payee", onClick = { open("payees") }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                Rule()
+                ListRow("Set a monthly budget", caption = "See what is left, per day", onClick = { open("budget") }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                Rule()
+                ListRow("Back it up and lock it", caption = "A password-locked backup, and the phone's lock on the app", onClick = { open("backup") }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                Gap(PbSpace.s2)
+                QuietButton("Done", { Profile.setGuided(context0, true) })
+            }
         }
         if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthCard(rememberNetWorth(dao, accounts, allRows), openNetWorth) } }
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {

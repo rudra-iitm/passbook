@@ -2,6 +2,7 @@ package app.passbook.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +45,10 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     // The chip you tap is marked at once; the saved value takes over when the database answers.
     var picked by remember(t?.categoryId) { mutableStateOf(t?.categoryId) }
     var choosing by remember { mutableStateOf(false) }
-    if (choosing && t != null) CategorySheet(t, picked, onPick = { picked = it; onPickCategory(t, it); choosing = false }, onDismiss = { choosing = false })
+    // What the category was before the last change, so one tap puts it back. Offered for a few seconds, then forgotten.
+    var undo by remember { mutableStateOf<Long?>(null) }
+    if (undo != null) androidx.compose.runtime.LaunchedEffect(undo, picked) { kotlinx.coroutines.delay(8_000); undo = null }
+    if (choosing && t != null) CategorySheet(t, picked, onPick = { if (it != t.categoryId) undo = t.categoryId; picked = it; onPickCategory(t, it); choosing = false }, onDismiss = { choosing = false })
 
     val missing = rememberMissing(t != null)
     Screen(c.toneTxn, "Transaction", root = false, onBack = onBack) {
@@ -110,6 +114,12 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // Where this came from, as one short list: a line per source. An alert email opens in Gmail; the exact text that was read
         // from every source is kept behind one line at the foot, for checking.
         // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
+        if (undo != null) item(key = "undo") {
+            Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+                T("Category changed" + if (t.payeeRaw != null) " for this payee." else ".", PbType.body, modifier = Modifier.weight(1f))
+                QuietButton("Undo", { undo?.let { before -> picked = before; onPickCategory(t, before) }; undo = null })
+            }
+        }
         item(key = "yours") { TxnNotes(t) }
         if (records.isNotEmpty()) section(if (records.size == 1) "Source" else "Sources")
         if (records.isNotEmpty()) item(key = "sources") {

@@ -59,13 +59,16 @@ object Profile {
     val lock = MutableStateFlow(false)
     /** Whether merchant logos are fetched from the internet. Off: every merchant shows its initials and nothing is asked of any server. */
     val webLogos = MutableStateFlow(true)
+    /** Whether the first-run guide on Home has been dismissed. */
+    val guided = MutableStateFlow(true)
+    fun setGuided(context: Context, done: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("guided", done).apply(); guided.value = done }
     fun setLock(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("lock", on).apply(); lock.value = on }
     fun setWebLogos(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         name.value = p.getString("name", "").orEmpty()
         theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
-        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", true)
+        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", true); guided.value = p.getBoolean("guided", false)
     }
     fun setTheme(context: Context, value: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("theme", value).apply()
@@ -130,6 +133,11 @@ fun ProfileScreen(
 
     val theme by Profile.theme.collectAsStateWithLifecycle()
     val lockOn by Profile.lock.collectAsStateWithLifecycle()
+    // Large payments, budget warnings, payments due and a failing sync. Off until switched on; Android asks its own permission once.
+    var noticesOn by remember { mutableStateOf(app.passbook.sync.Notices.enabled(context) && app.passbook.sync.Notices.allowed(context)) }
+    val askNotices = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        app.passbook.sync.Notices.setEnabled(context, granted); noticesOn = granted
+    }
     val logosOn by Profile.webLogos.collectAsStateWithLifecycle()
     val banks = accounts.filter { it.kind == "bank" }
     val cards = accounts.filter { it.kind == "card" }
@@ -191,6 +199,11 @@ fun ProfileScreen(
                     // Turning it on asks once now, so nobody is locked out by a lock they cannot pass.
                     else -> AppLock.ask(activity, "Turn on app lock") { ok -> if (ok) Profile.setLock(context, true) }
                 }
+            })
+            SettingRow(Glyph.Bell, "Notifications", if (noticesOn) "On" else "Off", {
+                if (noticesOn) { app.passbook.sync.Notices.setEnabled(context, false); noticesOn = false }
+                else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
+                else askNotices.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             })
             SettingRow(Glyph.Search, "Merchant logos", if (logosOn) "From the internet" else "Off", { Profile.setWebLogos(context, !logosOn) })
             SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" })

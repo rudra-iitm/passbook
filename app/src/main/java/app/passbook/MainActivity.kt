@@ -299,7 +299,7 @@ fun AppRoot(
             },
         ) {
             composable(Tab.Home.route) {
-                HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") }, openBudget = { go("budget") },
+                HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") }, openBudget = { go("budget") }, open = { go(it) },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
                     openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } },
                     openSources = { nav.navigate(Tab.Sources.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }, onAdd = { go("manual/0") })
@@ -314,6 +314,7 @@ fun AppRoot(
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true } })
             }
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") }) }
+            composable("search") { app.passbook.ui.SearchScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }) }
             composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
             composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }
