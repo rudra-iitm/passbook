@@ -314,6 +314,8 @@ private fun DemoBanner(onLeave: () -> Unit) {
 private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Unit) {
     val c = LocalPb.current
     Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s1)) {
+        Gap(PbSpace.s4)
+        PassbookMark(64.dp)
         Gap(PbSpace.s5)
         T("Your money, read from your own inbox.", PbType.titleRoot)
         Gap(PbSpace.s3)

@@ -557,3 +557,19 @@ fun PulseDots(color: Color, dot: Dp = 6.dp) {
         }
     }
 }
+
+/** The Passbook mark, as on the app icon: a rounded indigo tile with a white stem and a periwinkle bowl. */
+@Composable
+fun PassbookMark(size: Dp = 56.dp, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.size(size).clearAndSetSemantics { }) {
+        val s = this.size.minDimension
+        drawRoundRect(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF4A43E0), Color(0xFF1A1766))), cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.26f))
+        val k = s / 512f; val w = 62f * k
+        val bowl = androidx.compose.ui.graphics.Path().apply {
+            moveTo(189f * k, 153f * k); lineTo(262f * k, 153f * k)
+            arcTo(androidx.compose.ui.geometry.Rect(186f * k, 153f * k, 338f * k, 305f * k), -90f, 180f, false); lineTo(250f * k, 305f * k)
+        }
+        drawPath(bowl, Color(0xFFA9B2FF), style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        drawLine(Color.White, androidx.compose.ui.geometry.Offset(189f * k, 153f * k), androidx.compose.ui.geometry.Offset(189f * k, 359f * k), w, androidx.compose.ui.graphics.StrokeCap.Round)
+    }
+}

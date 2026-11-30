@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same mark in one colour, for Android's themed icons. The bowl stops short of the stem so the two still read as two strokes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M58.5,37.09A12.47,12.47 0,0 1,56.3 62.04H54.33"
+        android:strokeColor="#FFFFFF" android:strokeWidth="10.17" android:strokeLineCap="round" />
+    <path android:pathData="M44.32,37.09V70.91"
+        android:strokeColor="#FFFFFF" android:strokeWidth="10.17" android:strokeLineCap="round" />
+</vector>

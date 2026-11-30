@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The Passbook mark: a P. A white stem, and a bowl in the app's periwinkle. Drawn inside the adaptive icon's 66dp safe circle. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M38,32h32a4,4 0,0 1,4 4v36a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-36a4,4 0,0 1,4 -4z"
-        android:strokeColor="#F4F5F7" android:strokeWidth="4" android:strokeLineJoin="round" />
-    <path android:pathData="M44,32v44" android:strokeColor="#F4F5F7" android:strokeWidth="4" android:strokeLineCap="round" />
-    <path android:pathData="M52,45h14M52,54h14M52,63h8" android:strokeColor="#6EA8FF" android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:pathData="M44.32,37.09H56.3A12.47,12.47 0,0 1,56.3 62.04H54.33"
+        android:strokeColor="#A9B2FF" android:strokeWidth="10.17" android:strokeLineCap="round" />
+    <path android:pathData="M44.32,37.09V70.91"
+        android:strokeColor="#FFFFFF" android:strokeWidth="10.17" android:strokeLineCap="round" />
 </vector>

@@ -105,12 +105,12 @@ internal class Story(val d: DrawScope, val c: PbColors, val hue: Color, val t: F
         box(-size / 2f, -size / 2f, size, size, size * 0.28f, cardHi, edge)
         inside()
     }
-    /** Passbook's own mark: a small ruled book. */
+    /** Passbook's own mark: the P of the app icon, a stem in ink and a bowl in the chapter's colour. [lines] draws the bowl in. */
     fun book(size: Float, lines: Float = 1f) {
-        val s = size
-        d.drawRoundRect(c.ink, Offset(-s * 0.36f, -s * 0.42f), Size(s * 0.72f, s * 0.84f), CornerRadius(s * 0.12f), style = Stroke(s * 0.075f))
-        line(-s * 0.16f, -s * 0.42f, -s * 0.16f, s * 0.42f, c.ink, s * 0.075f)
-        listOf(-0.16f, 0.02f, 0.2f).forEachIndexed { i, y -> line(-s * 0.02f, s * y, -s * 0.02f + s * (if (i == 2) 0.14f else 0.24f) * lines, s * y, hue, s * 0.075f) }
+        val s = size; val w = s * 0.2f
+        val bowl = Path().apply { moveTo(-s * 0.2f, -s * 0.33f); lineTo(s * 0.04f, -s * 0.33f); arcTo(Rect(-s * 0.2f, -s * 0.33f, s * 0.28f, s * 0.15f), -90f, 180f, false); lineTo(0f, s * 0.15f) }
+        stroke(partial(bowl, lines), hue, w)
+        line(-s * 0.2f, -s * 0.33f, -s * 0.2f, s * 0.36f, c.ink, w)
     }
     fun mark(which: Mark, size: Float) = d.withTransform({ translate(-size / 2f, -size / 2f) }) { d.drawMarkAt(which, size, c.ink) }
 
