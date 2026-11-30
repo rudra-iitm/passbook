@@ -17,11 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -33,6 +33,8 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
+private const val NONE = -1
+private const val TICK = -2
 private const val COINS = 11
 private const val ARC_FROM = 205f      // degrees, measured anticlockwise from three o'clock: the left foot of the horseshoe
 private const val ARC_SPAN = 230f      // swept clockwise over the top to the right foot
@@ -44,17 +46,22 @@ private const val CYCLE_S = 3.1f       // a wave and the rest after it
  *
  * With a known [progress] the coins turn bright one by one from the left, so the row is the progress bar. Without one, a wave runs
  * along the row turning every coin over, rests, and runs again. When the work is [OpState.Done] every coin is bright and a tick is
- * drawn in the middle; when it has failed or found nothing, every coin lies dim.
+ * turns up on the middle coin; when it has failed or found nothing, every coin lies dim.
+ * The middle coin carries the mark of whichever service the step is using, and turns over to change it.
  * A hairline inside the row follows the same journey. Decorative: the words beneath carry the meaning.
  */
 @Composable
-fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier) {
+fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier, mark: Mark? = null) {
     val c = LocalPb.current
     val still = reducedMotion()
     val nowState by rememberUpdatedState(state)
     val nowProgress by rememberUpdatedState(progress)
+    // What the middle coin should carry: a service's mark, the tick once everything is done, or nothing.
+    val nowFace by rememberUpdatedState(if (state == OpState.Done && mark == null) TICK else mark?.ordinal ?: NONE)
+    val centre = remember { intArrayOf(NONE, NONE) }      // the face showing, and the face being turned to
+    val flip = remember { floatArrayOf(0f) }              // 0 at rest, rising to 1 as the middle coin turns over
     val turn = remember { FloatArray(COINS) }           // each coin's angle, in half-turns: even shows the bright face
-    val clock = remember { floatArrayOf(0f, 0f, 0f) }   // seconds running, hairline length 0..1, tick drawn 0..1
+    val clock = remember { floatArrayOf(0f, 0f) }       // seconds running, hairline length 0..1
     var frame by remember { mutableFloatStateOf(0f) }
 
     fun wanted(i: Int, t: Float): Boolean = when (nowState) {
@@ -74,7 +81,7 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier) {
 
     if (still) {
         for (i in 0 until COINS) turn[i] = if (wanted(i, 0f)) 0f else 1f
-        clock[1] = line(0f); clock[2] = if (state == OpState.Done) 1f else 0f
+        clock[1] = line(0f); centre[0] = nowFace; centre[1] = nowFace; flip[0] = 0f
     } else LaunchedEffect(Unit) {
         var last = withFrameNanos { it }
         while (true) withFrameNanos { now ->
@@ -88,7 +95,13 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier) {
                 turn[i] += (k - turn[i]) * ease
             }
             clock[1] += (line(clock[0]) - clock[1]) * (1f - exp(-dt * 10f))
-            clock[2] += ((if (nowState == OpState.Done) 1f else 0f) - clock[2]) * (1f - exp(-dt * 6f))
+            // The middle coin: when its face is out of date it turns over once, changing face as it passes edge-on.
+            if (flip[0] == 0f && centre[0] != nowFace) { centre[1] = nowFace; flip[0] = 0.0001f }
+            if (flip[0] > 0f) {
+                flip[0] += dt / 0.62f
+                if (flip[0] >= 0.5f) centre[0] = centre[1]
+                if (flip[0] >= 1f) flip[0] = 0f
+            }
             frame = clock[0]
         }
     }
@@ -111,11 +124,25 @@ fun CoinArc(state: OpState, progress: Float?, modifier: Modifier = Modifier) {
             if (clock[1] > 0.004f && fade > 0f) drawArc(hair.copy(alpha = hair.alpha * fade), startAngle = 360f - ARC_FROM + 25f, sweepAngle = 360f * clock[1], useCenter = false,
                 topLeft = Offset(mid.x - inner, mid.y - inner), size = Size(inner * 2, inner * 2), style = Stroke(1.25.dp.toPx(), cap = StrokeCap.Round))
 
-            if (clock[2] > 0.02f) {
-                val tick = Path().apply { moveTo(mid.x - inner * 0.36f, mid.y + inner * 0.02f); lineTo(mid.x - inner * 0.08f, mid.y + inner * 0.30f); lineTo(mid.x + inner * 0.40f, mid.y - inner * 0.28f) }
-                val drawn = Path()
-                PathMeasure().apply { setPath(tick, false); getSegment(0f, length * clock[2].coerceIn(0f, 1f), drawn, true) }
-                drawPath(drawn, bright, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            if (centre[0] != NONE) {
+                // Eased, so the coin leaves slowly, whips through edge-on and settles.
+                val u = flip[0].let { it * it * (3f - 2f * it) }
+                val phi = u * PI.toFloat()
+                val tilt = sin(phi)
+                val big = ring * 0.37f * (1f + 0.12f * tilt)
+                val w = big * abs(cos(phi))
+                val thick = big * 0.16f * tilt
+                val quiet = nowState == OpState.Failed || nowState == OpState.Empty
+                if (thick > 0.3f) {
+                    drawOval(rim, Offset(mid.x - w + thick, mid.y - big), Size(w * 2, big * 2))
+                    drawRect(rim, Offset(mid.x, mid.y - big * faceBand(w, big)), Size(thick, big * 2 * faceBand(w, big)))
+                }
+                drawOval(lerp(if (quiet) dim else bright, rim, 0.30f * tilt), Offset(mid.x - w, mid.y - big), Size(w * 2, big * 2))
+                val art = big * 1.06f
+                withTransform({ scale(w / big, 1f, mid); translate(mid.x - art / 2f, mid.y - art / 2f) }) {
+                    if (centre[0] == TICK) drawPath(Path().apply { moveTo(art * 0.24f, art * 0.52f); lineTo(art * 0.43f, art * 0.70f); lineTo(art * 0.78f, art * 0.32f) }, c.bg, style = Stroke(art * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    else drawMarkAt(Mark.entries[centre[0]], art, c.bg)
+                }
             }
 
             for (i in 0 until COINS) {

@@ -90,10 +90,12 @@ private val gemini by lazy { svg("M32 1Q36 28 63 32Q36 36 32 63Q28 36 1 32Q28 28
 private val geminiBrush = Brush.linearGradient(listOf(Color(0xFF9D68DC), Color(0xFF4285F4), Color(0xFFAD83CD)), Offset(0f, 0f), Offset(64f, 64f))
 private val sheet by lazy { svg("M16 6h22l12 12v36q0 4-4 4H16q-4 0-4-4V10q0-4 4-4z") }
 private val sheetLines by lazy { svg("M21 32h22M21 41h22M21 50h13") }
+private val bookStem by lazy { svg("M24 16v34") }
+private val bookBowl by lazy { svg("M24 16h10a10.500 10.500 0 0 1 0 21h-10") }
 private val tick by lazy { svg("M19 33l9 9 17-19") }
 
 /** Which service a moment belongs to: its mark sits in the middle of the ring. */
-enum class Mark { Gmail, Drive, Gemini, Files }
+enum class Mark { Gmail, Drive, Gemini, Files, Book }
 
 private fun DrawScope.drawMark(which: Mark, ink: Color) {
     val k = size.minDimension / 64f
@@ -103,6 +105,7 @@ private fun DrawScope.drawMark(which: Mark, ink: Color) {
             Mark.Drive -> drive.forEach { (p, c) -> drawPath(p, c) }
             Mark.Gemini -> drawPath(gemini, geminiBrush)
             Mark.Files -> { drawPath(sheet, ink, style = Stroke(4f, join = StrokeJoin.Round)); drawPath(sheetLines, ink, style = Stroke(4f, cap = StrokeCap.Round)) }
+            Mark.Book -> { drawPath(bookBowl, Color(0xFF6E69F0), style = Stroke(9f, cap = StrokeCap.Round, join = StrokeJoin.Round)); drawPath(bookStem, Color(0xFF2E2A8C), style = Stroke(9f, cap = StrokeCap.Round)) }
         }
     }
 }
@@ -116,18 +119,21 @@ internal fun DrawScope.drawMarkAt(which: Mark, size: Float, ink: Color) {
             Mark.Drive -> drive.forEach { (p, c) -> drawPath(p, c) }
             Mark.Gemini -> drawPath(gemini, geminiBrush)
             Mark.Files -> { drawPath(sheet, ink, style = Stroke(4f, join = StrokeJoin.Round)); drawPath(sheetLines, ink, style = Stroke(4f, cap = StrokeCap.Round)) }
+            Mark.Book -> { drawPath(bookBowl, Color(0xFF6E69F0), style = Stroke(9f, cap = StrokeCap.Round, join = StrokeJoin.Round)); drawPath(bookStem, Color(0xFF2E2A8C), style = Stroke(9f, cap = StrokeCap.Round)) }
         }
     }
 }
 
 /** The moving figure above a stage's words. */
 @Composable
-fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier, progress: Float? = null) = CoinArc(state, progress, modifier)
+fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier, progress: Float? = null) =
+    CoinArc(state, progress, modifier, if (stage == WorkflowStage.Complete && state == OpState.Done) null else markOf(stage))
 
 private fun markOf(stage: WorkflowStage): Mark = when (stage) {
     WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive -> Mark.Drive
     WorkflowStage.PreparingFiles -> Mark.Files
-    WorkflowStage.ParsingWithGemini, WorkflowStage.OrganizingResults -> Mark.Gemini
+    WorkflowStage.ParsingWithGemini -> Mark.Gemini
+    WorkflowStage.OrganizingResults, WorkflowStage.Complete -> Mark.Book
     else -> Mark.Gmail
 }
 
