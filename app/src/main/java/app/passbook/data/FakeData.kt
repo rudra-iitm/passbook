@@ -38,6 +38,7 @@ object FakeData {
     /** One generated transaction that a statement covers, kept so the statements are written from exactly the rows the ledger holds. */
     private class Made(val id: Long, val accountId: Long, val at: LocalDateTime, val amountMinor: Long, val payee: String?, val mode: String, val reference: String, val detail: String)
     private val made = mutableListOf<Made>()
+    private var until: LocalDateTime = LocalDateTime.MAX
 
     private class Demo(val id: Long, val bank: String, val institution: String, val kind: String, val masked: String, val balanceMinor: Long)
     private val demoAccounts = listOf(
@@ -59,7 +60,9 @@ object FakeData {
         val rnd = Random(20261113)
         val thisMonth = YearMonth.from(today)
         val lastStatementEnd = thisMonth.minusMonths(1).atEndOfMonth()
-        val now = LocalDateTime.of(today, java.time.LocalTime.of(20, 2))
+        // Nothing is dated after this moment: opened early on the 1st, the sample's new month is still empty, as a real one would be.
+        until = if (today == LocalDate.now()) LocalDateTime.now() else LocalDateTime.of(today, java.time.LocalTime.MAX)
+        val now = minOf(LocalDateTime.of(today, java.time.LocalTime.of(20, 2)), until)
 
         dao.insertCategories(Seed.categories)
         dao.insertAccounts(
@@ -96,7 +99,7 @@ object FakeData {
             if (lastDay >= 18) add(dao, 1, ym.atDay(18).atTime(18, 40), -(64000L + back * 2300), "City Power Supply", 12, "UPI", ref(rnd), inStatement, "VPA citypower@syb")
             // The two fund purchases below leave the bank the same morning, so "Invested" on Home matches what Investments holds.
             add(dao, 1, ym.atDay(minOf(7, lastDay)).atTime(10, 55), -800000, "Groww", 15, "MANDATE", ref(rnd), inStatement, "ACH D- GROWW INVEST TECH")
-            dao.insertFundBuys(listOf(
+            if (!ym.atDay(minOf(7, lastDay)).atTime(11, 5).isAfter(until)) dao.insertFundBuys(listOf(
                 FundBuy("DEMO-${ym}-1", "Parag Parikh Flexi Cap Fund Direct Growth", 500000, "58.214", "85.8900", ym.atDay(minOf(7, lastDay)).atTime(11, 0).ms(), "SCHEME NAME Parag Parikh Flexi Cap Fund Direct Growth SIP AMOUNT ₹5,000.00 UNITS ALLOCATED 58.214 NAV 85.8900"),
                 FundBuy("DEMO-${ym}-2", "UTI Nifty 50 Index Fund Direct Growth", 300000, "17.305", "173.3600", ym.atDay(minOf(7, lastDay)).atTime(11, 5).ms(), "SCHEME NAME UTI Nifty 50 Index Fund Direct Growth SIP AMOUNT ₹3,000.00 UNITS ALLOCATED 17.305 NAV 173.3600"),
             ))
@@ -181,6 +184,7 @@ object FakeData {
         val bank = when (accountId) { 1L -> "kaveribank"; 2L -> "sahyadribank"; else -> "malabarcard" }
         val rupees = "%.2f".format(kotlin.math.abs(amountMinor) / 100.0)
         val verb = if (amountMinor < 0) "debited from" else "credited to"
+        if (at.isAfter(until)) return
         val id = dao.insertTxn(
             Txn(accountId = accountId, postedAt = at.ms(), amountMinor = amountMinor, payee = payee, payeeRaw = payee, categoryId = categoryId,
                 mode = mode, reference = reference, inStatement = inStatement, cashflowMonth = at.format(monthKey), categorySource = if (transfer) "transfer" else null)

@@ -110,7 +110,13 @@ fun HomeScreen(
     val guided by Profile.guided.collectAsStateWithLifecycle()
     val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val now = remember { Dates.currentMonth() }
-    var periodKey by rememberSaveable { mutableStateOf(Period.ThisMonth.key) }
+    val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
+    lastHomeRows = allRows
+    // A month with nothing in it yet (the 1st, before any payment) would fill Home with large zeros, so Home then opens on last
+    // month. Once the owner picks a period, their choice stands.
+    val thisMonthEmpty = allRows.isNotEmpty() && allRows.none { it.cashflowMonth == Dates.monthKey(now) }
+    var chosenKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val periodKey = chosenKey ?: if (thisMonthEmpty) Period.LastMonth.key else Period.ThisMonth.key
     val period = Period.of(periodKey)
     val months = remember(period, now) { period.monthKeys(now) }
     val name = period.title(now)
@@ -131,8 +137,6 @@ fun HomeScreen(
     val daysQuiet = newestEmail?.let { Dates.daysOld(it) }
     val asOf = "data to ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}"
     val note = historyNote(earliest, period, now)
-    val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
-    lastHomeRows = allRows
     val billsUi: app.passbook.bills.BillsUi? = if (billsDao == null) null else {
         val vm: app.passbook.bills.BillsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = app.passbook.bills.BillsViewModel.factory(billsDao))
         vm.ui.collectAsStateWithLifecycle().value
@@ -215,9 +219,24 @@ fun HomeScreen(
             }
         } }
         if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) } }
-        if (accounts.isNotEmpty()) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
-        item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { PeriodChips(period) { periodKey = it.key } } }
-        item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+        // An empty month is said once, by the period below, not again by a summary of nothing.
+        if (accounts.isNotEmpty() && !thisMonthEmpty) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
+        item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            Column {
+                PeriodChips(period) { chosenKey = it.key }
+                if (thisMonthEmpty && chosenKey == null) T("Nothing read for ${Dates.monthName(now)} yet, so this is ${Dates.monthName(now.minusMonths(1))}.", PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1, top = PbSpace.s2))
+            }
+        } }
+        // A period with nothing in it gets one sentence, not a card of large zeros and an empty chart.
+        val periodEmpty = flowRows?.isEmpty() == true && (spend ?: 0L) == 0L
+        if (periodEmpty) item(key = "empty") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            Card {
+                T("Nothing spent in $name yet", PbType.heading)
+                Gap(PbSpace.s1)
+                T("No money in or out has been read " + (if (period == Period.ThisMonth) "this month" else "for ${period.span(now)}") + ". Payments appear here as their alerts arrive.", PbType.body, c.inkMuted)
+            }
+        } }
+        if (!periodEmpty) item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -252,7 +271,7 @@ fun HomeScreen(
                 }
             }
         } }
-        item(key = "figure") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+        if (!periodEmpty) item(key = "figure") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openBreakdown(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Spent in $name", Modifier.weight(1f))
@@ -411,13 +430,20 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
     val months = remember(period, now) { period.monthKeys(now) }
     val name = period.title(now)
     val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle(0L)
-    val rows by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())
+    val loadedRows by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(null)
+    val rows = loadedRows.orEmpty()
     val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
     val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
     val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
     val note = historyNote(earliest, period, now)
 
     Screen(c.toneHome, "$name spend", root = false, onBack = onBack) {
+        if (loadedRows == null) { pageSkeleton(); return@Screen }
+        // Nothing to break down: a sentence, not a hero-sized ₹0 over an empty list.
+        if (rows.isEmpty() && spend == 0L) {
+            item(key = "none") { EmptyState(Glyph.Chart, "Nothing spent in $name yet", "Spending read " + (if (period == Period.ThisMonth) "this month" else "for ${period.span(now)}") + " appears here, category by category.", PbData.hues(c)[0]) }
+            return@Screen
+        }
         item(key = "figure") {
             PageHero("Spent in $name", below = {
                 DeltaPill(period.span(now), "$counted accounts", modifier = Modifier.padding(top = PbSpace.s3))
