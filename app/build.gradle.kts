@@ -8,11 +8,11 @@ plugins {
 }
 android {
     namespace = "app.passbook"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "app.passbook"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1"
     }
@@ -66,7 +66,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
-    // 1.5 carries the Material 3 Expressive wavy progress indicators; the BOM still pins 1.4.
+    // 1.5 carries the Material 3 Expressive wavy progress indicators; the BOM still pins 1.4. The stable 1.5.0 needs AGP 9.1 and compileSdk 37.
     implementation("androidx.compose.material3:material3:1.5.0-alpha18")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
