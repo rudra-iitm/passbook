@@ -75,12 +75,13 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     var span by rememberSaveable { mutableStateOf(Span.All) }
     var accountSel by rememberSaveable { mutableStateOf("") }
     var categorySel by rememberSaveable { mutableStateOf("") }
+    var band by rememberSaveable { mutableStateOf(Band.Any) }
     var sheet by remember { mutableStateOf(false) }
     val now = remember { Dates.currentMonth() }
     // Home's "To categorise" row asks for the list already narrowed to those rows.
     androidx.compose.runtime.LaunchedEffect(Unit) { LedgerRequest.take()?.let { filter = it } }
     val months = span.monthKeys(now)
-    val query = LedgerQuery(text, filter, direction, accountSel.split(';').filter { it.isNotEmpty() }.toSet(), categorySel.split(';').filter { it.isNotEmpty() }.toSet(), months)
+    val query = LedgerQuery(text, filter, direction, accountSel.split(';').filter { it.isNotEmpty() }.toSet(), categorySel.split(';').filter { it.isNotEmpty() }.toSet(), months, band)
 
     val pairs = remember(rows) { Transfers.counterparts(rows.orEmpty()) }
     val found = remember(rows, query) { rows.orEmpty().filter(query::matches) }
@@ -92,13 +93,13 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     }
 
     if (sheet) FilterSheet(
-        rows.orEmpty(), filter, direction, span, query.accounts, query.categories, text,
-        onApply = { sh, d, sp, acc, cat -> filter = sh; direction = d; span = sp; accountSel = acc.joinToString(";"); categorySel = cat.joinToString(";") },
+        rows.orEmpty(), filter, direction, span, query.accounts, query.categories, text, band,
+        onApply = { sh, d, sp, acc, cat, b -> filter = sh; direction = d; span = sp; accountSel = acc.joinToString(";"); categorySel = cat.joinToString(";"); band = b },
         onDismiss = { sheet = false },
     )
 
     // Each set of filters is its own list with its own scroll position; typing in the search box does not reset it.
-    key(filter, direction, span, accountSel, categorySel) {
+    key(filter, direction, span, accountSel, categorySel, band) {
         Screen(c.toneTxn, "Transactions", root = true, trailing = {
             androidx.compose.material3.FilledTonalIconButton(onClick = onAdd, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Add a transaction" },
                 colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.surfaceRaised)) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
@@ -118,7 +119,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val net = found.sumOf { it.amountMinor }
                     T("${found.size} transaction${if (found.size == 1) "" else "s"} · net ${Money.plain(net)}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
-                    QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = "" })
+                    QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any })
                 }
             }
             if (rows == null) {
@@ -216,8 +217,8 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mo
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun FilterSheet(
-    rows: List<TxnRow>, show: LedgerFilter, direction: Direction, span: Span, accounts: Set<String>, categories: Set<String>, text: String,
-    onApply: (LedgerFilter, Direction, Span, Set<String>, Set<String>) -> Unit, onDismiss: () -> Unit,
+    rows: List<TxnRow>, show: LedgerFilter, direction: Direction, span: Span, accounts: Set<String>, categories: Set<String>, text: String, band: Band,
+    onApply: (LedgerFilter, Direction, Span, Set<String>, Set<String>, Band) -> Unit, onDismiss: () -> Unit,
 ) {
     val c = LocalPb.current
     val allAccounts = remember(rows) { rows.map { it.accountLabel }.distinct().sorted() }
@@ -227,9 +228,10 @@ private fun FilterSheet(
     var dSpan by remember { mutableStateOf(span) }
     var dAcc by remember { mutableStateOf(accounts) }
     var dCat by remember { mutableStateOf(categories) }
+    var dBand by remember { mutableStateOf(band) }
     val now = remember { Dates.currentMonth() }
     val months = dSpan.monthKeys(now)
-    val draft = LedgerQuery(text, dShow, dDir, dAcc, dCat, months)
+    val draft = LedgerQuery(text, dShow, dDir, dAcc, dCat, months, dBand)
     val hits = remember(rows, draft) { rows.filter(draft::matches) }
 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
@@ -260,6 +262,12 @@ private fun FilterSheet(
             }
             Rule(Modifier.padding(top = PbSpace.s2))
 
+            T("Amount", PbType.bodyStrong)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                Band.entries.forEach { ChoiceChip(it.label, it == dBand, { dBand = it }) }
+            }
+            Rule(Modifier.padding(top = PbSpace.s2))
+
             T("Only show transactions…", PbType.bodyStrong)
             @Composable fun toggle(label: String, on: Boolean, set: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().height(PbSpace.s8).toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
                 T(label, PbType.body, modifier = Modifier.weight(1f))
@@ -281,8 +289,8 @@ private fun FilterSheet(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                QuietButton("Reset", { dShow = LedgerFilter.All; dDir = Direction.Any; dSpan = Span.All; dAcc = emptySet(); dCat = emptySet() })
-                PrimaryButton("Show ${hits.size} transaction${if (hits.size == 1) "" else "s"}", { onApply(dShow, dDir, dSpan, dAcc, dCat); onDismiss() }, Modifier.weight(1f))
+                QuietButton("Reset", { dShow = LedgerFilter.All; dDir = Direction.Any; dSpan = Span.All; dAcc = emptySet(); dCat = emptySet(); dBand = Band.Any })
+                PrimaryButton("Show ${hits.size} transaction${if (hits.size == 1) "" else "s"}", { onApply(dShow, dDir, dSpan, dAcc, dCat, dBand); onDismiss() }, Modifier.weight(1f))
             }
         }
     }

@@ -116,7 +116,7 @@ private var lastHomeRows: List<TxnRow> = emptyList()
 fun HomeScreen(
     dao: PassbookDao, homeDao: HomeDao, openBreakdown: (periodKey: String) -> Unit, openLedger: () -> Unit, openBills: () -> Unit,
     billsDao: app.passbook.bills.BillsDao? = null, openFlow: (periodKey: String) -> Unit = {}, openAccount: (Long) -> Unit = {}, openCards: () -> Unit = {}, openInvest: () -> Unit = {},
-    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, onAdd: () -> Unit = {},
+    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, onAdd: () -> Unit = {}, openBudget: () -> Unit = {},
 ) {
     val c = LocalPb.current
     val now = remember { Dates.currentMonth() }
@@ -196,7 +196,8 @@ fun HomeScreen(
                 QuickAction(Glyph.Plus, "Add", onAdd)
                 QuickAction(Glyph.List, "Activity", openLedger)
                 QuickAction(Glyph.Bell, "Bills", openBills)
-                QuickAction(Glyph.Mail, "Sync", openSources)
+                // Sync has its own tab in the bar below; this place goes to the month's budget.
+                QuickAction(Glyph.Chart, "Budget", openBudget)
             }
         } }
         if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) } }

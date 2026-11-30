@@ -1,0 +1,171 @@
+package app.passbook.ui
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.passbook.ai.Spend
+import app.passbook.data.HomeDao
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+
+/** The owner's limits: one for the whole month under [TOTAL], and one per category under its name. Rupees are kept as paise. */
+object BudgetStore {
+    const val TOTAL = ""
+    private const val PREFS = "passbook-budget"
+    val limits = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    fun load(context: Context) {
+        limits.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? Long)?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
+    }
+    /** A null or zero [minor] removes the limit. */
+    fun set(context: Context, key: String, minor: Long?) {
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (minor == null || minor <= 0) e.remove("limit.$key") else e.putLong("limit.$key", minor)
+        e.apply(); load(context)
+    }
+}
+
+/** The arithmetic of a budget and of this month against last, apart from the screen so it is tested. Nothing here guesses a figure. */
+object Budgets {
+    /** [left] is negative once the limit is passed. [perDay] is what may be spent each remaining day, today included, to finish on the limit. */
+    data class Pace(val spent: Long, val limit: Long, val left: Long, val daysLeft: Int, val perDay: Long, val projected: Long)
+
+    fun pace(spent: Long, limit: Long, today: LocalDate): Pace {
+        val days = YearMonth.from(today).lengthOfMonth()
+        val daysLeft = days - today.dayOfMonth + 1
+        val left = limit - spent
+        // The month's total if every day goes as the days so far have: spending to date, scaled to the whole month.
+        return Pace(spent, limit, left, daysLeft, if (left > 0) left / daysLeft else 0, spent * days / today.dayOfMonth)
+    }
+
+    /** One category: this month so far, last month by the same day of the month, and last month in full. */
+    data class Line(val name: String, val now: Long, val byThisDayLast: Long, val lastWhole: Long, val limit: Long?)
+
+    /** Categories with any spending in either month, the largest this month first. Uncategorised spending is one line of its own. */
+    fun lines(thisMonth: List<Spend>, lastMonth: List<Spend>, today: LocalDate, limits: Map<String, Long>, zone: ZoneId = ZoneId.systemDefault()): List<Line> {
+        fun name(s: Spend) = s.category ?: UNSORTED
+        // The last day of a short month stands in for later days: 31 March is compared with all of February.
+        val lastLength = YearMonth.from(today).minusMonths(1).lengthOfMonth()
+        val upTo = minOf(today.dayOfMonth, lastLength).let { if (today.dayOfMonth == YearMonth.from(today).lengthOfMonth()) lastLength else it }
+        val now = thisMonth.groupBy(::name).mapValues { it.value.sumOf { s -> s.amountMinor } }
+        val whole = lastMonth.groupBy(::name).mapValues { it.value.sumOf { s -> s.amountMinor } }
+        val part = lastMonth.filter { Instant.ofEpochMilli(it.postedAt).atZone(zone).dayOfMonth <= upTo }.groupBy(::name).mapValues { it.value.sumOf { s -> s.amountMinor } }
+        return (now.keys + whole.keys).map { Line(it, now[it] ?: 0, part[it] ?: 0, whole[it] ?: 0, limits[it]) }.sortedWith(compareByDescending<Line> { it.now }.thenByDescending { it.lastWhole })
+    }
+
+    const val UNSORTED = "Not categorised"
+
+    /** "₹1,200 more than by this day last month", in words, since spending is never shown in red or green. */
+    fun against(now: Long, before: Long): String = when {
+        before == 0L && now == 0L -> "Nothing either month"
+        before == 0L -> "Nothing by this day last month"
+        now == before -> "The same as by this day last month"
+        now > before -> Money.plain(now - before) + " more than by this day last month"
+        else -> Money.plain(before - now) + " less than by this day last month"
+    }
+}
+
+/**
+ * This month against a limit the owner sets, and against last month. The limit is optional: without one the page is still the
+ * month-on-month comparison. Every figure is a sum of spending rows; the only projection is labelled as one.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val today = remember { LocalDate.now() }
+    val thisKey = remember { Dates.monthKey(Dates.currentMonth()) }
+    val lastKey = remember { YearMonth.from(today).minusMonths(1).toString() }
+    val nowRows by remember(homeDao) { homeDao.spendRows(listOf(thisKey)) }.collectAsStateWithLifecycle(null as List<Spend>?)
+    val lastRows by remember(homeDao) { homeDao.spendRows(listOf(lastKey)) }.collectAsStateWithLifecycle(null as List<Spend>?)
+    val limits by BudgetStore.limits.collectAsStateWithLifecycle()
+    var editing by remember { mutableStateOf<String?>(null) }   // a limit key being set; BudgetStore.TOTAL for the month
+
+    Screen(c.toneHome, "Budget", root = false, onBack = onBack) {
+        val now = nowRows; val last = lastRows
+        if (now == null || last == null) { pageSkeleton(); return@Screen }
+        val spent = now.sumOf { it.amountMinor }
+        val total = limits[BudgetStore.TOTAL]
+        item(key = "hero") {
+            PageHero(if (total == null) "Spent so far this month" else "Left this month", below = {
+                if (total != null) {
+                    val p = Budgets.pace(spent, total, today)
+                    Gap(PbSpace.s3)
+                    Meter(spent, total)
+                    Gap(PbSpace.s3)
+                    T("${Money.plain(spent)} of ${Money.plain(total)} spent", PbType.body, c.inkMuted)
+                    T(if (p.left >= 0) "${Money.plain(p.perDay)} a day for the ${if (p.daysLeft == 1) "last day" else "${p.daysLeft} days left"}" else "Over the limit by ${Money.plain(-p.left)}", PbType.bodyStrong, if (p.left < 0) c.stale else c.ink)
+                    if (today.dayOfMonth >= 5) T("At this month's pace so far the month would end at about ${Money.plain(p.projected)}.", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
+                }
+                Gap(PbSpace.s3)
+                QuietButton(if (total == null) "Set a monthly limit" else "Change the limit", { editing = BudgetStore.TOTAL })
+            }) { Amount(if (total == null) spent else maxOf(total - spent, 0), PbType.amountDisplay, showPaise = false) }
+        }
+        val lines = Budgets.lines(now, last, today, limits)
+        if (lines.isEmpty()) { item(key = "none") { EmptyState(Glyph.Chart, "Nothing spent yet", "Spending read this month and last appears here, category by category.", PbData.hues(c)[0]) }; return@Screen }
+        section("This month against last")
+        item(key = "lines") {
+            Card(padded = false) {
+                lines.forEachIndexed { i, l ->
+                    if (i > 0) Rule()
+                    Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s4, vertical = PbSpace.s3)) {
+                        ValueRow(l.name, Budgets.against(l.now, l.byThisDayLast), Modifier.padding(0.dp), onClick = { editing = l.name },
+                            trailing = { Amount(l.now, PbType.rowAmount, showPaise = false) })
+                        if (l.limit != null) {
+                            Meter(l.now, l.limit)
+                            T(if (l.now <= l.limit) "${Money.plain(l.limit - l.now)} left of ${Money.plain(l.limit)}" else "Over ${Money.plain(l.limit)} by ${Money.plain(l.now - l.limit)}", PbType.caption, if (l.now > l.limit) c.stale else c.inkMuted, Modifier.padding(top = PbSpace.s1))
+                        }
+                        T("Last month in full: ${Money.plain(l.lastWhole)}", PbType.caption, c.inkFaint)
+                    }
+                }
+            }
+        }
+        item(key = "note") { T("Tap a category to give it a limit of its own. Transfers, card payments and investments are not spending and are left out.", PbType.caption, c.inkMuted) }
+    }
+
+    editing?.let { key ->
+        var draft by remember(key) { mutableStateOf(limits[key]?.let { (it / 100).toString() }.orEmpty()) }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
+            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                T(if (key == BudgetStore.TOTAL) "Monthly limit" else "Limit for $key", PbType.section)
+                T("In rupees, for each calendar month. It is only a line to measure against; nothing is blocked.", PbType.caption, c.inkMuted)
+                EntryField(draft, { draft = it.filter(Char::isDigit).take(9) }, "Rupees a month", number = true)
+                PrimaryButton("Save", { BudgetStore.set(context, key, draft.toLongOrNull()?.times(100)); editing = null }, enabled = draft.isNotEmpty())
+                if (limits[key] != null) QuietButton("Remove this limit", { BudgetStore.set(context, key, null); editing = null }, danger = true)
+            }
+        }
+    }
+}
+
+/** How much of a limit is used. It fills to the limit and no further; passing it changes the colour and the words beside it say by how much. */
+@Composable
+private fun Meter(spent: Long, limit: Long) {
+    val c = LocalPb.current
+    val share = if (limit <= 0) 0f else (spent.toFloat() / limit).coerceIn(0f, 1f)
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised)) {
+        Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape).background(if (spent > limit) c.stale else c.accent))
+    }
+}

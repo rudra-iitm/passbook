@@ -24,14 +24,22 @@ const val UNCATEGORISED = "Uncategorised"
  * Search words must all be found; they are looked for in the payee (as shown and as the bank wrote it),
  * the well-known name, the category, the account and its digits, and the amount in rupees.
  */
+/** How large a payment is, either way. The edges are rupees; a band holds its lower edge and stops short of its upper one. */
+enum class Band(val label: String, val fromMinor: Long, val toMinor: Long) {
+    Any("Any amount", 0, Long.MAX_VALUE), Small("Under ₹200", 0, 20_000), Medium("₹200 to ₹1,000", 20_000, 100_000),
+    Large("₹1,000 to ₹10,000", 100_000, 1_000_000), Huge("₹10,000 and over", 1_000_000, Long.MAX_VALUE);
+    fun holds(amountMinor: Long): Boolean = kotlin.math.abs(amountMinor).let { it >= fromMinor && it < toMinor }
+}
+
 data class LedgerQuery(
     val text: String = "", val show: LedgerFilter = LedgerFilter.All, val direction: Direction = Direction.Any,
     val accounts: Set<String> = emptySet(),     // "Axis Bank ··8531"
     val categories: Set<String> = emptySet(),   // category names, or UNCATEGORISED
     val months: Set<String>? = null,            // yyyy-MM keys; null = any
+    val band: Band = Band.Any,
 ) {
     /** How many filters are set, not counting the search text. Shown on the filter button. */
-    val active: Int get() = (if (show != LedgerFilter.All) 1 else 0) + (if (direction != Direction.Any) 1 else 0) + (if (accounts.isNotEmpty()) 1 else 0) + (if (categories.isNotEmpty()) 1 else 0) + (if (months != null) 1 else 0)
+    val active: Int get() = (if (show != LedgerFilter.All) 1 else 0) + (if (direction != Direction.Any) 1 else 0) + (if (accounts.isNotEmpty()) 1 else 0) + (if (categories.isNotEmpty()) 1 else 0) + (if (band != Band.Any) 1 else 0) + (if (months != null) 1 else 0)
     val narrowed: Boolean get() = active > 0 || text.isNotBlank()
 
     /** The search words, split once per query rather than once per row. */
@@ -47,6 +55,7 @@ data class LedgerQuery(
         if (accounts.isNotEmpty() && r.accountLabel !in accounts) return false
         if (categories.isNotEmpty() && (r.categoryName ?: UNCATEGORISED) !in categories) return false
         if (months != null && r.cashflowMonth !in months) return false
+        if (!band.holds(r.amountMinor)) return false
         if (words.isEmpty()) return true
         val hay = listOfNotNull(r.payee, r.payeeRaw, brandAlias(r.payee), r.categoryName, r.accountName, r.masked, (abs(r.amountMinor) / 100).toString()).joinToString(" ").lowercase()
         return words.all { w -> hay.contains(w) }
