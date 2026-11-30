@@ -46,6 +46,17 @@ class ReconcileTest {
         for (n in listOf("Amazon", "Credit Suisse", "Swiggy", "Amit Kumar")) assertFalse(n, Reconcile.isPaymentRail(n))
     }
 
+    @Test fun fundHousesAndInvestmentPlatformsAreInvestmentRails() {
+        for (n in listOf("ICICI Prudential MF", "HDFC MF", "HDFC AMC", "HDFC Mutual Fund", "SBI Funds Management", "SBI MF", "Nippon India Mutual Fund", "Axis MF", "Kotak Mahindra MF",
+            "UTI MF", "DSP Mutual Fund", "Mirae Asset Mutual Fund", "PPFAS Mutual Fund", "Parag Parikh Flexi Cap", "Motilal Oswal MF", "Aditya Birla Sun Life MF", "Tata MF", "Edelweiss MF",
+            "Quant MF", "Canara Robeco Mutual Fund", "Franklin Templeton", "Bandhan MF", "Invesco Mutual Fund", "HSBC MF", "ICCL", "Indian Clearing Corporation", "BSE StAR MF", "NSE Clearing Ltd",
+            "NSCCL", "BillDesk-MF", "Zerodha Broking", "Coin by Zerodha", "Groww", "Kuvera", "INDmoney", "Smallcase", "CAMS", "KFintech"))
+            assertTrue(n, Reconcile.isInvestmentRail(n))
+        // Insurance and banking from the same groups are not funds.
+        for (n in listOf("ICICI Prudential Life", "HDFC Life", "SBI Life Insurance", "Aditya Birla Sun Life Insurance", "Tata AIG", "HDFC Bank", "Kotak Mahindra Bank", "BillDesk", "Amcor Stores", "Smfg India Credit"))
+            assertFalse(n, Reconcile.isInvestmentRail(n))
+    }
+
     @Test fun investmentRails() {
         assertTrue(Reconcile.isInvestmentRail("Indian Clearing Corporation Ltd"))
         assertTrue(Reconcile.isInvestmentRail("Mutual Funds Iccl"))

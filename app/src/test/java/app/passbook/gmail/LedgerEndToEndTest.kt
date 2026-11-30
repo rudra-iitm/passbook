@@ -210,10 +210,30 @@ class LedgerEndToEndTest {
         assertEquals(-4_000_000L, card.balanceMinor)          // the card is owed exactly what its statement said
     }
 
-    @Test fun aSinglePaymentACloudReaderCalledAnInvestmentIsStillSpending() = runBlocking {
+    @Test fun aSinglePaymentACloudReaderCalledAnInvestmentWaitsForTheOwnerWithTheSuggestion() = runBlocking {
         alert(10, -2_400, "Ramesh Electricals", "Investment")
         rebuild()
-        assertNotEquals("Investment", rows().single().categoryName)
+        val r = rows().single()
+        assertNotEquals("Investment", r.categoryName)
+        assertTrue(app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).any { it.id == r.id })
+        assertEquals("The reader thought this was an investment. Confirm it in Review.", db.dao().txnNote(r.id).first())
+    }
+
+    @Test fun aShopPaymentACloudReaderCalledACardPaymentWaitsForTheOwner() = runBlocking {
+        alert(10, -15_000, "Sri Lakshmi Silks", "Card payment")
+        rebuild()
+        val r = rows().single()
+        assertNull(r.categoryName)                             // unsettled, in the review queue, not filed silently as spending
+        assertEquals("The reader thought this was a card payment. Confirm it in Review.", db.dao().txnNote(r.id).first())
+    }
+
+    @Test fun aSipDebitToAFundHouseIsAnInvestment() = runBlocking {
+        // HDFC's mandate wording names the fund house as "ICICI Prudential MF"; the merchant table has "ICICI Prudential" under Bills (its life insurer).
+        hdfc(on(LocalDate.of(2026, 11, 5), 9), "Rs.5000.00 has been debited from HDFC Bank Account Number XXXXXXXXXX4321 towards ICICI Prudential MF/1234567890 with UMRN HDFC0000000012345678 on 05-Nov-2026. Assuring")
+        hdfc(on(LocalDate.of(2026, 11, 7), 9), "Rs.1800.00 has been debited from HDFC Bank Account Number XXXXXXXXXX4321 towards ICICI Prudential Life/99887766 with UMRN HDFC0000000098765432 on 07-Nov-2026. Assuring")
+        rebuild()
+        assertEquals("Investment", rows().single { it.amountMinor == -500_000L }.categoryName)
+        assertEquals("Bills", rows().single { it.amountMinor == -180_000L }.categoryName)
     }
 
     @Test fun aPaymentToAFundHouseIsAnInvestmentWhateverTheReaderSaid() = runBlocking {

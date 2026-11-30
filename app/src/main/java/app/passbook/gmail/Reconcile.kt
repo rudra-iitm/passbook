@@ -69,10 +69,23 @@ object Reconcile {
         return owners.any { o -> w == o || (w.size >= 2 && o.containsAll(w)) || (o.size >= 2 && w.containsAll(o) && w.size <= o.size + 1) }
     }
 
-    private val rail = Regex("""(?i)\b(clearing corporation|iccl|nse clearing|ncl|bse star|mutual funds?|amc|asset management|groww|zerodha|kuvera|coin by zerodha|indmoney|et money)\b""")
-    /** Money to a clearing corporation or a fund house is an investment, whatever else is known about it. */
-    fun isInvestmentRail(payee: String?): Boolean = payee != null && rail.containsMatchIn(payee) &&
-        (payee.contains("clearing", true) || payee.contains("mutual", true) || payee.contains("iccl", true) || payee.contains("asset management", true) || payee.contains("groww", true) || payee.contains("zerodha", true) || payee.contains("kuvera", true))
+    /** A fund house names itself by its group and a fund word: "HDFC MF", "ICICI Prudential AMC", "SBI Funds Management". */
+    private const val FUND = """(?:mf|amc|mutual\s*funds?|asset\s*management|funds?\s*management|investment\s*managers)"""
+    private val rail = Regex("""(?i)\b(?:""" +
+        // Any fund house, by the words it uses for itself; "MF" counts only as the last word ("HDFC MF", "ICICI Prudential MF/123").
+        """mutual\s*funds?|asset\s*management|funds\s*management|investment\s*managers|mf\s*(?:$|/|-|\d)""" +
+        // Fund houses whose own name says it, with or without a fund word after it.
+        """|nippon\s*india|mirae\s*asset|ppfas|parag\s*parikh|canara\s*robeco|franklin\s*templeton|invesco|dsp|""" +
+        // Groups that also sell insurance or run a bank: a fund house only with a fund word.
+        """(?:hdfc|icici\s*prudential|sbi|axis|kotak(?:\s*mahindra)?|uti|motilal\s*oswal|aditya\s*birla\s*sun\s*life|tata|edelweiss|quant|bandhan|hsbc)\s*$FUND""" +
+        // Clearing corporations, exchanges' fund platforms, registrars and investing apps.
+        """|indian\s*clearing\s*corporation|clearing\s*corporation|iccl|nse\s*clearing|nsccl|bse\s*star\s*mf|billdesk\W*mf|zerodha|coin\s*by\s*zerodha|groww|kuvera|indmoney|smallcase|cams|kfintech|kfin\s*technologies|et\s*money""" +
+        """)\b""")
+    /**
+     * Money to a fund house, a clearing corporation or an investing platform is an investment, whatever else is known about it. Checked
+     * before the merchant table, so "ICICI Prudential MF" is an investment though "ICICI Prudential" (its life insurer) is a bill.
+     */
+    fun isInvestmentRail(payee: String?): Boolean = payee != null && rail.containsMatchIn(payee)
 
     class Buy(val id: String, val scheme: String, val amountMinor: Long, val day: LocalDate)
     class Debit(val key: Int, val amountMinor: Long, val day: LocalDate)   // amountMinor is positive: what left the account

@@ -50,6 +50,8 @@ object Ingest {
         val doubtful: Boolean = false,
         /** Kept as filed, and put in the owner's review queue to be confirmed ([CHECK]). */
         var check: Boolean = false,
+        /** The category the reader that read it voted for. */
+        val voted: String? = null,
     )
 
     const val UNCHECKED_ROW = "From a statement that does not add up; this row is unchecked."
@@ -132,7 +134,7 @@ object Ingest {
             if (r.at != null && !seen.add("at|$accountId|${r.amountMinor}|${r.at}")) continue
             val postedAt = anchor ?: r.at ?: if (Instant.ofEpochMilli(e.receivedAt).atZone(IST).toLocalDate() == r.day) e.receivedAt else r.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli()
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
-            pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy, standing = Reconcile.isStanding(r.source), doubtful = r in doubtful)
+            pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy, standing = Reconcile.isStanding(r.source), doubtful = r in doubtful, voted = categoryName)
         }
 
         // Statements. A row that matches an alert confirms it; a row no alert announced becomes a transaction of its own.
@@ -239,6 +241,15 @@ object Ingest {
             val d = decisions[i]
             p.display = d.payee
             if (!(p.categoryId != null && p.source in settledBy)) { p.categoryId = Seed.categories.firstOrNull { it.name == d.category }?.id; if (d.source != null) p.source = d.source }
+        }
+        // A reader's vote for a card payment or an investment that nothing in the money bore out (no card credit, statement total,
+        // fund allotment or fund house) is not used: such a category takes the payment out of spending. Nor is it dropped silently:
+        // the payment waits in the review queue with the suggestion, unless the merchant table or the owner has placed it.
+        for (p in pending) {
+            val said = p.voted?.takeIf { it in Categoriser.moneyDecides } ?: continue
+            if (p.categoryId != null && p.source in settledBy || p.source == "merchant" || p.source == "you") continue
+            p.note = listOfNotNull(p.note, "The reader thought this was ${if (said == "Investment") "an investment" else "a card payment"}. Confirm it in Review.").joinToString(" ")
+            if (p.categoryId != null) p.check = true
         }
 
         // Money back from a shop for exactly what was paid there earlier is that payment's refund.
