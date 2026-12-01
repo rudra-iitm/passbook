@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.rotate
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,7 +80,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                     else -> T(if (out) "Paid to?" else "Received from?", PbType.section.copy(fontWeight = PbType.body.fontWeight), c.inkFaint)
                 }
                 Amount(t.amountMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s3, start = PbSpace.s2, end = PbSpace.s2), showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (!out && !transfer) c.gain else null)
-                DeltaPill(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" }, Dates.shortDateTime(t.postedAt), modifier = Modifier.padding(top = PbSpace.s3))
+                // What happened and when, as a plain line: a pill here looked like a button.
+                T(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" } + " · " + Dates.shortDateTime(t.postedAt),
+                    PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
             }
             Card(padded = false) {
                 // Which account, and for a transfer, both ends
@@ -105,11 +108,16 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         }
                     }
                 }
-                Rule()
-                if (app.passbook.data.Manual.isManual(t.id)) ValueRow("Record", "Typed in by you; not in any email or statement",
-                    onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                else ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
-                    trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
+                // Where the row stands is said once: in the Record list below when there are sources to list, here otherwise.
+                if (app.passbook.data.Manual.isManual(t.id)) {
+                    Rule()
+                    ValueRow("Record", "Typed in by you; not in any email or statement",
+                        onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                } else if (records.isEmpty()) {
+                    Rule()
+                    ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
+                        trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
+                }
             }
             }
         }
@@ -125,12 +133,21 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
             }
         }
         item(key = "yours") { TxnNotes(t, tagNames) }
-        if (records.isNotEmpty()) section(if (records.size == 1) "Source" else "Sources")
+        if (records.isNotEmpty()) section("Record")
         if (records.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
             var showText by remember(t.id) { mutableStateOf(false) }
             Column {
                 Card(padded = false) {
+                    // The standing first, then each source it was read from.
+                    if (!app.passbook.data.Manual.isManual(t.id)) {
+                        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                            ProofMark(if (t.inStatement) ProofTone.Ok else ProofTone.Unknown, 22.dp)
+                            T(if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
+                                PbType.bodyStrong, if (t.inStatement) c.ink else c.inkMuted, Modifier.weight(1f), maxLines = 2)
+                        }
+                        Rule(Modifier.padding(start = PbSpace.s4))
+                    }
                     records.forEach { r ->
                         val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
                         val id = emailId
@@ -148,8 +165,12 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         if (showText) Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s3)) { SourceBlock(r.origin, r.rawText) }
                         Rule(Modifier.padding(start = PbSpace.s4))
                     }
-                    Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { showText = !showText }.padding(horizontal = PbSpace.s4).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
-                        T(if (showText) "Hide the text that was read" else "Show the text that was read", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.inkMuted)
+                    // An action, so it is drawn as one: accent text and a chevron that turns as the text opens and closes.
+                    Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { showText = !showText }.padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = PbSpace.s8),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        T(if (showText) "Hide the text that was read" else "Show the text that was read", PbType.control, c.accent, Modifier.weight(1f))
+                        val turn by androidx.compose.animation.core.animateFloatAsState(if (showText) -90f else 90f, PbMotion.spatial(), label = "reveal")
+                        LineIcon(Glyph.Chevron, c.accent, 20.dp, Modifier.rotate(turn))
                     }
                 }
             }
