@@ -1,8 +1,23 @@
 package app.passbook.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,8 +25,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,26 +51,47 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import app.passbook.PassbookApp
 import app.passbook.ai.Pipeline
-import app.passbook.ui.workflow.WorkflowStatusCard
-import app.passbook.ui.workflow.OpState
-import app.passbook.ui.workflow.liveWorkflowStatus
+import app.passbook.data.Account
 import app.passbook.data.EmailWithReading
+import app.passbook.data.MoneyTime
 import app.passbook.data.PassbookDao
 import app.passbook.data.SenderSummary
 import app.passbook.data.SourcesDao
-import app.passbook.sync.SyncOutcome
+import app.passbook.data.TxnRow
+import app.passbook.statements.StatementDoc
+import app.passbook.statements.Statements
 import app.passbook.sync.SyncState
 import app.passbook.sync.SyncStep
 import app.passbook.sync.headline
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -66,15 +106,6 @@ sealed interface GmailStatus {
     data class Failed(val what: String, val detail: String) : GmailStatus
 }
 
-/** The part of the Gmail card that changes: work in progress, the last failure, or the last result. */
-private sealed interface SyncView {
-    /** [fraction] is null while the amount of work is not known yet. */
-    data class Working(val text: String, val fraction: Float?) : SyncView
-    data class Failed(val what: String, val detail: String, val at: Long?) : SyncView
-    data class Result(val outcome: SyncOutcome) : SyncView
-    data object Nothing : SyncView
-}
-
 private fun plural(n: Int, one: String, many: String = one + "s") = if (n == 1) "1 $one" else "$n $many"
 
 private fun readerName(readBy: String?) = when (readBy) {
@@ -87,44 +118,8 @@ private fun whenText(ms: Long): String {
     return when (Dates.daysOld(ms)) { 0L -> "today, " + full.substringAfter(", "); 1L -> "yesterday, " + full.substringAfter(", "); else -> full }
 }
 
-private fun syncView(gmail: GmailStatus, reader: Pipeline.Status, step: SyncStep, starting: Boolean, outcome: SyncOutcome?): SyncView = when {
-    step == SyncStep.Fetching -> when {
-        gmail is GmailStatus.Syncing && gmail.total > 0 -> SyncView.Working("Fetched ${gmail.done} of ${plural(gmail.total, "new email")} from Gmail", gmail.done.toFloat() / gmail.total)
-        else -> SyncView.Working("Checking Gmail for new email", null)
-    }
-    step == SyncStep.Reading -> when {
-        reader is Pipeline.Status.Working && reader.total > 0 -> {
-            val at = minOf(reader.done + 1, reader.total)
-            val how = when (reader.using) {
-                "Gemini cloud", "on-device Gemini" -> "with ${reader.using}"
-                "rules" -> "with the exact rules"
-                else -> "· ${reader.using}"   // a pause while the cloud reader is busy
-            }
-            SyncView.Working("Reading $at of ${reader.total} $how", reader.done.toFloat() / reader.total)
-        }
-        reader is Pipeline.Status.Working && reader.using != "starting" -> SyncView.Working(reader.using, null)   // statements report their own wording
-        else -> SyncView.Working("Looking for emails that still need reading", null)
-    }
-    step == SyncStep.Updating -> SyncView.Working("Updating the ledger", 1f)
-    gmail is GmailStatus.Connecting -> SyncView.Working("Asking Google for read-only access", null)
-    starting -> SyncView.Working("Starting…", null)
-    gmail is GmailStatus.Failed -> SyncView.Failed(gmail.what, gmail.detail, null)
-    outcome == null -> SyncView.Nothing
-    !outcome.ok -> SyncView.Failed(outcome.failure.orEmpty(), outcome.failureDetail.orEmpty(), outcome.at)
-    else -> SyncView.Result(outcome)
-}
-
-/** The one-line answer to "is everything all right?". */
-private fun statusLine(view: SyncView, connected: Boolean, needsApproval: Boolean, lastSync: Long?, now: Long): Pair<String, PillTone> = when {
-    view is SyncView.Working -> (if (view.text == "Starting…") "Starting…" else "Syncing…") to PillTone.Neutral
-    needsApproval -> "Needs attention: Google approval" to PillTone.Stale
-    view is SyncView.Failed -> "Needs attention: the last sync failed" to PillTone.Error
-    !connected -> "Gmail is not connected" to PillTone.Neutral
-    lastSync == null -> "Connected · not checked yet" to PillTone.Neutral
-    now - lastSync > 24 * 3600_000L -> "Needs attention: not checked since ${whenText(lastSync)}" to PillTone.Stale
-    now - lastSync <= 2 * 3600_000L -> "Up to date · checked ${Dates.shortDateTime(lastSync).substringAfter(", ")}" to PillTone.Ok
-    else -> "Checked ${whenText(lastSync)}" to PillTone.Neutral
-}
+/** "today", "yesterday" or "12 Nov": when a sender's newest email came. */
+private fun dayText(ms: Long): String = when (Dates.daysOld(ms)) { 0L -> "today"; 1L -> "yesterday"; else -> Dates.dayMonth(ms) }
 
 @Composable
 private fun rememberSourcesDao(): SourcesDao {
@@ -132,17 +127,28 @@ private fun rememberSourcesDao(): SourcesDao {
     return remember(app) { app.db.sourcesDao() }
 }
 
+/**
+ * Sources answers one question: is what Passbook knows complete and current? The state of the mail sync is set alone at the top,
+ * three counts sit under it, and then, account by account, which days the banks' own statements vouch for. Where the mail comes
+ * from and the settings follow, quietly.
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesScreen(
     dao: PassbookDao, status: GmailStatus, onSync: () -> Unit, reader: Pipeline.Status, hasKey: Boolean,
     openStatements: () -> Unit = {}, openReader: () -> Unit = {}, openSenders: () -> Unit = {},
+    openLedger: () -> Unit = {}, openProof: (Long) -> Unit = {},
 ) {
     val c = LocalPb.current
     val sources = rememberSourcesDao()
-    val count by androidx.compose.runtime.remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(0)
-    val latest by androidx.compose.runtime.remember(dao) { dao.latestEmailAt() }.collectAsStateWithLifecycle(null)
+    val host = LocalContext.current.applicationContext as PassbookApp
+    // -1 and null: not read yet. A count not known is shown as a dash, never as 0.
+    val count by remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(-1)
+    val unread by remember(dao) { dao.unreadCount() }.collectAsStateWithLifecycle(-1)
+    val latest by remember(dao) { dao.latestEmailAt() }.collectAsStateWithLifecycle(null)
     val senders by sources.senderSummaries().collectAsStateWithLifecycle(emptyList())
+    val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<Account>?>(null)
+    val txns by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
     val lastSync by SyncState.lastSyncAt.collectAsStateWithLifecycle()
     val needsApproval by SyncState.needsApproval.collectAsStateWithLifecycle()
     val step by SyncState.step.collectAsStateWithLifecycle()
@@ -150,7 +156,10 @@ fun SourcesScreen(
     val queued by SyncState.queued.collectAsStateWithLifecycle()
     val outcome by SyncState.outcome.collectAsStateWithLifecycle()
     val phase by SyncState.phase.collectAsStateWithLifecycle()
-    val statementDocs by (LocalContext.current.applicationContext as PassbookApp).let { app -> remember(app) { app.statements.dao().docs() } }.collectAsStateWithLifecycle(emptyList())
+    val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
+    val statementDocs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle<List<StatementDoc>?>(null)
+    // The caption says when the next check is due, so the page's clock moves on while it is open.
+    val now by produceState(System.currentTimeMillis()) { while (true) { kotlinx.coroutines.delay(20_000); value = System.currentTimeMillis() } }
 
     // A tap shows at once, before the activity or the system has answered. The flag lives only until real state takes over.
     var tapped by remember { mutableStateOf(false) }
@@ -160,83 +169,69 @@ fun SourcesScreen(
         if (tapped) { withTimeoutOrNull(8_000) { snapshotFlow { engagedNow }.first { it } }; tapped = false }
     }
     val busy = tapped || engaged
-    val view = syncView(status, reader, step, starting = busy, outcome = outcome)
     val sync = { if (!busy) { tapped = true; onSync() } }
-    // The first day wanted in the ledger. It is asked for once, before Gmail is first connected, and can be changed from the row below.
+    val connected = count > 0
+    val failed = status is GmailStatus.Failed || outcome?.ok == false
+    // The first day wanted in the ledger. It is asked for once, before Gmail is first connected, and can be changed from Settings.
     val context = LocalContext.current
     val startDay by app.passbook.sync.SyncStart.day.collectAsStateWithLifecycle()
     var askingStart by remember { mutableStateOf(false) }
-    val firstConnect = count == 0 && !needsApproval && view !is SyncView.Failed
+    val firstConnect = count == 0 && !needsApproval && !failed
     val extraAccounts by app.passbook.sync.GmailAccounts.extra.collectAsStateWithLifecycle()
     var accountsSheet by remember { mutableStateOf(false) }
 
+    val docs = statementDocs.orEmpty()
+    val coverage = remember(accounts, txns, statementDocs) { coverageOf(accounts, txns, statementDocs) }
+    val hero = SourcesHero.of(connected, busy, step, status, reader, phase, needsApproval, outcome, Proof.shut(docs).size, lastSync, now)
+    val onAction: () -> Unit = {
+        when (hero.action) {
+            SourcesHero.Action.Password -> openStatements()
+            SourcesHero.Action.Connect -> if (firstConnect && startDay == null) askingStart = true else sync()
+            else -> sync()
+        }
+    }
+
     Screen(c.toneSources, "Sources", root = true) {
-        item(key = "status") {
-            val (text, tone) = statusLine(view, count > 0, needsApproval, lastSync, System.currentTimeMillis())
-            val dot = when (tone) { PillTone.Ok -> c.gain; PillTone.Stale -> c.stale; PillTone.Error -> c.loss; PillTone.Neutral -> c.inkMuted }
-            Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                // The one place this screen says a sync is running.
-                if (view is SyncView.Working) Loader(20.dp, c.ink) else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-                T(if (view is SyncView.Working) "Syncing" else text, PbType.bodyStrong, maxLines = 2)
+        item(key = "hero") {
+            val info = buildList {
+                add("Read-only access to mail from your banks and Groww. Nothing is sent, changed or deleted in your mailbox.")
+                if (connected) {
+                    add("${plural(count, "email")} stored on this phone. Newest: ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}.")
+                    add("Last checked ${lastSync?.let { whenText(it) } ?: "not yet"}. Checked in the background about every 30 minutes while there is a network.")
+                    outcome?.let { o -> add("Last run, ${whenText(o.at)}: ${o.headline()}." + (o.failureDetail?.takeIf { !o.ok && it.isNotBlank() }?.let { " $it" } ?: "")) }
+                    outcome?.note?.let { add("Fallback used: $it") }
+                }
             }
+            SourcesHeroBlock(hero, info, onAction)
         }
-        item(key = "gmail") {
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                    Logo(Brands.gmail, "Gmail")
-                    Column(Modifier.weight(1f)) {
-                        T("Gmail", PbType.heading)
-                        T(if (count > 0) "Connected · read-only" else "Not connected", PbType.caption, c.inkMuted, maxLines = 1)
-                    }
-                    // Only a problem earns a badge; the line under the name already says the normal state.
-                    if (needsApproval) Pill("Needs approval", PillTone.Stale) else if (view is SyncView.Failed) Pill("Sync failed", PillTone.Error)
-                    if (count > 0) InfoButton("Gmail", listOf(
-                        "Read-only access to mail from your banks and Groww. Nothing is sent, changed or deleted.",
-                        "${plural(count, "email")} stored on this phone. Newest: ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}.",
-                        "Last checked ${lastSync?.let { whenText(it) } ?: "not yet"}. Checked in the background about every 30 minutes while there is a network.",
-                    ))
+        item(key = "tiles") {
+            val read = docs.filter { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != Statements.HOLDINGS }
+            val adds = read.count { it.balanced == true }
+            Tiles {
+                Tile(openSenders) {
+                    CountStat("Emails read", if (count < 0 || unread < 0) null else (count - unread).toString(), c.accent,
+                        when { count < 0 -> " "; !connected -> "not connected"; else -> "from ${plural(senders.size, "sender")}" })
                 }
-                Gap(PbSpace.s4)
-                // The illustration belongs to the work: it is shown while a run is going and when one needs you, not as decoration afterwards.
-                val workflow = liveWorkflowStatus(status, reader, step, phase, starting = busy, outcome = outcome, connected = count > 0, needsApproval = needsApproval, docs = statementDocs)
-                when {
-                    workflow != null && (busy || workflow.state == OpState.Failed || workflow.state == OpState.Empty) -> WorkflowStatusCard(workflow)
-                    view is SyncView.Result -> Row {
-                        Field("Last sync", whenText(view.outcome.at).replaceFirstChar { it.uppercase() }, Modifier.weight(1f))
-                        Field("Result", view.outcome.headline(), Modifier.weight(1f))
-                    }
-                    count > 0 -> T("Connected. Mail is checked about every 30 minutes.", PbType.caption, c.inkMuted)
-                    else -> T("Passbook reads mail only from your banks and Groww, and keeps it on this phone.", PbType.caption, c.inkMuted)
-                }
-                // While a run is going there is nothing to press, so there is no button; the block above shows the work.
-                if (view !is SyncView.Working) {
-                    Gap(PbSpace.s4)
-                    PrimaryButton(when { needsApproval -> "Approve Gmail access"; view is SyncView.Failed -> "Retry"; count > 0 -> "Sync now"; else -> "Connect Gmail" }, { if (firstConnect && startDay == null) askingStart = true else sync() }, enabled = !busy)
+                Tile(openLedger) { CountStat("Transactions", txns?.size?.toString(), PbData.hues(c)[3], "in the ledger") }
+                Tile(openStatements) {
+                    CountStat("Statements", if (statementDocs == null || read.isEmpty()) null else "$adds of ${read.size}", if (statementDocs != null && adds < read.size) c.stale else c.gain,
+                        if (statementDocs != null && read.isEmpty()) "none read yet" else "add up")
                 }
             }
         }
-        // Everything else about where the data comes from is one tap away, not stacked on this page.
-        item(key = "more") {
-            val readDocs = statementDocs.filter { it.filename.isNotEmpty() }
-            val locked = readDocs.count { it.status == app.passbook.statements.StatementDoc.LOCKED || it.status == app.passbook.statements.StatementDoc.WRONG }
-            Card(padded = false) {
-                ValueRow("Statements", if (readDocs.isEmpty()) "None yet" else "${readDocs.count { it.status == app.passbook.statements.StatementDoc.READ }} of ${readDocs.size} read · ${readDocs.count { it.balanced == true }} add up",
-                    onClick = openStatements, leading = { IconTile(Glyph.Doc, PbData.hues(c)[1]) }, trailing = { if (locked > 0) Pill("Needs password", PillTone.Stale); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                Rule()
-                ValueRow("Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", onClick = openReader,
-                    leading = { IconTile(Glyph.Scan, PbData.hues(c)[0]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                if (count > 0) {
-                    Rule()
-                    ValueRow("Gmail accounts", if (extraAccounts.isEmpty()) "One. Add another if your banks write to a second address." else "${extraAccounts.size + 1} accounts", onClick = { accountsSheet = true },
-                        leading = { IconTile(Glyph.Person, PbData.hues(c)[4]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                }
-                Rule()
-                ValueRow("Start from", startDay?.let { startFormat.format(it) } ?: "Not chosen: the last four months of mail", onClick = { askingStart = true },
-                    leading = { IconTile(Glyph.Clock, PbData.hues(c)[2]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                if (senders.isNotEmpty()) {
-                    Rule()
-                    ValueRow("Senders", "${plural(senders.size, "sender")} · ${plural(count, "email")}", onClick = openSenders,
-                        leading = { IconTile(Glyph.Mail, PbData.hues(c)[3]) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+        coverage(coverage, openProof, openStatements)
+        item(key = "from") { WhereFrom(senders, connected, SourcesHero.privacy(hasKey, sendStatements), openSenders) }
+        item(key = "settings") {
+            Column {
+                T("Settings", PbType.caption.copy(fontWeight = FontWeight.Medium), c.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s3, bottom = PbSpace.s2).semantics { heading() })
+                Card(padded = false) {
+                    SettingLine(Glyph.Scan, "Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", openReader)
+                    Rule(Modifier.padding(start = 52.dp))
+                    SettingLine(Glyph.Clock, "Start from", startDay?.let { startFormat.format(it) } ?: "Not chosen: the last four months of mail", { askingStart = true })
+                    if (connected) {
+                        Rule(Modifier.padding(start = 52.dp))
+                        SettingLine(Glyph.Person, "Gmail accounts", if (extraAccounts.isEmpty()) "One. Add another if your banks write to a second address." else "${extraAccounts.size + 1} accounts", { accountsSheet = true })
+                    }
                 }
             }
         }
@@ -257,6 +252,273 @@ fun SourcesScreen(
         app.passbook.sync.SyncStart.set(context, picked); askingStart = false
         // A first connect carries on to Google's sign-in; a change is applied by the next sync, started here when Gmail is already connected.
         if (firstConnect || count > 0) sync()
+    }
+}
+
+/**
+ * The state, set alone and centred like Home's net worth: a few words in display type, one line under them, and the one thing to
+ * do. While a run is going, a four-part line shows which part it is in and how far through; when the run ends the line fills,
+ * fades, and the words settle on the new state. With the phone's animations off, everything changes in place.
+ */
+@Composable
+internal fun SourcesHeroBlock(h: SourcesHero.State, info: List<String>, onAction: () -> Unit) {
+    val c = LocalPb.current
+    val calm = reducedMotion()
+    PageHero("Gmail", Modifier.animateContentSize(PbMotion.spatial()), trailing = { InfoButton("Gmail", info) }, below = {
+        val attention = h.tone == SourcesHero.Tone.Attention
+        Row(Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            // What needs you is marked as Home marks a statement that is off: the amber ring, and the line in amber.
+            if (attention) ProofMark(ProofTone.Off, 18.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f))
+            T(h.caption, PbType.body.copy(textAlign = TextAlign.Center), if (attention) c.stale else c.inkMuted, Modifier.weight(1f, fill = false), maxLines = 3)
+        }
+        AnimatedVisibility(h.stage != null,
+            enter = if (calm) EnterTransition.None else fadeIn(tween(PbMotion.medium)) + expandVertically(PbMotion.spatial()),
+            exit = if (calm) ExitTransition.None else fadeOut(tween(PbMotion.medium, delayMillis = PbMotion.medium)) + shrinkVertically(tween(PbMotion.medium, delayMillis = PbMotion.medium))) {
+            // While leaving, the run is over: every part is drawn done.
+            StageLine(h.stage ?: SourcesHero.stages.size, h.fraction)
+        }
+        if (h.action != null) {
+            androidx.compose.material3.Button(
+                onClick = onAction, modifier = Modifier.padding(top = PbSpace.s4).heightIn(min = PbSpace.s8), shape = CircleShape,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 28.dp, vertical = 10.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg),
+            ) { androidx.compose.material3.Text(h.action.label, style = PbType.control, textAlign = TextAlign.Center) }
+        }
+    }) {
+        AnimatedContent(h.title, label = "hero-title", transitionSpec = {
+            if (calm) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn(tween(PbMotion.medium, delayMillis = PbMotion.short)) + slideInVertically(PbMotion.spatial()) { it / 6 }) togetherWith fadeOut(tween(PbMotion.short))
+        }) { title ->
+            androidx.compose.foundation.text.BasicText(
+                title, Modifier.semantics { heading() },
+                style = PbType.amountDisplay.copy(color = c.ink, textAlign = TextAlign.Center),
+                maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 30.sp, maxFontSize = PbType.amountDisplay.fontSize, stepSize = 2.sp),
+            )
+        }
+    }
+}
+
+/** The four parts of a run, as a slim line: done parts filled, the current one filled as far as it has got, and its name beneath. */
+@Composable
+private fun StageLine(stage: Int, fraction: Float?) {
+    val c = LocalPb.current
+    val calm = reducedMotion()
+    val n = SourcesHero.stages.size
+    val shown by animateFloatAsState(fraction ?: 0f, if (calm) androidx.compose.animation.core.snap() else PbMotion.spatial(), label = "stage-fill")
+    // Work going on whose amount is not known breathes rather than pretending to a fraction.
+    val breath = if (fraction == null && !calm && stage < n) androidx.compose.animation.core.rememberInfiniteTransition(label = "stage")
+        .animateFloat(0.25f, 0.6f, androidx.compose.animation.core.infiniteRepeatable(tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "stage-breath").value else 0.4f
+    val name = SourcesHero.stages.getOrNull(stage)
+    Column(Modifier.padding(top = PbSpace.s4).clearAndSetSemantics { contentDescription = if (name != null) "Step ${stage + 1} of $n: $name" else "Finished" }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max = 260.dp).fillMaxWidth(0.72f).height(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(n) { i ->
+                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(c.surfaceRaised)) {
+                    when {
+                        i < stage -> Box(Modifier.fillMaxWidth().fillMaxHeight().background(c.ink))
+                        i == stage && fraction != null -> Box(Modifier.fillMaxWidth(shown.coerceIn(0.04f, 1f)).fillMaxHeight().clip(CircleShape).background(c.ink))
+                        i == stage -> Box(Modifier.fillMaxWidth().fillMaxHeight().background(c.ink.copy(alpha = breath)))
+                    }
+                }
+            }
+        }
+        T(if (name != null) "${stage + 1} of $n · $name" else "Done", PbType.caption, c.inkFaint, Modifier.padding(top = PbSpace.s2), maxLines = 1)
+    }
+}
+
+/** A count in a tile, set like Home's figures: a dot and a label, the figure in tabular digits, and a short word under it. */
+@Composable
+private fun CountStat(label: String, value: String?, tint: androidx.compose.ui.graphics.Color, caption: String) {
+    val c = LocalPb.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(tint))
+        T(label, PbType.caption, c.inkMuted, maxLines = 1)
+    }
+    if (value == null) T("—", PbType.heading.copy(fontWeight = FontWeight.SemiBold), c.inkMuted, Modifier.padding(top = 2.dp).semantics { contentDescription = "Not known" })
+    else T(value, PbType.heading.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), c.ink, Modifier.padding(top = 2.dp), maxLines = 1)
+    T(caption, PbType.caption, c.inkMuted, maxLines = 1)
+}
+
+// ---- Coverage ----
+
+private fun day(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(MoneyTime.zone).toLocalDate()
+
+/**
+ * One card per bank account and card: a month-by-month line of which days its statements vouch for, and the same said in words.
+ * Every line shares one span, the ledger's (widened to any statement past it), so the months line up from card to card.
+ */
+private fun coverageOf(accounts: List<Account>?, txns: List<TxnRow>?, docs: List<StatementDoc>?): Map<Account, Coverage.Result>? {
+    if (accounts == null || txns == null || docs == null) return null
+    val counted = accounts.filter { it.kind == "bank" || it.kind == "card" }
+    val perAccount = counted.associateWith { Coverage.stmts(Proof.docsFor(it, docs).filter { d -> d.accountKind != Statements.HOLDINGS }) }
+    val allStmts = perAccount.values.flatten()
+    val axisFrom = listOfNotNull(txns.minOfOrNull { it.postedAt }?.let(::day), allStmts.minOfOrNull { it.from }).minOrNull()
+    val axisTo = listOfNotNull(txns.maxOfOrNull { it.postedAt }?.let(::day), allStmts.maxOfOrNull { it.to }).maxOrNull()
+    return counted.associateWith { Coverage.of(perAccount.getValue(it), axisFrom, axisTo) }
+}
+
+/** [results] is null until the accounts, transactions and statements have been read. */
+private fun androidx.compose.foundation.lazy.LazyListScope.coverage(results: Map<Account, Coverage.Result>?, openProof: (Long) -> Unit, openStatements: () -> Unit) {
+    item(key = "coverage-head") {
+        val c = LocalPb.current
+        Column(Modifier.padding(top = PbSpace.s3)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T("Coverage", PbType.section, modifier = Modifier.weight(1f).semantics { heading() })
+                QuietButton("All statements", openStatements)
+            }
+            T("Which days each account's own statements vouch for.", PbType.caption, c.inkMuted)
+            val kinds = results.orEmpty().values.flatMap { r -> r.segments.map { it.kind } }.toSet()
+            if (kinds.isNotEmpty()) CoverageKey(kinds, Modifier.padding(top = PbSpace.s2))
+        }
+    }
+    if (results == null) return
+    if (results.isEmpty()) {
+        item(key = "coverage-none") {
+            Card { T("No accounts yet", PbType.heading); Gap(PbSpace.s1); T("Each bank account and card gets a line here once its first alert or statement is read.", PbType.body, LocalPb.current.inkMuted) }
+        }
+        return
+    }
+    items(results.keys.toList(), key = { "cov-${it.id}" }) { a -> CoverageCard(a, results.getValue(a)) { openProof(a.id) } }
+}
+
+/** What the line's fills mean, in the same marks the line uses. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CoverageKey(kinds: Set<Coverage.Kind>, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    @Composable fun key(label: String, fill: androidx.compose.ui.graphics.Color?) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val shape = RoundedCornerShape(3.dp)
+        Box(Modifier.size(width = 14.dp, height = 8.dp).clip(shape).then(if (fill != null) Modifier.background(fill) else Modifier.border(1.dp, c.inkFaint.copy(alpha = 0.6f), shape)))
+        T(label, PbType.caption, c.inkMuted, maxLines = 1)
+    }
+    androidx.compose.foundation.layout.FlowRow(modifier.fillMaxWidth().clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(PbSpace.s4), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+        if (Coverage.Kind.AddsUp in kinds) key("Adds up", c.gain)
+        if (Coverage.Kind.Off in kinds) key("Does not add up", c.stale)
+        if (Coverage.Kind.Unchecked in kinds) key("No totals to check", c.inkMuted.copy(alpha = 0.55f))
+        if (Coverage.Kind.Uncovered in kinds) key("Alerts only", null)
+    }
+}
+
+@Composable
+internal fun CoverageCard(a: Account, r: Coverage.Result, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val tone = when {
+        r.segments.any { it.kind == Coverage.Kind.Off } -> ProofTone.Off
+        r.segments.any { it.kind == Coverage.Kind.AddsUp } -> ProofTone.Ok
+        else -> ProofTone.Unknown
+    }
+    Card(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Logo(Brands.bank(a.name), a.name)
+            Column(Modifier.weight(1f)) {
+                T(a.name, PbType.bodyStrong, maxLines = 2)
+                T((if (a.kind == "card") "Card " else "Account ") + Masked.digits(a.masked), PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+            }
+            ProofMark(tone, 20.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f))
+            LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+        }
+        if (r.from != null && r.to != null) {
+            Gap(PbSpace.s4)
+            CoverageLine(r, r.caption)
+        }
+        Gap(PbSpace.s3)
+        // Said once to TalkBack, by the line above.
+        T(r.caption, PbType.caption, c.inkMuted, Modifier.clearAndSetSemantics { })
+    }
+}
+
+/**
+ * The timeline: the whole span as a hollow track, each stretch a statement vouches for filled (teal where it adds up, amber where
+ * it does not, muted where it gives no totals), cut at each month with the month's name beneath. The fills sweep in from the left
+ * the first time it is drawn. Its spoken description is the caption.
+ */
+@Composable
+private fun CoverageLine(r: Coverage.Result, description: String) {
+    val c = LocalPb.current
+    val from = r.from ?: return; val to = r.to ?: return
+    val calm = reducedMotion()
+    val reveal = remember { Animatable(if (calm) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!calm) reveal.animateTo(1f, tween(PbMotion.long * 2, easing = PbMotion.standard)) }
+    val measurer = rememberTextMeasurer()
+    val labelStyle = PbType.label.copy(color = c.inkMuted, letterSpacing = 0.02.sp)
+    val density = LocalDensity.current
+    val labelH = with(density) { measurer.measure("Sep", labelStyle).size.height.toDp() }
+    val track = 10.dp
+    val months = remember(from, to) { generateSequence(YearMonth.from(from)) { it.plusMonths(1) }.takeWhile { !it.isAfter(YearMonth.from(to)) }.toList() }
+    val crossesYear = from.year != to.year
+    Canvas(Modifier.fillMaxWidth().height(track + PbSpace.s2 + labelH).semantics { contentDescription = description }) {
+        val w = size.width; val th = track.toPx(); val total = r.days.toFloat()
+        fun x(d: LocalDate) = (ChronoUnit.DAYS.between(from, d).toFloat() / total * w).coerceIn(0f, w)
+        val radius = CornerRadius(th / 2)
+        val line = 1.dp.toPx()
+        drawRoundRect(c.inkFaint.copy(alpha = 0.6f), topLeft = Offset(line / 2, line / 2), size = Size(w - line, th - line), cornerRadius = radius, style = Stroke(line))
+        clipPath(Path().apply { addRoundRect(RoundRect(0f, 0f, w, th, radius)) }) {
+            clipRect(right = w * reveal.value) {
+                r.segments.forEach { s ->
+                    val fill = when (s.kind) { Coverage.Kind.AddsUp -> c.gain; Coverage.Kind.Off -> c.stale; Coverage.Kind.Unchecked -> c.inkMuted.copy(alpha = 0.55f); Coverage.Kind.Uncovered -> null }
+                    if (fill != null) drawRect(fill, topLeft = Offset(x(s.from), 0f), size = Size(x(s.to.plusDays(1)) - x(s.from), th))
+                }
+            }
+            // A thin cut at each month's first day, in the card's own colour, so the line reads month by month.
+            months.drop(1).forEach { m -> val mx = x(m.atDay(1)); drawLine(c.glass, Offset(mx, 0f), Offset(mx, th), 2.dp.toPx()) }
+        }
+        // Month names under the middle of each month's part, left out where one would run into the last one drawn.
+        var lastEnd = Float.NEGATIVE_INFINITY
+        val gap = 6.dp.toPx()
+        months.forEach { m ->
+            val a = x(maxOf(m.atDay(1), from)); val b = x(minOf(m.atEndOfMonth(), to).plusDays(1))
+            val text = m.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) + if (crossesYear && (m.monthValue == 1 || m == months.first())) " ’" + (m.year % 100).toString().padStart(2, '0') else ""
+            val layout = measurer.measure(text, labelStyle)
+            val lw = layout.size.width.toFloat()
+            val left = ((a + b) / 2 - lw / 2).coerceIn(0f, (w - lw).coerceAtLeast(0f))
+            if (left >= lastEnd + gap) { drawText(layout, topLeft = Offset(left, th + PbSpace.s2.toPx())); lastEnd = left + lw }
+        }
+    }
+}
+
+// ---- Where the mail comes from ----
+
+@Composable
+private fun WhereFrom(senders: List<SenderSummary>, connected: Boolean, privacy: String, openSenders: () -> Unit) {
+    val c = LocalPb.current
+    Card(padded = false, onClick = openSenders) {
+        Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s4, bottom = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+            Label("Where it comes from", Modifier.weight(1f))
+            LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+        }
+        if (senders.isEmpty()) T(if (connected) "No bank or Groww mail stored yet." else "Once Gmail is connected, each bank and Groww appears here with how much of its mail was read.",
+            PbType.body, c.inkMuted, Modifier.padding(horizontal = PbSpace.s4, vertical = PbSpace.s2))
+        senders.take(4).forEach { s ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Logo(Brands.bank(s.senderName) ?: Brands.bank(s.sender), s.senderName, 36.dp)
+                Column(Modifier.weight(1f)) {
+                    T(s.senderName, PbType.bodyStrong, maxLines = 1)
+                    T("${plural(s.total, "email")} · last one ${dayText(s.latest)}", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+                }
+            }
+        }
+        if (senders.size > 4) T("and ${plural(senders.size - 4, "more sender")}", PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s4, vertical = PbSpace.s1))
+        Rule(Modifier.padding(top = PbSpace.s2))
+        Row(Modifier.padding(PbSpace.s4), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            LineIcon(Glyph.Lock, c.inkMuted, 18.dp, Modifier.padding(top = 1.dp))
+            T(privacy, PbType.caption, c.inkMuted, Modifier.weight(1f))
+        }
+    }
+}
+
+// ---- Settings ----
+
+/** A settings line, kept quiet: a line icon rather than a tinted tile, the value under the name, a chevron. */
+@Composable
+private fun SettingLine(glyph: Glyph, title: String, value: String, onClick: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = onClick).padding(start = PbSpace.s4, end = PbSpace.s3, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(glyph, c.inkMuted, 22.dp, Modifier.padding(end = 14.dp))
+        Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
+            T(title, PbType.body, maxLines = 1)
+            T(value, PbType.caption, c.inkMuted, maxLines = 2)
+        }
+        LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
     }
 }
 

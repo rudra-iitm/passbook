@@ -425,7 +425,10 @@ fun AppRoot(
             }
             composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
             composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, reader, hasKey,
-                openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") }) }
+                openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
+                // The Transactions tile moves to that tab exactly as the bar below would.
+                openLedger = { nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } },
+                openProof = { go("proof/$it") }) }
             composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }, openProof = { go("proof/-1") }) }
             // The statement proof page: every account (-1), or one account's statements.
             composable("proof/{account}", arguments = listOf(navArgument("account") { type = NavType.LongType })) { e ->

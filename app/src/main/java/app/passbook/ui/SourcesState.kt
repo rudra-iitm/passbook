@@ -78,7 +78,7 @@ object SourcesHero {
                 reader is Pipeline.Status.Working && reader.using != "starting" -> s(1, reader.using)
                 else -> s(1, "Looking for emails that still need reading")
             }
-            step == SyncStep.Updating -> s(3, "Matching statements to alerts and rebuilding the ledger")
+            step == SyncStep.Updating -> s(3, "Matching statements to alerts")
             else -> s(0, "Starting")
         }
     }
