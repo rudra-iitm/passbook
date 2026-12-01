@@ -95,4 +95,22 @@ class LedgerIdsKeptTest {
         assertEquals(listOf("State Bank of India|1234"), sbi.map { "${it.name}|${it.masked}" })   // no account "SBI|4821" made up from the card's digits
         assertEquals(sbi.single().id, db.dao().allTxns().first().single { it.amountMinor == -125_000L }.let { r -> db.dao().accounts().first().single { it.name == r.accountName && it.masked == r.masked }.id })
     }
+
+    @Test fun aTransactionKeepsItsIdWhenItsEmailIsReadAgainWithAnotherAmountOrTime() = runBlocking {
+        plain(10, -450, "Cafe Aroma", "Eating out", 10); plain(12, -900, "Corner Depot", "Groceries", 12)
+        Ingest.rebuild(db.dao())
+        val was = db.dao().allTxns().first().associate { it.payee to it.id }
+        // A better reader reads the Cafe Aroma email again: ₹455 at 10:07, not ₹450 at 10:00. It is the same email and the same payment.
+        val old = db.dao().allReadings().single { it.payee == "Cafe Aroma" }
+        db.dao().insertReadings(listOf(old.copy(amountMinor = -45_500, atMs = on(nov(10), 10, 7))))
+        Ingest.rebuild(db.dao())
+        val rows = db.dao().allTxns().first()
+        assertEquals(-45_500L, rows.single { it.payee == "Cafe Aroma" }.amountMinor)
+        assertEquals(was, rows.associate { it.payee to it.id })
+        // And a ledger built for the first time from the corrected reading alone has no history to keep: it takes the id its facts give.
+        db.clearAllTables(); n = 0
+        plain(10, -455, "Cafe Aroma", "Eating out", 10)
+        Ingest.rebuild(db.dao())
+        assertTrue(db.dao().allTxns().first().single().id != was.getValue("Cafe Aroma"))
+    }
 }

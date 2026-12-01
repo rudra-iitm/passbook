@@ -93,6 +93,8 @@ data class EmailReading(
 
 data class ReaderCount(val readBy: String, val kind: String, val n: Int)
 
+data class EmailTxnId(val txnId: Long, val origin: String, val receivedAt: Long)
+
 @Entity
 data class RawRecord(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -275,6 +277,8 @@ interface PassbookDao {
     @Query("SELECT * FROM Email ORDER BY receivedAt") suspend fun allEmails(): List<Email>
     @Query("SELECT COUNT(*) FROM Email") suspend fun emailCountNow(): Int
     @Query("DELETE FROM Txn") suspend fun clearTxns()
+    /** Which transaction each stored email became, read before the ledger is cleared so a rebuilt transaction can keep its id. */
+    @Query("SELECT txnId, origin, receivedAt FROM RawRecord WHERE kind = 'email'") suspend fun emailTxnIds(): List<EmailTxnId>
     @Query("DELETE FROM RawRecord") suspend fun clearRecords()
     @Query("DELETE FROM Account") suspend fun clearAccounts()
     @Query("DELETE FROM Category") suspend fun clearCategories()

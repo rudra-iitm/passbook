@@ -386,18 +386,25 @@ object Ingest {
                 balanceSource = "the balance you entered" + if (since.isEmpty()) "" else " plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
         }
 
+        // The id each email's transaction has now. An id is first made from the transaction's facts ([app.passbook.data.TxnIds]); once
+        // made it stays with the email it came from, so reading that email better (another amount, a time found) corrects the
+        // transaction without moving the owner's note, tags or one-off choice off it. Two emails arriving from one sender in the same
+        // millisecond cannot be told apart here and inherit nothing.
+        val keptIds = dao.emailTxnIds().groupBy { "${it.origin}|${it.receivedAt}" }.filterValues { it.size == 1 }.mapValues { it.value.single().txnId }
         dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys()
         dao.insertCategories(Seed.categories)
         dao.insertAccounts(accounts.values.toList())
         // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
         // else has turned up, and an open page, a note or a decision stays with its transaction.
         val twins = HashMap<String, Int>(); val givenIds = HashSet<Long>(); val idOf = HashMap<Pending, Long>()
+        val inherited = HashMap<Pending, Long>()
+        for (p in pending) if (!p.fromStatement) keptIds["${p.sender}|${p.receivedAt}"]?.let { if (givenIds.add(it)) inherited[p] = it }
         for (p in pending.sortedWith(compareBy<Pending> { it.postedAt }.thenBy { it.line?.number ?: 0 }.thenBy { it.receivedAt })) {
             val r = p.reading
             val of = accounts.getValue(p.accountId)
             var nth = twins.merge("${of.name}|${of.masked}|${p.postedAt}|${r.amountMinor}", 1, Int::plus)!!
-            var stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, nth)
-            while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
+            var stable = inherited[p] ?: app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, nth)
+            if (p !in inherited) while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
             val id = dao.insertTxn(
                 Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
