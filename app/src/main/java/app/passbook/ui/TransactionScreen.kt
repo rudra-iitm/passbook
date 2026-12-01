@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.offset
@@ -56,11 +57,16 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     // The change is saved on a scope that outlives the page; Undo waits for it and puts back the categories, who chose them and the
     // rules exactly as they were, so an automatic category comes back as automatic, not as "Chosen by you".
     val db = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp).db
-    var undo by remember { mutableStateOf<Pair<kotlinx.coroutines.Deferred<app.passbook.data.DecisionUndo>, Long?>?>(null) }
+    var undo by remember { mutableStateOf<Changed?>(null) }
     if (undo != null) androidx.compose.runtime.LaunchedEffect(undo) { kotlinx.coroutines.delay(8_000); undo = null }
-    if (choosing && t != null) CategorySheet(t, picked, onPick = {
-        if (it != t.categoryId) { val chosen = it; undo = app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, chosen) } to t.categoryId }
-        else onPickCategory(t, it)   // the same category again: confirmed as the owner's choice, nothing to undo
+    // Every payment to this payee, or this one alone: asked each time. A payee that names no one ("Bank Account", a bare UPI
+    // address, an account number) starts on this one alone, so a one-off never quietly becomes a rule for unrelated payments.
+    var forAll by remember(t?.id, t?.payeeRaw) { mutableStateOf(t != null && TxnScope.defaultAll(t.payeeRaw)) }
+    if (choosing && t != null) CategorySheet(t, picked, forAll, onForAll = { forAll = it }, onPick = {
+        val chosen = it; val all = forAll && t.payeeRaw != null
+        val change = app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, chosen, applyToSimilar = all) }
+        // The same category again is confirmed as the owner's choice, with nothing to undo.
+        if (it != t.categoryId) undo = Changed(change, t.categoryId, TxnScope.changedText(all, t.payee ?: t.payeeRaw, t.amountMinor < 0))
         picked = it; choosing = false
     }, onDismiss = { choosing = false })
 
@@ -137,8 +143,8 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
         if (undo != null) item(key = "undo") {
             Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-                T("Category changed" + if (t.payeeRaw != null) " for this payee." else ".", PbType.body, modifier = Modifier.weight(1f))
-                QuietButton("Undo", { undo?.let { (change, before) -> picked = before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, change) } }; undo = null })
+                T(undo?.text.orEmpty(), PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3))
+                QuietButton("Undo", { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null })
             }
         }
         item(key = "yours") { TxnNotes(t, tagNames) }
@@ -186,7 +192,8 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         }
         // The Record row above already says where the transaction stands; only a warning is repeated here.
         // A warning is amber; a plain fact about what the money paid for is not.
-        if (note != null) item(key = "match") { T(note!!, PbType.caption, if (note!!.startsWith("No matching")) c.stale else c.inkMuted) }
+        val shownNote = TxnNote.shown(note, t.categorySource)
+        if (shownNote != null) item(key = "match") { T(shownNote, PbType.caption, if (shownNote.startsWith("No matching")) c.stale else c.inkMuted) }
     }
 }
 
@@ -231,19 +238,59 @@ private fun FactsSkeleton() {
 }
 
 
-/** The category choices in a Material bottom sheet. One tap picks and closes; the choice is remembered for the payee. */
+/**
+ * The note the ledger build writes on a transaction (never the owner's own note, which is kept apart in [TxnExtras]), as the
+ * page shows it. The reader's doubt about whether a payment was an investment or a card payment asks the owner to confirm it;
+ * once the owner has chosen the category, that doubt is settled and is no longer shown. Pure.
+ */
+internal object TxnNote {
+    private val doubt = Regex("\\s*The reader thought this was (an investment|a card payment)\\. Confirm it in Review\\.")
+    fun shown(note: String?, categorySource: String?): String? =
+        if (categorySource != "you") note else note?.replace(doubt, "")?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/** A category change made on this page: what undoes it, the category before it, and what the line offering Undo says. */
+private data class Changed(val change: kotlinx.coroutines.Deferred<app.passbook.data.DecisionUndo>, val before: Long?, val text: String)
+
+/** Whether a category change on a transaction's page is for every payment to its payee or for this one only, and how that is said. Pure. */
+internal object TxnScope {
+    /** Every payment for a named merchant or person; this one only when the bank gave no name, or one that names no one. */
+    fun defaultAll(payeeRaw: String?): Boolean = payeeRaw != null && !app.passbook.data.PayeeNames.isGeneric(payeeRaw)
+    /** The payee's name in a label, cut short so a long one does not push the choice off the sheet. */
+    fun short(name: String): String = if (name.length <= 28) name else name.take(27).trimEnd() + "…"
+    fun allLabel(name: String?, outgoing: Boolean): String = "All payments ${if (outgoing) "to" else "from"} ${short(name ?: "this payee")}"
+    fun changedText(all: Boolean, name: String?, outgoing: Boolean): String =
+        if (all) "Category changed for every payment ${if (outgoing) "to" else "from"} ${short(name ?: "this payee")}." else "Category changed for this payment."
+}
+
+/**
+ * The category choices in a Material bottom sheet. Above them, every time, whether the choice is for every payment to the payee
+ * or for this one only. One tap on a category picks and closes.
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, forAll: Boolean, onForAll: (Boolean) -> Unit, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
     val c = LocalPb.current
+    val out = t.amountMinor < 0
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6)) {
             T("Category", PbType.section)
             Gap(PbSpace.s1)
-            T(if (t.payeeRaw != null) "Your choice is remembered for this payee." else "No payee is named, so your choice is kept for this transaction only.", PbType.caption, c.inkMuted)
+            if (t.payeeRaw == null) T("No payee is named, so your choice is kept for this payment only.", PbType.caption, c.inkMuted)
+            else {
+                T("Apply to", PbType.control, c.inkMuted)
+                Gap(PbSpace.s2)
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    ChoiceChip(TxnScope.allLabel(t.payee ?: t.payeeRaw, out), selected = forAll, onClick = { onForAll(true) })
+                    ChoiceChip("Only this payment", selected = !forAll, onClick = { onForAll(false) })
+                }
+                Gap(PbSpace.s2)
+                T(if (forAll) "Past and future payments ${if (out) "to" else "from"} this payee follow your choice." else "Other payments ${if (out) "to" else "from"} this payee keep their category.", PbType.caption, c.inkMuted)
+                Gap(PbSpace.s2); Rule()
+            }
             Gap(PbSpace.s4)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                Seed.categories.filter { if (t.amountMinor < 0) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
+                Seed.categories.filter { if (out) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
                     ChoiceChip(cat.name, selected = cat.id == picked, onClick = { onPick(cat.id) })
                 }
             }

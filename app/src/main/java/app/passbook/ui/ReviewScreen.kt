@@ -114,7 +114,8 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
             val similar = remember(rows, t.id) { ReviewQueue.similar(rows, t).filter { it.needsAttention } }
             val choices = remember(rows, t.id) { ReviewQueue.choices(rows, t) }
             var name by rememberSaveable(t.id) { mutableStateOf("") }
-            var toSimilar by rememberSaveable(t.id) { mutableStateOf(true) }
+            // A payee that names no one ("Bank Account", a bare UPI address) starts on this payment only, as on the transaction page.
+            var toSimilar by rememberSaveable(t.id) { mutableStateOf(TxnScope.defaultAll(t.payeeRaw)) }
             Card {
                 T(if (t.categoryId == null) "What was this for?" else "Who was this?", PbType.heading)
                 Gap(PbSpace.s1)

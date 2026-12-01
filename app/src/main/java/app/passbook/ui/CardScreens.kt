@@ -120,7 +120,7 @@ private fun CardsSummary(cards: List<CardView>) {
     // What is due and what is unbilled are known only from a statement: until one is read they are unknown, not zero.
     val read = cards.any { it.latest?.to != null }
     val pages = listOf<Pair<String, Long?>>(
-        "Total outstanding" to cards.sumOf { it.owedMinor ?: 0L },
+        "Total outstanding" to Rounded.total(cards.map { it.owedMinor ?: 0L }),   // the cards below as they are shown
         "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor }.takeIf { read },
         "Unbilled" to cards.sumOf { it.unbilledMinor }.takeIf { read },
     )

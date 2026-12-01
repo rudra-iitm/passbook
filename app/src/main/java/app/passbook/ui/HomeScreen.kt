@@ -251,26 +251,40 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Label("Net cash flow · $name")
-                        PendingAmount(flow.netMinor.takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                        // Money in less money out as the two figures below read, so the three agree to the rupee.
+                        PendingAmount(Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor).takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                        // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend.
+                        val inv = investedMinor ?: 0L
+                        if (flowRows != null && inv != 0L) T("Before ${Money.plain(inv)} invested", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 1)
                     }
                     InfoButton("Net cash flow", listOf(
-                        "Money in minus money out, added up day by day, for ${period.span(now)}.",
-                        "Covers $counted accounts, with $asOf.",
+                        "Net cash flow is money in less money out, added up day by day, for ${period.span(now)}.",
+                        "Money in: what came into your accounts, such as salary, interest and money from others.",
+                        "Money out: what you paid and spent, less refunds matched to the payment they return.",
+                        "Refunds with no payment matched to them are not money in, since nothing was earned; they are counted on their own line, and in the net" +
+                            (flow.refundsMinor.takeIf { it != 0L }?.let { ": ${Money.plain(it)} this time." } ?: "."),
+                        "Invested: what went into funds and other investments. It is not counted in money out, so net cash flow is before it" +
+                            (investedMinor?.takeIf { it != 0L }?.let { "; with it, ${Money.plain(flow.netMinor - it)}." } ?: "."),
                         "Transfers between your own accounts and card payments are left out on both sides.",
+                        "Covers $counted accounts, with $asOf.",
                     ))
                 }
-                Gap(PbSpace.s3)
                 val days = flow.days
-                val spanDays = if (days.size > 1) ChronoUnit.DAYS.between(days.first().day, days.last().day).toFloat() else 0f
-                val points = remember(days) {
-                    days.map { ChartPoint(if (spanDays > 0f) ChronoUnit.DAYS.between(days.first().day, it.day) / spanDays else 0.5f, it.runningMinor) }
+                // A line needs a few days to say anything: with one or two days of transactions (the 1st of a month) the figures stand alone,
+                // never over an axis that runs from a day to itself.
+                if (flowRows == null || days.isEmpty() || flow.chartable) {
+                    Gap(PbSpace.s3)
+                    val spanDays = if (days.size > 1) ChronoUnit.DAYS.between(days.first().day, days.last().day).toFloat() else 0f
+                    val points = remember(days) {
+                        days.map { ChartPoint(if (spanDays > 0f) ChronoUnit.DAYS.between(days.first().day, it.day) / spanDays else 0.5f, it.runningMinor) }
+                    }
+                    LineChart(
+                        points, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(),
+                        description = if (days.isEmpty()) "Net cash flow chart, no transactions in $name"
+                        else "Net cash flow chart, ${days.first().day.short()} to ${days.last().day.short()}, one point for each of ${plural(days.size, "day")} with transactions, ending at ${Money.spoken(flow.netMinor)}",
+                        emptyText = if (flowRows != null) "No transactions in this period" else null,
+                    )
                 }
-                LineChart(
-                    points, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(),
-                    description = if (days.isEmpty()) "Net cash flow chart, no transactions in $name"
-                    else "Net cash flow chart, ${days.first().day.short()} to ${days.last().day.short()}, one point for each of ${plural(days.size, "day")} with transactions, ending at ${Money.spoken(flow.netMinor)}",
-                    emptyText = if (flowRows != null) "No transactions in this period" else null,
-                )
                 if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
                 Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                 // Three figures, one question each: what came in, what went out, what was put away.
@@ -281,6 +295,10 @@ fun HomeScreen(
                     Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f).widthIn(min = statMin), tint = c.gain)
                     Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f).widthIn(min = statMin), tint = c.loss)
                     Stat(investedMinor, "Invested", Modifier.weight(1f).widthIn(min = statMin), tint = c.accent)
+                }
+                if (flowRows != null && flow.refundsMinor != 0L) {
+                    Gap(PbSpace.s2)
+                    T("Refunds ${Money.plain(flow.refundsMinor)} · not matched to a payment, so not money in", PbType.caption, c.inkMuted, maxLines = 2)
                 }
             }
         } }
@@ -331,13 +349,13 @@ fun HomeScreen(
                 val values = held.map { HoldingValue(it, asOn, enteredValues[it.isin]) }.sortedByDescending { it.valueMinor }
                 val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
                 val since = BoughtSince.of(buys, asOn, fundPrices, MoneyTime.today(), held)
-                InvestWidget("Holdings", values.sumOf { it.valueMinor } + since.valueMinor,
+                InvestWidget("Holdings", Rounded.total(values.map { it.valueMinor } + since.valueMinor),
                     (if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks + since.valueMinor)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: "")) +
                         if (since.buys.isNotEmpty()) " · includes ${since.buys.size} bought since" else "",
                     values.map { InvestLine(app.passbook.statements.HoldingNames.of(it.h, holdingNames), it.valueMinor, null, true) }, openInvest)
             } else {
                 val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, MoneyTime.today())
-                InvestWidget("Purchases read from email", p.valueMinor, "${Money.plain(p.investedCountedMinor)} invested",
+                InvestWidget("Purchases read from email", p.valueMinor?.let { Rounded.total(p.holdings.filter { h -> h.counted }.mapNotNull { h -> h.valueMinor }) }, "${Money.plain(p.investedCountedMinor)} invested",
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
@@ -359,7 +377,7 @@ private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, op
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             T("Net worth", PbType.control, c.inkMuted)
-            Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
+            Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
             if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         }
         Gap(PbSpace.s1)

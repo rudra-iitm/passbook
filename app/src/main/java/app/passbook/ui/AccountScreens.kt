@@ -44,7 +44,7 @@ fun AccountsScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         if (banks.isEmpty()) { item(key = "none") { EmptyState(Glyph.Bank, "No accounts yet", "A bank account appears here once one of its alerts or statements has been read.", c.gain) }; return@Screen }
         // The total, as Home's accounts card gives it: only when every balance is known, so it is never a part passed off as the whole.
         banks.mapNotNull { it.balanceMinor }.takeIf { it.size == banks.size && it.size > 1 }?.let { all ->
-            item(key = "total") { Amount(all.sum(), PbType.bodyStrong, showPaise = false, tint = c.inkMuted, suffix = " in all", modifier = Modifier.padding(horizontal = PbSpace.s1)) }
+            item(key = "total") { Amount(Rounded.total(all), PbType.bodyStrong, showPaise = false, tint = c.inkMuted, suffix = " in all", modifier = Modifier.padding(horizontal = PbSpace.s1)) }
         }
         item(key = "list") {
             Card(padded = false) {

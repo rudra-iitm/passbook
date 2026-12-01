@@ -120,6 +120,22 @@ class RefundSpendingTest {
         assertEquals(500_00L, flow("2026-03").inMinor)
     }
 
+    @Test fun aCreditFiledAsRefundWithNoPaymentIsItsOwnLineNotMoneyInAndLowersNoSpending() = runBlocking {
+        alert(mar(6), -450, "Cafe Aroma", "Eating out"); alert(mar(7), 9000, "Kaveri Labs", "Salary")
+        alert(mar(14), 300, "Bright Telecom", "Refund")
+        Ingest.rebuild(db.dao())
+        val back = rows().single { it.payee == "Bright Telecom" }
+        assertEquals("Refund", back.categoryName)
+        val f = flow("2026-03")
+        assertEquals(9000_00L, f.inMinor); assertEquals(1, f.inCount)     // the salary only
+        assertEquals(300_00L, f.refundsMinor); assertEquals(1, f.refundCount)
+        assertEquals(450_00L, f.outMinor)
+        assertEquals(9000_00L + 300_00L - 450_00L, f.netMinor)             // the net is what moved, as before
+        assertEquals(f.netMinor, f.days.last().runningMinor)
+        assertEquals(450_00L, spend("2026-03"))                              // no payment was matched, so no category is lowered
+        assertEquals(mapOf("Eating out" to 450_00L), breakdown("2026-03"))
+    }
+
     @Test fun anOwnersChoiceOnTheRefundRowWins() = runBlocking {
         alert(mar(6), -1299, "Corner Depot", "Shopping")
         alert(mar(14), 1299, "Corner Depot")

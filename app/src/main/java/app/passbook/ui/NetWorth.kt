@@ -44,10 +44,19 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     /** Money a card holds in your favour, after a refund or an overpayment. */
     val cardCreditMinor: Long = 0,
     /** Holdings in [investedMinor] at an older price than today's, and holdings that could not be valued at all and are not in it. */
-    val olderPrice: Int = 0, val notValued: Int = 0) {
+    val olderPrice: Int = 0, val notValued: Int = 0,
+    /** Each known bank balance, each holding's value and each card's debt: the rows the net worth and investments pages list. */
+    val bankParts: List<Long> = listOf(bankMinor), val investedParts: List<Long> = listOf(investedMinor), val owedParts: List<Long> = listOf(owedMinor)) {
     /** False until holdings, purchases and prices have all been read once: before that the investments figure is not yet known, and is not shown as nothing. */
     var ready: Boolean = true
     val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
+
+    // What is drawn, to the rupee: each figure is the sum of the rows listed under it as they are shown ([Rounded]), and net worth is
+    // In bank + Invested − On cards as those read, so the hero and the tiles beneath it always add up. [totalMinor] stays exact.
+    val bankShownMinor: Long get() = Rounded.total(bankParts)
+    val investedShownMinor: Long get() = Rounded.total(investedParts)
+    val owedShownMinor: Long get() = Rounded.total(owedParts)
+    val totalShownMinor: Long get() = bankShownMinor + investedShownMinor + Rounded.of(cardCreditMinor) - owedShownMinor
     /** Said next to the investments figure whenever it is not all at today's price, so a smaller number is never silent. */
     fun priceNote(): String = listOfNotNull(
         if (olderPrice > 0) "includes $olderPrice holding${if (olderPrice == 1) "" else "s"} at an older price" else null,
@@ -56,24 +65,30 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
 
     companion object {
         /** What cards say is owed. A card's balance is kept negative while money is owed on it. */
-        fun owedMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { maxOf(0L, -it) }
+        fun owedMinor(accounts: List<Account>): Long = owedParts(accounts).sum()
+        private fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map { maxOf(0L, -it) }
         /** A card in credit is not debt: what it holds for you is counted with what you have. */
         fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { maxOf(0L, it) }
 
         fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>): NetWorth {
             val banks = accounts.filter { it.kind == "bank" }
-            return NetWorth(banks.mapNotNull { it.balanceMinor }.sum(), invested.valueMinor, owedMinor(accounts), banks.count { it.balanceMinor == null }, investedFrom, history,
-                cardCreditMinor(accounts), invested.olderPrice, invested.notValued)
+            val bank = banks.mapNotNull { it.balanceMinor }
+            return NetWorth(bank.sum(), invested.valueMinor, owedMinor(accounts), banks.count { it.balanceMinor == null }, investedFrom, history,
+                cardCreditMinor(accounts), invested.olderPrice, invested.notValued, bank, invested.parts, owedParts(accounts))
         }
     }
 }
 
-/** What investments are worth, and how many of them are not at today's price: [olderPrice] are in the figure at a price older than today's; [notValued] are not in it. */
-class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: Int) {
+/**
+ * What investments are worth, and how many of them are not at today's price: [olderPrice] are in the figure at a price older than today's; [notValued] are not in it.
+ * [parts] are the figures the Investments page lists, which add up to [valueMinor].
+ */
+class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: Int, val parts: List<Long> = listOf(valueMinor)) {
     companion object {
         /** Purchases read from email. A fund whose price is old is valued at that last price and counted as such, never left out unsaid. */
         fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = InvestedValue(p.holdings.sumOf { it.valueMinor ?: 0L },
-            p.holdings.count { it.valueMinor != null && it.state != app.passbook.prices.Valuation.State.PRICED }, p.holdings.count { it.valueMinor == null })
+            p.holdings.count { it.valueMinor != null && it.state != app.passbook.prices.Valuation.State.PRICED }, p.holdings.count { it.valueMinor == null },
+            p.holdings.mapNotNull { it.valueMinor })
     }
 }
 
@@ -96,7 +111,7 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
         val since = BoughtSince.of(buys, asOn, prices, MoneyTime.today(), held)
         val (invested, from) = if (held.isNotEmpty()) held.map { HoldingValue(it, asOn, entered[it.isin]) }.let { v ->
             // A line not at a live price or a value the owner entered is at the statement's own, older, rate.
-            InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, v.count { !it.live && !it.yours }, 0) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
+            InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, v.count { !it.live && !it.yours }, 0, v.map { it.valueMinor } + since.valueMinor) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
         else InvestedValue.of(app.passbook.prices.Valuation.portfolio(buys, prices, MoneyTime.today())) to "purchases read from email"
         NetWorth.of(accounts, invested, from,
             combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) })).also { it.ready = ready }
@@ -130,15 +145,16 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         T("Net worth", PbType.control, c.inkMuted)
-        Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showPaise = false)
+        Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showPaise = false)
         if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         if (change != null) {
             val up = change >= 0
+            // Less in the bank is ordinary spending, never drawn as a loss: a fall keeps its arrow in the plain ink colour.
             Row(
-                Modifier.padding(top = PbSpace.s3).clip(androidx.compose.foundation.shape.CircleShape).background(if (up) c.gainSoft else c.lossSoft).padding(horizontal = PbSpace.s3, vertical = 6.dp),
+                Modifier.padding(top = PbSpace.s3).clip(androidx.compose.foundation.shape.CircleShape).background(if (up) c.gainSoft else c.surfaceRaised).padding(horizontal = PbSpace.s3, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.loss, maxLines = 1)
+                T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.ink, maxLines = 1)
                 T("  in bank since ${Dates.dayMonth(recent.first().at)}", PbType.caption, c.ink.copy(alpha = 0.78f), maxLines = 1)
             }
         }
@@ -153,7 +169,7 @@ fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, ope
     val tileMin = 104.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), maxItemsInEachRow = 3) {
-        listOf(Triple("In bank", n.bankMinor, openBank), Triple("Invested", n.investedMinor, openInvest), Triple("On cards", n.owedMinor, openCards)).forEachIndexed { i, (label, value, open) ->
+        listOf(Triple("In bank", n.bankShownMinor, openBank), Triple("Invested", n.investedShownMinor, openInvest), Triple("On cards", n.owedShownMinor, openCards)).forEachIndexed { i, (label, value, open) ->
             Column(
                 Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
                     .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
@@ -204,8 +220,9 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         item(key = "hero") {
             PageHero(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "From the latest balances known", below = {
                 val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
-                if (first != null && last != null && shown.size > 1) DeltaPill((if (last >= first) "▲ " else "▼ ") + Money.plain(abs(last - first)), "in bank over this period", up = last >= first, modifier = Modifier.padding(top = PbSpace.s3))
-            }) { Amount(held?.value ?: n.totalMinor, PbType.amountDisplay, showPaise = false) }
+                // Less in the bank is ordinary spending, never drawn as a loss: a fall keeps its arrow in the plain ink colour.
+                if (first != null && last != null && shown.size > 1) DeltaPill((if (last >= first) "▲ " else "▼ ") + Money.plain(abs(last - first)), "in bank over this period", up = if (last >= first) true else null, modifier = Modifier.padding(top = PbSpace.s3))
+            }) { Amount(held?.value ?: n.totalShownMinor, PbType.amountDisplay, showPaise = false) }
         }
         item(key = "chart") {
             // The line is the bank side only; investments and cards have no history here. Said above the line, not only in the footnote,
@@ -231,13 +248,13 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
                     })
                     Rule(Modifier.padding(start = 68.dp))
                 }
-                ValueRow("Investments", "From the ${n.investedFrom}" + n.priceNote(), onClick = openInvest, leading = { Logo(Brands.bank("groww"), "Groww") }, trailing = { Amount(n.investedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                ValueRow("Investments", "From the ${n.investedFrom}" + n.priceNote(), onClick = openInvest, leading = { Logo(Brands.bank("groww"), "Groww") }, trailing = { Amount(n.investedShownMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 Rule(Modifier.padding(start = 68.dp))
                 ValueRow("Card debt", if (n.owedMinor == 0L) "Nothing owed, or no card read yet" else "Counted against net worth", onClick = openCards, leading = {
                     // One card: its bank's mark. Several: the card icon, since no one mark would be right.
                     accounts.filter { it.kind == "card" }.singleOrNull()?.let { Logo(Brands.bank(it.name), it.name) } ?: IconTile(Glyph.CardIcon, c.loss)
                 }, trailing = {
-                    Amount(-n.owedMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+                    Amount(-n.owedShownMinor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
             }
         }

@@ -163,7 +163,8 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
                 modifier = Modifier.padding(top = PbSpace.s3).semantics { contentDescription = (if (g > 0) "Gain of " else if (g < 0) "Loss of " else "No gain or loss, ") + Money.spoken(kotlin.math.abs(g)) })
         } else T(if (!loaded) " " else "No current price yet", PbType.bodyStrong, c.inkMuted, Modifier.padding(top = PbSpace.s3), maxLines = 1)
     }) {
-        if (p.valueMinor != null) Amount(p.valueMinor, PbType.amountDisplay, showPaise = false)
+        // The sum of the fund rows below as they are shown, so the figure and its rows add up to the rupee.
+        if (p.valueMinor != null) Amount(Rounded.total(p.holdings.filter { it.counted }.mapNotNull { it.valueMinor }), PbType.amountDisplay, showPaise = false)
         else T("—", PbType.amountDisplay, c.inkFaint, Modifier.semantics { contentDescription = "No value yet" })
     }
     Card {

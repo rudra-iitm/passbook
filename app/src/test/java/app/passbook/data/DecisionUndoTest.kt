@@ -79,6 +79,17 @@ class DecisionUndoTest {
         assertEquals(13L, dao.rules().single().categoryId)
     }
 
+    @Test fun onlyThisPaymentToANamedPayeeLeavesItsOtherPaymentsAndRulesAlone() = runBlocking {
+        val before = state()
+        val t = dao.allTxns().first().first { it.payee == "Corner Depot" && it.amountMinor == -80_00L }
+        val change = Decisions.change(db, t, 18, applyToSimilar = false)
+        val depot = dao.allTxns().first().filter { it.payee == "Corner Depot" }.associate { it.amountMinor to it.categoryId }
+        assertEquals(18L, depot[-80_00L]); assertEquals(5L, depot[-1_299_00L])
+        assertEquals(listOf(RuleKeys.txnId(t.id)), dao.rules().map { it.key })
+        Decisions.undo(db, CompletableDeferred(change))
+        assertEquals(before, state())
+    }
+
     @Test fun anUndoTappedBeforeTheChangeIsSavedStillUndoesIt() = runBlocking {
         val before = state()
         val t = row("Corner Depot")

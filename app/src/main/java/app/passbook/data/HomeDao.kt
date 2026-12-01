@@ -27,8 +27,14 @@ private const val TXN_ROW = """
            a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode
 """
 
-/** One transaction that counts towards cash flow. [refund]: a refund matched to its payment, which lowers money out; [month] its cash-flow month. */
-data class FlowRow(val postedAt: Long, val amountMinor: Long, val refund: Boolean = false, val month: String? = null)
+/** Money back filed under Refund, with no payment matched to it ([Spending.isUnmatchedRefund]): not income, and not taken off any spending. */
+private const val IS_UNMATCHED_REFUND = "t.amountMinor > 0 AND t.categoryId = ${Seed.REFUND}"
+
+/**
+ * One transaction that counts towards cash flow. [refund]: a refund matched to its payment, which lowers money out; [month] its
+ * cash-flow month. [unmatchedRefund]: money back with no payment matched to it, counted on a line of its own rather than as money in.
+ */
+data class FlowRow(val postedAt: Long, val amountMinor: Long, val refund: Boolean = false, val month: String? = null, val unmatchedRefund: Boolean = false)
 
 @Dao
 interface HomeDao {
@@ -47,7 +53,7 @@ interface HomeDao {
     @Query("$TXN_ROW $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED AND ((:categoryId IS NULL AND t.categoryId IS NULL) OR t.categoryId = :categoryId) ORDER BY t.postedAt DESC")
     fun spendTxns(months: List<String>, categoryId: Long?): Flow<List<TxnRow>>
 
-    @Query("SELECT t.postedAt AS postedAt, t.amountMinor AS amountMinor, ($IS_REFUND) AS refund, t.cashflowMonth AS month $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_FLOW ORDER BY t.postedAt")
+    @Query("SELECT t.postedAt AS postedAt, t.amountMinor AS amountMinor, ($IS_REFUND) AS refund, t.cashflowMonth AS month, ($IS_UNMATCHED_REFUND) AS unmatchedRefund $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_FLOW ORDER BY t.postedAt")
     fun flowRows(months: List<String>): Flow<List<FlowRow>>
 
     @Query("SELECT MIN(postedAt) FROM Txn") fun earliestTxnAt(): Flow<Long?>
@@ -68,19 +74,26 @@ interface HomeDao {
 /** One day that has at least one transaction: that day's net and the running total up to and including it. */
 data class FlowDay(val day: LocalDate, val netMinor: Long, val runningMinor: Long)
 
-/** Money in and out over a period. [outMinor] is positive. [days] holds only days with transactions. */
-data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val outCount: Int, val days: List<FlowDay>) {
-    val netMinor: Long get() = inMinor - outMinor
+/**
+ * Money in and out over a period. [outMinor] is positive. [days] holds only days with transactions. [refundsMinor] is money back
+ * with no payment matched to it: it is not money in (it is not earned), so it is its own line, and it is in the net, since it did arrive.
+ */
+data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val outCount: Int, val days: List<FlowDay>, val refundsMinor: Long = 0, val refundCount: Int = 0) {
+    val netMinor: Long get() = inMinor + refundsMinor - outMinor
+    /** Enough days with transactions for a line to say something: fewer than three would be a dot or a single stroke, and one day an axis from a day to itself. */
+    val chartable: Boolean get() = days.size >= 3
 
     companion object {
         val Empty = CashFlow(0, 0, 0, 0, emptyList())
 
         fun of(rows: List<FlowRow>, zone: ZoneId = MoneyTime.zone): CashFlow {
-            var inSum = 0L; var outSum = 0L; var inN = 0; var outN = 0
+            var inSum = 0L; var outSum = 0L; var inN = 0; var outN = 0; var backSum = 0L; var backN = 0
             val byDay = sortedMapOf<LocalDate, Long>()
             for (r in rows) {
                 // A matched refund is not money in: it lowers what went out.
                 if (r.refund) outSum -= r.amountMinor
+                // One with no payment matched lowers no spending and is not income either: it is counted on its own.
+                else if (r.unmatchedRefund && r.amountMinor > 0) { backSum += r.amountMinor; backN++ }
                 else if (r.amountMinor > 0) { inSum += r.amountMinor; inN++ } else if (r.amountMinor < 0) { outSum -= r.amountMinor; outN++ } else continue
                 val posted = Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
                 // A refund that came after its payment's month is drawn on that month's last day, so the period's line stays inside it.
@@ -90,7 +103,7 @@ data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val
             }
             var running = 0L
             val days = byDay.map { (day, net) -> running += net; FlowDay(day, net, running) }
-            return CashFlow(inSum, outSum.coerceAtLeast(0), inN, outN, days)
+            return CashFlow(inSum, outSum.coerceAtLeast(0), inN, outN, days, backSum, backN)
         }
     }
 }

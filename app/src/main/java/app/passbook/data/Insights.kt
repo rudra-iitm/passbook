@@ -53,7 +53,7 @@ object Recurring {
      * steady amount (within [amountSlack] of the usual one). Weekly to yearly rhythms count. The steadiest come first.
      */
     fun find(rows: List<TxnRow>, outgoing: Boolean, today: LocalDate, zone: ZoneId = MoneyTime.zone, amountSlack: Double = 0.15): List<Series> =
-        rows.filter { (it.amountMinor < 0) == outgoing && it.categoryKind != "transfer" && it.categorySource != "transfer" && !Spending.nets(it) && (it.payeeRaw ?: it.payee) != null }
+        rows.filter { (it.amountMinor < 0) == outgoing && it.categoryKind != "transfer" && it.categorySource != "transfer" && !Spending.isRefund(it) && (it.payeeRaw ?: it.payee) != null }
             // One payee under every spelling: a name the bank cut short is joined to its full form before the payments are counted.
             .let { mine -> val same = PayeeKey.merge(mine.mapNotNull { PayeeKey.of(it.payeeRaw ?: it.payee) }.toSet()); mine.groupBy { r -> PayeeKey.of(r.payeeRaw ?: r.payee)?.let { same[it] ?: it } } }
             .mapNotNull { (key, list) ->
@@ -140,11 +140,12 @@ object TaxYear {
 
     fun lines(rows: List<TxnRow>, buys: List<FundBuy>, start: Int, zone: ZoneId = MoneyTime.zone): List<Line> {
         fun inYear(ms: Long) = of(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()) == start
-        // A refund of a payment belongs to the year of that payment (its cash-flow month), is taken off it, and is never income.
+        // A refund of a payment belongs to the year of that payment (its cash-flow month), is taken off it, and is never income; nor is one with no payment matched.
         val mine = rows.filter { if (Spending.nets(it)) runCatching { of(java.time.YearMonth.parse(it.cashflowMonth).atDay(1)) == start }.getOrDefault(false) else inYear(it.postedAt) }
         fun out(title: String, about: String, test: (TxnRow) -> Boolean) = mine.filter { (it.amountMinor < 0 || Spending.nets(it)) && test(it) }
             .let { l -> Line(title, about, l.sumOf { r -> -r.amountMinor }.coerceAtLeast(0), l.count { it.amountMinor < 0 }) }
-        fun inn(title: String, about: String, test: (TxnRow) -> Boolean) = mine.filter { it.amountMinor > 0 && !Spending.nets(it) && test(it) }.let { Line(title, about, it.sumOf { r -> r.amountMinor }, it.size) }
+        // Money back, matched to a payment or not, is never income.
+        fun inn(title: String, about: String, test: (TxnRow) -> Boolean) = mine.filter { it.amountMinor > 0 && !Spending.isRefund(it) && test(it) }.let { Line(title, about, it.sumOf { r -> r.amountMinor }, it.size) }
         val saver = buys.filter { inYear(it.at) && FundKinds.isTaxSaver(it.scheme) }
         return listOf(
             Line("Tax-saving funds (ELSS)", "Fund purchases whose scheme name says ELSS or tax saver.", saver.sumOf { it.amountMinor }, saver.size),
