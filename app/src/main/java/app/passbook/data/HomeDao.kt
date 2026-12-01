@@ -14,6 +14,11 @@ private const val JOINED = "FROM Txn t JOIN Account a ON a.id = t.accountId LEFT
 /** Same rule as PassbookDao: outgoing, not excluded, on a counted account, and not a transfer. */
 private const val IS_SPEND = "t.amountMinor < 0 AND t.excluded = 0 AND a.countInSpend = 1 AND (c.kind IS NULL OR c.kind = 'expense')"
 
+/** A refund matched to the payment it returns ([Spending.REFUND_SOURCE]): filed under that payment's expense category and month, it is taken off spending there. */
+private const val IS_REFUND = "t.amountMinor > 0 AND t.categorySource = 'refund' AND t.excluded = 0 AND a.countInSpend = 1 AND c.kind = 'expense'"
+
+private const val IS_NETTED = "(($IS_SPEND) OR ($IS_REFUND))"
+
 /** Cash flow counts both directions and leaves out own transfers and card payments. */
 private const val IS_FLOW = "t.excluded = 0 AND a.countInSpend = 1 AND (c.kind IS NULL OR c.kind != 'transfer')"
 
@@ -22,27 +27,33 @@ private const val TXN_ROW = """
            a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode
 """
 
-/** One transaction that counts towards cash flow. */
-data class FlowRow(val postedAt: Long, val amountMinor: Long)
+/** One transaction that counts towards cash flow. [refund]: a refund matched to its payment, which lowers money out; [month] its cash-flow month. */
+data class FlowRow(val postedAt: Long, val amountMinor: Long, val refund: Boolean = false, val month: String? = null)
 
 @Dao
 interface HomeDao {
-    @Query("SELECT COALESCE(SUM(-t.amountMinor), 0) $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_SPEND")
+    /** Spending, with matched refunds taken off their payment's category in its month; no category's month counts below nothing. */
+    @Query("SELECT COALESCE(SUM(net), 0) FROM (SELECT MAX(0, SUM(-t.amountMinor)) AS net $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED GROUP BY t.cashflowMonth, t.categoryId)")
     fun spend(months: List<String>): Flow<Long>
 
-    @Query("SELECT t.categoryId AS categoryId, c.name AS name, SUM(-t.amountMinor) AS totalMinor, COUNT(*) AS count $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_SPEND GROUP BY t.categoryId ORDER BY totalMinor DESC")
+    /** Per category, netted as in [spend]. [CategoryTotal.count] counts payments, not refunds. A category refunded in full is left out. */
+    @Query("""SELECT categoryId, name, SUM(net) AS totalMinor, SUM(n) AS count FROM (
+        SELECT t.categoryId AS categoryId, c.name AS name, MAX(0, SUM(-t.amountMinor)) AS net, SUM(CASE WHEN t.amountMinor < 0 THEN 1 ELSE 0 END) AS n
+        $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED GROUP BY t.cashflowMonth, t.categoryId)
+        GROUP BY categoryId HAVING SUM(net) > 0 ORDER BY totalMinor DESC""")
     fun breakdown(months: List<String>): Flow<List<CategoryTotal>>
 
-    @Query("$TXN_ROW $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_SPEND AND ((:categoryId IS NULL AND t.categoryId IS NULL) OR t.categoryId = :categoryId) ORDER BY t.postedAt DESC")
+    /** The payments of one category and the refunds taken off them. */
+    @Query("$TXN_ROW $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED AND ((:categoryId IS NULL AND t.categoryId IS NULL) OR t.categoryId = :categoryId) ORDER BY t.postedAt DESC")
     fun spendTxns(months: List<String>, categoryId: Long?): Flow<List<TxnRow>>
 
-    @Query("SELECT t.postedAt AS postedAt, t.amountMinor AS amountMinor $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_FLOW ORDER BY t.postedAt")
+    @Query("SELECT t.postedAt AS postedAt, t.amountMinor AS amountMinor, ($IS_REFUND) AS refund, t.cashflowMonth AS month $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_FLOW ORDER BY t.postedAt")
     fun flowRows(months: List<String>): Flow<List<FlowRow>>
 
     @Query("SELECT MIN(postedAt) FROM Txn") fun earliestTxnAt(): Flow<Long?>
 
-    /** Every payment that counts as spending in the months given, for the Home summary. Amounts are positive. */
-    @Query("SELECT t.postedAt AS postedAt, -t.amountMinor AS amountMinor, t.payee AS payee, c.name AS category $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_SPEND ORDER BY t.postedAt")
+    /** Every payment that counts as spending in the months given, for the Home summary and the budget. Payments are positive, matched refunds negative. */
+    @Query("SELECT t.postedAt AS postedAt, -t.amountMinor AS amountMinor, t.payee AS payee, c.name AS category, t.cashflowMonth AS month $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED ORDER BY t.postedAt")
     fun spendRows(months: List<String>): Flow<List<app.passbook.ai.Spend>>
 
     /** Money moved into investments in the period: outgoing rows categorised as Investment. */
@@ -68,13 +79,18 @@ data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val
             var inSum = 0L; var outSum = 0L; var inN = 0; var outN = 0
             val byDay = sortedMapOf<LocalDate, Long>()
             for (r in rows) {
-                if (r.amountMinor > 0) { inSum += r.amountMinor; inN++ } else if (r.amountMinor < 0) { outSum -= r.amountMinor; outN++ } else continue
-                val day = Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
+                // A matched refund is not money in: it lowers what went out.
+                if (r.refund) outSum -= r.amountMinor
+                else if (r.amountMinor > 0) { inSum += r.amountMinor; inN++ } else if (r.amountMinor < 0) { outSum -= r.amountMinor; outN++ } else continue
+                val posted = Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
+                // A refund that came after its payment's month is drawn on that month's last day, so the period's line stays inside it.
+                val end = if (r.refund) r.month?.let { runCatching { java.time.YearMonth.parse(it).atEndOfMonth() }.getOrNull() } else null
+                val day = if (end != null && posted.isAfter(end)) end else posted
                 byDay[day] = (byDay[day] ?: 0L) + r.amountMinor
             }
             var running = 0L
             val days = byDay.map { (day, net) -> running += net; FlowDay(day, net, running) }
-            return CashFlow(inSum, outSum, inN, outN, days)
+            return CashFlow(inSum, outSum.coerceAtLeast(0), inN, outN, days)
         }
     }
 }

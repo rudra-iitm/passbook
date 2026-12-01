@@ -405,7 +405,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val rows: List<app.passbook.data.TxnRow> = kotlinx.coroutines.runBlocking { (applicationContext as PassbookApp).db.dao().allTxns().first() }
             val month = app.passbook.ui.Dates.monthKey(app.passbook.ui.Dates.currentMonth())
             app.passbook.ui.BudgetStore.load(applicationContext)
-            Notices.post(applicationContext, rows, rows.filter { it.cashflowMonth == month && it.amountMinor < 0 && it.categoryKind != "transfer" && it.categoryKind != "income" && it.categorySource != "transfer" }.sumOf { -it.amountMinor },
+            Notices.post(applicationContext, rows, app.passbook.data.Spending.ofRows(rows.filter { it.cashflowMonth == month }),
                 month, SyncState.lastSyncAt.value, failing = !outcome.ok)
         } catch (e: Exception) { android.util.Log.w("Passbook", "Notices not posted: ${e.javaClass.simpleName}").also { ErrorLog.note("Notices not posted", e) } }
         SyncState.outcome.value = outcome

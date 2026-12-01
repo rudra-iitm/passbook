@@ -27,12 +27,13 @@ import app.passbook.data.TxnRow
 object Tags {
     /** [spentMinor] and [receivedMinor] are both positive. [from] and [to] are the first and last payment's time, or null when none is left. */
     class Group(val name: String, val rows: List<TxnRow>) {
-        val spentMinor: Long get() = rows.filter { it.amountMinor < 0 }.sumOf { -it.amountMinor }
-        val receivedMinor: Long get() = rows.filter { it.amountMinor > 0 }.sumOf { it.amountMinor }
+        // A refund of a payment is taken off what was spent under its category, never below nothing, and is not money received.
+        val spentMinor: Long get() = byCategory.sumOf { it.second }
+        val receivedMinor: Long get() = rows.filter { it.amountMinor > 0 && !app.passbook.data.Spending.nets(it) }.sumOf { it.amountMinor }
         val from: Long? get() = rows.minOfOrNull { it.postedAt }
         val to: Long? get() = rows.maxOfOrNull { it.postedAt }
         /** What was spent under each category, the largest first. */
-        val byCategory: List<Pair<String, Long>> get() = rows.filter { it.amountMinor < 0 }.groupBy { it.categoryName ?: "Not categorised" }.map { (k, v) -> k to v.sumOf { -it.amountMinor } }.sortedByDescending { it.second }
+        val byCategory: List<Pair<String, Long>> get() = app.passbook.data.Spending.net(rows.filter { it.amountMinor < 0 || app.passbook.data.Spending.nets(it) }.map { Triple(null, it.categoryName ?: "Not categorised", -it.amountMinor) }).toList().sortedByDescending { it.second }
     }
 
     /** Every tag in use with its transactions, newest first within a tag; the tag used most recently comes first. Bookmarks lead. */

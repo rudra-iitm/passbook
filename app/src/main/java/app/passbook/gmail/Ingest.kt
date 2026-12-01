@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 1
+    const val RULES = 2   // 2: a matched refund is filed under its payment's category and month, and nets against it
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -260,7 +260,9 @@ object Ingest {
         // Money back from a shop for exactly what was paid there earlier is that payment's refund.
         val refunds = Reconcile.refunds(pending.mapIndexed { i, p -> Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
             free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
+        val refundOf = LinkedHashMap<Pending, Pending>()   // a matched refund, and the payment it returns ([settleRefund])
         for ((back, paid) in refunds) {
+            refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
             pending[back].note = "Refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
             if (pending[paid].note == null) pending[paid].note = "Refunded in full on ${pending[back].reading.day.format(dayMonth)}."
@@ -269,12 +271,14 @@ object Ingest {
         val moves = pending.mapIndexed { i, p -> Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
             free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) }
         for ((back, paid) in Reconcile.partRefunds(moves, refunds)) {
+            refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
             pending[back].note = "Part refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
         }
         // A payment the bank took and gave back, where the credit names nobody.
         for ((back, paid) in Reconcile.reversals(pending.mapIndexed { i, p -> Reconcile.Raw(i, p.accountId, p.reading.amountMinor, p.reading.day, p.reading.payee != null,
             p.line?.description ?: p.reading.source, free = !(p.categoryId != null && p.source in settledBy)) })) {
+            refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
             pending[back].note = "The payment on ${pending[paid].reading.day.format(dayMonth)} was returned."
             if (pending[paid].note == null) pending[paid].note = "Returned by the bank on ${pending[back].reading.day.format(dayMonth)}."
@@ -375,7 +379,7 @@ object Ingest {
         dao.insertAccounts(accounts.values.toList())
         // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
         // else has turned up, and an open page, a note or a decision stays with its transaction.
-        val twins = HashMap<String, Int>(); val givenIds = HashSet<Long>()
+        val twins = HashMap<String, Int>(); val givenIds = HashSet<Long>(); val idOf = HashMap<Pending, Long>()
         for (p in pending.sortedWith(compareBy<Pending> { it.postedAt }.thenBy { it.line?.number ?: 0 }.thenBy { it.receivedAt })) {
             val r = p.reading
             val of = accounts.getValue(p.accountId)
@@ -387,6 +391,7 @@ object Ingest {
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
                     note = listOfNotNull(p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }).joinToString(" ").ifEmpty { null })
             )
+            idOf[p] = id
             val records = ArrayList<RawRecord>(2)
             if (!p.fromStatement) records += RawRecord(txnId = id, kind = "email", origin = p.sender, receivedAt = p.receivedAt, locator = null, rawText = r.source)
             val s = p.statement; val line = p.line
@@ -400,6 +405,9 @@ object Ingest {
         dao.applyTxnChoices()   // and so do categories chosen for single transactions that name no payee
         dao.applyTxnIdChoices()
         if (manual != null) app.passbook.data.Manual.apply(dao, manual)   // what the owner typed in is laid back over the rebuilt ledger
+        // A matched refund takes the category and cash-flow month its payment has now, after every rule and choice above, so it is
+        // taken off that spending (app.passbook.data.Spending). A refund the owner has filed themselves is left as they filed it.
+        for ((back, paid) in refundOf) dao.settleRefund(idOf.getValue(back), idOf.getValue(paid), REFUND)
         // The banks' own balances, set against the payments read between them.
         val drifts = read.mapNotNull { (e, r) -> (r as? Readers.Balance)?.let { b -> (accountIds["${b.institution}|${b.last4}"] ?: return@mapNotNull null) to Reconcile.Stated(e.receivedAt, b.balanceMinor) } }
             .groupBy({ it.first }, { it.second }).mapNotNull { (accountId, stated) ->

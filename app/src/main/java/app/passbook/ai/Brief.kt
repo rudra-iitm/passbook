@@ -8,8 +8,11 @@ import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
 
-/** One payment that counts as spending. [amountMinor] is positive paise. */
-data class Spend(val postedAt: Long, val amountMinor: Long, val payee: String?, val category: String?)
+/**
+ * One payment that counts as spending. [amountMinor] is positive paise; a refund matched to its payment is negative, filed under
+ * that payment's category and cash-flow [month] (yyyy-MM). Sum through [app.passbook.data.Spending], never row by row.
+ */
+data class Spend(val postedAt: Long, val amountMinor: Long, val payee: String?, val category: String?, val month: String? = null)
 
 /**
  * The figures the Home summary may mention, worked out from the ledger and nothing else. The summary is only ever a way of
@@ -36,14 +39,18 @@ data class BriefFacts(
         fun of(rows: List<Spend>, today: LocalDate, zone: ZoneId = app.passbook.data.MoneyTime.zone, historyStart: LocalDate?): BriefFacts {
             val thisMonth = YearMonth.from(today); val lastMonth = thisMonth.minusMonths(1)
             fun day(r: Spend) = Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
-            val now = rows.filter { YearMonth.from(day(it)) == thisMonth && !day(it).isAfter(today) }
+            // A row belongs to a month when it happened in it and is filed in it: a refund received this month for a payment last month
+            // is last month's, and had not happened by this day of last month. Refunds are netted (app.passbook.data.Spending).
+            fun inMonth(r: Spend, m: YearMonth) = YearMonth.from(day(r)) == m && (r.month == null || r.month == m.toString())
+            val now = rows.filter { inMonth(it, thisMonth) && !day(it).isAfter(today) }
             val cutoff = minOf(today.dayOfMonth, lastMonth.lengthOfMonth())
             val covered = historyStart != null && !historyStart.isAfter(lastMonth.atDay(1))
-            val before = if (covered) rows.filter { YearMonth.from(day(it)) == lastMonth && day(it).dayOfMonth <= cutoff }.sumOf { it.amountMinor } else null
-            val top = now.filter { it.category != null }.groupBy { it.category!! }.mapValues { e -> e.value.sumOf { it.amountMinor } }.maxByOrNull { it.value }
-            val biggest = now.maxByOrNull { it.amountMinor }
+            val before = if (covered) app.passbook.data.Spending.total(rows.filter { inMonth(it, lastMonth) && day(it).dayOfMonth <= cutoff }) else null
+            val top = app.passbook.data.Spending.byCategory(now).filterKeys { it != null }.maxByOrNull { it.value }
+            val paid = now.filter { it.amountMinor > 0 }
+            val biggest = paid.maxByOrNull { it.amountMinor }
             return BriefFacts(
-                thisMonth.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH), today.dayOfMonth, now.sumOf { it.amountMinor }, now.size,
+                thisMonth.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH), today.dayOfMonth, app.passbook.data.Spending.total(now), paid.size,
                 if (before != null) lastMonth.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH) else null, before,
                 top?.key, top?.value ?: 0L, biggest?.payee?.takeIf { it.isNotBlank() }, biggest?.amountMinor ?: 0L,
             )

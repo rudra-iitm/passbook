@@ -70,7 +70,7 @@ class CardView(
     val unbilledMinor: Long = after(latest?.to).filter { !(it.amountMinor > 0 && it.isOwnTransfer) && it.categoryName != "Card payment" }.sumOf { -it.amountMinor }.coerceAtLeast(0)
     /** Payments into the card since the last statement was issued. */
     val paidSinceMinor: Long = (latest?.generated ?: latest?.to).let { from ->
-        after(from).filter { it.amountMinor > 0 && it.categoryName != "Refund" }.sumOf { it.amountMinor } +
+        after(from).filter { it.amountMinor > 0 && !it.isRefund }.sumOf { it.amountMinor } +
             (if (from == null) 0L else bankPayments.filter { it.postedAt >= from.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }.sumOf { -it.amountMinor })
     }
     val remainingDueMinor: Long = ((latest?.totalDueMinor ?: 0L) - paidSinceMinor).coerceAtLeast(0)

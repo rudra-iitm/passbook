@@ -70,13 +70,19 @@ object Budgets {
         // The last day of a short month stands in for later days: 31 March is compared with all of February.
         val lastLength = YearMonth.from(today).minusMonths(1).lengthOfMonth()
         val upTo = minOf(today.dayOfMonth, lastLength).let { if (today.dayOfMonth == YearMonth.from(today).lengthOfMonth()) lastLength else it }
-        val now = thisMonth.groupBy(::name).mapValues { it.value.sumOf { s -> s.amountMinor } }
-        val whole = lastMonth.groupBy(::name).mapValues { it.value.sumOf { s -> s.amountMinor } }
-        val part = lastMonth.filter { Instant.ofEpochMilli(it.postedAt).atZone(zone).dayOfMonth <= upTo }.groupBy(::name).mapValues { it.value.sumOf { s -> s.amountMinor } }
+        // Refunds are taken off their payment's category in its month (app.passbook.data.Spending). Last month by this day counts only
+        // what had happened by then: a refund received this month for a payment last month is not in it.
+        fun net(rows: List<Spend>) = app.passbook.data.Spending.byCategory(rows.map { it.copy(category = name(it)) }).mapKeys { it.key ?: UNSORTED }
+        val now = net(thisMonth)
+        val whole = net(lastMonth)
+        val part = net(lastMonth.filter { Instant.ofEpochMilli(it.postedAt).atZone(zone).let { d -> d.dayOfMonth <= upTo && (it.month == null || YearMonth.from(d).toString() == it.month) } })
         return (now.keys + whole.keys).map { Line(it, now[it] ?: 0, part[it] ?: 0, whole[it] ?: 0, limits[it]) }.sortedWith(compareByDescending<Line> { it.now }.thenByDescending { it.lastWhole })
     }
 
     const val UNSORTED = "Not categorised"
+
+    /** This month's spending, refunds taken off the payments they return. */
+    fun spent(rows: List<Spend>): Long = app.passbook.data.Spending.total(rows)
 
     /** "₹1,200 more than by this day last month", in words, since spending is never shown in red or green. */
     fun against(now: Long, before: Long): String = when {
@@ -109,7 +115,7 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
     Screen(c.toneHome, "Budget", root = false, onBack = onBack) {
         val now = nowRows; val last = lastRows
         if (now == null || last == null) { pageSkeleton(); return@Screen }
-        val spent = now.sumOf { it.amountMinor }
+        val spent = Budgets.spent(now)
         val total = limits[BudgetStore.TOTAL]
         val lines = Budgets.lines(now, last, today, limits)
         if (lines.isEmpty() && total == null) {

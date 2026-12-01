@@ -240,6 +240,7 @@ interface PassbookDao {
     /**
      * Rules never touch amounts or own transfers; they set the display name and category only. A transaction kept for the owner
      * to check (`check`) stays in the review queue under any rule but the owner's own: the doubt is about that one payment.
+     * A refund matched to its payment (`refund`) is changed only by the owner's own rule: the money has said what it is.
      */
     @Query("""
         UPDATE Txn SET
@@ -247,9 +248,25 @@ interface PassbookDao {
           categoryId = (SELECT p.categoryId FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)),
           categorySource = (SELECT CASE WHEN Txn.categorySource = 'check' AND p.origin != 'you' THEN 'check' ELSE p.origin END FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
         WHERE payeeRaw IS NOT NULL AND (categorySource IS NULL OR categorySource != 'transfer')
-          AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
+          AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)
+            AND (COALESCE(Txn.categorySource, '') != 'refund' OR p.origin = 'you'))
     """)
     suspend fun applyRules()
+
+    /**
+     * A matched refund ([back]) is filed under the category its payment ([paid]) has, in the payment's cash-flow month, when that
+     * category is spending; then spending totals take it off there ([Spending]). Otherwise it stays under [refundCategory] in its own
+     * month, as before. Only a row still marked `refund` is touched: one the owner has filed is theirs.
+     */
+    @Query("""
+        UPDATE Txn SET
+          categoryId = CASE WHEN (SELECT c.kind FROM Txn p JOIN Category c ON c.id = p.categoryId WHERE p.id = :paid AND p.amountMinor < 0) = 'expense'
+            THEN (SELECT p.categoryId FROM Txn p WHERE p.id = :paid) ELSE :refundCategory END,
+          cashflowMonth = CASE WHEN (SELECT c.kind FROM Txn p JOIN Category c ON c.id = p.categoryId WHERE p.id = :paid AND p.amountMinor < 0) = 'expense'
+            THEN (SELECT p.cashflowMonth FROM Txn p WHERE p.id = :paid) ELSE cashflowMonth END
+        WHERE id = :back AND categorySource = 'refund' AND amountMinor > 0
+    """)
+    suspend fun settleRefund(back: Long, paid: Long, refundCategory: Long)
 
     /**
      * A decision made about one transaction rather than about its payee: a category, and a name where the bank gave none.

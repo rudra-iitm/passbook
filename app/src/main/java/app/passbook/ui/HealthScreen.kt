@@ -129,7 +129,7 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
                         ", plus the value of your investments, less what is owed on ${cards.size} card${if (cards.size == 1) "" else "s"}. Each balance says on the account's page where it came from and when.", PbType.caption, c.inkMuted)
                     Gap(PbSpace.s3)
                     T("Spent this month", PbType.bodyStrong)
-                    T("The sum of ${spend.size} payment${if (spend.size == 1) "" else "s"} out this month: ${Money.plain(spend.sumOf { -it.amountMinor })}. Transfers between your own accounts, card bill payments, investments and cash withdrawals are not spending and are left out.", PbType.caption, c.inkMuted)
+                    T("The sum of ${spend.size} payment${if (spend.size == 1) "" else "s"} out this month, less refunds of them: ${Money.plain(app.passbook.data.Spending.ofRows(all.filter { it.cashflowMonth == month }))}. Transfers between your own accounts, card bill payments, investments and cash withdrawals are not spending and are left out.", PbType.caption, c.inkMuted)
                     Gap(PbSpace.s3)
                     T("Confirmed by a statement", PbType.bodyStrong)
                     val read = docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != app.passbook.statements.Statements.HOLDINGS }

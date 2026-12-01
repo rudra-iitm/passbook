@@ -1,0 +1,37 @@
+package app.passbook.data
+
+import app.passbook.ai.Spend
+
+/**
+ * How spending is summed wherever it is shown. A refund matched to the payment it returns ([REFUND_SOURCE]) is filed by the
+ * ledger build under that payment's category and in that payment's cash-flow month; here it is taken off that category in that
+ * month. Each category's month is then counted as no less than nothing, so a refund can never make spending negative.
+ * The same rule is written in SQL in [HomeDao] for Home, the breakdown and the budget rows.
+ */
+object Spending {
+    /** The categorySource of a refund matched to its payment. */
+    const val REFUND_SOURCE = "refund"
+
+    /** A matched refund that nets against spending: money in, marked as a refund, filed under an expense category. */
+    fun nets(amountMinor: Long, categorySource: String?, categoryKind: String?): Boolean =
+        amountMinor > 0 && categorySource == REFUND_SOURCE && categoryKind == "expense"
+    fun nets(r: TxnRow): Boolean = nets(r.amountMinor, r.categorySource, r.categoryKind)
+
+    /** Signed amounts (spending positive, refunds negative) by month and category, to category totals each month no less than nothing. */
+    fun <K> net(items: List<Triple<String?, K, Long>>): Map<K, Long> {
+        val out = LinkedHashMap<K, Long>()
+        for ((key, list) in items.groupBy { it.first to it.second }) out.merge(key.second, maxOf(0L, list.sumOf { it.third }), Long::plus)
+        return out
+    }
+
+    /** [Spend] rows (a refund's amount is negative), netted per category. */
+    fun byCategory(rows: List<Spend>): Map<String?, Long> = net(rows.map { Triple(it.month, it.category, it.amountMinor) })
+    fun total(rows: List<Spend>): Long = byCategory(rows).values.sum()
+
+    /** A ledger row that is spending: money out that is not a transfer, an investment, cash moved, or income. */
+    fun isSpend(r: TxnRow): Boolean = r.amountMinor < 0 && r.categoryKind != "transfer" && r.categoryKind != "income" && r.categorySource != "transfer" && r.categoryName != "Own transfer"
+
+    /** Ledger rows, netted per month and category; a category is its id, or its name where rows carry no id. */
+    fun ofRows(rows: List<TxnRow>): Long =
+        net(rows.filter { isSpend(it) || nets(it) }.map { Triple(it.cashflowMonth, it.categoryId to it.categoryName, -it.amountMinor) }).values.sum()
+}

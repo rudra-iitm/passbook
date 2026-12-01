@@ -90,7 +90,8 @@ class LedgerEndToEndTest {
         alert(6, -1299, "Corner Depot", "Shopping"); alert(9, -80, "Corner Depot", "Shopping"); alert(14, 1299, "Corner Depot", "Other income")
         rebuild()
         val back = rows().single { it.amountMinor > 0 }
-        assertEquals("Refund", back.categoryName); assertEquals("refund", back.categorySource)
+        // Filed under the payment it returns, so spending nets it (RefundSpendingTest); the row still says it is a refund.
+        assertEquals("Shopping", back.categoryName); assertEquals("refund", back.categorySource)
     }
 
     @Test fun twoIdenticalPaymentsAreDecidedSeparately() = runBlocking {
