@@ -51,6 +51,7 @@ data class LedgerQuery(
             LedgerFilter.All -> {}
             LedgerFilter.Attention -> if (!r.needsAttention) return false
             LedgerFilter.Transfers -> if (!(r.isOwnTransfer || r.categoryKind == "transfer")) return false
+            LedgerFilter.NotCounted -> if (!r.excluded) return false
         }
         when (direction) { Direction.In -> if (r.amountMinor <= 0) return false; Direction.Out -> if (r.amountMinor >= 0) return false; Direction.Any -> {} }
         if (accounts.isNotEmpty() && r.accountLabel !in accounts) return false

@@ -68,7 +68,7 @@ object BackupRunner {
         val work = File(app.cacheDir, "backup-out").apply { deleteRecursively(); mkdirs() }
         try {
             val dao = app.db.dao(); val sdao = app.statements.dao()
-            val txns = dao.allTxns().first()
+            val txns = dao.everyTxn().first()   // every stored row, counted or not
             val accounts = dao.accounts().first()
             val rules = dao.rules()
             val bills = app.db.billsDao().bills().first()

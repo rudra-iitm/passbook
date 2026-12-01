@@ -33,8 +33,13 @@ import kotlin.math.abs
 /** Money moved between two of your own accounts. Not spending, so it is drawn differently. */
 val TxnRow.isOwnTransfer: Boolean get() = categorySource == "transfer" || categoryName == "Own transfer"
 val TxnRow.isRefund: Boolean get() = categoryName == "Refund" || (categorySource == "refund" && amountMinor > 0)
-/** No category, kept for the owner to check, or nobody named on anything but an own transfer. A row the owner has already decided on is settled, named or not. */
-val TxnRow.needsAttention: Boolean get() = categoryId == null || categorySource == "check" || (payee == null && !isOwnTransfer && categorySource != "you")
+/**
+ * No category, kept for the owner to check, or nobody named on anything but an own transfer. A row the owner has already decided on
+ * is settled, named or not; a row the ledger does not count has nothing to file. The same rule as `PassbookDao.attentionCount`.
+ */
+val TxnRow.needsAttention: Boolean get() = !excluded && (categoryId == null || categorySource == "check" || (payee == null && !isOwnTransfer && categorySource != "you"))
+/** What a row says about whether it is counted: "Not counted", "Counted by you", or nothing for an ordinary row. */
+val TxnRow.countLabel: String? get() = when { excluded -> "Not counted"; countedByYou -> "Counted by you"; else -> null }
 /** "Axis Bank ··1234" */
 val TxnRow.accountLabel: String get() = if (masked.isEmpty()) accountName else "$accountName " + Masked.digits(masked)
 /** The bank's first word and the last digits: enough to tell accounts apart on one line. Cash has no digits. */
@@ -133,10 +138,13 @@ fun TxnRowItem(row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null) {
     // The bank's first word and the last digits are enough to tell accounts apart on one line.
     val account = row.accountShort
     val what = when { transfer -> "Own transfer"; row.isRefund -> "Refund"; else -> row.categoryName }
+    // A row the ledger does not count says so where the category would be, and its amount is drawn faint: it is in no total.
+    val label = row.countLabel
     ValueRow(
-        title, (what ?: "Add category") + " · " + account, onClick = { TxnPeek.row = row; onClick() }, subtitleColor = if (what == null) c.accent else null,
+        title, if (row.excluded) label + " · " + account else (what ?: "Add category") + " · " + account + (label?.let { " · $it" } ?: ""), onClick = { TxnPeek.row = row; onClick() },
+        subtitleColor = if (row.excluded) c.stale else if (what == null) c.accent else null,
         leading = { if (transfer) TransferTile() else MerchantTile(row) },
-        trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (!out && !transfer) c.gain else null) },
+        trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (row.excluded) c.inkFaint else if (!out && !transfer) c.gain else null) },
     )
 }
 

@@ -41,11 +41,12 @@ import androidx.compose.foundation.background
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
+import app.passbook.data.counted
 import kotlinx.coroutines.flow.map
 
 // ---- Ledger ----
 
-enum class LedgerFilter(val label: String) { All("All"), Attention("To categorise"), Transfers("Transfers") }
+enum class LedgerFilter(val label: String) { All("All"), Attention("To categorise"), Transfers("Transfers"), NotCounted("Not counted") }
 
 /**
  * The rows last shown, kept for the life of the process. Coming back from a transaction, the list
@@ -65,7 +66,8 @@ object LedgerRequest {
 @Composable
 fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = {}) {
     val c = LocalPb.current
-    val flow = remember(dao) { dao.allTxns().map<List<TxnRow>, List<TxnRow>?> { it } }
+    // Every transaction kept: one the ledger does not count stays in its place in the list, marked so.
+    val flow = remember(dao) { dao.everyTxn().map<List<TxnRow>, List<TxnRow>?> { it } }
     val loaded by flow.collectAsStateWithLifecycle(lastRows)
     val rows = loaded
     if (rows != null) lastRows = rows
@@ -84,7 +86,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     val months = span.monthKeys(now)
     val query = LedgerQuery(text, filter, direction, accountSel.split(';').filter { it.isNotEmpty() }.toSet(), categorySel.split(';').filter { it.isNotEmpty() }.toSet(), months, band)
 
-    val pairs = remember(rows) { Transfers.counterparts(rows.orEmpty()) }
+    val pairs = remember(rows) { Transfers.counterparts(rows.orEmpty().counted()) }
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
     val found = remember(rows, query, extras) { rows.orEmpty().filter { r -> query.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) } }
     // What is found can be saved as a spreadsheet, for a claim or an accountant.
@@ -126,7 +128,8 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
             }
             if (query.narrowed && rows != null) item(key = "summary") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val net = found.sumOf { it.amountMinor }
+                    // A row that is not counted is listed but not added in.
+                    val net = found.counted().sumOf { it.amountMinor }
                     T("${found.size} transaction${if (found.size == 1) "" else "s"} · net ${Money.plain(net)}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                     QuietButton("Export", { export.launch("passbook-transactions.csv") }, enabled = found.isNotEmpty())
                     QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any })
@@ -287,6 +290,7 @@ private fun FilterSheet(
             }
             toggle("that still need a category", dShow == LedgerFilter.Attention) { dShow = if (it) LedgerFilter.Attention else LedgerFilter.All }
             toggle("that are transfers, card payments or investments", dShow == LedgerFilter.Transfers) { dShow = if (it) LedgerFilter.Transfers else LedgerFilter.All }
+            if (rows.any { it.excluded }) toggle("that are not counted", dShow == LedgerFilter.NotCounted) { dShow = if (it) LedgerFilter.NotCounted else LedgerFilter.All }
 
             if (allAccounts.size > 1) {
                 Rule(); T("Account", PbType.bodyStrong)

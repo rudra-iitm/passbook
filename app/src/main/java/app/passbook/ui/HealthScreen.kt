@@ -69,13 +69,14 @@ object LedgerHealth {
  * have been counted twice, months no statement confirms, and how each headline figure is put together.
  */
 @Composable
-fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, openAccount: (Long) -> Unit) {
+fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, openAccount: (Long) -> Unit, openNotCounted: () -> Unit = {}) {
     val c = LocalPb.current
     val host = LocalContext.current.applicationContext as PassbookApp
     val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
     val drifts by DriftStore.found.collectAsStateWithLifecycle()
+    val notCounted by remember(dao) { dao.notCounted() }.collectAsStateWithLifecycle(emptyList())
     val today = remember { MoneyTime.today() }
     val months = remember { java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH) }
 
@@ -84,7 +85,7 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
         if (all == null) { pageSkeleton(); return@Screen }
         val dupes = LedgerHealth.possibleDuplicates(all)
         val gaps = LedgerHealth.statementGaps(accounts, all, docs, today)
-        if (drifts.isEmpty() && dupes.isEmpty() && gaps.isEmpty()) item(key = "fine") { Banner("Nothing to check.", "The banks' balances agree with the payments read, nothing looks counted twice, and every month has a statement.", PillTone.Ok) }
+        if (drifts.isEmpty() && dupes.isEmpty() && gaps.isEmpty() && notCounted.isEmpty()) item(key = "fine") { Banner("Nothing to check.", "The banks' balances agree with the payments read, nothing looks counted twice, and every month has a statement.", PillTone.Ok) }
 
         if (drifts.isNotEmpty()) {
             section("Balances that do not add up")
@@ -99,6 +100,17 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
                 }
             }
             item(key = "drift-note") { T("A difference means money moved without an alert being read, or an alert was read twice. A statement for that period settles it.", PbType.caption, c.inkMuted) }
+        }
+        if (notCounted.isNotEmpty()) {
+            section("Not counted")
+            item(key = "not-counted") {
+                Card(padded = false) {
+                    val n = notCounted.size
+                    ValueRow("$n alert${if (n == 1) " is" else "s are"} not in your bank's statements and ${if (n == 1) "is" else "are"} not counted",
+                        "Statements that add up cover ${if (n == 1) "its days" else "their days"} without ${if (n == 1) "it" else "them"}. Open one to count it anyway.",
+                        onClick = openNotCounted, trailing = { LineIcon(Glyph.Chevron, c.inkFaint) })
+                }
+            }
         }
         if (dupes.isNotEmpty()) {
             section("Possibly counted twice")
@@ -145,7 +157,8 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
 @Composable
 internal fun TxnLine(t: TxnRow, onClick: () -> Unit) {
     val c = LocalPb.current
-    ValueRow(t.payee?.let { brandAlias(it) ?: it } ?: if (t.amountMinor < 0) "Unknown payee" else "Unknown sender", t.accountShort + " · " + Dates.shortDateTime(t.postedAt), onClick = onClick,
+    ValueRow(t.payee?.let { brandAlias(it) ?: it } ?: if (t.amountMinor < 0) "Unknown payee" else "Unknown sender", listOfNotNull(t.countLabel, t.accountShort, Dates.shortDateTime(t.postedAt)).joinToString(" · "), onClick = onClick,
+        subtitleColor = if (t.excluded) c.stale else null,
         leading = { Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?") },
-        trailing = { Amount(t.amountMinor, PbType.rowAmount, showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (t.amountMinor > 0) c.gain else null) })
+        trailing = { Amount(t.amountMinor, PbType.rowAmount, showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (t.excluded) c.inkFaint else if (t.amountMinor > 0) c.gain else null) })
 }

@@ -369,7 +369,8 @@ fun AppRoot(
                 app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); toTab(Tab.Ledger, restore = false) })
             }
-            composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") }) }
+            composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },
+                openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); toTab(Tab.Ledger, restore = false) }) }
             composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
             composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }

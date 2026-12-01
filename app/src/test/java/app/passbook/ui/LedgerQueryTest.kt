@@ -15,6 +15,17 @@ class LedgerQueryTest {
     private val unknown = row("q48213907@ybl", -150000, null)
     private val moved = row("To HDFC", -4000000, "Own transfer", "transfer", source = "transfer")
 
+    @Test fun aRowThatIsNotCountedIsListedInPlaceAndOnItsOwnButNeverWaitsToBeFiled() {
+        val phantom = unknown.copy(id = 2, excluded = true)
+        assertTrue(LedgerQuery().matches(phantom))                                   // in the list, where it falls
+        assertTrue(LedgerQuery("q48213907").matches(phantom))                        // and found by search
+        assertTrue(LedgerQuery(show = LedgerFilter.NotCounted).matches(phantom)); assertFalse(LedgerQuery(show = LedgerFilter.NotCounted).matches(unknown))
+        assertFalse(LedgerQuery(show = LedgerFilter.Attention).matches(phantom)); assertTrue(LedgerQuery(show = LedgerFilter.Attention).matches(unknown))
+        assertEquals("Not counted", phantom.countLabel)
+        assertEquals("Counted by you", unknown.copy(countedByYou = true).countLabel)
+        assertEquals(null, unknown.countLabel)
+    }
+
     @Test fun searchFindsPayeeCategoryAccountAndAmount() {
         assertTrue(LedgerQuery("aroma").matches(coffee))
         assertTrue(LedgerQuery("eating").matches(coffee))

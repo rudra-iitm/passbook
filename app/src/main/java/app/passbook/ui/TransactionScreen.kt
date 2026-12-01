@@ -94,10 +94,18 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                     }
                     else -> T(if (out) "Paid to?" else "Received from?", PbType.section.copy(fontWeight = PbType.body.fontWeight), c.inkFaint)
                 }
-                Amount(t.amountMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s3, start = PbSpace.s2, end = PbSpace.s2), showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (!out && !transfer) c.gain else null)
+                Amount(t.amountMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s3, start = PbSpace.s2, end = PbSpace.s2), showSign = true, showPaise = t.amountMinor % 100 != 0L,
+                    tint = if (t.excluded) c.inkFaint else if (!out && !transfer) c.gain else null)
                 // What happened and when, as a plain line: a pill here looked like a button.
                 T(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" } + " · " + Dates.shortDateTime(t.postedAt),
                     PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
+                // An alert the bank's statements prove never moved money is in no total; the owner can count it all the same, and undo that.
+                if (t.excluded || t.countedByYou) {
+                    T(if (t.excluded) "Not counted: not in your bank's statement" else "Counted by you: not in your bank's statement", PbType.caption,
+                        if (t.excluded) c.stale else c.inkMuted, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4), maxLines = 2)
+                    val counting = !t.excluded
+                    QuietButton(if (counting) "Don't count" else "Count it anyway", { app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.count(db, t.id, !counting) } })
+                }
             }
             Card(padded = false) {
                 // Which account, and for a transfer, both ends
@@ -193,7 +201,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // The Record row above already says where the transaction stands; only a warning is repeated here.
         // A warning is amber; a plain fact about what the money paid for is not.
         val shownNote = TxnNote.shown(note, t.categorySource)
-        if (shownNote != null) item(key = "match") { T(shownNote, PbType.caption, if (shownNote.startsWith("No matching")) c.stale else c.inkMuted) }
+        if (shownNote != null) item(key = "match") { T(shownNote, PbType.caption, if (shownNote.startsWith("No matching") || shownNote.contains(app.passbook.data.NotCounted.MARK)) c.stale else c.inkMuted) }
     }
 }
 

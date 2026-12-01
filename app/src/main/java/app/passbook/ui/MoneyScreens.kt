@@ -144,8 +144,8 @@ object GoalStore {
 /** Transactions as a spreadsheet anyone can open: one row each, amounts in rupees with a sign. */
 object TxnCsv {
     fun of(rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra> = emptyMap()): String = BackupFormat.csv(
-        listOf("date", "account", "payee", "amount_rupees", "category", "in_statement", "note", "tags"),
-        rows.map { r -> val x = extras[r.id]; listOf(Dates.shortDateTime(r.postedAt), r.accountLabel, r.payee.orEmpty(), java.math.BigDecimal(r.amountMinor).movePointLeft(2).toPlainString(), r.categoryName.orEmpty(), if (r.inStatement) "yes" else "no", x?.note.orEmpty(), x?.tags?.joinToString(" ").orEmpty()) })
+        listOf("date", "account", "payee", "amount_rupees", "category", "in_statement", "note", "tags", "counted"),
+        rows.map { r -> val x = extras[r.id]; listOf(Dates.shortDateTime(r.postedAt), r.accountLabel, r.payee.orEmpty(), java.math.BigDecimal(r.amountMinor).movePointLeft(2).toPlainString(), r.categoryName.orEmpty(), if (r.inStatement) "yes" else "no", x?.note.orEmpty(), x?.tags?.joinToString(" ").orEmpty(), if (r.excluded) "no" else "yes") })
 }
 
 @Composable
