@@ -262,6 +262,9 @@ object Ingest {
         for (p in pending) {
             val said = p.voted?.takeIf { it in Categoriser.moneyDecides } ?: continue
             if (p.categoryId != null && p.source in settledBy || p.source == "merchant" || p.source == "you") continue
+            // Money leaving a bank account to a payee that is itself a credit card is that card's bill, whether or not the card's
+            // own alerts were ever emailed: here the payee's words bear the vote out.
+            if (said == "Card payment" && p.reading.amountMinor < 0 && accounts.getValue(p.accountId).kind == "bank" && Reconcile.isCardBill(p.reading.payee)) { p.categoryId = CARD_PAYMENT; p.source = "rule"; continue }
             p.note = listOfNotNull(p.note, "The reader thought this was ${if (said == "Investment") "an investment" else "a card payment"}. Confirm it in Review.").joinToString(" ")
             if (p.categoryId != null) p.check = true
         }

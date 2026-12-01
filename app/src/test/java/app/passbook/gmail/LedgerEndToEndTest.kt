@@ -380,6 +380,16 @@ class LedgerEndToEndTest {
         assertEquals(3_750_000L - 90_000L, a.balanceMinor); assertEquals("alert email plus 1 alert since", a.balanceSource)
     }
 
+    @Test fun aBankDebitWhosePayeeIsACreditCardIsACardPaymentEvenWithNoCreditSeen() = runBlocking {
+        // The card's own alerts were never emailed, so no credit matches; the payee's words still say what this is.
+        alert(12, -32_039, "ICICI Bank Credit Card", "Card payment", mode = "OTHER")
+        alert(14, -450, "Cafe Aroma", "Card payment")          // a vote alone, on a payee that says nothing of the kind
+        rebuild()
+        val byPayee = rows().associateBy { it.payee }
+        assertEquals("Card payment", byPayee.getValue("ICICI Bank Credit Card").categoryName)
+        assertTrue(byPayee.getValue("Cafe Aroma").categoryName != "Card payment")
+    }
+
     @Test fun aRefusedPaymentReadBeforeTheCheckExistedIsLeftOut() = runBlocking {
         // Stored by an older version of the app, which took the cloud's word that this was a payment.
         alert(12, -1_500, "Amazon", "Shopping", body = "Dear Customer, your transaction of INR 1,500.00 on ICICI Bank Credit Card XX4821 at AMAZON on 12-03-2026 has been declined due to incorrect PIN.")

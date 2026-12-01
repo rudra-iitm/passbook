@@ -36,6 +36,10 @@ object Reconcile {
     private val paymentRail = Regex("""(?i)\b(cred(?:\s*club)?|billdesk|razorpay|payu|amazon\s*pay|paytm|phone\s*pe|google\s*pay|gpay|tata\s*neu|mobikwik|cheq|bbps|credit\s*card\s*payment|cc\s*payment|card\s*payment|autopay)\b""")
     fun isPaymentRail(payee: String?): Boolean = payee != null && paymentRail.containsMatchIn(payee)
 
+    /** A payee that is itself a credit card or its bill: "ICICI Bank Credit Card", "Credit Card Payment", "CC BILL". */
+    private val cardBill = Regex("""(?i)\bcredit\s*card\b|\bcard\s*(?:bill|payment)\b|\bcc\s*(?:bill|payment)\b""")
+    fun isCardBill(payee: String?): Boolean = payee != null && cardBill.containsMatchIn(payee)
+
     private val honorific = setOf("mr", "mrs", "ms", "miss", "dr", "shri", "smt", "sri", "kumari")
     /** Words a bank puts around a name on a transfer, which say nothing about whose name it is. */
     private val noise = setOf("neft", "imps", "rtgs", "upi", "cr", "dr", "by", "from", "to", "trf", "transfer", "ft", "inb", "mob", "ib")
