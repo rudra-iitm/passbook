@@ -1,0 +1,283 @@
+package app.passbook.ask
+
+import app.passbook.ask.AskFixture.answer
+import app.passbook.ask.AskFixture.ledger
+import app.passbook.bills.Bill
+import app.passbook.bills.BillTxn
+import app.passbook.bills.BillsUi
+import app.passbook.data.Spending
+import app.passbook.ui.Coverage
+import app.passbook.ui.InvestedValue
+import app.passbook.ui.NetWorth
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+
+/** Every intent run on the fixture ledger, with the figures worked out by hand. */
+class ExecutorTest {
+    private val f = AskFixture
+    private fun money(a: Answer) = (a.figure as Figure.Money).minor
+    private fun count(a: Answer) = (a.figure as Figure.Count).n
+    private val thisMonth = Period.Named(NamedPeriod.ThisMonth)
+    private fun spend(p: Period? = thisMonth, filters: Filters = Filters()) = AskQuery(Intent.Total, Measure.Spending, p, filters = filters)
+
+    @Test fun spendingThisMonthNetsRefundsAndLeavesOutWhatIsNotCounted() {
+        val a = answer(spend())
+        assertEquals(28_099_25L, money(a))
+        // Not counted, an account kept out of spending, transfers, the card bill and investments are never in it.
+        listOf(f.notCounted, f.sideSpend, f.ownOut, f.cardBill, f.novFund).forEach { assertFalse(it.payee, it in a.rows) }
+        assertTrue("the refund netted off is shown with the payments", f.matchedBack in a.rows)
+        assertEquals("Spending, 1–20 Nov 2026, all accounts · 11 payments", a.restatement)
+        assertEquals("You spent ₹28,099.25, 1–20 Nov 2026.", a.sentence)
+    }
+
+    @Test fun aRefundIsNettedInThePaymentsMonthAndNeverBelowNothing() {
+        // October's shoes came back in November: October's Shopping is nothing, and November is untouched by it.
+        val oct = answer(spend(Period.Month(YearMonth.of(2026, 10))))
+        assertEquals(1_050_50L, money(oct))
+        val shoppingOct = answer(spend(Period.Month(YearMonth.of(2026, 10)), Filters(categories = listOf("Shopping"))))
+        assertEquals(0L, money(shoppingOct))
+        // A week holding only a refund is nothing spent, not less than nothing.
+        val week = answer(spend(Period.Named(NamedPeriod.ThisWeek), Filters(categories = listOf("Eating out"))))
+        assertEquals(0L, money(week))
+    }
+
+    @Test fun eachMeasureMatchesItsOwnDefinition() {
+        assertEquals(90_000_00L, money(answer(AskQuery(Intent.Total, Measure.Income, thisMonth))))
+        assertEquals(5_000_00L, money(answer(AskQuery(Intent.Total, Measure.Invested, thisMonth))))
+        assertEquals(275_00L, money(answer(AskQuery(Intent.Total, Measure.Refunds, thisMonth))))
+        assertEquals(61_975_75L, money(answer(AskQuery(Intent.Total, Measure.Net, thisMonth))))
+    }
+
+    @Test fun officeTravelIsRidesAtOfficeHoursForTheUsualFare() {
+        val windows = listOf(TimeWindow(LocalTime.of(10, 30), LocalTime.of(11, 30)), TimeWindow(LocalTime.of(19, 0), LocalTime.of(20, 0)))
+        val rides = Filters(minMinor = 100_00, maxMinor = 150_00, times = windows)
+        val a = answer(spend(filters = rides))
+        assertEquals(500_00L, money(a))
+        assertEquals(setOf(f.ride1, f.ride2, f.ride3, f.ride4), a.rows.toSet())   // lunch at 1 pm is not a ride
+        assertTrue(a.restatement, a.restatement.contains("₹100 to ₹150, paid between 10:30 am to 11:30 am or between 7 pm to 8 pm"))
+        val weekdays = answer(spend(filters = rides.copy(weekdays = DayOfWeek.entries.take(5).toSet())))
+        assertEquals(370_00L, money(weekdays))
+        assertTrue(weekdays.restatement.contains("on weekdays"))
+    }
+
+    @Test fun periodsAreIndianAndFinancialYearsRunAprilToMarch() {
+        // Paid at 00:30 on 1 November in India: November's, though it was still 31 October in London.
+        assertEquals(90_000_00L, money(answer(AskQuery(Intent.Total, Measure.Income, Period.Month(YearMonth.of(2026, 11))))))
+        assertEquals(90_000_00L, money(answer(AskQuery(Intent.Total, Measure.Income, Period.Range(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 1))))))
+        assertEquals(90_000_00L, money(answer(AskQuery(Intent.Total, Measure.Income, Period.Month(YearMonth.of(2026, 10))))))
+        val fy25 = answer(spend(Period.FinancialYear(2025), Filters(categories = listOf("Health"))))
+        assertEquals(3_000_00L, money(fy25)); assertTrue(fy25.restatement.contains("FY 2025-26, 1 Apr 2025 – 31 Mar 2026"))
+        val fy26 = answer(spend(Period.Named(NamedPeriod.ThisFy), Filters(categories = listOf("Health"))))
+        assertEquals(4_999_00L, money(fy26)); assertTrue(fy26.restatement.contains("FY 2026-27, 1 Apr – 20 Nov 2026"))
+        assertEquals(510_00L, money(answer(spend(Period.Named(NamedPeriod.ThisWeek)))))   // Monday 16 to Friday 20 November
+        assertEquals(999_00L, money(answer(spend(Period.Named(NamedPeriod.LastWeek)))))
+        assertEquals(450_00L, money(answer(spend(Period.Named(NamedPeriod.Yesterday)))))
+        assertEquals(510_00L, money(answer(spend(Period.LastDays(5)))))
+        assertEquals("last 3 months, 1 Sep – 20 Nov 2026", Periods.resolve(Period.LastMonths(3), f.today).label)
+        assertEquals("1–30 Nov 2026", Periods.resolve(Period.Named(NamedPeriod.ThisMonth), LocalDate.of(2026, 11, 30)).label)
+        assertEquals("1–31 Dec 2026", Periods.resolve(Period.Month(YearMonth.of(2026, 12)), LocalDate.of(2027, 1, 1)).label)
+        assertEquals("FY 2025-26, 1 Apr 2025 – 31 Mar 2026", Periods.resolve(Period.Named(NamedPeriod.ThisFy), LocalDate.of(2026, 3, 31)).label)
+        assertEquals("FY 2026-27, 1 Apr 2026", Periods.resolve(Period.Named(NamedPeriod.ThisFy), LocalDate.of(2026, 4, 1)).label)
+        assertEquals(listOf(YearMonth.of(2025, 4)), Periods.resolve(Period.Named(NamedPeriod.LastFy), LocalDate.of(2026, 5, 1)).months!!.take(1))
+    }
+
+    @Test fun nothingMatchingIsSaidPlainly() {
+        val a = answer(spend(Period.Month(YearMonth.of(2026, 1))))
+        assertEquals(0L, money(a)); assertEquals("You spent nothing, 1–31 Jan 2026.", a.sentence); assertNotNull(a.note)
+        val l = answer(AskQuery(Intent.List, Measure.Spending, Period.Named(NamedPeriod.Today)))
+        assertEquals(0, count(l)); assertTrue(l.rows.isEmpty())
+        assertEquals(Figure.Words("Nothing to rank"), answer(AskQuery(Intent.Top, Measure.Spending, Period.Named(NamedPeriod.Today), by = GroupBy.Payee)).figure)
+        assertEquals(Figure.Words("None"), answer(AskQuery(Intent.Largest, Measure.Spending, Period.Named(NamedPeriod.Today))).figure)
+    }
+
+    @Test fun listsSortAndLimitAndCountCountsPaymentsNotRefunds() {
+        val newest = answer(AskQuery(Intent.List, Measure.Spending, thisMonth, limit = 3))
+        assertEquals(listOf(f.unknown, f.matchedBack, f.metro), newest.rows)
+        val biggest = answer(AskQuery(Intent.List, Measure.Spending, thisMonth, sort = Sort.Largest, limit = 2))
+        assertEquals(listOf(f.novRent, f.novPharma), biggest.rows)
+        val c = answer(AskQuery(Intent.Count, Measure.Spending, thisMonth, filters = Filters(categories = listOf("Eating out"))))
+        assertEquals(1, count(c))
+        assertEquals(3, count(answer(AskQuery(Intent.Count, Measure.Spending, thisMonth, filters = Filters(payees = listOf("venkat"))))))
+        val upi = answer(AskQuery(Intent.Count, null, thisMonth, filters = Filters(modes = listOf("CARD"))))
+        assertEquals(setOf(f.cab, f.novFood, f.unmatchedBack, f.matchedBack), upi.rows.toSet())
+        val notInStatement = answer(AskQuery(Intent.List, null, thisMonth, filters = Filters(inStatement = false)))
+        assertEquals(listOf(f.novFood), notInStatement.rows)
+        val text = answer(AskQuery(Intent.List, null, Period.Named(NamedPeriod.All), filters = Filters(text = "lotus")))
+        assertEquals(3, text.rows.size)
+    }
+
+    @Test fun topGroupsNetTheSameWayAndRankByTotalOrCount() {
+        val cats = answer(AskQuery(Intent.Top, Measure.Spending, thisMonth, by = GroupBy.Category, n = 3))
+        assertEquals(listOf("Rent" to 25_000_00L, "Health" to 999_00L, "People" to 650_00L), cats.items.map { it.label to it.minor })
+        assertEquals("Rent", cats.heroLabel)
+        val payees = answer(AskQuery(Intent.Top, Measure.Spending, thisMonth, by = GroupBy.Payee, rank = Rank.Count, n = 1))
+        assertEquals("R. Venkat", payees.items.single().label); assertEquals(Figure.Count(3, "payments"), payees.figure)
+        val tags = answer(AskQuery(Intent.Top, Measure.Spending, Period.Named(NamedPeriod.All), by = GroupBy.Tag))
+        assertEquals(listOf("Hill trip" to 2_720_00L, "Hilltop dinner" to 820_25L, "Work" to 320_00L), tags.items.map { it.label to it.minor })
+        // Tapping a line asks for that one's total.
+        assertEquals(listOf("Rent"), cats.items.first().ask!!.filters.categories)
+    }
+
+    @Test fun comparingTwoPeriodsUsesTheSameFilters() {
+        val a = answer(AskQuery(Intent.Compare, Measure.Spending, thisMonth, Period.Named(NamedPeriod.LastMonth), Filters(categories = listOf("Eating out"))))
+        assertEquals(620_25L, money(a))
+        assertEquals(listOf(620_25L, 1_050_50L), a.bars.map { it.minor })
+        assertTrue(a.sentence, a.sentence.contains("₹430.25 less than ₹1,050.50"))
+        assertEquals("The first period is not over yet.", a.note)
+    }
+
+    @Test fun averagesCountOnlyDaysTheRecordsCover() {
+        val day = answer(AskQuery(Intent.Average, Measure.Spending, thisMonth, per = Per.Day))
+        assertEquals(1_404_96L, money(day))   // ₹28,099.25 over 20 days, rounded half up
+        val week = answer(AskQuery(Intent.Average, Measure.Spending, thisMonth, per = Per.Week))
+        assertEquals(9_834_74L, money(week))
+        // The records begin on 28 March; a year asked for from January is averaged from there, and says so.
+        val year = answer(AskQuery(Intent.Average, Measure.Spending, Period.Named(NamedPeriod.ThisYear), per = Per.Month))
+        assertTrue(year.note!!.contains("28 Mar 2026"))
+    }
+
+    @Test fun biggestAndSmallestArePaymentsNotRefunds() {
+        val big = answer(AskQuery(Intent.Largest, Measure.Spending, thisMonth))
+        assertEquals(25_000_00L, money(big)); assertEquals("Lakeview Homes", big.heroLabel)
+        val small = answer(AskQuery(Intent.Smallest, Measure.Spending, thisMonth, n = 2))
+        assertEquals(listOf(f.metro, f.ride3), small.rows)
+        val anyBig = answer(AskQuery(Intent.Largest, null, thisMonth))
+        assertEquals(f.novSalary, anyBig.rows.single())
+    }
+
+    @Test fun aTrendIsOneBarPerMonthFromWhereTheRecordsBegin() {
+        val t = answer(AskQuery(Intent.Trend, Measure.Spending, Period.LastMonths(3)))
+        assertEquals(listOf("Sep" to 0L, "Oct" to 1_050_50L, "Nov" to 28_099_25L), t.bars.map { it.label to it.minor })
+        assertEquals(29_149_75L, money(t))
+        assertEquals("Nov 2026 so far", t.items.first().label)
+    }
+
+    @Test fun balancesAndNetWorthAreTheScreensOwnFigures() {
+        val n = NetWorth.of(f.accounts, InvestedValue(10_000_00, 0, 0), "purchases read from email", emptyList())
+        val l = Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n)
+        val nw = answer(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l)
+        assertEquals(n.totalMinor, money(nw))
+        assertEquals(1_23_456_78L + 5_000_00L + 10_000_00L - 12_345_00L, money(nw))
+        assertTrue(nw.note!!.contains("1 account has no known balance"))
+        assertEquals(1_28_456_78L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.All), l)))
+        assertEquals(12_345_00L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l)))
+        val one = answer(AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "3141")), l)
+        assertEquals(1_23_456_78L, money(one)); assertTrue(one.sentence.startsWith("Teal Bank Savings ··3141: ₹1,23,456.78"))
+        assertEquals(Figure.Words("Not known yet"), answer(AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "heron")), l).figure)
+        assertTrue(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger()) is Outcome.CantAnswer)
+    }
+
+    @Test fun billsAnswerFromTheBillsPagesOwnStates() {
+        val txns = f.rows.filter { it.amountMinor < 0 }.map { BillTxn(it.id, it.postedAt, it.amountMinor, it.payee, it.payeeRaw, it.categoryName, it.categoryKind, it.categorySource, it.mode, it.accountName, it.masked) }
+        val rent = Bill(1, "Lakeview Homes", "lakeview homes", 25_000_00, "monthly", LocalDate.of(2026, 11, 2).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
+        val pharma = Bill(2, "Lotus Pharmacy", "lotus pharmacy", 999_00, "monthly", LocalDate.of(2026, 11, 25).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
+        val gym = Bill(3, "Peak Gym", "peak gym", 1_500_00, "monthly", LocalDate.of(2026, 11, 5).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
+        val ui = BillsUi.build(listOf(rent, pharma, gym), txns, f.today, f.zone)
+        val l = Ledger(f.rows, f.accounts, f.today, f.zone, bills = ui)
+        val next = answer(AskQuery(Intent.Bills, bills = BillsShow.Next), l)
+        assertEquals("Lotus Pharmacy", next.heroLabel); assertEquals(999_00L, money(next))
+        assertTrue(next.sentence, next.sentence.startsWith("Next: Lotus Pharmacy, ₹999, due in 5 days, 25 Nov 2026."))
+        val overdue = answer(AskQuery(Intent.Bills, bills = BillsShow.Overdue), l)
+        assertEquals(ui.overdueMinor, money(overdue)); assertEquals(listOf("Peak Gym"), overdue.items.map { it.label })
+        val paid = answer(AskQuery(Intent.Bills, bills = BillsShow.Paid), l)
+        assertEquals(ui.paidMinor, money(paid)); assertEquals(listOf(f.novRent), paid.rows)
+        val one = answer(AskQuery(Intent.Bills, filters = Filters(payees = listOf("lakeview"))), l)
+        assertTrue(one.sentence, one.sentence.startsWith("Lakeview Homes was paid, ₹25,000 on 2 Nov 2026"))
+    }
+
+    @Test fun holdingsAreValuedAsTheInvestmentsPageDoes() {
+        val lines = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Banyan Index Fund", 4_100_00, 5_000_00), HoldingLine("Cedar Gold Fund", null, 1_000_00))
+        val n = NetWorth.of(f.accounts, InvestedValue(10_300_00, 0, 1), "purchases read from email", emptyList())
+        val l = Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n, holdings = lines)
+        val v = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), l)
+        assertEquals(n.investedMinor, money(v)); assertEquals("Aster Flexi Cap Fund", v.items.first().label); assertEquals("1 holding not valued", v.note)
+        val g = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Gain), l)
+        assertEquals(300_00L, money(g)); assertTrue(g.note!!.startsWith("1 holding left out"))
+    }
+
+    @Test fun reviewCountsWhatTheReviewQueueHolds() {
+        val a = answer(AskQuery(Intent.Review))
+        assertEquals(listOf(f.unknown), a.rows)
+        assertEquals(1, count(a))
+    }
+
+    @Test fun coverageSaysWhatTheSourcesPageSays() {
+        val ok = Coverage.of(listOf(Coverage.Stmt(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), true)), LocalDate.of(2026, 10, 1), f.today)
+        val gap = Coverage.of(listOf(Coverage.Stmt(LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30), true), Coverage.Stmt(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15), true)), LocalDate.of(2026, 9, 1), f.today)
+        val l = Ledger(f.rows, f.accounts, f.today, f.zone, coverage = listOf(AccountCoverage(f.teal, ok), AccountCoverage(f.orbit, gap)))
+        val a = answer(AskQuery(Intent.Coverage), l)
+        assertEquals(Figure.Count(1, "account with a gap"), a.figure)
+        assertTrue(a.sentence, a.sentence.contains("Orbit Card ··2718: Statements cover 1 – 30 Sep, 1 – 15 Nov. Missing: 1 – 31 Oct."))
+    }
+
+    @Test fun whenGivesTheFirstOrLastPayment() {
+        val last = answer(AskQuery(Intent.When, Measure.Spending, filters = Filters(payees = listOf("lotus"))))
+        assertEquals(listOf(f.novPharma), last.rows); assertEquals("Lotus Pharmacy", last.heroLabel)
+        val first = answer(AskQuery(Intent.When, Measure.Spending, filters = Filters(payees = listOf("lotus")), which = Which.First))
+        assertEquals(listOf(f.oldMarch), first.rows)
+        assertTrue(first.sentence, first.sentence.startsWith("Your first payment to Lotus Pharmacy was ₹3,000 on Sat, 28 Mar 2026"))
+    }
+
+    @Test fun recurringIsWhatTheRegularMoneyPageFinds() {
+        val months = (1..4).map { YearMonth.of(2026, 7 + it) }
+        val subs = months.mapIndexed { i, m -> AskFixture.run { app.passbook.data.TxnRow(9000L + i, at(m.atDay(5).toString()), -199_00, "Streamwave", 7, "Subscriptions", "expense", "Orbit Card", "2718", true, m.toString(), "Streamwave", "cloud", "CARD") } }
+        val l = Ledger(f.rows + subs, f.accounts, f.today, f.zone)
+        val out = answer(AskQuery(Intent.Recurring, flow = Flow.Out), l)
+        assertEquals(listOf("Streamwave"), out.items.map { it.label })
+        assertEquals(199_00L * 12, money(out))
+        val inn = answer(AskQuery(Intent.Recurring, flow = Flow.In), l)
+        assertEquals(Figure.Count(0, "regular incomes"), inn.figure)   // two salaries are not yet a rhythm
+    }
+
+    @Test fun accountsNarrowByKindNameOrDigits() {
+        val cards = answer(spend(filters = Filters(account = "card")))
+        assertTrue(cards.restatement, cards.restatement.contains("1–20 Nov 2026, cards only"))
+        assertTrue(cards.rows.all { it.accountName == "Orbit Card" })
+        assertEquals(940_25L, money(cards))   // ₹320 cab + ₹820.25 dinner less the ₹200 refund
+        assertEquals(money(answer(spend(filters = Filters(account = "teal")))), money(answer(spend(filters = Filters(account = "3141")))))
+    }
+
+    @Test fun aPayeeThatFitsSeveralIsAskedBackNotPicked() {
+        val o = Executor.run(spend(Period.Named(NamedPeriod.All), Filters(payees = listOf("tamarind"))), ledger())
+        o as Outcome.Clarify
+        assertEquals("Did you mean Tamarind Kitchen or Tamarind Kitchen Express?", o.question)
+        assertEquals(listOf("Tamarind Kitchen", "Tamarind Kitchen Express", "Both"), o.choices.map { it.label })
+        assertEquals(1_460_25L - 200_00L, money(answer(o.choices[0].query)))   // ₹640 + ₹820.25 − ₹200
+        assertEquals(410_50L, money(answer(o.choices[1].query)))
+        assertEquals(1_670_75L, money(answer(o.choices[2].query)))
+        // An exact, single match is not asked about.
+        assertEquals(999_00L + 3_000_00 + 4_000_00, money(answer(spend(Period.Named(NamedPeriod.All), Filters(payees = listOf("Lotus Pharmacy"))))))
+    }
+
+    @Test fun tagsResolveOnThePhoneAndAPayeeWordMayBeATag() {
+        // A tag's total nets only refunds that carry the tag too, as the Tags page does: the shoes' refund is not tagged.
+        assertEquals(2_720_00L, money(answer(spend(Period.Named(NamedPeriod.All), Filters(tags = listOf("hill trip"))))))
+        val viaPayee = answer(spend(Period.Named(NamedPeriod.All), Filters(payees = listOf("hilltop dinner"))))
+        assertEquals(820_25L, money(viaPayee))
+        assertTrue(viaPayee.restatement, viaPayee.restatement.startsWith("Spending tagged Hilltop dinner"))
+        val o = Executor.run(spend(Period.Named(NamedPeriod.All), Filters(tags = listOf("hill"))), ledger())
+        assertTrue(o is Outcome.Clarify)
+    }
+
+    @Test fun somethingNotInTheLedgerIsSaidNotGuessed() {
+        val o = Executor.run(spend(filters = Filters(payees = listOf("office travel"))), ledger())
+        o as Outcome.CantAnswer
+        assertEquals("I can't find a payee or tag matching “office travel”.", o.message)
+        assertTrue(o.suggestions.size in 2..3)
+        assertTrue(Executor.run(spend(filters = Filters(account = "zephyr")), ledger()) is Outcome.CantAnswer)
+    }
+
+    @Test fun theFixtureTotalsAgreeWithSpendingOfRows() {
+        val nov = f.rows.filter { !it.excluded && it.cashflowMonth == "2026-11" && it.accountName != "Side Wallet" }
+        assertEquals(Spending.ofRows(nov), money(answer(spend())))
+        assertNull(answer(spend()).note)
+    }
+}

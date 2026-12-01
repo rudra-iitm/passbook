@@ -1,0 +1,441 @@
+package app.passbook.ask
+
+import app.passbook.data.CashFlow
+import app.passbook.data.FlowRow
+import app.passbook.data.Recurring
+import app.passbook.data.Spending
+import app.passbook.data.TxnRow
+import app.passbook.ui.Dates
+import app.passbook.ui.LedgerQuery
+import app.passbook.ui.Money
+import app.passbook.ui.NetWorth
+import app.passbook.ui.needsAttention
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+
+/**
+ * What each measure counts, defined once and the same as the screens: spending as Home, the breakdown and the budget sum it
+ * ([Spending.ofRows]: matched refunds netted per category and cash-flow month, never below nothing); money in and net cash flow as
+ * the cash-flow page does ([CashFlow]); invested as Home's "Invested this month" does; refunds as [Spending.isRefund].
+ * Only counted rows on counted accounts are ever passed in.
+ */
+object Measures {
+    fun rows(m: Measure?, rows: List<TxnRow>, ledger: Ledger): List<TxnRow> = when (m) {
+        null -> rows
+        Measure.Spending -> rows.filter { ledger.counts(it) && (Spending.isSpend(it) || Spending.nets(it)) }
+        Measure.Income -> rows.filter { flows(it, ledger) && it.amountMinor > 0 && !Spending.nets(it) && !Spending.isUnmatchedRefund(it) }
+        Measure.Invested -> rows.filter { it.amountMinor < 0 && it.categoryName == "Investment" }
+        Measure.Refunds -> rows.filter { ledger.counts(it) && Spending.isRefund(it) }
+        Measure.Net -> rows.filter { flows(it, ledger) }
+    }
+
+    /** Cash flow's rule: on a counted account and not a transfer (Home's IS_FLOW). */
+    private fun flows(r: TxnRow, ledger: Ledger) = ledger.counts(r) && r.categoryKind != "transfer"
+
+    private fun flowRow(r: TxnRow) = FlowRow(r.postedAt, r.amountMinor, refund = Spending.nets(r), month = r.cashflowMonth, unmatchedRefund = Spending.isUnmatchedRefund(r))
+
+    /** The figure of [rows] already chosen by [rows]. Spending and money in are positive. */
+    fun total(m: Measure?, chosen: List<TxnRow>): Long = when (m) {
+        Measure.Spending -> Spending.ofRows(chosen)
+        Measure.Income -> CashFlow.of(chosen.map(::flowRow)).inMinor
+        Measure.Invested -> chosen.sumOf { -it.amountMinor }
+        Measure.Refunds -> chosen.sumOf { it.amountMinor }
+        Measure.Net -> CashFlow.of(chosen.map(::flowRow)).netMinor
+        null -> chosen.sumOf { it.amountMinor }
+    }
+
+    /** The rows counted one by one: payments, not the refunds netted off them. */
+    fun counted(m: Measure?, chosen: List<TxnRow>): List<TxnRow> = when (m) {
+        Measure.Spending -> chosen.filter { it.amountMinor < 0 }
+        else -> chosen
+    }
+
+    fun noun(m: Measure?, n: Int): String {
+        val (one, many) = when (m) {
+            Measure.Spending -> "payment" to "payments"
+            Measure.Income -> "payment in" to "payments in"
+            Measure.Invested -> "investment" to "investments"
+            Measure.Refunds -> "refund" to "refunds"
+            Measure.Net, null -> "transaction" to "transactions"
+        }
+        return if (n == 1) one else many
+    }
+
+    fun title(m: Measure?): String = when (m) {
+        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; null -> "Transactions"
+    }
+}
+
+/**
+ * Runs a query on the ledger. Pure: the same query on the same lists always gives the same answer, worked out with the app's own
+ * definitions. Every sentence comes from a template here; nothing is phrased by a model.
+ */
+object Executor {
+    fun rs(minor: Long): String = Money.plain(minor, paise = minor % 100 != 0L)
+
+    fun run(q0: AskQuery, ledger: Ledger): Outcome {
+        val q = q0.copy(period = q0.period ?: Periods.default(q0), compareTo = q0.compareTo ?: if (q0.intent == Intent.Compare) Period.Named(NamedPeriod.LastMonth) else null)
+        val resolved = when (val r = Resolver.resolve(q, ledger) { Suggest.near(q) }) {
+            is Resolver.Ok -> r.r
+            is Resolver.Ask -> return r.outcome
+            is Resolver.Missing -> return r.outcome
+        }
+        val ctx = Ctx(q, ledger, resolved)
+        return when (q.intent) {
+            Intent.Total -> total(ctx)
+            Intent.List -> list(ctx)
+            Intent.Count -> count(ctx)
+            Intent.Top -> top(ctx)
+            Intent.Compare -> compare(ctx)
+            Intent.Average -> average(ctx)
+            Intent.Largest, Intent.Smallest -> extreme(ctx)
+            Intent.Trend -> trend(ctx)
+            Intent.Balance -> balance(ctx)
+            Intent.Bills -> bills(ctx)
+            Intent.Holdings -> holdings(ctx)
+            Intent.Review -> review(ctx)
+            Intent.Coverage -> coverage(ctx)
+            Intent.When -> whenPaid(ctx)
+            Intent.Recurring -> recurring(ctx)
+        }
+    }
+
+    private class Ctx(val q: AskQuery, val ledger: Ledger, val r: Resolver.Resolved) {
+        val span: Periods.Span? = q.period?.let { Periods.resolve(it, ledger.today) }
+        fun day(t: TxnRow): LocalDate = Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalDate()
+        private val text = q.filters.text?.let { LedgerQuery(it) }
+
+        /** Every row-level filter except the period. */
+        fun filtered(rows: List<TxnRow> = ledger.rows): List<TxnRow> {
+            val f = q.filters
+            val accountKeys = r.accounts?.map { it.name to it.masked }?.toSet()
+            return rows.filter { t ->
+                (f.categories.isEmpty() || (t.categoryName ?: "Uncategorised") in f.categories) &&
+                    (r.payeeKeys == null || Resolver.payeeKey(t) in r.payeeKeys) &&
+                    (r.tags == null || ledger.tags[t.id].orEmpty().any { it.lowercase() in r.tags }) &&
+                    (accountKeys == null || (t.accountName to t.masked) in accountKeys) &&
+                    (f.modes.isEmpty() || t.mode.uppercase() in f.modes) &&
+                    (f.direction == null || (if (f.direction == Direction.Out) t.amountMinor < 0 else t.amountMinor > 0)) &&
+                    (f.minMinor == null || kotlin.math.abs(t.amountMinor) >= f.minMinor) &&
+                    (f.maxMinor == null || kotlin.math.abs(t.amountMinor) <= f.maxMinor) &&
+                    (text == null || text.matches(t)) &&
+                    (f.inStatement == null || t.inStatement == f.inStatement) &&
+                    (f.times.isEmpty() || Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalTime().let { tm -> f.times.any { it.holds(tm) } }) &&
+                    (f.weekdays.isEmpty() || day(t).dayOfWeek in f.weekdays)
+            }
+        }
+
+        fun inSpan(rows: List<TxnRow>, s: Periods.Span? = span): List<TxnRow> = if (s == null) rows else rows.filter { s.holds(it.cashflowMonth, day(it)) }
+        /** The rows of the question: period, filters and measure. Newest first. */
+        val chosen: List<TxnRow> by lazy { Measures.rows(q.measure, inSpan(filtered()), ledger).sortedByDescending { it.postedAt } }
+
+        fun restate(prefix: String = Measures.title(q.measure), s: Periods.Span? = span, scope: Boolean = true): String = Restate.of(q, r, prefix, s, scope)
+    }
+
+    private fun Ctx.empty(): String? = if (chosen.isEmpty()) "Nothing in your records matches this." else null
+
+    private fun total(c: Ctx): Outcome {
+        val m = c.q.measure ?: Measure.Spending
+        val cq = c.q.copy(measure = m)
+        val ctx = Ctx(cq, c.ledger, c.r)
+        val total = Measures.total(m, ctx.chosen)
+        val n = Measures.counted(m, ctx.chosen).size
+        val where = Restate.subject(cq, c.r)
+        val period = ctx.span?.label ?: "all time"
+        val sentence = when (m) {
+            Measure.Spending -> if (total == 0L) "You spent nothing$where, $period." else "You spent ${rs(total)}$where, $period."
+            Measure.Income -> "${rs(total)} came in$where, $period."
+            Measure.Invested -> "You invested ${rs(total)}$where, $period."
+            Measure.Refunds -> "${rs(total)} came back as refunds$where, $period."
+            Measure.Net -> "Your net cash flow$where was ${if (total < 0) "−" else ""}${rs(kotlin.math.abs(total))}, $period."
+        }
+        return Outcome.Answered(Answer(cq, Figure.Money(total, signed = m == Measure.Net), sentence, ctx.restate() + " · $n ${Measures.noun(m, n)}", rows = ctx.chosen, note = ctx.empty()))
+    }
+
+    private fun list(c: Ctx): Outcome {
+        val sorted = when (c.q.sort ?: Sort.Newest) {
+            Sort.Newest -> c.chosen
+            Sort.Oldest -> c.chosen.sortedBy { it.postedAt }
+            Sort.Largest -> c.chosen.sortedByDescending { kotlin.math.abs(it.amountMinor) }
+            Sort.Smallest -> c.chosen.sortedBy { kotlin.math.abs(it.amountMinor) }
+        }
+        val rows = c.q.limit?.let { sorted.take(it) } ?: sorted
+        val n = rows.size
+        val noun = Measures.noun(c.q.measure, n)
+        val sum = if (c.q.measure != null && c.q.limit == null) Measures.total(c.q.measure, c.chosen) else null
+        val sentence = if (n == 0) "No ${Measures.noun(c.q.measure, 2)}${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}."
+            else "$n $noun${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}" + (if (sum != null) ", ${rs(kotlin.math.abs(sum))} in all." else ".")
+        return Outcome.Answered(Answer(c.q, Figure.Count(n, noun), sentence, c.restate(), rows = rows, note = c.empty()))
+    }
+
+    private fun count(c: Ctx): Outcome {
+        val rows = Measures.counted(c.q.measure, c.chosen)
+        val noun = Measures.noun(c.q.measure, rows.size)
+        val sentence = "${rows.size} $noun${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}."
+        return Outcome.Answered(Answer(c.q, Figure.Count(rows.size, noun), sentence, c.restate(), rows = rows))
+    }
+
+    private class Group(val label: String, val rows: List<TxnRow>, val ask: AskQuery?)
+
+    private fun top(c: Ctx): Outcome {
+        val m = c.q.measure ?: Measure.Spending
+        val ctx = Ctx(c.q.copy(measure = m), c.ledger, c.r)
+        val by = c.q.by ?: GroupBy.Category
+        val ask = { f: Filters -> AskQuery(Intent.Total, m, c.q.period, filters = f) }
+        val groups: List<Group> = when (by) {
+            GroupBy.Category -> ctx.chosen.groupBy { it.categoryName ?: "Uncategorised" }.map { (k, v) -> Group(k, v, ask(c.q.filters.copy(categories = listOf(k)))) }
+            GroupBy.Payee -> ctx.chosen.groupBy { Resolver.payeeKey(it) }.mapNotNull { (k, v) -> if (k == null) null else Group(v.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, v, ask(c.q.filters.copy(payees = listOf(k), payeeExact = true))) }
+            GroupBy.Tag -> ctx.chosen.flatMap { t -> c.ledger.tags[t.id].orEmpty().map { it to t } }.groupBy({ it.first.lowercase() }, { it.second })
+                .map { (k, v) -> val name = c.ledger.tags.values.flatten().first { it.lowercase() == k }; Group(name, v.distinct(), ask(c.q.filters.copy(tags = listOf(name), tagExact = true))) }
+        }
+        val rank = c.q.rank ?: Rank.Total
+        val ranked = groups.map { g -> Triple(g, Measures.total(m, g.rows), Measures.counted(m, g.rows).size) }
+            .filter { if (rank == Rank.Total) it.second > 0 else it.third > 0 }
+            .sortedWith(if (rank == Rank.Total) compareByDescending<Triple<Group, Long, Int>> { it.second }.thenByDescending { it.third } else compareByDescending<Triple<Group, Long, Int>> { it.third }.thenByDescending { it.second })
+            .take(c.q.n ?: 5)
+        val what = when (by) { GroupBy.Category -> "categories"; GroupBy.Payee -> "payees"; GroupBy.Tag -> "tags" }
+        val items = ranked.map { (g, v, n) -> Item(g.label, v, "$n ${Measures.noun(m, n)}", g.ask) }
+        val head = "Top ${if (ranked.size == 1) what.dropLast(if (what.endsWith("ies")) 3 else 1) + if (what.endsWith("ies")) "y" else "" else "${ranked.size} $what"} by ${if (rank == Rank.Total) Measures.title(m).lowercase() else "number of ${Measures.noun(m, 2)}"}"
+        val first = ranked.firstOrNull()
+            ?: return Outcome.Answered(Answer(ctx.q, Figure.Words("Nothing to rank"), "There is nothing to rank, ${ctx.span?.label ?: "all time"}.", ctx.restate(head)))
+        val lead = if (rank == Rank.Total) rs(first.second) else "${first.third} ${Measures.noun(m, first.third)}"
+        val sentence = "${first.first.label} comes first with $lead, ${ctx.span?.label ?: "all time"}" +
+            (if (ranked.size > 1) ". Then " + ranked.drop(1).joinToString(", ") { (g, v, n) -> "${g.label} ${if (rank == Rank.Total) rs(v) else "$n"}" } + "." else ".")
+        return Outcome.Answered(Answer(ctx.q, if (rank == Rank.Total) Figure.Money(first.second) else Figure.Count(first.third, Measures.noun(m, first.third)), sentence, ctx.restate(head),
+            heroLabel = first.first.label, items = items))
+    }
+
+    private fun compare(c: Ctx): Outcome {
+        val m = c.q.measure ?: Measure.Spending
+        val ctx = Ctx(c.q.copy(measure = m), c.ledger, c.r)
+        val a = ctx.span!!; val b = Periods.resolve(c.q.compareTo!!, c.ledger.today)
+        val base = ctx.filtered()
+        val ra = Measures.rows(m, ctx.inSpan(base, a), c.ledger); val rb = Measures.rows(m, ctx.inSpan(base, b), c.ledger)
+        val ta = Measures.total(m, ra); val tb = Measures.total(m, rb)
+        val d = ta - tb
+        val more = when (m) { Measure.Spending, Measure.Invested -> "more"; else -> "higher" }
+        val less = when (m) { Measure.Spending, Measure.Invested -> "less"; else -> "lower" }
+        val diff = if (d == 0L) "the same as" else "${rs(kotlin.math.abs(d))} ${if (d > 0) more else less} than"
+        val sentence = "${Measures.title(m)}${Restate.subject(ctx.q, c.r)}: ${rs(ta)} for ${a.label}, $diff ${rs(tb)} for ${b.label}."
+        val open = a.to != null && !a.to.isBefore(c.ledger.today) && a.months != null && (a.to == c.ledger.today) && a.to != YearMonth.from(a.to).atEndOfMonth()
+        return Outcome.Answered(Answer(ctx.q, Figure.Money(ta), sentence, ctx.restate("${Measures.title(m)}, ${a.label} compared with ${b.label}", s = null),
+            items = listOf(Item(a.label, ta, "${Measures.counted(m, ra).size} ${Measures.noun(m, 2)}"), Item(b.label, tb, "${Measures.counted(m, rb).size} ${Measures.noun(m, 2)}")),
+            bars = listOf(Bar(short(a), ta), Bar(short(b), tb)), rows = (ra + rb).sortedByDescending { it.postedAt },
+            note = if (open) "The first period is not over yet." else null))
+    }
+
+    private fun short(s: Periods.Span): String = s.months?.singleOrNull()?.let { Periods.monthLong(it) } ?: s.label.substringBefore(",")
+
+    private fun average(c: Ctx): Outcome {
+        val m = c.q.measure ?: Measure.Spending
+        val ctx = Ctx(c.q.copy(measure = m), c.ledger, c.r)
+        val total = Measures.total(m, ctx.chosen)
+        val today = c.ledger.today
+        val first = c.ledger.firstDay ?: today
+        val span = ctx.span!!
+        // Days before the ledger begins, and after today, hold nothing because nothing was read for them, not because nothing was spent.
+        val from = maxOf(span.from ?: first, first); val to = minOf(span.to ?: today, today)
+        val days = (ChronoUnit.DAYS.between(from, to) + 1).coerceAtLeast(1)
+        val per = c.q.per ?: Per.Day
+        val (avg, over) = when (per) {
+            Per.Day -> div(total, days) to "$days day${if (days == 1L) "" else "s"}"
+            Per.Week -> div(total * 7, days) to "$days day${if (days == 1L) "" else "s"}"
+            Per.Month -> {
+                val months = span.months?.filter { !it.atEndOfMonth().isBefore(from) && !it.atDay(1).isAfter(to) }?.size?.toLong()
+                    ?: (ChronoUnit.MONTHS.between(YearMonth.from(from), YearMonth.from(to)) + 1)
+                div(total, months.coerceAtLeast(1)) to "$months month${if (months == 1L) "" else "s"}"
+            }
+        }
+        val clipped = span.from != null && span.from.isBefore(first)
+        val sentence = "${rs(avg)} a ${per.key} on average, ${rs(total)} over $over, ${span.label}."
+        return Outcome.Answered(Answer(ctx.q, Figure.Money(avg), sentence, ctx.restate("${Measures.title(m)} per ${per.key}") + " · ${rs(total)} over $over",
+            rows = ctx.chosen, note = if (clipped) "Your records begin on ${Periods.range(first, first)}, so days before that are not counted." else null))
+    }
+
+    /** Paise divided and rounded half up, once. */
+    private fun div(a: Long, b: Long): Long = BigDecimal(a).divide(BigDecimal(b), 0, RoundingMode.HALF_UP).toLong()
+
+    private fun extreme(c: Ctx): Outcome {
+        val biggest = c.q.intent == Intent.Largest
+        // Payments only: a refund netted off spending is not itself a payment.
+        val pool = when (c.q.measure) { Measure.Spending -> c.chosen.filter { it.amountMinor < 0 }; Measure.Income -> c.chosen.filter { it.amountMinor > 0 }; else -> c.chosen }
+        val sorted = if (biggest) pool.sortedByDescending { kotlin.math.abs(it.amountMinor) } else pool.sortedBy { kotlin.math.abs(it.amountMinor) }
+        val n = c.q.n ?: 1
+        val rows = sorted.take(n)
+        val word = if (biggest) "biggest" else "smallest"
+        val noun = Measures.noun(c.q.measure, if (n == 1) 1 else 2)
+        val head = (if (n == 1) "The $word $noun" else "The $n $word ${Measures.noun(c.q.measure, 2)}")
+        val top = rows.firstOrNull() ?: return Outcome.Answered(Answer(c.q, Figure.Words("None"), "No ${Measures.noun(c.q.measure, 2)}${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}.", c.restate(head), note = c.empty()))
+        val who = top.payee ?: if (top.amountMinor < 0) "an unknown payee" else "an unknown sender"
+        val sentence = "$head${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}: ${rs(kotlin.math.abs(top.amountMinor))} ${if (top.amountMinor < 0) "to" else "from"} $who on ${Dates.longDate(top.postedAt)}."
+        return Outcome.Answered(Answer(c.q, Figure.Money(kotlin.math.abs(top.amountMinor)), sentence, c.restate(head), heroLabel = who, rows = rows))
+    }
+
+    private fun trend(c: Ctx): Outcome {
+        val m = c.q.measure ?: Measure.Spending
+        val ctx = Ctx(c.q.copy(measure = m), c.ledger, c.r)
+        val span = ctx.span!!
+        val today = c.ledger.today
+        val first = c.ledger.firstDay ?: today
+        val months = (span.months ?: run {
+            val a = YearMonth.from(span.from ?: first); val b = YearMonth.from(minOf(span.to ?: today, today))
+            generateSequence(a) { it.plusMonths(1) }.takeWhile { !it.isAfter(b) }.toList()
+        }).filter { !it.isAfter(YearMonth.from(today)) && !it.isBefore(YearMonth.from(first)) }.takeLast(24)
+        val base = Measures.rows(m, ctx.filtered(), c.ledger)
+        val byMonth = months.map { ym -> ym to Measures.total(m, base.filter { it.cashflowMonth == ym.toString() }) }
+        val total = byMonth.sumOf { it.second }
+        val sentence = if (byMonth.isEmpty()) "Nothing in your records for ${span.label}." else
+            "${Measures.title(m)}${Restate.subject(ctx.q, c.r)} by month: " + byMonth.joinToString(", ") { (ym, v) -> "${Periods.monthShort(ym, today)} ${rs(v)}" } + "."
+        return Outcome.Answered(Answer(ctx.q, Figure.Money(total, signed = m == Measure.Net), sentence, ctx.restate("${Measures.title(m)} by month"),
+            items = byMonth.reversed().map { (ym, v) -> Item(Periods.monthLong(ym) + if (ym == YearMonth.from(today)) " so far" else "", v, ask = AskQuery(Intent.Total, m, Period.Month(ym), filters = c.q.filters)) },
+            bars = byMonth.map { (ym, v) -> Bar(Periods.monthShort(ym, today).take(3), v) },
+            rows = base.filter { b -> months.any { it.toString() == b.cashflowMonth } }.sortedByDescending { it.postedAt },
+            note = if (months.isNotEmpty() && YearMonth.from(first) > YearMonth.from(span.from ?: first)) "Your records begin in ${Periods.monthLong(YearMonth.from(first))}." else null))
+    }
+
+    private fun balance(c: Ctx): Outcome {
+        val accounts = c.ledger.accounts
+        fun has(a: app.passbook.data.Account) = a.balanceMinor?.let { rs(it) } ?: "not known"
+        fun accountItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor, if (a.balanceMinor == null) "Balance not known yet" else a.balanceAsOf?.let { "as of " + Dates.shortDateTime(it) })
+        return when (c.q.balance ?: if (c.r.accounts != null) BalanceOf.Account else BalanceOf.All) {
+            BalanceOf.All -> {
+                val banks = accounts.filter { it.kind == "bank" }
+                val known = banks.mapNotNull { it.balanceMinor }
+                val unknown = banks.count { it.balanceMinor == null }
+                if (known.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"), "No bank balance is known yet.", "Balances of bank accounts", items = banks.map(::accountItem)))
+                Outcome.Answered(Answer(c.q, Figure.Money(known.sum()), "Your bank accounts hold ${rs(known.sum())}" + (if (unknown > 0) ", leaving out $unknown with no known balance." else "."),
+                    "Balances of bank accounts, as last known", items = banks.map(::accountItem)))
+            }
+            BalanceOf.NetWorth -> {
+                val n = c.ledger.netWorth ?: return Outcome.CantAnswer("Net worth is still being worked out. Ask again in a moment.", emptyList())
+                val items = listOfNotNull(Item("In bank", n.bankMinor), Item("Invested", n.investedMinor, "From the ${n.investedFrom}" + n.priceNote()),
+                    if (n.cardCreditMinor > 0) Item("Held for you on cards", n.cardCreditMinor) else null, Item("On cards", -n.owedMinor))
+                Outcome.Answered(Answer(c.q, Figure.Money(n.totalMinor, signed = n.totalMinor < 0), "Your net worth is ${if (n.totalMinor < 0) "−" else ""}${rs(kotlin.math.abs(n.totalMinor))}: ${rs(n.bankMinor)} in bank, plus ${rs(n.investedMinor)} invested, less ${rs(n.owedMinor)} on cards.",
+                    "Net worth: bank balances known, plus investments, less what cards say is owed", items = items,
+                    note = if (n.unknown > 0) "${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else null))
+            }
+            BalanceOf.CardOwed -> {
+                val cards = accounts.filter { it.kind == "card" }
+                val owed = NetWorth.owedMinor(accounts)
+                Outcome.Answered(Answer(c.q, Figure.Money(owed), if (owed == 0L) "Nothing is owed on your cards, as far as they say." else "You owe ${rs(owed)} on your cards.",
+                    "Owed on cards, as the cards last said", items = cards.map { a -> Item(Resolver.label(a), a.balanceMinor?.let { maxOf(0L, -it) }, if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(a.balanceMinor)} held for you" else "owed") }))
+            }
+            BalanceOf.Account -> {
+                val list = c.r.accounts ?: return Outcome.CantAnswer("Which account? Name it, or its last digits.", Suggest.near(c.q))
+                if (list.size == 1) {
+                    val a = list[0]
+                    Outcome.Answered(Answer(c.q, a.balanceMinor?.let { Figure.Money(it, signed = it < 0) } ?: Figure.Words("Not known yet"),
+                        "${Resolver.label(a)}: ${has(a)}" + (a.balanceAsOf?.let { ", as of ${Dates.shortDateTime(it)}" } ?: "") + ".", "Balance of ${Resolver.label(a)}" + (a.balanceSource?.let { ", from the $it" } ?: ""), items = listOf(accountItem(a))))
+                } else {
+                    val known = list.mapNotNull { it.balanceMinor }
+                    Outcome.Answered(Answer(c.q, Figure.Money(known.sum(), signed = known.sum() < 0), "${c.r.accountWords?.replaceFirstChar { it.uppercase() }}: ${rs(known.sum())} together.", "Balances of ${c.r.accountWords}", items = list.map(::accountItem)))
+                }
+            }
+        }
+    }
+
+    private fun bills(c: Ctx): Outcome {
+        val b = c.ledger.bills ?: return Outcome.CantAnswer("Bills are still loading. Ask again in a moment.", emptyList())
+        fun item(s: app.passbook.bills.BillState) = Item(s.bill.name, if (s.status == app.passbook.bills.BillStatus.Paid) s.paid?.paidMinor else s.bill.expectedAmountMinor,
+            when (s.status) { app.passbook.bills.BillStatus.Paid -> "Paid ${s.paidOn?.let { Periods.range(it, it) }} · next ${Periods.range(s.nextDue, s.nextDue)}"; else -> app.passbook.bills.BillStates.dueWords(s.daysUntilDue).replaceFirstChar { it.uppercase() } + " · " + Periods.range(s.dueDate, s.dueDate) })
+        fun rowsOf(list: List<app.passbook.bills.BillState>): List<TxnRow> { val ids = list.mapNotNull { it.paid?.id }.toSet(); return c.ledger.rows.filter { it.id in ids } }
+        if (c.q.filters.payees.isNotEmpty()) {
+            val words = c.q.filters.payees.joinToString(" ")
+            val found = b.active.filter { s -> Resolver.matchPayees(words, listOf(Resolver.Payee(s.bill.payeeKey, s.bill.name, 1))).isNotEmpty() }
+            if (found.isEmpty()) return Outcome.CantAnswer("I can't find a bill matching “$words”.", listOf("What's due next?", "Which bills are overdue?"))
+            val s = found.first()
+            val sentence = when (s.status) {
+                app.passbook.bills.BillStatus.Paid -> "${s.bill.name} was paid, ${rs(s.paid!!.paidMinor)} on ${Periods.range(s.paidOn!!, s.paidOn)}; the next is due ${Periods.range(s.nextDue, s.nextDue)}."
+                else -> "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, is ${app.passbook.bills.BillStates.dueWords(s.daysUntilDue).replace("was due", "overdue since").let { if (s.status == app.passbook.bills.BillStatus.Overdue) it else it }} (${Periods.range(s.dueDate, s.dueDate)})."
+            }
+            return Outcome.Answered(Answer(c.q, Figure.Money(item(s).minor ?: 0), sentence, "Bill: ${s.bill.name}, ${s.cadence.name.lowercase()}", heroLabel = s.bill.name, items = found.map(::item), rows = rowsOf(found)))
+        }
+        return when (c.q.bills ?: BillsShow.Next) {
+            BillsShow.Next -> {
+                val next = (b.upcoming + b.paid).sortedBy { it.nextDue }
+                val first = next.firstOrNull { it.status != app.passbook.bills.BillStatus.Paid } ?: next.firstOrNull()
+                    ?: return Outcome.Answered(Answer(c.q, Figure.Words("No bills yet"), "You have no bills set up yet.", "Bills you have set up"))
+                val due = if (first.status == app.passbook.bills.BillStatus.Paid) "next due ${Periods.range(first.nextDue, first.nextDue)}" else "${app.passbook.bills.BillStates.dueWords(first.daysUntilDue)}, ${Periods.range(first.dueDate, first.dueDate)}"
+                Outcome.Answered(Answer(c.q, Figure.Money(first.bill.expectedAmountMinor), "Next: ${first.bill.name}, ${rs(first.bill.expectedAmountMinor)}, $due." +
+                    (if (b.dueSoon.size > 1) " ${b.dueSoon.size} bills come to ${rs(b.dueSoonMinor)} in the next ${BillsUi_HORIZON} days." else ""),
+                    "Bills due next, from the bills you have set up", heroLabel = first.bill.name, items = next.map(::item),
+                    note = if (b.overdue.isNotEmpty()) "${b.overdue.size} overdue as well." else null))
+            }
+            BillsShow.Paid -> Outcome.Answered(Answer(c.q, Figure.Money(b.paidMinor), if (b.paid.isEmpty()) "No bill has been paid this cycle yet." else "${b.paid.size} bill${if (b.paid.size == 1) "" else "s"} paid this cycle, ${rs(b.paidMinor)} in all.",
+                "Bills paid in their current cycle", items = b.paid.map(::item), rows = rowsOf(b.paid)))
+            BillsShow.Overdue -> Outcome.Answered(Answer(c.q, if (b.overdue.isEmpty()) Figure.Words("Nothing overdue") else Figure.Money(b.overdueMinor),
+                if (b.overdue.isEmpty()) "No bill is overdue." else "${b.overdue.size} bill${if (b.overdue.size == 1) " is" else "s are"} overdue, ${rs(b.overdueMinor)} in all.", "Bills past their due date and not paid", items = b.overdue.map(::item)))
+        }
+    }
+
+    private const val BillsUi_HORIZON = app.passbook.bills.BillsUi.HORIZON_DAYS
+
+    private fun holdings(c: Ctx): Outcome {
+        val lines = c.ledger.holdings ?: return Outcome.CantAnswer("Investments are still loading. Ask again in a moment.", emptyList())
+        val n = c.ledger.netWorth
+        val value = n?.investedMinor ?: lines.sumOf { it.valueMinor ?: 0L }
+        val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else it.investedMinor?.let { p -> "${rs(p)} paid" }) }
+        if (lines.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("No holdings"), "No investments are recorded yet.", "Investments"))
+        return when (c.q.holdings ?: HoldingsShow.Value) {
+            HoldingsShow.Value, HoldingsShow.ByFund -> Outcome.Answered(Answer(c.q, Figure.Money(value), "Your investments are worth ${rs(value)} across ${lines.size} holding${if (lines.size == 1) "" else "s"}" +
+                (items.firstOrNull()?.let { ", the largest ${it.label} at ${it.minor?.let(::rs) ?: "not valued"}." } ?: "."),
+                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = n?.priceNote()?.removePrefix(" · ")?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }))
+            HoldingsShow.Gain -> {
+                val both = lines.filter { it.valueMinor != null && it.investedMinor != null }
+                if (both.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("Not known"), "What was paid for these holdings is not in your records, so the gain is not known.", "Gain on investments", items = items))
+                val paid = both.sumOf { it.investedMinor!! }; val worth = both.sumOf { it.valueMinor!! }; val gain = worth - paid
+                Outcome.Answered(Answer(c.q, Figure.Money(gain, signed = true), "You paid ${rs(paid)} for holdings now worth ${rs(worth)}: ${if (gain >= 0) "up" else "down"} ${rs(kotlin.math.abs(gain))}.",
+                    "Gain on the ${both.size} holding${if (both.size == 1) "" else "s"} whose cost is known", items = both.map { Item(it.name, it.valueMinor!! - it.investedMinor!!, "${rs(it.investedMinor)} paid, worth ${rs(it.valueMinor)}") },
+                    note = if (both.size < lines.size) "${lines.size - both.size} holding${if (lines.size - both.size == 1) "" else "s"} left out: cost or value not known." else null))
+            }
+        }
+    }
+
+    private fun review(c: Ctx): Outcome {
+        val rows = c.inSpan(c.filtered()).filter { it.needsAttention }.sortedByDescending { it.postedAt }
+        val noun = if (rows.size == 1) "transaction needs" else "transactions need"
+        return Outcome.Answered(Answer(c.q, Figure.Count(rows.size, if (rows.size == 1) "needs a look" else "need a look"),
+            if (rows.isEmpty()) "Nothing is waiting for a category or a payee." else "${rows.size} $noun a category or a payee.",
+            c.restate("Transactions waiting for a category or a payee"), rows = rows))
+    }
+
+    private fun coverage(c: Ctx): Outcome {
+        val list = c.ledger.coverage ?: return Outcome.CantAnswer("Statements are still loading. Ask again in a moment.", emptyList())
+        val gaps = list.filter { a -> a.result.segments.any { it.kind == app.passbook.ui.Coverage.Kind.Off } || a.result.caption.contains("Missing:") || a.result.caption.startsWith("No statement") }
+        val items = list.map { Item(Resolver.label(it.account), null, it.result.caption) }
+        val figure = if (gaps.isEmpty()) Figure.Words("All add up") else Figure.Count(gaps.size, if (gaps.size == 1) "account with a gap" else "accounts with gaps")
+        val sentence = if (gaps.isEmpty()) "Every account's statements add up, with nothing missing." else "${gaps.size} of ${list.size} accounts ${if (gaps.size == 1) "has" else "have"} a statement missing or not adding up: " + gaps.joinToString("; ") { "${Resolver.label(it.account)}: ${it.result.caption}" }
+        return Outcome.Answered(Answer(c.q, figure, sentence, "Which days your bank statements vouch for, by account", items = items))
+    }
+
+    private fun whenPaid(c: Ctx): Outcome {
+        val which = c.q.which ?: Which.Last
+        val pool = when (c.q.measure) { Measure.Spending -> c.chosen.filter { it.amountMinor < 0 }; else -> c.chosen }
+        val t = (if (which == Which.Last) pool.maxByOrNull { it.postedAt } else pool.minByOrNull { it.postedAt })
+            ?: return Outcome.Answered(Answer(c.q, Figure.Words("Never"), "No payment${Restate.subject(c.q, c.r)} in your records.", c.restate("${which.key.replaceFirstChar { it.uppercase() }} payment")))
+        val who = t.payee ?: c.r.payeeNames.firstOrNull() ?: "them"
+        val sentence = "Your ${which.key} ${if (t.amountMinor < 0) "payment to" else "payment from"} $who was ${rs(kotlin.math.abs(t.amountMinor))} on ${Dates.longDate(t.postedAt)}."
+        return Outcome.Answered(Answer(c.q, Figure.Words(Dates.longDate(t.postedAt)), sentence, c.restate("${which.key.replaceFirstChar { it.uppercase() }} payment"), heroLabel = who, rows = listOf(t)))
+    }
+
+    private fun recurring(c: Ctx): Outcome {
+        val out = (c.q.flow ?: Flow.Out) == Flow.Out
+        // As the Regular money page finds them.
+        val series = Recurring.find(c.ledger.rows, outgoing = out, today = c.ledger.today, zone = c.ledger.zone, amountSlack = if (out) 0.15 else 0.25)
+        val items = series.map { s -> Item(s.name, s.typicalMinor, "${if (s.rhythmKnown) Recurring.rhythm(s.everyDays) else "taken by standing instruction"} · ${s.count} so far · next ${Periods.range(s.nextDue, s.nextDue)}${if (s.late) " · late" else ""}",
+            ask = AskQuery(Intent.List, filters = Filters(payees = listOf(s.key), payeeExact = true), period = Period.Named(NamedPeriod.All))) }
+        if (out) {
+            val year = Recurring.yearlyTotal(series)
+            return Outcome.Answered(Answer(c.q, if (series.isEmpty()) Figure.Words("None found") else Figure.Money(year),
+                if (series.isEmpty()) "No regular payments found yet." else "${series.size} regular payment${if (series.size == 1) "" else "s"}, about ${rs(year)} a year at their usual amounts.",
+                "Payments to the same payee at a steady gap and amount, as the Regular money page finds them", items = items))
+        }
+        return Outcome.Answered(Answer(c.q, Figure.Count(series.size, if (series.size == 1) "regular income" else "regular incomes"),
+            if (series.isEmpty()) "No regular income found yet." else "${series.size} regular income${if (series.size == 1) "" else "s"}: " + series.joinToString(", ") { "${it.name} ${rs(it.typicalMinor)} ${Recurring.rhythm(it.everyDays)}" } + ".",
+            "Money coming in from the same payer at a steady gap and amount", items = items))
+    }
+}
