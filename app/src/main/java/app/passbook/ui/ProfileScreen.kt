@@ -62,7 +62,7 @@ object Profile {
     /** Whether the first-run guide on Home has been dismissed. */
     val guided = MutableStateFlow(true)
     fun setGuided(context: Context, done: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("guided", done).apply(); guided.value = done }
-    fun setLock(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("lock", on).apply(); lock.value = on }
+    fun setLock(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("lock", on).apply(); lock.value = on; PassbookWidget.refresh(context) }
     fun setWebLogos(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

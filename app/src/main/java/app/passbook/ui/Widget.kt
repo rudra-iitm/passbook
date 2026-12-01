@@ -20,6 +20,8 @@ import java.time.LocalDate
 /** What the home-screen widget says, worked out apart from Android so it is tested. */
 object WidgetText {
     data class Shown(val label: String, val figure: String, val line: String)
+    /** With the app lock on: the app's name and how to see the figures, and no figure at all. */
+    val locked = Shown("Passbook", "Locked", "Open Passbook to see your figures")
 
     /**
      * With a monthly limit: what is left of it and what that is per day. Without one: what has been spent this month.
@@ -27,7 +29,7 @@ object WidgetText {
      * a home screen is seen by anyone who picks the phone up.
      */
     fun of(locked: Boolean, spentMinor: Long, limitMinor: Long?, bankMinor: Long?, today: LocalDate): Shown {
-        if (locked) return Shown("Passbook", "Locked", "Open the app to see your figures.")
+        if (locked) return WidgetText.locked
         val bank = bankMinor?.let { "In bank " + Money.plain(it) }
         if (limitMinor == null) return Shown("Spent this month", Money.plain(spentMinor), bank ?: "No bank balance known yet")
         val p = Budgets.pace(spentMinor, limitMinor, today)
@@ -54,16 +56,23 @@ class PassbookWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, PassbookWidget::class.java))
             if (ids.isEmpty()) return
+            // Locked, the figures come off the home screen now, on this thread: nothing is read from the ledger for it.
+            if (context.getSharedPreferences("passbook-profile", Context.MODE_PRIVATE).getBoolean("lock", false)) { show(context, manager, ids, WidgetText.locked); return }
             CoroutineScope(Dispatchers.IO).launch { try { draw(context, manager, ids) } catch (e: Exception) { android.util.Log.w("Passbook", "Widget not drawn: ${e.javaClass.simpleName}") } }
         }
 
         private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val app = context.applicationContext as PassbookApp
             Profile.load(context); BudgetStore.load(context)
+            // Decided before the ledger is read, so a failure reading it can never leave figures on a locked phone's home screen.
+            if (Profile.lock.value) { show(context, manager, ids, WidgetText.locked); return }
             val month = Dates.monthKey(Dates.currentMonth())
             val spent = app.db.homeDao().spend(listOf(month)).first()
             val banks = app.db.dao().accounts().first().filter { it.kind == "bank" }.mapNotNull { it.balanceMinor }
-            val shown = WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.sum(), MoneyTime.today())
+            show(context, manager, ids, WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.sum(), MoneyTime.today()))
+        }
+
+        private fun show(context: Context, manager: AppWidgetManager, ids: IntArray, shown: WidgetText.Shown) {
             val views = RemoteViews(context.packageName, R.layout.widget).apply {
                 setTextViewText(R.id.widget_label, shown.label); setTextViewText(R.id.widget_figure, shown.figure); setTextViewText(R.id.widget_line, shown.line)
                 setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
