@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 import app.passbook.data.Account
 import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
@@ -131,6 +132,8 @@ fun HomeScreen(
     val investedMinor by remember(months) { homeDao.invested(months) }.collectAsStateWithLifecycle<Long?>(null)
     // Coming back to Home, the first frame is drawn with what was last shown, so the page is as tall as it was and the saved scroll position still fits.
     val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(lastAccounts)
+    // On a cold start the accounts are not read yet: until they are, the hero's place is held so the page does not jump when it arrives.
+    val accountsRead by androidx.compose.runtime.produceState(lastAccounts.isNotEmpty(), dao) { dao.accounts().first(); value = true }
     lastAccounts = accounts
     val attention by androidx.compose.runtime.remember(dao) { dao.attentionCount() }.collectAsStateWithLifecycle(0)
     val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
@@ -209,6 +212,7 @@ fun HomeScreen(
                 QuietButton("Done", { Profile.setGuided(context0, true) })
             }
         }
+        if (accounts.isEmpty() && !accountsRead) item(key = "networth") { Box(Modifier.fillMaxWidth().height(340.dp)) }
         if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             HomeHero(rememberNetWorth(dao, accounts, allRows), proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") })
         } }
