@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 3   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara)
+    const val RULES = 4   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -52,7 +52,7 @@ object Ingest {
     )
 
     private class Pending(
-        val accountId: Long, val reading: Readers.BankTxn, val postedAt: Long, val sender: String, val receivedAt: Long, var categoryId: Long? = null, var source: String = "rules",
+        val accountId: Long, var reading: Readers.BankTxn, val postedAt: Long, val sender: String, val receivedAt: Long, var categoryId: Long? = null, var source: String = "rules",
         var statement: Statement? = null, var line: StatementLine? = null, val fromStatement: Boolean = false, var note: String? = null, var display: String? = null,
         /** The bank's wording says this was taken under a standing instruction (autopay, mandate). */
         var standing: Boolean = false,
@@ -182,11 +182,23 @@ object Ingest {
                 val k = "$accountId|${row.day}|${row.amountMinor}"
                 val n = local.merge(k, 1, Int::plus)!!
                 if (n <= (counted[k] ?: 0)) continue
-                val near = open.filter { it.reading.amountMinor == row.amountMinor && abs(ChronoUnit.DAYS.between(it.reading.day, row.day)) <= 3 }
-                val hit = near.firstOrNull { p -> p.reading.reference?.let { it.length >= 6 && row.description.contains(it) } == true }
-                    ?: near.minByOrNull { abs(ChronoUnit.DAYS.between(it.reading.day, row.day)) }
+                // A payment's own reference printed on both is the same payment, whatever day each gives (the statement prints the day it
+                // was posted, which can be after the day the alert gave). A mandate's UMRN is on every month's debit, so it says nothing here.
+                fun refOf(p: Pending) = p.reading.reference?.takeIf { it.length >= 6 && !mandate(p.reading) }
+                fun sameRef(p: Pending) = refOf(p)?.let { row.reference == it || row.description.contains(it) } == true
+                // Otherwise the nearest alert of the same amount within three days, from the day the row says the payment was made when it
+                // prints one. On a statement read by the rules, whose references are copied exactly, an alert whose own reference the row
+                // does not carry, where the row has one of its own, is another payment. (A model's reading of a reference is not trusted so far.)
+                fun days(p: Pending) = minOf(abs(ChronoUnit.DAYS.between(p.reading.day, row.day)), row.txnDay?.let { abs(ChronoUnit.DAYS.between(p.reading.day, it)) } ?: Long.MAX_VALUE)
+                val same = open.filter { it.reading.amountMinor == row.amountMinor }
+                val hit = same.firstOrNull(::sameRef)
+                    ?: same.filter { days(it) <= 3 && !(s.readBy == "rules" && refOf(it) != null && (row.reference?.length ?: 0) >= 6) }.minByOrNull(::days)
                 if (hit != null) {
                     hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); matched.merge(s.docId, 1, Int::plus)
+                    // An alert that named nobody (Canara's "DEBITED to your account") gains the statement's payee and reference. What the
+                    // alert itself said is never replaced, and the transaction keeps the id its email gave it.
+                    if (hit.reading.payee == null && row.payee != null || hit.reading.reference == null && row.reference != null)
+                        hit.reading = hit.reading.copy(payee = hit.reading.payee ?: row.payee, reference = hit.reading.reference ?: row.reference)
                     if (Reconcile.isStanding(row.description)) hit.standing = true
                 } else {
                     val a = accounts.getValue(accountId)
