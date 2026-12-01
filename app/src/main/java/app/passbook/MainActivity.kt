@@ -332,14 +332,24 @@ fun AppRoot(
     // an entry that is no longer resumed and is dropped, so a quick double tap cannot stack the same page twice.
     fun go(to: String) { if (nav.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) nav.navigate(to) }
 
-    // Jumps from a page to a tab. Whatever was pushed over Home is popped first and not saved: saved, it became Home's state
-    // and came back (a Profile page with no bars) the next time Home was tapped. The tab's own saved state is restored as usual
-    // unless [restore] is false. The bottom bar does not use this: it is shown only on a tab, where nothing is pushed to drop.
+    // Jumps from a page to a tab. The pages pushed over the tab they were opened from (Profile can now be opened from any tab) are
+    // popped first and not saved: saved, they became that tab's state and came back (a Profile page with no bars) the next time the
+    // tab was tapped. The tab underneath keeps its own state, saved as the bottom bar saves it, and the tab jumped to has its saved
+    // state restored as usual unless [restore] is false. The bottom bar does not use this: it is shown only on a tab, where nothing is pushed.
     fun toTab(t: Tab, restore: Boolean = true) {
-        nav.popBackStack(Tab.Home.route, inclusive = false, saveState = false)
-        if (t == Tab.Home) return
+        val under = app.passbook.ui.tabUnder(nav.currentBackStack.value.map { it.destination.route })
+        if (t == under && !restore) {
+            // A fresh copy of the tab underneath, for a request it reads as it opens.
+            nav.popBackStack(Tab.Home.route, inclusive = false, saveState = false)
+            if (t != Tab.Home) nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = false }; launchSingleTop = true; restoreState = false }
+            return
+        }
+        nav.popBackStack(under.route, inclusive = false, saveState = false)
+        if (t == under) return
         nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = restore }
     }
+    // The avatar at the top-left of every tab opens these; a page opened from a tab goes back to that tab.
+    val profileNav = remember { app.passbook.ui.ProfileNav(profile = { go("profile") }, settings = { go("settings") }) }
 
     Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
         // Tabs are peers, so one fades through to the next. Everything else is a step deeper: it slides in a short way from the
@@ -348,7 +358,7 @@ fun AppRoot(
         val fade = androidx.compose.animation.core.tween<Float>(220, easing = app.passbook.ui.PbMotion.standard)
         val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
         androidx.compose.animation.SharedTransitionLayout {
-        androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this) {
+        androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this, app.passbook.ui.LocalProfileNav provides profileNav) {
         NavHost(nav, startDestination = start,
             enterTransition = {
                 if (targetState.destination.route in tabs && initialState.destination.route in tabs) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
@@ -367,9 +377,11 @@ fun AppRoot(
                     openInvest = { toTab(Tab.Invest) }, openSources = { toTab(Tab.Sources) }, onAdd = { go("manual/0") })
             }
             composable("profile") {
-                val tab = { t: Tab -> toTab(t) }
-                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openSources = { tab(Tab.Sources) }, openInvest = { tab(Tab.Invest) }, openLedger = { tab(Tab.Ledger) },
-                    openCards = { go("cards") }, openNetWorth = { go("networth") }, openBills = { go("bills") }, openPreview = { go("workflow") }, openBackup = { go("backup") }, openDocuments = { go("documents") })
+                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openInvest = { toTab(Tab.Invest) },
+                    openCards = { go("cards") }, openBills = { go("bills") }, openSettings = { go("settings") }, openDocuments = { go("documents") })
+            }
+            composable("settings") {
+                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { toTab(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
             }
             composable("review") {
                 app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },

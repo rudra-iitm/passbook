@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -64,13 +65,38 @@ fun Screen(
                             LineIcon(Glyph.Back, c.accent)
                         }
                     }
-                    T(title, if (root) PbType.titleRoot else PbType.title, modifier = Modifier.weight(1f).semantics { heading() }, maxLines = 1)
+                    // Every tab has you at its top-left, where Home has always had you, so Profile and Settings are one tap away anywhere.
+                    val withYou = root && LocalProfileNav.current != null
+                    if (withYou) { ProfileButton(); androidx.compose.foundation.layout.Spacer(Modifier.width(PbSpace.s3)) }
+                    if (withYou) FittedTitle(title, PbType.titleRoot, Modifier.weight(1f).semantics { heading() })
+                    else T(title, if (root) PbType.titleRoot else PbType.title, modifier = Modifier.weight(1f).semantics { heading() }, maxLines = 1)
                     trailing()
                 }
             }
             content()
         }
     }
+}
+
+/** How a tab's avatar opens your pages: a tap opens Profile, a long press goes straight to Settings. Provided once, around the app's pages. */
+data class ProfileNav(val profile: () -> Unit, val settings: () -> Unit)
+val LocalProfileNav = androidx.compose.runtime.staticCompositionLocalOf<ProfileNav?> { null }
+
+/**
+ * A tab's title beside the avatar and the tab's own buttons. With large text it steps down in size until it fits on one line rather
+ * than being cut short: "Transactions" at 1.5x does not fit at full size between the two.
+ */
+@Composable
+private fun FittedTitle(text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    var scale by androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    var ready by androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.foundation.text.BasicText(
+        text, modifier.drawWithContent { if (ready) drawContent() },
+        style.copy(color = c.ink, fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale), maxLines = 1, softWrap = false,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        onTextLayout = { r -> if (r.hasVisualOverflow && scale > 0.6f) scale -= 0.08f else ready = true },
+    )
 }
 
 /**
@@ -94,6 +120,12 @@ enum class Tab(val route: String, val label: String, val glyph: Glyph) {
     Home("home", "Home", Glyph.Home), Ledger("ledger", "Transactions", Glyph.List),
     Invest("invest", "Investments", Glyph.Chart), Sources("sources", "Sources", Glyph.Mail),
 }
+
+/**
+ * The tab a page was opened over: the nearest tab below the top of the back stack ([routes], oldest first), or Home when none is.
+ * Pages opened from a tab are pushed over it, so going back from them, or jumping to another tab, starts from this one.
+ */
+fun tabUnder(routes: List<String?>): Tab = routes.asReversed().firstNotNullOfOrNull { r -> Tab.entries.firstOrNull { it.route == r } } ?: Tab.Home
 
 /**
  * The floating bar. The tab you are on widens to carry its name, so the bar says where you are in words as well as by position;
