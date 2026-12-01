@@ -465,7 +465,7 @@ object Rules {
         periods(x); times(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x); categories(x); bareNames(x)
         // Bare words left over may be a payee named without a preposition: "and Swiggy?"
         val left = x.words.filter { it !in filler }
-        if (left.isNotEmpty()) { if (left.size <= 3 && marked && x.payees.isEmpty()) x.payees += left.joinToString(" ") else return null }
+        if (left.isNotEmpty()) { if (left.size <= 3 && marked && x.payees.isEmpty() && x.words.size == left.size) x.payees += left.joinToString(" ") else return null }
         val f = previous.filters
         val period = x.periods.getOrNull(0)?.second
         if (x.periods.size > 1) return null
