@@ -203,6 +203,16 @@ fun SourcesScreen(
                     outcome?.note?.let { add("Fallback used: $it") }
                 }
             }
+            // The row of coins with Gmail's mark on the middle one: it runs while a sync does, shows a tick when everything is up to
+            // date, and lies dim when Gmail is not connected or the last run failed. The words below carry the meaning.
+            val live = app.passbook.ui.workflow.liveWorkflowStatus(status, reader, step, phase, starting = busy, outcome = outcome, connected = connected, needsApproval = needsApproval, docs = docs)
+            val (stage, state, progress) = when {
+                live != null && (busy || live.state == app.passbook.ui.workflow.OpState.Failed || live.state == app.passbook.ui.workflow.OpState.Empty) -> Triple(live.stage, live.state, live.progress)
+                hero.tone == SourcesHero.Tone.Attention -> Triple(app.passbook.ui.workflow.WorkflowStage.SyncingGmail, app.passbook.ui.workflow.OpState.Failed, null)
+                !connected -> Triple(app.passbook.ui.workflow.WorkflowStage.ConnectingGmail, app.passbook.ui.workflow.OpState.Empty, null)
+                else -> Triple(app.passbook.ui.workflow.WorkflowStage.GmailConnected, app.passbook.ui.workflow.OpState.Done, null)
+            }
+            Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) { app.passbook.ui.workflow.StoryScene(stage, state, progress = progress) }
             SourcesHeroBlock(hero, info, onAction)
         }
         item(key = "tiles") {
