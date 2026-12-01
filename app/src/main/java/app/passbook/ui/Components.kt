@@ -71,7 +71,7 @@ fun Label(text: String, modifier: Modifier = Modifier) = T(text, PbType.cardTitl
  * smaller and muted. Amounts are always ink; spending is never coloured.
  */
 @Composable
-fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSign: Boolean = false, showPaise: Boolean = true, tint: Color? = null) {
+fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSign: Boolean = false, showPaise: Boolean = true, tint: Color? = null, suffix: String? = null) {
     val c = LocalPb.current
     val muted = SpanStyle(color = tint ?: c.inkMuted, fontWeight = FontWeight.Medium)
     val text = buildAnnotatedString {
@@ -79,9 +79,11 @@ fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSig
         withStyle(muted.copy(fontSize = 0.55.em, baselineShift = BaselineShift(0.55f))) { append("₹") }
         append(Money.groupIndian(if (showPaise) abs(minor) / 100 else Money.rupees(minor)))   // with no paise shown, rounded, not cut
         if (showPaise) withStyle(muted.copy(fontSize = 0.6.em)) { append(".%02d".format(abs(minor) % 100)) }
+        // Words after the figure ("owed", "a month") in the muted colour and the style's own weight, so the digits stay the subject.
+        if (suffix != null) withStyle(SpanStyle(color = tint ?: c.inkMuted, fontWeight = style.fontWeight)) { append(suffix) }
     }
     // A figure that does not fit its slot is drawn smaller, never cut: a clipped amount reads as a different, smaller number.
-    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
+    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) + (suffix ?: "") }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = style.fontSize * 0.5f, maxFontSize = style.fontSize, stepSize = 1.sp))
 }
 
@@ -570,6 +572,16 @@ fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.c
 }
 
 /** One fact on a detail page: what it is on the left in plain words, its value on the right, and a copy button when [copy] is given. */
+/** A [DetailLine] whose value is money: whole rupees, set like every other figure. */
+@Composable
+fun DetailAmount(label: String, minor: Long) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
+        Amount(minor, PbType.figure, showPaise = false)
+    }
+}
+
 @Composable
 fun DetailLine(label: String, value: String, copy: String? = null, valueColor: Color? = null) {
     val c = LocalPb.current

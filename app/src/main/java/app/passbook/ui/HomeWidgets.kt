@@ -20,11 +20,11 @@ import kotlin.math.abs
 
 /** Every Home widget opens with the same line: what it is, and a chevron saying it leads somewhere. */
 @Composable
-private fun WidgetHeader(title: String, trailing: String? = null) {
+private fun WidgetHeader(title: String, trailingMinor: Long? = null, trailingWords: String = "") {
     val c = LocalPb.current
     Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
         Label(title, Modifier.weight(1f))
-        if (trailing != null) T(trailing, PbType.caption, c.inkMuted, maxLines = 1)
+        if (trailingMinor != null) Amount(trailingMinor, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = trailingWords)
         LineIcon(Glyph.Chevron, c.inkFaint, 20.dp, Modifier.padding(start = PbSpace.s1))
     }
 }
@@ -39,7 +39,7 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
     Card(padded = false) {
         Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
             Label("Accounts", Modifier.weight(1f))
-            accounts.mapNotNull { it.balanceMinor }.takeIf { it.size == accounts.size && it.size > 1 }?.let { T(Money.plain(it.sum()) + " in all", PbType.caption, c.inkMuted, maxLines = 1) }
+            accounts.mapNotNull { it.balanceMinor }.takeIf { it.size == accounts.size && it.size > 1 }?.let { Amount(it.sum(), PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in all") }
         }
         accounts.forEachIndexed { i, a ->
             if (i > 0) Rule(Modifier.padding(start = 68.dp))
@@ -60,7 +60,7 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
 fun CardsWidget(cards: List<Account>, onClick: () -> Unit) {
     val c = LocalPb.current
     Card(padded = false, onClick = onClick) {
-        WidgetHeader("Cards", cards.mapNotNull { it.balanceMinor }.takeIf { it.isNotEmpty() }?.let { Money.plain(abs(it.sum())) + " owed" })
+        WidgetHeader("Cards", cards.mapNotNull { it.balanceMinor }.takeIf { it.isNotEmpty() }?.let { abs(it.sum()) }, " owed")
         cards.forEachIndexed { i, a ->
             if (i > 0) Rule()
             ValueRow(bankOf(a), ("Card " + Masked.digits(a.masked)).trim(), leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
@@ -79,7 +79,7 @@ fun BillsWidget(ui: BillsUi?, onClick: () -> Unit) {
     val c = LocalPb.current
     Card(padded = false, onClick = onClick) {
         val next = ui?.let { it.overdue + it.upcoming }.orEmpty()
-        WidgetHeader("Bills", ui?.takeIf { it.dueSoon.isNotEmpty() }?.let { Money.plain(it.dueSoonMinor) + " in ${app.passbook.bills.BillsUi.HORIZON_DAYS} days" })
+        WidgetHeader("Bills", ui?.takeIf { it.dueSoon.isNotEmpty() }?.dueSoonMinor, " in ${app.passbook.bills.BillsUi.HORIZON_DAYS} days")
         if (next.isEmpty()) {
             Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
               val today = MoneyTime.today()
@@ -126,7 +126,7 @@ fun InvestWidget(title: String, totalMinor: Long?, caption: String, lines: List<
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Logo(Brands.fund(l.name) ?: Brands.merchant(l.name), l.name, size = 28.dp)
                         T(l.name, PbType.body, modifier = Modifier.weight(1f).padding(start = PbSpace.s2, end = PbSpace.s3), maxLines = 1)
-                        T(Money.plain(l.valueMinor), PbType.body.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
+                        Amount(l.valueMinor, PbType.body, showPaise = false)
                         // The sign and the colour both say which way; no pill, so a long percentage is never cut.
                         if (l.gainPct != null) androidx.compose.foundation.layout.Box(Modifier.width(76.dp).padding(start = PbSpace.s3), contentAlignment = Alignment.CenterEnd) {
                             T(l.gainPct, PbType.body.copy(fontFeatureSettings = "tnum"), if (l.up) c.gain else c.loss, maxLines = 1)

@@ -102,7 +102,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
         if (group.rows.isEmpty()) { item(key = "none") { Card { T("Tap Add to pick transactions for this tag, or open any transaction and add the tag there.", PbType.body, c.inkMuted) } }; return@Screen }
         if (group.byCategory.size > 1) {
             section("What it went on")
-            item(key = "cats") { Card { group.byCategory.forEach { (cat, total) -> Row { T(cat, PbType.body, c.inkMuted, Modifier.weight(1f)); T(Money.plain(total), PbType.bodyStrong) } } } }
+            item(key = "cats") { Card { group.byCategory.forEach { (cat, total) -> Row { T(cat, PbType.body, c.inkMuted, Modifier.weight(1f)); Amount(total, PbType.figure, showPaise = false) } } } }
         }
         section("Transactions")
         item(key = "rows") { Card(padded = false) { group.rows.forEachIndexed { i, t -> if (i > 0) Rule(); TxnLine(t) { openTxn(t.id) } } } }

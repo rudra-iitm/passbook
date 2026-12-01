@@ -144,7 +144,7 @@ fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, ope
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         listOf(Triple("In bank", n.bankMinor, openBank), Triple("Invested", n.investedMinor, openInvest), Triple("On cards", n.owedMinor, openCards)).forEachIndexed { i, (label, value, open) ->
             Column(
-                Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(c.glass)
+                Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = PbSpace.s3),
             ) {
                 Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i])

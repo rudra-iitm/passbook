@@ -301,7 +301,7 @@ fun HomeScreen(
                                 Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(if (r.name == null) c.inkFaint else shades[i]))
                                 T(r.name ?: "Uncategorised", PbType.body, if (r.name == null) c.inkMuted else c.ink, Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
                                 T("${Math.round(r.totalMinor * 100f / total)}%", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, Modifier.padding(end = PbSpace.s3), maxLines = 1)
-                                T(Money.plain(r.totalMinor), PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
+                                Amount(r.totalMinor, PbType.figure, showPaise = false)
                             }
                         }
                     }

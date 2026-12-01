@@ -116,9 +116,9 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
     if (since != null && since.buys.isNotEmpty()) item(key = "held-since") {
         val c = LocalPb.current
         Card {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Label("Bought since the statement", Modifier.weight(1f)); T(Money.plain(since.valueMinor), PbType.bodyStrong) }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Label("Bought since the statement", Modifier.weight(1f)); Amount(since.valueMinor, PbType.figure, showPaise = false) }
             Gap(PbSpace.s2)
-            since.buys.sortedByDescending { it.at }.forEach { b -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) { T(b.scheme, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1); T(Dates.dayMonth(b.at) + " · " + Money.plain(b.amountMinor), PbType.body, c.inkMuted, maxLines = 1) } }
+            since.buys.sortedByDescending { it.at }.forEach { b -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) { T(b.scheme, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1); T(Dates.dayMonth(b.at) + " · ", PbType.body, c.inkMuted, maxLines = 1); Amount(b.amountMinor, PbType.body, showPaise = false, tint = c.inkMuted) } }
             Gap(PbSpace.s1)
             T("Fund purchases confirmed by email after ${asOn?.format(dayMonth) ?: "the statement"}: ${Money.plain(since.paidMinor)} paid, valued at the latest NAV where one is known. The next statement replaces this.", PbType.caption, c.inkFaint)
         }

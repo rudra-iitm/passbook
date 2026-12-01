@@ -118,14 +118,14 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
                 }, PbType.caption, c.inkFaint)
                 if (total > 0) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
-                    kinds.forEach { (kind, value) -> Row { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ${Money.plain(value)}", PbType.bodyStrong) } }
+                    kinds.forEach { (kind, value) -> Row { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ", PbType.figure, c.inkMuted); Amount(value, PbType.figure, showPaise = false) } }
                     T("Sorted by each scheme's name; a fund that mixes kinds is counted under one.", PbType.caption, c.inkFaint)
                 }
                 if (sips.isNotEmpty()) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                     T("Monthly instalments", PbType.body, c.inkMuted)
                     // The name gives way to the amount, and never runs into it.
-                    sips.forEach { (scheme, amount) -> Row { T(scheme, PbType.caption, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1); T(Money.plain(amount) + " a month", PbType.caption, c.inkMuted) } }
+                    sips.forEach { (scheme, amount) -> Row { T(scheme, PbType.caption, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1); Amount(amount, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " a month") } }
                     T("${Money.plain(sips.values.sum())} a month in all, going by purchases made about a month apart for the same amount.", PbType.caption, c.inkFaint)
                 }
             }
@@ -228,7 +228,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
                 if (pct != null && h.gainMinor != null) T((if (h.gainMinor > 0) "+" else if (h.gainMinor < 0) "−" else "") + pct.abs().toPlainString() + "%", PbType.caption, if (h.gainMinor > 0) c.gain else if (h.gainMinor < 0) c.loss else c.inkMuted, maxLines = 1)
             } else {
                 T("—", PbType.rowAmount, c.inkFaint)
-                T(Money.plain(h.investedMinor) + " in", PbType.caption, c.inkMuted, maxLines = 1)
+                Amount(h.investedMinor, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in")
             }
         }
     })
