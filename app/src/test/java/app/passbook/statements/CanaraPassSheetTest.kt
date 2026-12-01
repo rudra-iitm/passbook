@@ -176,6 +176,38 @@ class CanaraPassSheetTest {
         assertTrue(p.rows.none { it.description.contains("Particulars") })
     }
 
+    private fun reversalSheet(footer: String) = """
+e-Pass Sheet
+(Report is generated for the period from 17-Jan-2026 to 31-Jan-2026)
+Customer Name : ASHA VERMA
+Account Number : 110100009372
+Report Generated on : 01-Feb-2026 Branch : SOMETOWN
+Txn Date Txn Description Debit Credit Balance
+OPENING_BALANCE 1000.00[balance]
+UPI/DR/461829037001/STORE
+K/FDRL/**31904@FBPE/PAY TO
+20-Jan-26 400.00[withdrawal] 600.00[balance]
+B//PTM0011/20/01/2026 10:15:00 Cheque No:461829037001
+RETURNED 461829037001
+31-Jan-26 -400.00 1000.00[balance]
+Cheque No:
+Total:
+$footer
+COMPUTER OUTPUT DOES NOT REQUIRE SIGNATURE
+""".trimIndent()
+
+    @Test fun anAmountPrintedWithAMinusIsMoneyTheOtherWayAndTheFooterSaysHowItWasCounted() {
+        // A payment taken back is printed as a minus amount with no column label. The balance shows it came in; the footer shows
+        // whether the bank counted it as a credit or as a negative debit, and either way of counting that fits all four figures is accepted.
+        val asNegativeDebit = parse(reversalSheet("Opening Balance : 1000.00[withdrawal] Dr Count : 2 Dr amount : 0\nClosing Balance : 1000.00[withdrawal] Cr Count : 0 Cr amount : 0"))
+        assertTrue(asNegativeDebit.why, asNegativeDebit.balanced)
+        assertEquals(listOf(-40_000L, 40_000L), asNegativeDebit.rows.map { it.amountMinor })
+        val asCredit = parse(reversalSheet("Opening Balance : 1000.00[withdrawal] Dr Count : 1 Dr amount : 400\nClosing Balance : 1000.00[withdrawal] Cr Count : 1 Cr amount : 400"))
+        assertTrue(asCredit.why, asCredit.balanced)
+        // A footer neither way of counting explains is not accepted.
+        assertFalse(parse(reversalSheet("Opening Balance : 1000.00[withdrawal] Dr Count : 2 Dr amount : 800\nClosing Balance : 1000.00[withdrawal] Cr Count : 0 Cr amount : 0")).balanced)
+    }
+
     @Test fun aRowPostedTheDayAfterThePeriodEndsStillBelongsToTheSheet() {
         // The sheet is generated the morning after its period and can carry a row posted that day; the balance chain still proves it.
         assertTrue(parse(PassSheets.C.replace("06-Jul-2026 NEFT SC", "16-Jul-2026 NEFT SC")).balanced)

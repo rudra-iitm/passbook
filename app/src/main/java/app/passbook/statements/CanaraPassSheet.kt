@@ -115,7 +115,8 @@ object CanaraPassSheet {
     /** The day a row's payment was made, from its narration, when that is plausibly the posting [day] or up to a week before it. */
     fun txnDay(description: String, day: LocalDate): LocalDate? = stamp(description)?.toLocalDate()?.takeIf { it <= day && it >= day.minusDays(7) }
 
-    private class Money(val at: Int, val day: LocalDate, val inline: String, val printed: Long, val tag: Int?, val balance: Long)
+    /** [minus]: the amount was printed with a minus sign, as the bank prints money taken back; [printed] is its size. */
+    private class Money(val at: Int, val day: LocalDate, val inline: String, val printed: Long, val tag: Int?, val balance: Long, val minus: Boolean = false)
 
     /** The statement this text is, or null when it is not a Canara pass sheet. */
     fun parse(text: String): Parsed? {
@@ -147,8 +148,8 @@ object CanaraPassSheet {
             val m = moneyLine.matchEntire(l)
             if (m == null) { if (startsWithDate.containsMatchIn(l)) problems += "A line starting with a date could not be read: \"${l.take(60)}\"."; continue }
             val day = date(m.groupValues[1]); val amount = minor(m.groupValues[3]); val balance = minor(m.groupValues[5])
-            if (day == null || amount == null || balance == null || amount <= 0) { problems += "A money line could not be read: \"${l.take(60)}\"."; continue }
-            money += Money(i, day, m.groupValues[2].trim(), amount, when (m.groupValues[4]) { "withdrawal" -> -1; "deposit" -> 1; else -> null }, balance)
+            if (day == null || amount == null || balance == null || amount == 0L) { problems += "A money line could not be read: \"${l.take(60)}\"."; continue }
+            money += Money(i, day, m.groupValues[2].trim(), abs(amount), when (m.groupValues[4]) { "withdrawal" -> -1; "deposit" -> 1; else -> null }, balance, minus = amount < 0)
         }
 
         // Each row's narration: the lines before its money line, any words on it, and the lines after it.
@@ -207,16 +208,32 @@ object CanaraPassSheet {
         else if (rows.last().balanceMinor != closingMinor) problems += "The last row's balance ${rupees(rows.last().balanceMinor)} is not the closing balance ${rupees(closingMinor)}."
         val known = rows.mapNotNull { it.amountMinor }
         if (known.size == rows.size) {
-            val dr = known.filter { it < 0 }; val cr = known.filter { it > 0 }
-            if (drCount == null || crCount == null) problems += "The debit and credit counts are not printed."
-            else {
-                if (dr.size != drCount) problems += "There are ${dr.size} debits, not the $drCount printed."
-                if (cr.size != crCount) problems += "There are ${cr.size} credits, not the $crCount printed."
+            // An amount printed with a minus is money the other way (the balance has already shown which). The bank may count it as
+            // an entry on that side, or as a negative entry in the column it was printed in; the footer's four figures say which.
+            fun tally(minusInItsColumn: Boolean): List<Long> {
+                var drN = 0L; var crN = 0L; var dr = 0L; var cr = 0L
+                for ((j, v) in known.withIndex()) {
+                    val flipped = minusInItsColumn && money[j].minus
+                    when {
+                        v < 0 && !flipped -> { drN++; dr += -v }
+                        v > 0 && !flipped -> { crN++; cr += v }
+                        v > 0 -> { drN++; dr -= v }      // money back, printed as a negative debit
+                        else -> { crN++; cr -= -v }      // money taken, printed as a negative credit
+                    }
+                }
+                return listOf(drN, crN, dr, cr)
             }
+            if (drCount == null || crCount == null) problems += "The debit and credit counts are not printed."
             if (drMinor == null || crMinor == null) problems += "The debit and credit totals are not printed."
-            else {
-                if (-dr.sum() != drMinor) problems += "The debits add up to ${rupees(-dr.sum())}, not the ${rupees(drMinor)} printed."
-                if (cr.sum() != crMinor) problems += "The credits add up to ${rupees(cr.sum())}, not the ${rupees(crMinor)} printed."
+            if (drCount != null && crCount != null && drMinor != null && crMinor != null) {
+                val printed = listOf(drCount.toLong(), crCount.toLong(), drMinor, crMinor)
+                val plain = tally(false)
+                if (plain != printed && !(money.any { it.minus } && tally(true) == printed)) {
+                    if (plain[0] != printed[0]) problems += "There are ${plain[0]} debits, not the $drCount printed."
+                    if (plain[1] != printed[1]) problems += "There are ${plain[1]} credits, not the $crCount printed."
+                    if (plain[2] != printed[2]) problems += "The debits add up to ${rupees(plain[2])}, not the ${rupees(drMinor)} printed."
+                    if (plain[3] != printed[3]) problems += "The credits add up to ${rupees(plain[3])}, not the ${rupees(crMinor)} printed."
+                }
             }
         }
         val why = problems.firstOrNull()?.let { if (problems.size > 1) "$it (${problems.size - 1} more check${if (problems.size == 2) "" else "s"} failed.)" else it }
