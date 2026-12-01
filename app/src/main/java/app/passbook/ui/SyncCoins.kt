@@ -129,14 +129,12 @@ object SyncCoins {
     // ---- The count when a run finishes ----
 
     /**
-     * Where a tile's figure counts up from when a run ends: what it showed before the run, or, when the page did not see it before
-     * (opened mid-run, so the figure already had the new value), the new value less what the run itself reports adding.
+     * Where a tile's figure counts up from when a run ends: what it showed while the run went. When it showed nothing (the figure was
+     * not known yet, a dash), the new figure less what the run itself reports adding. It never starts below a figure that was shown,
+     * so the count never jumps back before it climbs.
      */
-    fun countFrom(shownBefore: Int?, now: Int, addedByRun: Int): Int = when {
-        shownBefore != null && shownBefore != now -> shownBefore
-        addedByRun > 0 -> (now - addedByRun).coerceAtLeast(0)
-        else -> now
-    }
+    fun countFrom(shownBefore: Int?, now: Int, addedByRun: Int): Int =
+        shownBefore ?: (now - addedByRun.coerceAtLeast(0)).coerceAtLeast(0)
 
     /** Eases out: quick at first, settling onto the new figure. */
     fun ease(t: Float): Float { val u = 1f - t.coerceIn(0f, 1f); return 1f - u * u * u }

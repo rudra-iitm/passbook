@@ -124,11 +124,13 @@ class SyncCoinsTest {
 
     // ---- 3. The count when a run finishes ----
 
-    @Test fun theCountStartsFromWhatWasShownBeforeTheRun() {
+    @Test fun theCountStartsFromWhatWasShownWhileTheRunWent() {
         assertEquals(120, SyncCoins.countFrom(shownBefore = 120, now = 125, addedByRun = 5))
         assertEquals(130, SyncCoins.countFrom(shownBefore = 130, now = 125, addedByRun = 0))   // fewer after a rebuild: counts down
-        // Opened mid-run, the figure already had its new value: count over what the run says it added.
-        assertEquals(120, SyncCoins.countFrom(shownBefore = 125, now = 125, addedByRun = 5))
+        // The page already showed the new figure (opened mid-run): no count, rather than a jump back and a climb.
+        assertEquals(125, SyncCoins.countFrom(shownBefore = 125, now = 125, addedByRun = 5))
+        // Nothing was shown (a dash): count over what the run says it added.
+        assertEquals(120, SyncCoins.countFrom(shownBefore = null, now = 125, addedByRun = 5))
         assertEquals(125, SyncCoins.countFrom(shownBefore = null, now = 125, addedByRun = 0))
         assertEquals(0, SyncCoins.countFrom(shownBefore = null, now = 3, addedByRun = 9))
     }

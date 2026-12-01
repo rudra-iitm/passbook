@@ -185,6 +185,12 @@ class MainActivity : ComponentActivity() {
             "read" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.reader.value = app.passbook.ai.Pipeline.Status.Working(5, 12, "rules") }
             "files" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.phase.value = app.passbook.sync.SyncPhase(app.passbook.sync.SyncPhase.Kind.Parsing, fraction = 0.6f, name = "Sample statement") }
             "ledger" -> SyncState.step.value = app.passbook.sync.SyncStep.Updating
+            // Whole states and a whole run, for the Sources page's row of coins. Debug builds on sample data only, like those above:
+            // the values are in-memory SyncState values (and PretendSources' own flags), and "Sync now" or a pull plays a pretend run.
+            "uptodate" -> { app.passbook.ui.PretendSources.upToDate(); app.passbook.ui.PretendSources.sync = { app.passbook.ui.PretendSources.run(lifecycleScope) } }
+            "failed" -> { app.passbook.ui.PretendSources.upToDate(); app.passbook.ui.PretendSources.run(lifecycleScope, failWhileReading = true); app.passbook.ui.PretendSources.sync = { app.passbook.ui.PretendSources.run(lifecycleScope, failWhileReading = true) } }
+            "approval" -> { app.passbook.ui.PretendSources.connected = true; SyncState.needsApproval.value = true }
+            "run" -> { app.passbook.ui.PretendSources.upToDate(); app.passbook.ui.PretendSources.run(lifecycleScope); app.passbook.ui.PretendSources.sync = { app.passbook.ui.PretendSources.run(lifecycleScope) } }
         }
         // The recent-apps list shows a blank card for Passbook rather than a picture of the last page, lock on or off.
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)

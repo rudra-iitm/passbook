@@ -51,6 +51,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -170,8 +176,9 @@ fun SourcesScreen(
         if (tapped) { withTimeoutOrNull(8_000) { snapshotFlow { engagedNow }.first { it } }; tapped = false }
     }
     val busy = tapped || engaged
-    val sync = { if (!busy) { tapped = true; onSync() } }
-    val connected = count > 0
+    // On sample data a debug launch can stand in a pretend run for the real one (see PretendSources); otherwise this is the app's sync.
+    val sync = { if (!busy) { tapped = true; (PretendSources.sync ?: onSync)() } }
+    val connected = count > 0 || PretendSources.connected
     val failed = status is GmailStatus.Failed || outcome?.ok == false
     // The first day wanted in the ledger. It is asked for once, before Gmail is first connected, and can be changed from Settings.
     val context = LocalContext.current
@@ -192,41 +199,154 @@ fun SourcesScreen(
         }
     }
 
-    Screen(c.toneSources, "Sources", root = true) {
+    // ---- The row of coins: what it shows ----
+    val still = reducedMotion()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val mem = SyncRunMemory
+    val reason = if (busy) null else SyncCoins.stopReason(needsApproval, (status as? GmailStatus.Failed)?.what, outcome?.takeIf { !it.ok }?.let { it.failure.orEmpty() })
+    val mode = when { busy -> SyncCoins.Mode.Running; reason != null -> SyncCoins.Mode.Stopped; !connected -> SyncCoins.Mode.Off; else -> SyncCoins.Mode.Idle }
+    // A run is the same run while the outcome it will replace stays the same; a new one starts the row from nothing.
+    val sameRun = mem.running && mem.runOf == outcome?.at
+    // A stop belongs to the run this page watched only if that run's outcome is the one now shown.
+    val watchedStop = mem.endedWith != null && mem.endedWith == outcome?.at
+    val stoppedAt = SyncCoins.stopStage(if (watchedStop) mem.lastStage else null)
+    val coins = when (mode) {
+        SyncCoins.Mode.Running -> SyncCoins.running(hero.stage ?: 0, hero.fraction, floor = if (sameRun) mem.floor else 0)
+        SyncCoins.Mode.Stopped -> SyncCoins.stopped(stoppedAt, if (watchedStop) mem.lit else 0)
+        SyncCoins.Mode.Off -> SyncCoins.Coins(0)
+        SyncCoins.Mode.Idle -> SyncCoins.full
+    }
+    // The banks on the coins: the senders this page already lists under "Where it comes from". Sample data stores no email, so there
+    // the sample accounts' banks stand in.
+    val found = if (senders.isNotEmpty()) senders.map { it.senderName to it.total }
+        else if (host.demo) accounts.orEmpty().filter { it.kind == "bank" || it.kind == "card" }.map { SyncCoins.bankOfAccount(it.name) to 1 } else emptyList()
+    val banks = SyncCoins.banks(mem.banks, found)
+    val counted = when (hero.stage) {
+        0 -> (status as? GmailStatus.Syncing)?.let { it.done to it.total }
+        1 -> (reader as? Pipeline.Status.Working)?.let { it.done to it.total }
+        2 -> phase?.takeIf { it.total > 0 }?.let { it.done to it.total }
+        else -> null
+    }
+    val spoken = SyncCoins.spoken(mode, if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage, banks, counted?.first, counted?.second, upToDate = hero.title == SourcesHero.UP_TO_DATE)
+    val mark = when (hero.stage.takeIf { busy }) {
+        2 -> if (phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing) app.passbook.ui.workflow.Mark.Gemini else app.passbook.ui.workflow.Mark.Files
+        3 -> app.passbook.ui.workflow.Mark.Book
+        else -> app.passbook.ui.workflow.Mark.Gmail
+    }
+    val badge = when {
+        mode != SyncCoins.Mode.Idle -> ArcBadge.None
+        hero.title == SourcesHero.UP_TO_DATE -> ArcBadge.Tick
+        hero.tone == SourcesHero.Tone.Attention -> ArcBadge.Attention
+        else -> ArcBadge.None
+    }
+
+    // The tiles' figures. While a run goes they hold what they showed when it began, so its end can count up to the new ones.
+    val readDocs = docs.filter { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != Statements.HOLDINGS }
+    val live = Figures(
+        if (count < 0 || unread < 0) null else (count - unread), txns?.size?.minus(PretendSources.txnsHeldBack),
+        if (statementDocs == null || readDocs.isEmpty()) null else readDocs.count { it.balanced == true }, if (statementDocs == null) null else readDocs.size,
+    )
+    androidx.compose.runtime.SideEffect {
+        if (busy) {
+            if (!sameRun) { mem.running = true; mem.runOf = outcome?.at; mem.frozen = live; mem.lastStage = null; mem.endedWith = null }
+            mem.floor = coins.lit; mem.lit = coins.lit
+            if (hero.stage != null) mem.lastStage = hero.stage
+        } else if (mem.running) { mem.running = false; mem.endedWith = outcome?.at }
+        mem.banks = banks
+    }
+
+    // ---- The row of coins: how it moves ----
+    // seenBusy: this page watched a run going; its end is played here. A run that ended while the page was away is simply over.
+    var seenBusy by remember { mutableStateOf(busy) }
+    var finish by remember { mutableStateOf<FinishRun?>(null) }
+    var holdOpen by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val targets = remember { FallTargets() }
+    val openTarget = if (busy || seenBusy || holdOpen || mode == SyncCoins.Mode.Stopped || mode == SyncCoins.Mode.Off) 1f else 0f
+    val openAnim = remember { Animatable(openTarget) }
+    LaunchedEffect(openTarget, still) { if (still) openAnim.snapTo(openTarget) else openAnim.animateTo(openTarget, arcSpring()) }
+    val zoom by androidx.compose.animation.core.animateFloatAsState(if (mode == SyncCoins.Mode.Off) 0.62f else 1f, if (still) androidx.compose.animation.core.snap() else arcSpring(), label = "arc-zoom")
+    LaunchedEffect(busy) {
+        if (busy) { seenBusy = true; note = null; return@LaunchedEffect }
+        if (!seenBusy) return@LaunchedEffect
+        holdOpen = true; seenBusy = false
+        val frozen = mem.frozen; mem.frozen = null
+        try {
+            if (outcome?.ok == false || needsApproval || status is GmailStatus.Failed) return@LaunchedEffect
+            val o = outcome
+            val from = Figures(
+                live.emails?.let { SyncCoins.countFrom(frozen?.emails, it, o?.emailsRead ?: 0) }, live.txns?.let { SyncCoins.countFrom(frozen?.txns, it, o?.txnsAdded ?: 0) },
+                live.adds?.let { SyncCoins.countFrom(frozen?.adds, it, 0) }, live.docs?.let { SyncCoins.countFrom(frozen?.docs, it, 0) },
+            )
+            val changed = listOf(from.emails != live.emails, from.txns != live.txns, from.adds != live.adds || from.docs != live.docs)
+            val run = FinishRun(from, live, changed, Animatable(0f), Animatable(if (still) 1f else 0f))
+            finish = run
+            if (still) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); if (!run.anyNew) note = "Nothing new"; return@LaunchedEffect }
+            if (run.anyNew) {
+                // The coins drop into the tiles, landing together with one tick; the figures then count up and the row closes.
+                run.fall.animateTo(1f, tween(860, easing = androidx.compose.animation.core.CubicBezierEasing(0.5f, 0f, 0.9f, 0.6f)))
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+                holdOpen = false
+                run.count.animateTo(1f, tween(600, easing = PbMotion.standard))
+            } else {
+                // Nothing new: the row simply closes onto the tick.
+                note = "Nothing new"
+                holdOpen = false
+                withTimeoutOrNull(1_500) { snapshotFlow { openAnim.value < 0.15f }.first { it } }
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+            }
+            withTimeoutOrNull(1_500) { snapshotFlow { openAnim.value < 0.04f }.first { it } }
+        } finally { holdOpen = false; finish = null }
+    }
+    LaunchedEffect(note) { if (note != null) { kotlinx.coroutines.delay(4_000); note = null } }
+    // A light along the row each time a part of the run is done.
+    var sweepKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val lastStage = remember { intArrayOf(hero.stage ?: -1) }
+    LaunchedEffect(hero.stage) { val s = hero.stage ?: -1; if (busy && s > lastStage[0] && lastStage[0] >= 0) sweepKey++; lastStage[0] = s }
+
+    // ---- Pull to sync ----
+    val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    val canPull = connected && !busy
+    val pullOpen = { val d = pull.distanceFraction; if (!canPull || d <= 0f) 0f else (d.coerceAtMost(1f) * 0.86f + (d - 1f).coerceIn(0f, 0.5f) * 0.28f) }
+    LaunchedEffect(pull, canPull) {
+        if (canPull) snapshotFlow { pull.distanceFraction >= 1f }.collect { past -> if (past) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate) }
+    }
+    val heroCaption = note ?: if (mode == SyncCoins.Mode.Stopped) SyncCoins.stoppedCaption(stoppedAt, reason) else hero.caption
+    val frozenNow = if (busy) mem.frozen else null
+    // A tile's figure: counting toward the new one while a run's end plays, held while a run goes, otherwise as it is. Called from
+    // inside each figure, so the count redraws that figure alone.
+    val counting = finish
+    fun figure(pick: (Figures) -> Int?): Int? = counting?.let { f -> pick(f.to)?.let { to -> SyncCoins.countAt(pick(f.from) ?: to, to, f.count.value, still) } }
+        ?: frozenNow?.let(pick) ?: pick(live)
+
+    Box(Modifier.fillMaxSize().pullToRefresh(isRefreshing = false, state = pull, enabled = !busy, onRefresh = {
+        // The same as "Sync now", with its guards: not while a run goes (pulling is off then), and nothing at all when not connected.
+        if (canPull) { val at = pullOpen(); scope.launch { if (openAnim.value < at) openAnim.snapTo(at) }; sync() }
+    })) {
+    Screen(c.toneSources, "Sources", root = true, trailing = { InfoButton("Gmail", info(connected, count, latest, lastSync, outcome)) }) {
         item(key = "hero") {
-            val info = buildList {
-                add("Read-only access to mail from your banks and Groww. Nothing is sent, changed or deleted in your mailbox.")
-                if (connected) {
-                    add("${plural(count, "email")} stored on this phone. Newest: ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}.")
-                    add("Last checked ${lastSync?.let { whenText(it) } ?: "not yet"}. Checked in the background about every 30 minutes while there is a network.")
-                    outcome?.let { o -> add("Last run, ${whenText(o.at)}: ${o.headline()}." + (o.failureDetail?.takeIf { !o.ok && it.isNotBlank() }?.let { " $it" } ?: "")) }
-                    outcome?.note?.let { add("Fallback used: $it") }
-                }
+            Column(Modifier.zIndex(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                SourcesArc(
+                    mode, coins, if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage, mark, badge, if (mode == SyncCoins.Mode.Off) emptyList() else banks, spoken,
+                    open = { maxOf(openAnim.value, pullOpen()) },
+                    zoom = { zoom + if (mode == SyncCoins.Mode.Off) (pull.distanceFraction.coerceIn(0f, 1.5f) * 0.05f) else 0f },
+                    finish = finish?.let { f -> Finish(f.tileOf, f.fall) }, targets = targets, sweepKey = sweepKey,
+                    modifier = Modifier.padding(top = PbSpace.s2),
+                )
+                SourcesHeroBlock(hero, heroCaption, onAction, attention = hero.tone == SourcesHero.Tone.Attention && note == null)
             }
-            // The row of coins with Gmail's mark on the middle one: it runs while a sync does, shows a tick when everything is up to
-            // date, and lies dim when Gmail is not connected or the last run failed. The words below carry the meaning.
-            val live = app.passbook.ui.workflow.liveWorkflowStatus(status, reader, step, phase, starting = busy, outcome = outcome, connected = connected, needsApproval = needsApproval, docs = docs)
-            val (stage, state, progress) = when {
-                live != null && (busy || live.state == app.passbook.ui.workflow.OpState.Failed || live.state == app.passbook.ui.workflow.OpState.Empty) -> Triple(live.stage, live.state, live.progress)
-                hero.tone == SourcesHero.Tone.Attention -> Triple(app.passbook.ui.workflow.WorkflowStage.SyncingGmail, app.passbook.ui.workflow.OpState.Failed, null)
-                !connected -> Triple(app.passbook.ui.workflow.WorkflowStage.ConnectingGmail, app.passbook.ui.workflow.OpState.Empty, null)
-                else -> Triple(app.passbook.ui.workflow.WorkflowStage.GmailConnected, app.passbook.ui.workflow.OpState.Done, null)
-            }
-            Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) { app.passbook.ui.workflow.StoryScene(stage, state, progress = progress) }
-            SourcesHeroBlock(hero, info, onAction)
         }
         item(key = "tiles") {
-            val read = docs.filter { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != Statements.HOLDINGS }
-            val adds = read.count { it.balanced == true }
             Tiles {
                 Tile(openSenders) {
-                    CountStat("Emails read", if (count < 0 || unread < 0) null else (count - unread).toString(), c.accent,
-                        when { count < 0 -> " "; !connected -> "not connected"; else -> "from ${plural(senders.size, "sender")}" })
+                    CountStat("Emails read", { figure { it.emails }?.toString() }, c.accent,
+                        when { count < 0 -> " "; !connected -> "not connected"; else -> "from ${plural(senders.size, "sender")}" }, targets, 0, finish)
                 }
-                Tile(openLedger) { CountStat("Transactions", txns?.size?.toString(), PbData.hues(c)[3], "in the ledger") }
+                Tile(openLedger) { CountStat("Transactions", { figure { it.txns }?.toString() }, PbData.hues(c)[3], "in the ledger", targets, 1, finish) }
                 Tile(openStatements) {
-                    CountStat("Statements", if (statementDocs == null || read.isEmpty()) null else "$adds of ${read.size}", if (statementDocs != null && adds < read.size) c.stale else c.gain,
-                        if (statementDocs != null && read.isEmpty()) "none read yet" else "add up")
+                    CountStat("Statements", { val adds = figure { it.adds }; val total = figure { it.docs }; if (adds == null || total == null) null else "$adds of $total" }, if (statementDocs != null && (live.adds ?: 0) < readDocs.size) c.stale else c.gain,
+                        if (statementDocs != null && readDocs.isEmpty()) "none read yet" else "add up", targets, 2, finish)
                 }
             }
         }
@@ -247,6 +367,7 @@ fun SourcesScreen(
             }
         }
     }
+    }
     if (accountsSheet) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { accountsSheet = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
             T("Gmail accounts", PbType.section)
@@ -266,29 +387,84 @@ fun SourcesScreen(
     }
 }
 
+/** What the (i) beside the page's title says about Gmail. */
+private fun info(connected: Boolean, count: Int, latest: Long?, lastSync: Long?, outcome: app.passbook.sync.SyncOutcome?): List<String> = buildList {
+    add("Read-only access to mail from your banks and Groww. Nothing is sent, changed or deleted in your mailbox.")
+    if (connected) {
+        add("${plural(count, "email")} stored on this phone. Newest: ${latest?.let { Dates.shortDateTime(it) } ?: "none yet"}.")
+        add("Last checked ${lastSync?.let { whenText(it) } ?: "not yet"}. Checked in the background about every 30 minutes while there is a network.")
+        outcome?.let { o -> add("Last run, ${whenText(o.at)}: ${o.headline()}." + (o.failureDetail?.takeIf { !o.ok && it.isNotBlank() }?.let { " $it" } ?: "")) }
+        outcome?.note?.let { add("Fallback used: $it") }
+    }
+    add("Pull down on this page to sync.")
+}
+
+/** The tiles' three figures: emails read, transactions, and statements that add up of those read. Null: not known yet. */
+internal data class Figures(val emails: Int?, val txns: Int?, val adds: Int?, val docs: Int?)
+
+/** A run's end as it plays: each tile's figure counting [from] to [to], and the coins falling into the tiles that changed. */
+internal class FinishRun(val from: Figures, val to: Figures, changed: List<Boolean>, val fall: Animatable<Float, *>, val count: Animatable<Float, *>) {
+    val anyNew = changed.any { it }
+    /** Each coin's tile: the row split left to right among the tiles whose figures changed. */
+    val tileOf: IntArray = changed.withIndex().filter { it.value }.map { it.index }.let { into ->
+        IntArray(SyncCoins.COINS) { i -> if (into.isEmpty()) -1 else into[i * into.size / SyncCoins.COINS] }
+    }
+}
+
+/**
+ * What the page remembers of the run it last watched, kept while the app runs so leaving the tab and coming back keeps the row where
+ * it was. Presentation only: nothing here is read by the sync.
+ */
+internal object SyncRunMemory {
+    var running = false
+    var runOf: Long? = null          // the outcome the run will replace
+    var endedWith: Long? = null      // the outcome it left
+    var floor = 0
+    var lit = 0
+    var lastStage: Int? = null
+    var frozen: Figures? = null
+    var banks: List<String> = emptyList()
+}
+
 /**
  * The state, set alone and centred like Home's net worth: a few words in display type, one line under them, and the one thing to
- * do. While a run is going, a four-part line shows which part it is in and how far through; when the run ends the line fills,
- * fades, and the words settle on the new state. With the phone's animations off, everything changes in place.
+ * do. The row of coins above it is the picture. While a run is going, a four-part line shows which part it is in and how far
+ * through; when the run ends the line fills, fades, and the words settle on the new state. With the phone's animations off,
+ * everything changes in place.
  */
 @Composable
-internal fun SourcesHeroBlock(h: SourcesHero.State, info: List<String>, onAction: () -> Unit) {
+internal fun SourcesHeroBlock(h: SourcesHero.State, caption: String, onAction: () -> Unit, attention: Boolean = h.tone == SourcesHero.Tone.Attention) {
     val c = LocalPb.current
     val calm = reducedMotion()
-    PageHero("Gmail", Modifier.animateContentSize(PbMotion.spatial()), trailing = { InfoButton("Gmail", info) }, below = {
-        val attention = h.tone == SourcesHero.Tone.Attention
+    Column(Modifier.fillMaxWidth().animateContentSize(PbMotion.spatial()).padding(top = PbSpace.s2, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.padding(horizontal = PbSpace.s2)) {
+            AnimatedContent(h.title, label = "hero-title", transitionSpec = {
+                if (calm) EnterTransition.None togetherWith ExitTransition.None
+                else (fadeIn(tween(PbMotion.medium, delayMillis = PbMotion.short)) + slideInVertically(PbMotion.spatial()) { it / 6 }) togetherWith fadeOut(tween(PbMotion.short))
+            }) { title ->
+                androidx.compose.foundation.text.BasicText(
+                    title, Modifier.semantics { heading() },
+                    style = PbType.amountDisplay.copy(color = c.ink, textAlign = TextAlign.Center),
+                    maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 30.sp, maxFontSize = PbType.amountDisplay.fontSize, stepSize = 2.sp),
+                )
+            }
+        }
         // What needs you is marked as Home marks a statement that is off: the amber ring, and the line in amber. The ring is set in
         // the line itself, so when the line wraps it stays beside the first word rather than at the edge.
-        val text = androidx.compose.ui.text.buildAnnotatedString {
-            if (attention) { appendInlineContent("mark", "!"); append(" ") }
-            append(h.caption)
+        AnimatedContent(caption to attention, label = "hero-caption", transitionSpec = {
+            if (calm) EnterTransition.None togetherWith ExitTransition.None else fadeIn(tween(PbMotion.medium)) togetherWith fadeOut(tween(PbMotion.short))
+        }) { (line, amber) ->
+            val text = androidx.compose.ui.text.buildAnnotatedString {
+                if (amber) { appendInlineContent("mark", "!"); append(" ") }
+                append(line)
+            }
+            val mark = mapOf("mark" to androidx.compose.foundation.text.InlineTextContent(
+                androidx.compose.ui.text.Placeholder(20.sp, 20.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)) {
+                Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.CenterStart) { ProofMark(ProofTone.Off, 18.dp * LocalDensity.current.fontScale) }
+            })
+            androidx.compose.foundation.text.BasicText(text, Modifier.fillMaxWidth().padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4),
+                style = PbType.body.copy(color = if (amber) c.stale else c.inkMuted, textAlign = TextAlign.Center), maxLines = 3, inlineContent = mark)
         }
-        val mark = mapOf("mark" to androidx.compose.foundation.text.InlineTextContent(
-            androidx.compose.ui.text.Placeholder(20.sp, 20.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.CenterStart) { ProofMark(ProofTone.Off, 18.dp * LocalDensity.current.fontScale) }
-        })
-        androidx.compose.foundation.text.BasicText(text, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4),
-            style = PbType.body.copy(color = if (attention) c.stale else c.inkMuted, textAlign = TextAlign.Center), maxLines = 3, inlineContent = mark)
         AnimatedVisibility(h.stage != null,
             enter = if (calm) EnterTransition.None else fadeIn(tween(PbMotion.medium)) + expandVertically(PbMotion.spatial()),
             exit = if (calm) ExitTransition.None else fadeOut(tween(PbMotion.medium, delayMillis = PbMotion.medium)) + shrinkVertically(tween(PbMotion.medium, delayMillis = PbMotion.medium))) {
@@ -301,17 +477,6 @@ internal fun SourcesHeroBlock(h: SourcesHero.State, info: List<String>, onAction
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 28.dp, vertical = 10.dp),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg),
             ) { androidx.compose.material3.Text(h.action.label, style = PbType.control, textAlign = TextAlign.Center) }
-        }
-    }) {
-        AnimatedContent(h.title, label = "hero-title", transitionSpec = {
-            if (calm) EnterTransition.None togetherWith ExitTransition.None
-            else (fadeIn(tween(PbMotion.medium, delayMillis = PbMotion.short)) + slideInVertically(PbMotion.spatial()) { it / 6 }) togetherWith fadeOut(tween(PbMotion.short))
-        }) { title ->
-            androidx.compose.foundation.text.BasicText(
-                title, Modifier.semantics { heading() },
-                style = PbType.amountDisplay.copy(color = c.ink, textAlign = TextAlign.Center),
-                maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 30.sp, maxFontSize = PbType.amountDisplay.fontSize, stepSize = 2.sp),
-            )
         }
     }
 }
@@ -343,16 +508,31 @@ private fun StageLine(stage: Int, fraction: Float?) {
     }
 }
 
-/** A count in a tile, set like Home's figures: a dot and a label, the figure in tabular digits, and a short word under it. */
+/**
+ * A count in a tile, set like Home's figures: a dot and a label, the figure in tabular digits, and a short word under it. [value] is
+ * read here, so a figure counting up redraws alone. The figure's place is where the finishing coins fall ([targets], slot [index]),
+ * and it gives a small spring when they land.
+ */
 @Composable
-private fun CountStat(label: String, value: String?, tint: androidx.compose.ui.graphics.Color, caption: String) {
+private fun CountStat(label: String, value: () -> String?, tint: androidx.compose.ui.graphics.Color, caption: String, targets: FallTargets, index: Int, finish: FinishRun?) {
     val c = LocalPb.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(tint))
         T(label, PbType.caption, c.inkMuted, maxLines = 1)
     }
-    if (value == null) T("—", PbType.heading.copy(fontWeight = FontWeight.SemiBold), c.inkMuted, Modifier.padding(top = 2.dp).semantics { contentDescription = "Not known" })
-    else T(value, PbType.heading.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), c.ink, Modifier.padding(top = 2.dp), maxLines = 1)
+    val calm = reducedMotion()
+    val bump = remember { Animatable(1f) }
+    val landing = finish?.takeIf { f -> f.tileOf.any { it == index } }
+    LaunchedEffect(landing) {
+        if (landing == null || calm) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { landing.fall.value >= 0.97f }.first { it }
+        bump.snapTo(1.08f); bump.animateTo(1f, PbMotion.spatial())
+    }
+    val place = Modifier.padding(top = 2.dp).onGloballyPositioned { val b = it.boundsInRoot(); targets.x[index] = b.center.x; targets.y[index] = b.center.y }
+        .graphicsLayer { scaleX = bump.value; scaleY = bump.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+    val v = value()
+    if (v == null) T("—", PbType.heading.copy(fontWeight = FontWeight.SemiBold), c.inkMuted, place.semantics { contentDescription = "Not known" })
+    else T(v, PbType.heading.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), c.ink, place, maxLines = 1)
     T(caption, PbType.caption, c.inkMuted, maxLines = 1)
 }
 
