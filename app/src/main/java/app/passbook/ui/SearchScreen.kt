@@ -13,6 +13,7 @@ import app.passbook.bills.Bill
 import app.passbook.data.Document
 import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
+import app.passbook.data.counted
 
 /** One search over everything the app holds, apart from the screen so it is tested. Every word typed must be found. */
 object Finder {
@@ -23,16 +24,18 @@ object Finder {
     private fun words(text: String) = text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     private fun has(hay: String, words: List<String>) = hay.lowercase().let { h -> words.all { h.contains(it) } }
 
+    /** [rows]: every transaction kept, counted or not. Each is found; only counted ones go into a payee's or a tag's total. */
     fun search(text: String, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, bills: List<Bill>, documents: List<Document>): Found {
         val w = words(text)
         if (w.isEmpty()) return Found(emptyList(), emptyList(), emptyList(), emptyList())
         val q = LedgerQuery(text)
+        val counted = rows.counted()
         return Found(
-            Payees.groups(rows).filter { has(it.name + " " + it.key, w) }.take(6),
+            Payees.groups(counted).filter { has(it.name + " " + it.key, w) }.take(6),
             rows.filter { r -> q.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) }.take(30),
             bills.filter { has(it.name, w) }.take(6),
             documents.filter { has(it.title + " " + it.kind + " " + (it.note ?: ""), w) }.take(6),
-            Tags.groups(rows, extras).filter { has(it.name, w) }.take(6),
+            Tags.groups(counted, extras).filter { has(it.name, w) }.take(6),
         )
     }
 }
@@ -42,7 +45,8 @@ object Finder {
 fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
     val c = LocalPb.current
     val host = LocalContext.current.applicationContext as PassbookApp
-    val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    // Every transaction kept: one the ledger does not count is still found, and marked so.
+    val rows by remember(dao) { dao.everyTxn() }.collectAsStateWithLifecycle(emptyList())
     val bills by remember(host) { host.db.billsDao().bills() }.collectAsStateWithLifecycle(emptyList())
     val documents by remember(host) { host.db.documentDao().all() }.collectAsStateWithLifecycle(emptyList())
     val extras by TxnExtras.all.collectAsStateWithLifecycle()

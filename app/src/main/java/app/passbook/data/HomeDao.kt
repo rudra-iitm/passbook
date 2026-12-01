@@ -22,10 +22,7 @@ private const val IS_NETTED = "(($IS_SPEND) OR ($IS_REFUND))"
 /** Cash flow counts both directions and leaves out own transfers and card payments. */
 private const val IS_FLOW = "t.excluded = 0 AND a.countInSpend = 1 AND (c.kind IS NULL OR c.kind != 'transfer')"
 
-private const val TXN_ROW = """
-    SELECT t.id, t.postedAt, t.amountMinor, t.payee, t.categoryId, c.name AS categoryName, c.kind AS categoryKind,
-           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode
-"""
+private const val TXN_ROW = "SELECT $TXN_ROW_COLUMNS"
 
 /** Money back filed under Refund, with no payment matched to it ([Spending.isUnmatchedRefund]): not income, and not taken off any spending. */
 private const val IS_UNMATCHED_REFUND = "t.amountMinor > 0 AND t.categoryId = ${Seed.REFUND}"

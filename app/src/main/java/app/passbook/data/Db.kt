@@ -156,6 +156,23 @@ object RuleKeys {
     fun txn(accountName: String, masked: String, postedAt: Long, amountMinor: Long): String = "txn|$accountName|$masked|$postedAt|$amountMinor"
     /** A decision about one transaction, by its lasting id ([TxnIds]). Unlike [txn] it tells two same-day, same-amount payments apart. */
     fun txnId(id: Long): String = "txnid|$id"
+    /**
+     * The owner's choice to count one transaction the ledger found not in the bank's statement. Its own key beside [txnId], so it
+     * never takes the place of a category chosen for the same transaction, and no rule that matches payees can read it.
+     */
+    fun countAnyway(id: Long): String = "txnid|$id|count"
+}
+
+/** Counts a transaction the ledger left out, by the owner's choice, kept across rebuilds. */
+suspend fun PassbookDao.countAnyway(id: Long) {
+    upsertRule(PayeeRule(RuleKeys.countAnyway(id), "", null, "you"))
+    applyCountChoices()
+}
+
+/** Undoes [countAnyway]: the row is not counted again, as the ledger found. */
+suspend fun PassbookDao.dontCount(id: Long) {
+    deleteRule(RuleKeys.countAnyway(id))
+    leaveUncounted(id)
 }
 
 /**
@@ -216,6 +233,10 @@ object Decisions {
     suspend fun change(db: PassbookDb, t: TxnRow, categoryId: Long, applyToSimilar: Boolean = true, name: String? = null): DecisionUndo =
         lock.withLock { db.withTransaction { db.dao().decideUndoable(t, categoryId, applyToSimilar, name) } }
 
+    /** Counts a transaction the ledger left out ([PassbookDao.countAnyway]), or puts it back out ([PassbookDao.dontCount]). */
+    suspend fun count(db: PassbookDb, id: Long, counted: Boolean) =
+        lock.withLock { db.withTransaction { if (counted) db.dao().countAnyway(id) else db.dao().dontCount(id) } }
+
     suspend fun undo(db: PassbookDb, change: kotlinx.coroutines.Deferred<DecisionUndo>) {
         val u = change.await()
         lock.withLock { db.withTransaction { db.dao().undoDecision(u) } }
@@ -231,11 +252,33 @@ data class TxnRow(
     val payeeRaw: String?, val categorySource: String?,
     /** How it was paid, as the bank said: UPI, CARD, ATM, MANDATE (a standing instruction or autopay) and so on. */
     val mode: String = "OTHER",
+    /** Not counted anywhere ([NotCounted]): shown, never added up. Only [PassbookDao.everyTxn] and [PassbookDao.notCounted] return such rows. */
+    val excluded: Boolean = false,
+    /** The ledger found this not in the bank's statement, and the owner chose to count it all the same. */
+    val countedByYou: Boolean = false,
 )
 
+/** Only the rows that count. Every figure is made from these; [TxnRow.excluded] rows are for showing, never for adding up. */
+fun List<TxnRow>.counted(): List<TxnRow> = filter { !it.excluded }
+
+/**
+ * Transactions the ledger keeps and shows but does not count: alerts that statements which add up prove never moved money
+ * (app.passbook.gmail.Ingest). The owner can count one anyway; that choice is kept as a [PayeeRule] under [RuleKeys.countAnyway].
+ */
+object NotCounted {
+    /** Words of the ledger's note that mark a row as found not in the statement. Free of quotes so SQL can look for them as they are. */
+    const val MARK = "which adds up without it"
+}
+
+/** The columns of a [TxnRow], after SELECT. Shared by every query that returns one, so none forgets a column. */
+internal const val TXN_ROW_COLUMNS = """
+    t.id, t.postedAt, t.amountMinor, t.payee, t.categoryId, c.name AS categoryName, c.kind AS categoryKind,
+    a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode, t.excluded,
+    (t.excluded = 0 AND COALESCE(instr(t.note, '${NotCounted.MARK}'), 0) > 0 AND EXISTS (SELECT 1 FROM PayeeRule r WHERE r.`key` = 'txnid|' || t.id || '|count')) AS countedByYou
+"""
+
 private const val TXN_ROW = """
-    SELECT t.id, t.postedAt, t.amountMinor, t.payee, t.categoryId, c.name AS categoryName, c.kind AS categoryKind,
-           a.name AS accountName, a.masked, t.inStatement, t.cashflowMonth, t.payeeRaw, t.categorySource, t.mode
+    SELECT $TXN_ROW_COLUMNS
     FROM Txn t JOIN Account a ON a.id = t.accountId LEFT JOIN Category c ON c.id = t.categoryId
 """
 
@@ -252,17 +295,25 @@ interface PassbookDao {
 
 
 
-    @Query("$TXN_ROW ORDER BY t.postedAt DESC") fun allTxns(): Flow<List<TxnRow>>
+    /**
+     * Every transaction that counts, newest first. Every total, list of payees, review queue and notice is made from this, so a row
+     * the ledger does not count ([TxnRow.excluded]) can never be added up by a figure that forgets to look.
+     */
+    @Query("$TXN_ROW WHERE t.excluded = 0 ORDER BY t.postedAt DESC") fun allTxns(): Flow<List<TxnRow>>
+    /** Every transaction kept, counted or not: only for the screens that show them in place (NotCountedGuardTest names them). */
+    @Query("$TXN_ROW ORDER BY t.postedAt DESC") fun everyTxn(): Flow<List<TxnRow>>
+    /** The transactions kept but not counted, newest first. */
+    @Query("$TXN_ROW WHERE t.excluded = 1 ORDER BY t.postedAt DESC") fun notCounted(): Flow<List<TxnRow>>
 
 
     @Query("$TXN_ROW WHERE t.id = :id") fun txn(id: Long): Flow<TxnRow?>
     @Query("SELECT note FROM Txn WHERE id = :id") fun txnNote(id: Long): Flow<String?>
-    @Query("$TXN_ROW WHERE t.accountId = :accountId ORDER BY t.postedAt DESC") fun accountTxns(accountId: Long): Flow<List<TxnRow>>
+    @Query("$TXN_ROW WHERE t.accountId = :accountId AND t.excluded = 0 ORDER BY t.postedAt DESC") fun accountTxns(accountId: Long): Flow<List<TxnRow>>
     @Query("SELECT * FROM Account WHERE id = :id") fun account(id: Long): Flow<Account?>
     @Query("SELECT * FROM RawRecord WHERE txnId = :id ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
 
     /** The same rule as `TxnRow.needsAttention`: no category, kept for the owner to check, or no payee on anything but an own transfer. Home's count and the filtered list must agree. */
-    @Query("SELECT COUNT(*) FROM Txn WHERE categoryId IS NULL OR categorySource = 'check' OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you') AND categoryId != ${Seed.OWN_TRANSFER})") fun attentionCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM Txn WHERE excluded = 0 AND (categoryId IS NULL OR categorySource = 'check' OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you') AND categoryId != ${Seed.OWN_TRANSFER}))") fun attentionCount(): Flow<Int>
     @Query("SELECT MAX(postedAt) FROM Txn") fun latestTxnAt(): Flow<Long?>
     @Query("SELECT COUNT(*) FROM Account WHERE countInSpend = 1") fun countedAccounts(): Flow<Int>
 
@@ -348,6 +399,14 @@ interface PassbookDao {
     suspend fun applyTxnIdChoices()
 
     @Query("DELETE FROM PayeeRule WHERE `key` = :key") suspend fun deleteRule(key: String)
+
+    /** The owner's choice to count a row the ledger found not in the statement ([RuleKeys.countAnyway]), laid back after every rebuild. */
+    @Query("UPDATE Txn SET excluded = 0 WHERE excluded = 1 AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.`key` = 'txnid|' || Txn.id || '|count')")
+    suspend fun applyCountChoices()
+
+    /** Takes one row back out of the figures, where the ledger itself had found it not in the statement (its note says so). */
+    @Query("UPDATE Txn SET excluded = 1 WHERE id = :id AND COALESCE(instr(note, '${NotCounted.MARK}'), 0) > 0")
+    suspend fun leaveUncounted(id: Long)
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun insertReadings(items: List<EmailReading>)
     @Query("SELECT * FROM EmailReading") suspend fun allReadings(): List<EmailReading>
