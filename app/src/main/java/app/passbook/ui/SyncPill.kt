@@ -54,14 +54,26 @@ internal fun syncPillText(step: SyncStep, lastSyncAt: Long?, needsApproval: Bool
     }
 }
 
+/**
+ * What the floating pill says, or null when it is not drawn. It floats over the page above the bar, so it is there only while
+ * there is something to say: a sync running or just finished, an approval waiting, a failure. The time to the next sync is in
+ * the sync panel and on Sources, not drawn over Home's content.
+ */
+internal fun syncPill(step: SyncStep, lastSyncAt: Long?, needsApproval: Boolean, failed: Boolean, now: Long): String? = when {
+    step != SyncStep.Idle || needsApproval || failed -> syncPillText(step, lastSyncAt, needsApproval, failed, now)
+    lastSyncAt != null && now - lastSyncAt in 0L until JUST_SYNCED_MS -> "Synced"
+    else -> null
+}
+private const val JUST_SYNCED_MS = 60_000L
+
 private fun ago(ms: Long, now: Long): String {
     val m = (now - ms) / 60_000L
     return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 120 -> "1 hour ago"; m < 48 * 60 -> "${m / 60} hours ago"; else -> "${m / 1440} days ago" }
 }
 
 /**
- * The status capsule that floats just above the navigation bar, the same width as the bar: an hourglass for the sync,
- * the banks being read, and when mail is checked next. It slides away as a page is scrolled into and returns on the
+ * The status capsule that floats just above the navigation bar, the same width as the bar: an hourglass for the sync and
+ * the banks being read, shown only while a sync runs or has just finished, or needs the owner ([syncPill]). It slides away as a page is scrolled into and returns on the
  * way back up. Tapping it opens the sync panel.
  */
 @Composable
@@ -73,16 +85,18 @@ fun SyncPill(visible: Boolean, dao: PassbookDao, onSync: () -> Unit, modifier: M
     val outcome by SyncState.outcome.collectAsStateWithLifecycle()
     val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    // Every few seconds, so "Synced" leaves on time.
+    LaunchedEffect(Unit) { while (true) { delay(5_000); now = System.currentTimeMillis() } }
     var panel by remember { mutableStateOf(false) }
     val failed = outcome?.ok == false
-    val text = syncPillText(step, last, approval, failed, now)
+    // A run ends well after mail was fetched (reading and rebuilding follow), so "just finished" is timed from its outcome.
+    val text = syncPill(step, listOfNotNull(last, outcome?.at).maxOrNull(), approval, failed, now)
     val banks = accounts.map { bankOf(it) }.distinct().take(4)
 
     AnimatedVisibility(visible && text != null, modifier, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
         Row(
             Modifier.width(288.dp).height(44.dp).clip(CircleShape).background(c.bar).clickable(role = Role.Button) { panel = true }
-                .padding(horizontal = PbSpace.s4).semantics(mergeDescendants = true) { contentDescription = "Sync status. " + (if (step != SyncStep.Idle || approval || failed) text.orEmpty() else "Next sync ${text.orEmpty().replace("~", "about ")}") },
+                .padding(horizontal = PbSpace.s4).semantics(mergeDescendants = true) { contentDescription = "Sync status. " + text.orEmpty() },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
         ) {
             if (step != SyncStep.Idle) Loader(22.dp, c.gain) else LineIcon(Glyph.Hourglass, if (approval || failed) c.stale else c.gain, 20.dp)

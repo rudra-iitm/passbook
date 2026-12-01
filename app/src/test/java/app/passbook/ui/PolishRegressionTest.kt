@@ -28,6 +28,18 @@ class PolishRegressionTest {
         assertNull(syncPillText(SyncStep.Idle, null, false, false, now))
     }
 
+    @Test fun `the sync pill floats over Home only while a sync runs, has just finished, or needs the owner`() {
+        val min = 60_000L
+        val now = 1_794_000_000_000L
+        assertEquals("Syncing", syncPill(SyncStep.Reading, now - 10 * min, false, false, now))
+        assertEquals("Synced", syncPill(SyncStep.Idle, now - 20_000L, false, false, now))          // just finished
+        assertNull(syncPill(SyncStep.Idle, now - 1 * min, false, false, now))                        // "in ~29 min" is not drawn over the page
+        assertNull(syncPill(SyncStep.Idle, now - 10 * min, false, false, now))
+        assertEquals("Needs approval", syncPill(SyncStep.Idle, now - 10 * min, true, false, now))
+        assertEquals("Sync failed", syncPill(SyncStep.Idle, now - 10 * min, false, true, now))
+        assertNull(syncPill(SyncStep.Idle, null, false, false, now))
+    }
+
     @Test fun `amounts are spoken with their paise when the screen shows them`() {
         assertEquals("211 rupees", Money.spoken(21147))
         assertEquals("211 rupees and 47 paise", Money.spoken(21147, paise = true))
