@@ -91,7 +91,9 @@ object Ingest {
     /** [from]: the owner's chosen first day. Payments dated before it are left out, whether an alert or a statement row announced them. */
     suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null, from: LocalDate? = null,
         /** Balances the owner has typed in from their bank's own app, by account ("name|masked"). */
-        stated: Map<String, Reconcile.Stated> = emptyMap()): Result? {
+        stated: Map<String, Reconcile.Stated> = emptyMap(),
+        /** The owner's routines ([app.passbook.data.Routines]), applied last; null leaves routines out. */
+        routines: app.passbook.data.RoutineBook.Run? = null): Result? {
         val emails = dao.allEmails()
         val byId = emails.associateBy { it.id }
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
@@ -487,6 +489,9 @@ object Ingest {
         dao.applyTxnIdChoices()
         dao.applyCountChoices()   // and the owner's choice to count an alert the statements do not have
         if (manual != null) app.passbook.data.Manual.apply(dao, manual)   // what the owner typed in is laid back over the rebuilt ledger
+        // The owner's routines file the payments they match: after every choice of the owner's above, which they never override, and
+        // before a refund takes its payment's category below, so money back for a payment a routine filed follows it.
+        if (routines != null) routines.keep(app.passbook.data.RoutineBook.apply(dao, routines.routines, emptyMap()).filed)
         // A matched refund takes the category and cash-flow month its payment has now, after every rule and choice above, so it is
         // taken off that spending (app.passbook.data.Spending). A refund the owner has filed themselves is left as they filed it.
         for ((back, paid) in refundOf) dao.settleRefund(idOf.getValue(back), idOf.getValue(paid), REFUND)

@@ -306,6 +306,8 @@ interface PassbookDao {
     @Query("$TXN_ROW WHERE t.excluded = 1 ORDER BY t.postedAt DESC") fun notCounted(): Flow<List<TxnRow>>
 
 
+    /** [allTxns] read once, for work done inside a database transaction (a Flow there reads on another connection). */
+    @Query("$TXN_ROW WHERE t.excluded = 0") suspend fun countedTxnsNow(): List<TxnRow>
     @Query("$TXN_ROW WHERE t.id = :id") fun txn(id: Long): Flow<TxnRow?>
     @Query("SELECT note FROM Txn WHERE id = :id") fun txnNote(id: Long): Flow<String?>
     @Query("$TXN_ROW WHERE t.accountId = :accountId AND t.excluded = 0 ORDER BY t.postedAt DESC") fun accountTxns(accountId: Long): Flow<List<TxnRow>>
@@ -313,7 +315,7 @@ interface PassbookDao {
     @Query("SELECT * FROM RawRecord WHERE txnId = :id ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
 
     /** The same rule as `TxnRow.needsAttention`: no category, kept for the owner to check, or no payee on anything but an own transfer. Home's count and the filtered list must agree. */
-    @Query("SELECT COUNT(*) FROM Txn WHERE excluded = 0 AND (categoryId IS NULL OR categorySource = 'check' OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you') AND categoryId != ${Seed.OWN_TRANSFER}))") fun attentionCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM Txn WHERE excluded = 0 AND (categoryId IS NULL OR categorySource = 'check' OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you', 'routine') AND categoryId != ${Seed.OWN_TRANSFER}))") fun attentionCount(): Flow<Int>
     @Query("SELECT MAX(postedAt) FROM Txn") fun latestTxnAt(): Flow<Long?>
     @Query("SELECT COUNT(*) FROM Account WHERE countInSpend = 1") fun countedAccounts(): Flow<Int>
 
@@ -346,7 +348,8 @@ interface PassbookDao {
     /**
      * Rules never touch amounts or own transfers; they set the display name and category only. A transaction kept for the owner
      * to check (`check`) stays in the review queue under any rule but the owner's own: the doubt is about that one payment.
-     * A refund matched to its payment (`refund`) is changed only by the owner's own rule: the money has said what it is.
+     * A refund matched to its payment (`refund`) is changed only by the owner's own rule: the money has said what it is. So is a row a
+     * routine filed (`routine`, [Routines]): a routine outranks every automatic rule, and only the owner's own word outranks it.
      */
     @Query("""
         UPDATE Txn SET
@@ -355,7 +358,7 @@ interface PassbookDao {
           categorySource = (SELECT CASE WHEN Txn.categorySource = 'check' AND p.origin != 'you' THEN 'check' ELSE p.origin END FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw))
         WHERE payeeRaw IS NOT NULL AND (categorySource IS NULL OR categorySource != 'transfer')
           AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.key = (CASE WHEN Txn.amountMinor < 0 THEN 'out|' ELSE 'in|' END) || lower(Txn.payeeRaw)
-            AND (COALESCE(Txn.categorySource, '') != 'refund' OR p.origin = 'you'))
+            AND (COALESCE(Txn.categorySource, '') NOT IN ('refund', 'routine') OR p.origin = 'you'))
     """)
     suspend fun applyRules()
 
