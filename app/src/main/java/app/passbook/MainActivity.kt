@@ -190,7 +190,8 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         app.passbook.sync.SyncStart.load(this)
         app.passbook.sync.GmailAccounts.ask = ::addGmailAccount
-        hasKey = secrets.geminiKey != null
+        // Reading the key means a Keystore decrypt; only the Sources and Reader pages need the answer, so it does not hold up the first frame.
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { val has = secrets.geminiKey != null; kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { hasKey = has } }
         setContent {
             val gmail by SyncState.gmail.collectAsState()
             val reader by SyncState.reader.collectAsState()
