@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -266,11 +267,18 @@ internal fun SourcesHeroBlock(h: SourcesHero.State, info: List<String>, onAction
     val calm = reducedMotion()
     PageHero("Gmail", Modifier.animateContentSize(PbMotion.spatial()), trailing = { InfoButton("Gmail", info) }, below = {
         val attention = h.tone == SourcesHero.Tone.Attention
-        Row(Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-            // What needs you is marked as Home marks a statement that is off: the amber ring, and the line in amber.
-            if (attention) ProofMark(ProofTone.Off, 18.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f))
-            T(h.caption, PbType.body.copy(textAlign = TextAlign.Center), if (attention) c.stale else c.inkMuted, Modifier.weight(1f, fill = false), maxLines = 3)
+        // What needs you is marked as Home marks a statement that is off: the amber ring, and the line in amber. The ring is set in
+        // the line itself, so when the line wraps it stays beside the first word rather than at the edge.
+        val text = androidx.compose.ui.text.buildAnnotatedString {
+            if (attention) { appendInlineContent("mark", "!"); append(" ") }
+            append(h.caption)
         }
+        val mark = mapOf("mark" to androidx.compose.foundation.text.InlineTextContent(
+            androidx.compose.ui.text.Placeholder(20.sp, 20.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.CenterStart) { ProofMark(ProofTone.Off, 18.dp * LocalDensity.current.fontScale) }
+        })
+        androidx.compose.foundation.text.BasicText(text, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4),
+            style = PbType.body.copy(color = if (attention) c.stale else c.inkMuted, textAlign = TextAlign.Center), maxLines = 3, inlineContent = mark)
         AnimatedVisibility(h.stage != null,
             enter = if (calm) EnterTransition.None else fadeIn(tween(PbMotion.medium)) + expandVertically(PbMotion.spatial()),
             exit = if (calm) ExitTransition.None else fadeOut(tween(PbMotion.medium, delayMillis = PbMotion.medium)) + shrinkVertically(tween(PbMotion.medium, delayMillis = PbMotion.medium))) {
@@ -436,8 +444,10 @@ private fun CoverageLine(r: Coverage.Result, description: String) {
     val c = LocalPb.current
     val from = r.from ?: return; val to = r.to ?: return
     val calm = reducedMotion()
-    val reveal = remember { Animatable(if (calm) 1f else 0f) }
-    LaunchedEffect(Unit) { if (!calm) reveal.animateTo(1f, tween(PbMotion.long * 2, easing = PbMotion.standard)) }
+    // Swept in once: a card scrolled away and back keeps its line drawn.
+    var seen by rememberSaveable { mutableStateOf(false) }
+    val reveal = remember { Animatable(if (calm || seen) 1f else 0f) }
+    LaunchedEffect(Unit) { if (reveal.value < 1f) reveal.animateTo(1f, tween(PbMotion.long * 2, easing = PbMotion.standard)); seen = true }
     val measurer = rememberTextMeasurer()
     val labelStyle = PbType.label.copy(color = c.inkMuted, letterSpacing = 0.02.sp)
     val density = LocalDensity.current

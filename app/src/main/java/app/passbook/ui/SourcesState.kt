@@ -44,7 +44,7 @@ object SourcesHero {
         needsApproval: Boolean, outcome: SyncOutcome?, locked: Int, lastSync: Long?, now: Long, zone: ZoneId = app.passbook.data.MoneyTime.zone,
     ): State {
         if (busy || step != SyncStep.Idle || gmail is GmailStatus.Connecting) return working(step, gmail, reader, phase)
-        if (needsApproval) return State(NEEDS_YOU, "Google asks you to approve read-only access again", Action.Approve, Tone.Attention)
+        if (needsApproval) return State(NEEDS_YOU, "Google asks you to approve access again", Action.Approve, Tone.Attention)
         if (gmail is GmailStatus.Failed) return State(NEEDS_YOU, gmail.what.trimEnd('.'), if (connected) Action.Retry else Action.Connect, Tone.Attention)
         if (outcome != null && !outcome.ok) return State(NEEDS_YOU, "The last sync failed" + (outcome.failure?.takeIf { it.isNotBlank() }?.let { ": ${it.trimEnd('.')}" } ?: ""), Action.Retry, Tone.Attention)
         if (!connected) return State(NOT_CONNECTED, "Connect Gmail to read your bank alerts and statements", Action.Connect, Tone.Calm)
