@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
@@ -46,7 +48,21 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     /** Holdings in [investedMinor] at an older price than today's, and holdings that could not be valued at all and are not in it. */
     val olderPrice: Int = 0, val notValued: Int = 0,
     /** Each known bank balance, each holding's value and each card's debt: the rows the net worth and investments pages list. */
-    val bankParts: List<Long> = listOf(bankMinor), val investedParts: List<Long> = listOf(investedMinor), val owedParts: List<Long> = listOf(owedMinor)) {
+    val bankParts: List<Long> = listOf(bankMinor), val investedParts: List<Long> = listOf(investedMinor), val owedParts: List<Long> = listOf(owedMinor),
+    /** Cards whose debt is not known, and the first account of any kind with no known balance (where the owner can enter one). */
+    val cardsUnknown: Int = 0, val firstUnknownAccount: Long? = null) {
+    /**
+     * No account has a known balance, so there is no figure to show: a total of ₹0 would be read as having nothing. Home says the
+     * balance is not known yet instead, and how to give it one.
+     */
+    val balanceUnknown: Boolean get() = unknown + cardsUnknown > 0 && bankParts.isEmpty() && owedParts.isEmpty() && cardCreditMinor == 0L
+
+    /** Home's three tiles, label and figure. A null figure is not known (accounts there, none with a balance), shown as "—", never ₹0. */
+    fun tiles(): List<Pair<String, Long?>> = listOf(
+        "In bank" to bankShownMinor.takeUnless { bankParts.isEmpty() && unknown > 0 },
+        "Invested" to investedShownMinor,
+        "On cards" to owedShownMinor.takeUnless { owedParts.isEmpty() && cardsUnknown > 0 },
+    )
     /** False until holdings, purchases and prices have all been read once: before that the investments figure is not yet known, and is not shown as nothing. */
     var ready: Boolean = true
     val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
@@ -64,6 +80,8 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     ).joinToString("; ").let { if (it.isEmpty()) "" else " · $it" }
 
     companion object {
+        const val UNKNOWN_TITLE = "Balance not known yet"
+        const val UNKNOWN_WHY = "Your bank's alerts did not state a balance. Enter it once, or add a statement."
         /** What cards say is owed. A card's balance is kept negative while money is owed on it. */
         fun owedMinor(accounts: List<Account>): Long = owedParts(accounts).sum()
         private fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map { maxOf(0L, -it) }
@@ -74,7 +92,8 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
             val banks = accounts.filter { it.kind == "bank" }
             val bank = banks.mapNotNull { it.balanceMinor }
             return NetWorth(bank.sum(), invested.valueMinor, owedMinor(accounts), banks.count { it.balanceMinor == null }, investedFrom, history,
-                cardCreditMinor(accounts), invested.olderPrice, invested.notValued, bank, invested.parts, owedParts(accounts))
+                cardCreditMinor(accounts), invested.olderPrice, invested.notValued, bank, invested.parts, owedParts(accounts),
+                accounts.count { it.kind == "card" && it.balanceMinor == null }, accounts.firstOrNull { (it.kind == "bank" || it.kind == "card") && it.balanceMinor == null }?.id)
         }
     }
 }
@@ -120,13 +139,15 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
 
 /** A figure with its label above, for a strip of supporting numbers. A [tint] puts a small dot of that colour before the label. */
 @Composable
-internal fun Stat(value: Long?, label: String, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null) {
+internal fun Stat(value: Long?, label: String, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null, unknown: Boolean = false) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (tint != null) Box(Modifier.padding(end = 6.dp).width(8.dp).height(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tint))
             T(label, PbType.caption, LocalPb.current.inkMuted, maxLines = 1)
         }
-        PendingAmount(value, PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), Modifier.padding(top = 2.dp), showPaise = false)
+        // Not known is a dash, never ₹0 and never the loading shimmer, which would promise a figure that is not coming.
+        if (unknown) T("—", PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), LocalPb.current.inkMuted, Modifier.padding(top = 2.dp).semantics { contentDescription = "Not known" })
+        else PendingAmount(value, PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), Modifier.padding(top = 2.dp), showPaise = false)
     }
 }
 
@@ -169,13 +190,13 @@ fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, ope
     val tileMin = 104.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), maxItemsInEachRow = 3) {
-        listOf(Triple("In bank", n.bankShownMinor, openBank), Triple("Invested", n.investedShownMinor, openInvest), Triple("On cards", n.owedShownMinor, openCards)).forEachIndexed { i, (label, value, open) ->
+        n.tiles().zip(listOf(openBank, openInvest, openCards)) { (label, value), open -> Triple(label, value, open) }.forEachIndexed { i, (label, value, open) ->
             Column(
                 Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
                     .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = PbSpace.s3),
             ) {
-                Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i])
+                Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i], unknown = value == null)
             }
         }
     }

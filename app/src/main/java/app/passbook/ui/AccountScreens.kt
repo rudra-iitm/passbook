@@ -102,7 +102,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     val provedTo = remember(a, docs) { a?.let { Proof.addsUpTo(it, docs) } }
 
     val missing = rememberMissing(a != null)
-    var correcting by remember { mutableStateOf(false) }
+    var correcting by remember { mutableStateOf(BalanceAsk.take(id)) }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     if (correcting && a != null) {
         var draft by remember { mutableStateOf("") }
@@ -205,3 +205,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     }
 }
 
+/** Home's "Balance not known yet" opens an account with its balance sheet already up: the account to ask for, taken once by that page. */
+internal object BalanceAsk {
+    @Volatile private var pending: Long? = null
+    fun ask(id: Long) { pending = id }
+    fun take(id: Long): Boolean = (pending == id).also { if (it) pending = null }
+}

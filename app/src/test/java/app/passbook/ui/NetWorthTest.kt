@@ -33,4 +33,26 @@ class NetWorthTest {
         assertEquals(110_000L + 210_000L, v.valueMinor)       // the old price is used, not dropped
         assertEquals(1, v.olderPrice); assertEquals(1, v.notValued)
     }
+
+    @Test fun withNoBalanceKnownNothingIsShownAsNothing() {
+        // One bank account whose alerts never stated a balance, and nothing invested.
+        val n = NetWorth.of(listOf(account(1, "bank", null)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
+        assertEquals(true, n.balanceUnknown)
+        assertEquals(listOf(null, 0L, 0L), n.tiles().map { it.second })              // In bank is unknown, not ₹0; nothing invested, no cards
+        assertEquals("Balance not known yet", NetWorth.UNKNOWN_TITLE)
+        assertEquals("Your bank's alerts did not state a balance. Enter it once, or add a statement.", NetWorth.UNKNOWN_WHY)
+        assertEquals(1L, n.firstUnknownAccount)
+    }
+
+    @Test fun oneKnownBalanceIsEnoughForAFigure() {
+        val n = NetWorth.of(listOf(account(1, "bank", null), account(2, "bank", 5_000)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
+        assertEquals(false, n.balanceUnknown)
+        assertEquals(500_000L, n.tiles().first().second)
+    }
+
+    @Test fun aCardWhoseDebtIsUnknownShowsNoFigure() {
+        val n = NetWorth.of(listOf(account(1, "bank", 5_000), account(2, "card", null)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
+        assertEquals(false, n.balanceUnknown)
+        assertEquals(listOf(500_000L, 0L, null), n.tiles().map { it.second })
+    }
 }

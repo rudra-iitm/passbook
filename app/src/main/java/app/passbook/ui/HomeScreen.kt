@@ -215,7 +215,8 @@ fun HomeScreen(
         if (accounts.isEmpty() && !accountsRead) item(key = "networth") { Box(Modifier.fillMaxWidth().height(340.dp)) }
         if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             val n = rememberNetWorth(dao, accounts, allRows)
-            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") })
+            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") },
+                enterBalance = { n.firstUnknownAccount?.let { BalanceAsk.ask(it); openAccount(it) } ?: openNetWorth() })
         } }
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -368,10 +369,19 @@ fun HomeScreen(
  * is nothing to prove yet). The bank-only change that used to sit here is gone: under net worth it read as a change in net worth.
  */
 @Composable
-private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, openProof: () -> Unit, openStatements: () -> Unit) {
+private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, openProof: () -> Unit, openStatements: () -> Unit, enterBalance: () -> Unit = openNetWorth) {
     val c = LocalPb.current
     Column(Modifier.fillMaxWidth().padding(top = PbSpace.s4, bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(
+        // No account has a known balance: a net worth of ₹0 would be false. Say so, why, and open the sheet where the balance is entered.
+        if (n.balanceUnknown) Column(
+            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
+                .clickable(role = Role.Button, onClickLabel = "Enter the balance", onClick = enterBalance).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            T(NetWorth.UNKNOWN_TITLE, PbType.heading.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            T(NetWorth.UNKNOWN_WHY, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 3)
+            T("Enter the balance", PbType.control, c.accent, Modifier.padding(top = PbSpace.s2))
+        } else Column(
             Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
                 .clickable(role = Role.Button, onClickLabel = "Open net worth", onClick = openNetWorth).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2),
             horizontalAlignment = Alignment.CenterHorizontally,
