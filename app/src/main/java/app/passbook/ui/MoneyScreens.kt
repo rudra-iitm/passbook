@@ -241,7 +241,9 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
         var months by remember(g.id) { mutableStateOf(java.time.temporal.ChronoUnit.MONTHS.between(today, g.by).toInt().coerceIn(1, 120).toString()) }
         var account by remember(g.id) { mutableStateOf(g.accountId) }
         var saved by remember(g.id) { mutableStateOf(g.savedMinor?.let { (it / 100).toString() }.orEmpty()) }
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
+        // Opens all the way, so Save is on screen from the start rather than below a half-open sheet.
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink,
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 T("Goal", PbType.section)
                 EntryField(name, { name = it.take(40) }, "What it is for")
@@ -249,7 +251,9 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
                 EntryField(months, { months = it.filter(Char::isDigit).take(3) }, "Months from now", number = true)
                 EntryField(saved, { saved = it.filter(Char::isDigit).take(10) }, "Saved so far (optional)", number = true)
                 T("Leave it empty and Passbook shares your bank balance across your goals, earliest first.", PbType.caption, c.inkMuted)
-                if (banks.size > 1) Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                // Wraps rather than running off the sheet's edge with no sign there is more.
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                if (banks.size > 1) androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     ChoiceChip("All accounts", account == 0L, { account = 0 })
                     banks.take(3).forEach { a -> ChoiceChip(bankOf(a) + " ··" + a.masked, account == a.id, { account = a.id }) }
                 }

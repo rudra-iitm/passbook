@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -141,10 +143,14 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
 @Composable
 fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, openCards: () -> Unit) {
     val c = LocalPb.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+    // Three to a line when they fit. With large text a tile would cut its own name ("On car…"), so they wrap to a second line instead.
+    val tileMin = 104.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), maxItemsInEachRow = 3) {
         listOf(Triple("In bank", n.bankMinor, openBank), Triple("Invested", n.investedMinor, openInvest), Triple("On cards", n.owedMinor, openCards)).forEachIndexed { i, (label, value, open) ->
             Column(
-                Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(c.glass)
+                Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
+                    .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = PbSpace.s3),
             ) {
                 Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i])
@@ -196,7 +202,13 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
             }) { Amount(held?.value ?: n.totalMinor, PbType.amountDisplay, showPaise = false) }
         }
         item(key = "chart") {
-            Card { TrendChart(shown, "Bank balance over time, ${shown.size} points", height = 220.dp, color = c.gain, onSelect = { held = it }) }
+            // The line is the bank side only; investments and cards have no history here. Said above the line, not only in the footnote,
+            // so it is never read as net worth over time.
+            Card {
+                T("Bank balance over time", PbType.cardTitle, c.inkMuted)
+                T("Investments and cards are not in this line", PbType.caption, c.inkFaint, Modifier.padding(bottom = PbSpace.s3))
+                TrendChart(shown, "Bank balance over time, ${shown.size} points", height = 220.dp, color = c.gain, onSelect = { held = it })
+            }
         }
         item(key = "range") {
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween) {

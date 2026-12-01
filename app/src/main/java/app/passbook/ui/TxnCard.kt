@@ -149,7 +149,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.pageSkeleton() {
         Column(Modifier.fillMaxWidth().padding(vertical = PbSpace.s5).clearAndSetSemantics { }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Box(Modifier.size(44.dp).clip(CircleShape).breathe().background(LocalPb.current.surfaceRaised))
             Box(Modifier.width(120.dp).height(12.dp).clip(CircleShape).breathe().background(LocalPb.current.surfaceRaised))
-            Box(Modifier.width(200.dp).height(40.dp).clip(RoundedCornerShape(12.dp)).breathe().background(LocalPb.current.surfaceRaised))
+            Box(Modifier.width(200.dp).height(40.dp).clip(RoundedCornerShape(PbRadius.md)).breathe().background(LocalPb.current.surfaceRaised))
         }
     }
     items(3, key = { "loading-row-$it" }) { TxnCardSkeleton() }

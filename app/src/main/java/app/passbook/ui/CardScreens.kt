@@ -130,7 +130,7 @@ private fun CardsSummary(cards: List<CardView>) {
             Column(Modifier.fillMaxWidth().padding(vertical = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
                 T(pages[i].first, PbType.body, c.inkMuted)
                 val v = pages[i].second
-                if (v != null) Amount(v, PbType.amountHero, Modifier.padding(top = PbSpace.s1))
+                if (v != null) Amount(v, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showPaise = false)
                 else Box(Modifier.height(52.dp).padding(top = PbSpace.s1), contentAlignment = Alignment.Center) { T("Not known yet", PbType.section, c.inkMuted) }
             }
         }
@@ -209,7 +209,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
             // Shaped and proportioned like the card in your wallet, washed in a colour of its own so two cards are told apart.
             val hue = PbData.hueFor(v.account.name, c)
             val face = androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.lerp(c.surface, hue, 0.55f), androidx.compose.ui.graphics.lerp(c.surface, hue, 0.14f)))
-            Box(Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(24.dp)).background(c.surface).background(face).padding(PbSpace.s5)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(PbRadius.lg)).background(c.surface).background(face).padding(PbSpace.s5)) {
                 Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     Logo(Brands.bank(v.account.name), v.account.name, size = 32.dp)
                     T(bankOf(v.account), PbType.bodyStrong, c.ink)
@@ -246,15 +246,15 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                 if (f?.totalDueMinor != null) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s2)
                     @Composable fun line(label: String, value: String) = DetailLine(label, value)
-                    line("Total due", Money.plain(f.totalDueMinor, true))
-                    f.minDueMinor?.let { line("Minimum due", Money.plain(it, true)) }
+                    DetailAmount("Total due", f.totalDueMinor)
+                    f.minDueMinor?.let { DetailAmount("Minimum due", it) }
                     f.dueDate?.let { line("Due date", it.format(dm)) }
                     // The cycle ahead, taken as one month on from the last: an estimate, and labelled as one.
                     f.to?.let { line("Next statement, about", it.plusMonths(1).format(dm)) }
                     f.dueDate?.let { d -> val next = d.plusMonths(1); val days = java.time.temporal.ChronoUnit.DAYS.between(MoneyTime.today(), next)
                         if (days > 0) line("A purchase today would be due about", "${next.format(dm)}, in $days days") }
                     if (f.from != null && f.to != null) line("Statement period", "${f.from.format(dm)} – ${f.to.format(dm)}")
-                    if (v.paidSinceMinor > 0) line("Paid since", Money.plain(v.paidSinceMinor, true))
+                    if (v.paidSinceMinor > 0) DetailAmount("Paid since", v.paidSinceMinor)
                 }
             }
         }

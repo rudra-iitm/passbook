@@ -86,7 +86,7 @@ fun BillDetailScreen(dao: BillsDao, billId: Long, onBack: () -> Unit, openTxn: (
                     Dates.longDate(t.postedAt),
                     caption = "${t.accountName} " + Masked.digits(t.masked) + (BillStates.differenceWords(t.paidMinor - s.bill.expectedAmountMinor)?.let { " · $it" } ?: ""),
                     onClick = { openTxn(t.id) },
-                ) { Amount(t.paidMinor, PbType.bodyStrong) }
+                ) { Amount(t.paidMinor, PbType.figure, showPaise = false) }
             }
         }
 
@@ -124,7 +124,7 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
         Rule()
         Column(Modifier.padding(PbSpace.s4)) {
             Label("Expected amount")
-            Amount(s.bill.expectedAmountMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = s.bill.expectedAmountMinor % 100 != 0L)
+            Amount(s.bill.expectedAmountMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
             if (ignored) T("Not treated as recurring.", PbType.body, c.inkMuted)
             else {
                 T(

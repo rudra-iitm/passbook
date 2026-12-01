@@ -125,7 +125,7 @@ private fun BillsSummary(ui: BillsUi?) {
             when {
                 ui == null -> T("—", PbType.amountHero, c.inkFaint, Modifier.padding(vertical = PbSpace.s2))
                 ui.dueSoon.isEmpty() -> T("No tracked bill due", PbType.section, c.ink, Modifier.padding(vertical = PbSpace.s3))
-                else -> Amount(ui.dueSoonMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = ui.dueSoonMinor % 100 != 0L)
+                else -> Amount(ui.dueSoonMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
             }
             T(when {
                 ui == null -> " "

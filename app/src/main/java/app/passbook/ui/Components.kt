@@ -71,7 +71,7 @@ fun Label(text: String, modifier: Modifier = Modifier) = T(text, PbType.cardTitl
  * smaller and muted. Amounts are always ink; spending is never coloured.
  */
 @Composable
-fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSign: Boolean = false, showPaise: Boolean = true, tint: Color? = null) {
+fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSign: Boolean = false, showPaise: Boolean = true, tint: Color? = null, suffix: String? = null) {
     val c = LocalPb.current
     val muted = SpanStyle(color = tint ?: c.inkMuted, fontWeight = FontWeight.Medium)
     val text = buildAnnotatedString {
@@ -79,9 +79,11 @@ fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSig
         withStyle(muted.copy(fontSize = 0.55.em, baselineShift = BaselineShift(0.55f))) { append("₹") }
         append(Money.groupIndian(if (showPaise) abs(minor) / 100 else Money.rupees(minor)))   // with no paise shown, rounded, not cut
         if (showPaise) withStyle(muted.copy(fontSize = 0.6.em)) { append(".%02d".format(abs(minor) % 100)) }
+        // Words after the figure ("owed", "a month") in the muted colour and the style's own weight, so the digits stay the subject.
+        if (suffix != null) withStyle(SpanStyle(color = tint ?: c.inkMuted, fontWeight = style.fontWeight)) { append(suffix) }
     }
     // A figure that does not fit its slot is drawn smaller, never cut: a clipped amount reads as a different, smaller number.
-    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
+    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) + (suffix ?: "") }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = style.fontSize * 0.5f, maxFontSize = style.fontSize, stepSize = 1.sp))
 }
 
@@ -108,11 +110,12 @@ fun Card(modifier: Modifier = Modifier, padded: Boolean = true, onClick: (() -> 
     // "this whole surface is the button" better than a ripple alone.
     val colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = c.glass, contentColor = c.ink)
     val shape = RoundedCornerShape(PbRadius.lg)
+    val border = if (c.edge.alpha > 0f) androidx.compose.foundation.BorderStroke(1.dp, c.edge) else null
     val inner: @Composable ColumnScope.() -> Unit = { Column(if (padded) Modifier.padding(PbSpace.s4) else Modifier, content = content) }
     if (onClick != null) {
         val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source), shape = shape, colors = colors, interactionSource = source, content = inner)
-    } else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
+        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source), shape = shape, colors = colors, border = border, interactionSource = source, content = inner)
+    } else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, border = border, content = inner)
 }
 
 /** Shrinks a surface a touch while it is held and springs it back on release. Skipped when the phone asks for less motion. */
@@ -435,12 +438,15 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 @Composable
 fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
     val c = LocalPb.current
+    // A light tick under the finger when a chip is chosen. Review files a row with one of these, so filing ticks too.
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val tap: () -> Unit = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onClick() }
     if (leading != null) {
         // With a mark in front, the chip is laid out here rather than by Material's chip, whose icon slot is sized for an 18dp glyph
         // and sets a larger mark off-centre. The mark sits a little in from the rounded end and the name is centred on it.
         val fill = androidx.compose.animation.animateColorAsState(if (selected) c.ink else c.surfaceRaised, PbMotion.effects(), label = "chip-fill").value
         Row(
-            modifier.height(44.dp).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(start = 8.dp, end = 16.dp),
+            modifier.height(44.dp).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             leading()
@@ -449,7 +455,7 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         return
     }
     androidx.compose.material3.FilterChip(
-        selected = selected, onClick = onClick, modifier = modifier.heightIn(min = 36.dp), shape = CircleShape, border = null,
+        selected = selected, onClick = tap, modifier = modifier.heightIn(min = 36.dp), shape = CircleShape, border = null,
         label = { androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp)) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             containerColor = c.surfaceRaised, labelColor = c.ink, selectedContainerColor = c.ink, selectedLabelColor = c.bg,
@@ -570,6 +576,16 @@ fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.c
 }
 
 /** One fact on a detail page: what it is on the left in plain words, its value on the right, and a copy button when [copy] is given. */
+/** A [DetailLine] whose value is money: whole rupees, set like every other figure. */
+@Composable
+fun DetailAmount(label: String, minor: Long) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
+        Amount(minor, PbType.figure, showPaise = false)
+    }
+}
+
 @Composable
 fun DetailLine(label: String, value: String, copy: String? = null, valueColor: Color? = null) {
     val c = LocalPb.current

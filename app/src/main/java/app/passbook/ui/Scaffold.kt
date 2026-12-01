@@ -1,6 +1,7 @@
 package app.passbook.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -111,7 +112,9 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
     val barWidth = minOf(348.dp, (config.screenWidthDp - 32).dp)
     val wide = barWidth - inset * 2 - pill * (Tab.entries.size - 1) - gap * (Tab.entries.size - 1)
     Row(
-        (if (named) modifier.width(barWidth) else modifier).clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
+        (if (named) modifier.width(barWidth) else modifier)
+            .then(if (c.barShadow.alpha > 0f) Modifier.shadow(16.dp, CircleShape, ambientColor = c.barShadow, spotColor = c.barShadow) else Modifier)
+            .clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(if (c.edge.alpha > 0f) c.edge else c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
             .padding(6.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {

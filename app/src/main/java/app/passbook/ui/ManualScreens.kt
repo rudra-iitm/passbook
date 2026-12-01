@@ -9,6 +9,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -159,6 +168,10 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
     val where = choices.firstOrNull { it.label == whereLabel } ?: ManualForm.Where.Cash
     val date = LocalDate.ofEpochDay(day)
     val problem = ManualForm.problem(amount, payee, date, today)
+    // Each problem is said under the field it is about, once Save has been tried.
+    val amountProblem = problem.takeIf { tried && (amount.isBlank() || Money.parse(amount) == null) }
+    val payeeProblem = problem.takeIf { tried && amountProblem == null && payee.isBlank() }
+    val dateProblem = problem.takeIf { tried && amountProblem == null && payeeProblem == null && it != null }
 
     fun save() {
         tried = true
@@ -194,14 +207,20 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
                 ChoiceChip("Money in", !outgoing, { if (outgoing) { outgoing = false; categoryId = null } })
             }
         }
+        // The amount is what the entry is about, so it is the hero: large, centred, set like every other figure.
+        item(key = "amount") { AmountEntry(amount, { amount = it.take(14) }, amountProblem) }
         item(key = "what") {
             Card {
-                EntryField(amount, { amount = it.take(14) }, "Amount in rupees", number = true)
-                Gap(PbSpace.s3)
                 EntryField(payee, { payee = it.take(60) }, if (outgoing) "Paid to" else "Received from")
+                if (payeeProblem != null) FieldProblem(payeeProblem)
             }
         }
-        item(key = "date") { DateRow("Date", date, { day = it.toEpochDay() }, upTo = today) }
+        item(key = "date") {
+            Column {
+                DateRow("Date", date, { day = it.toEpochDay() }, upTo = today)
+                if (dateProblem != null) FieldProblem(dateProblem, Modifier.padding(horizontal = PbSpace.s4))
+            }
+        }
         item(key = "where") {
             Card {
                 Label(if (outgoing) "Paid from" else "Received in")
@@ -232,8 +251,8 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
             }
         }
         item(key = "note") { Card { EntryField(note, { note = it.take(200) }, "Note (optional)") } }
-        // The reason sits beside the button that was pressed, not at the top of a form that has scrolled away.
-        if (tried && problem != null) item(key = "problem") { Banner("Not saved yet.", problem, PillTone.Error) }
+        // Each reason is said under its own field; beside the button, only that nothing was saved, in case the field has scrolled away.
+        if (tried && problem != null) item(key = "problem") { T("Not saved yet. " + problem, PbType.caption, c.loss, Modifier.padding(horizontal = PbSpace.s1)) }
         item(key = "save") { PrimaryButton(if (saving) "Saving" else if (editId == null) "Save transaction" else "Save changes", ::save, enabled = !saving, loading = saving) }
         if (editId != null) item(key = "delete") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { QuietButton("Delete this transaction", { confirmDelete = true }, enabled = !saving, danger = true) } }
     }
@@ -285,4 +304,46 @@ fun ManualBillScreen(billsDao: BillsDao, onDone: () -> Unit) {
             }, enabled = !saving, loading = saving)
         }
     }
+}
+
+
+/** The amount of a typed-in entry, as the page's hero: a large centred figure with the rupee sign set small before it, like [Amount]. */
+@Composable
+private fun AmountEntry(value: String, onChange: (String) -> Unit, problem: String?) {
+    val c = LocalPb.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val style = PbType.amountHero.copy(color = c.ink, fontFeatureSettings = "tnum")
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Type the amount") { focus.requestFocus() }
+            .padding(vertical = PbSpace.s3),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        T("Amount", PbType.control, c.inkMuted)
+        androidx.compose.foundation.text.BasicTextField(
+            value, onChange, singleLine = true, textStyle = style, cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Amount in rupees" },
+            decorationBox = { field ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    T("₹", style.copy(fontSize = style.fontSize * 0.55f), if (problem != null) c.loss else c.inkMuted, Modifier.padding(top = 6.dp, end = 2.dp))
+                    androidx.compose.foundation.layout.Box(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
+                        if (value.isEmpty()) T("0", style, c.inkFaint)
+                        field()
+                    }
+                }
+            },
+        )
+        // Underlines the figure the way a field is underlined, so it reads as something to type into; the error colour when wrong.
+        androidx.compose.foundation.layout.Box(Modifier.padding(top = PbSpace.s1).width(160.dp).height(2.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (problem != null) c.loss else c.borderControl.copy(alpha = 0.5f)))
+        if (problem != null) FieldProblem(problem, Modifier.padding(top = PbSpace.s2), centred = true)
+    }
+}
+
+/** What is wrong with one field, said directly beneath it. */
+@Composable
+private fun FieldProblem(text: String, modifier: Modifier = Modifier, centred: Boolean = false) {
+    val c = LocalPb.current
+    androidx.compose.foundation.text.BasicText(text, modifier.padding(top = PbSpace.s2).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+        PbType.caption.copy(color = c.loss, textAlign = if (centred) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start))
 }

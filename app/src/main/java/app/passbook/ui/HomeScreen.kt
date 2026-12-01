@@ -89,8 +89,9 @@ private fun historyNote(earliestMs: Long?, period: Period, now: YearMonth): Stri
 @Composable
 private fun PeriodChips(selected: Period, onSelect: (Period) -> Unit) {
     // Material 3 single-select: one chip is always selected, and the group is announced as a set of exclusive choices.
-    // Scrolls sideways rather than cutting the last chip off when the text is large or the screen narrow.
-    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+    // Wraps to a second line rather than cutting the last chip off when the text is large or the screen narrow.
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         Period.entries.forEach { p -> ChoiceChip(p.chip, selected = p == selected, onClick = { onSelect(p) }) }
     }
 }
@@ -301,7 +302,7 @@ fun HomeScreen(
                                 Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(if (r.name == null) c.inkFaint else shades[i]))
                                 T(r.name ?: "Uncategorised", PbType.body, if (r.name == null) c.inkMuted else c.ink, Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
                                 T("${Math.round(r.totalMinor * 100f / total)}%", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, Modifier.padding(end = PbSpace.s3), maxLines = 1)
-                                T(Money.plain(r.totalMinor), PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
+                                Amount(r.totalMinor, PbType.figure, showPaise = false)
                             }
                         }
                     }
@@ -393,31 +394,41 @@ private fun DemoBanner(onLeave: () -> Unit) {
     }
 }
 
-/** The first page of a new install: what Passbook does, what it touches, and the ways to begin. */
+/**
+ * The first page of a new install. It leads with what makes Passbook different, shown rather than claimed: one statement set out
+ * as a sum, on sample numbers, that comes out to the closing balance. Then the way in, then the ways to look first.
+ * Fits one screen at normal text size; with large text it scrolls with the page.
+ */
 @Composable
 private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Unit) {
     val c = LocalPb.current
     Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s1)) {
-        Gap(PbSpace.s4)
-        PassbookMark(64.dp)
-        Gap(PbSpace.s5)
-        T("Your money, read from your own inbox.", PbType.titleRoot)
         Gap(PbSpace.s3)
-        T("Your banks already email you every payment and statement. Passbook reads those and keeps one ledger of it all, on this phone.", PbType.lead, c.inkMuted)
-        Gap(PbSpace.s5)
-        // The way in comes before the reassurances: on a real phone the three points below pushed this button under the bottom bar.
-        PrimaryButton("Connect Gmail", onConnect)
-        Gap(PbSpace.s6)
-        listOf(
-            Triple(Glyph.Mail, "Reads bank mail only", "Read-only access, and only messages from your banks and Groww. Nothing is sent, moved or deleted."),
-            Triple(Glyph.Doc, "Checked against statements", "Every amount must be printed in the email or statement it came from, and statements must add up."),
-            Triple(Glyph.Bank, "Stays on this phone", "No account, no server. Your ledger lives here and in the backups you choose to make."),
-        ).forEach { (glyph, title, text) ->
-            Row(Modifier.padding(bottom = PbSpace.s5), horizontalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) { LineIcon(glyph, c.ink, 20.dp) }
-                Column(Modifier.weight(1f)) { T(title, PbType.bodyStrong); T(text, PbType.body, c.inkMuted) }
+        T("Every rupee, checked against your bank's own statement.", PbType.titleRoot)
+        Gap(PbSpace.s2)
+        T("Passbook reads the alerts and statements your banks already email you, and keeps one ledger of it all on this phone.", PbType.body, c.inkMuted)
+        Gap(PbSpace.s4)
+        // The worked sum: the same layout as a statement on the proof page, on figures that are plainly an example.
+        Card {
+            T("A sample bank statement, October", PbType.cardTitle, c.inkMuted, maxLines = 2)
+            Gap(PbSpace.s2)
+            SumLine("Opening balance", "", 1_20_500_00L, paise = false)
+            SumLine("Money in", "+", 86_000_00L, paise = false)
+            SumLine("Money out", "−", 64_182_00L, paise = false)
+            Rule(Modifier.padding(vertical = PbSpace.s1))
+            SumLine("Closing balance", "=", 1_42_318_00L, strong = true, paise = false)
+            Gap(PbSpace.s2)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                ProofMark(ProofTone.Ok, 18.dp)
+                T("Matches the statement, to the rupee", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.gain)
             }
         }
+        Gap(PbSpace.s5)
+        PrimaryButton("Connect Gmail", onConnect)
+        Gap(PbSpace.s2)
+        T("Read-only, and only mail from your banks. Nothing is sent, moved or deleted, and there is no server.", PbType.caption, c.inkMuted,
+            Modifier.fillMaxWidth().padding(horizontal = PbSpace.s2))
+        Gap(PbSpace.s2)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             QuietButton("Look around with sample data", onSample)
         }
