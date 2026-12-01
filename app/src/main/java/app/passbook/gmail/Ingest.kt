@@ -82,7 +82,7 @@ object Ingest {
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
         val doubtful = HashSet<Readers.BankTxn>()   // a model's reading whose direction the email's own words do not bear out
         val fundDay = HashMap<Readers.FundBuy, String?>()   // the allotment day a fund purchase's reading gives, if any
-        val read = dao.allReadings().mapNotNull { stored ->
+        val readings = dao.allReadings().mapNotNull { stored ->
             val e = byId[stored.emailId] ?: return@mapNotNull null
             // Where the rules read the same email as a payment, they settle the money ([app.passbook.ai.Verify.settle]), here in memory
             // only: the stored reading is left as its reader gave it. agreesWithRules is null only when the rules read nothing there.
@@ -105,7 +105,15 @@ object Ingest {
                 else -> null
             }
             reading?.takeIf { from == null || it !is Readers.BankTxn || it.day >= from }?.let { Triple(e, it, anchor) }
-        }.sortedBy { it.first.receivedAt }
+        }
+        // A bank that prints the balance on every alert (Canara) gives two facts in one email: the payment, stored as its reading, and
+        // the balance after it, read again from the email here ([Readers.alertBalance]). It is taken only beside a payment kept above.
+        val alertBalances = readings.mapNotNull { (e, r, anchor) ->
+            if (r !is Readers.BankTxn || !Readers.exact(e.sender)) return@mapNotNull null
+            val b = Readers.alertBalance(e.sender, e.subject, e.body) ?: return@mapNotNull null
+            Triple(e, b.copy(institution = bank(e.sender, null, "bank") ?: return@mapNotNull null) as Readers.Reading, anchor)
+        }
+        val read = (readings + alertBalances).sortedBy { it.first.receivedAt }
         if (read.isEmpty()) return null
 
         // Accounts are discovered from the emails that name them.

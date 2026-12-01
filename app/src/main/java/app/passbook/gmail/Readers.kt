@@ -66,6 +66,8 @@ object Readers {
         val institution: String, val accountKind: String, val last4: String, val amountMinor: Long,
         val at: Long?, val day: LocalDate, val payee: String?, val handle: String?, val mode: String, val reference: String?,
         override val source: String,
+        /** The balance the alert itself states, after this payment. Only a reader for a bank whose alerts print one sets it. */
+        val balanceMinor: Long? = null,
     ) : Reading
 
     data class Balance(val institution: String, val last4: String, val balanceMinor: Long, val day: LocalDate, override val source: String) : Reading
@@ -75,13 +77,21 @@ object Readers {
     fun read(sender: String, subject: String, body: String): Reading? {
         val text = body.replace(Regex("[\\s\\u00A0\\u200B\\u200C\\uFEFF]+"), " ").trim()
         // Who sent it is decided by the full sender domain; mail that only mentions a bank in its address is not read at all.
-        val r = when (val who = Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); null -> null; else -> general(who, text) }
+        val r = when (val who = Institutions.of(sender)) { "Axis Bank" -> axis(text); "HDFC Bank" -> hdfc(text); "Groww" -> groww(subject, text); "Canara Bank" -> canara(text); null -> null; else -> general(who, text) }
         // A payment the bank refused moved no money, however much of a normal alert's wording it shares.
         return if (r is BankTxn && refused("$subject $text")) null else r
     }
 
     /** True when a reader written for this sender's own wording reads its mail; false when only the cautious [general] reader does. */
-    fun exact(sender: String): Boolean = Institutions.of(sender).let { it == "Axis Bank" || it == "HDFC Bank" || it == "Groww" }
+    fun exact(sender: String): Boolean = Institutions.of(sender).let { it == "Axis Bank" || it == "HDFC Bank" || it == "Groww" || it == "Canara Bank" }
+
+    /**
+     * The balance an alert states alongside its payment (Canara prints "Total Available Balance" on every one), as of that alert and
+     * after its payment. One email is stored as one reading, a payment; the balance is not stored but read again from the email each
+     * time the ledger is built, so no new column is needed. Null when the alert states none.
+     */
+    fun alertBalance(sender: String, subject: String, body: String): Balance? =
+        (runCatching { read(sender, subject, body) }.getOrNull() as? BankTxn)?.let { t -> t.balanceMinor?.let { Balance(t.institution, t.last4, it, t.day, t.source) } }
 
     private val refusedWords = Regex("(?i)\\b(?:transaction|txn|payment|purchase|request|card)\\b(?:[^.]|\\.(?=[0-9])){0,120}?\\b(?:has been|have been|was|is|got|has)\\s+(?:declined|failed|unsuccessful|not successful|rejected)\\b" +
         "|\\bcould not be (?:processed|completed)\\b|\\b(?:transaction|txn|payment) (?:declined|failed|unsuccessful)\\b|\\b(?:payment|transaction) of (?:Rs\\.?|INR|₹)\\s*[0-9][0-9,.]* (?:to|at) [^.]{1,60}? failed\\b")
@@ -149,6 +159,44 @@ object Readers {
         val mode = when { Regex("(?i)\\bUPI\\b").containsMatchIn(near) -> "UPI"; Regex("(?i)\\bATM\\b").containsMatchIn(near) -> "ATM"; card -> "CARD"; else -> "OTHER" }
         return BankTxn(if (card && !institution.endsWith("Card")) "$institution Card" else institution, if (card) "card" else "bank", last4, signed(amount, out), null, day, null, null, mode,
             anyRef.find(near)?.groupValues?.get(1), near.trim())
+    }
+
+    // ---- Canara Bank ----
+
+    private const val INR = """INR\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
+    private const val CDATE = """(\d{2}/\d{2}/(?:\d{4}|\d{2}))"""
+    private const val CBAL = """\.? ?Total Avail(?:able|\.)? ?bal(?:ance)?\.? $INR"""
+    /** "An amount of INR 500.00 has been DEBITED to your account XXX148 on 05/11/2026. Total Avail.bal INR ...": no payee, no reference. */
+    private val canaraPlain = Regex("""(?i)An amount of $INR has been (DEBITED|CREDITED) (?:to|from|in) your account X*(\d{3,6}) on $CDATE([^.]{0,40}?)$CBAL""")
+    /** "... DEBITED on 01/12/26 from your account XXX148 to RAVI SO KU with UPI Ref No.:320434926234. Total Available Balance INR ..." */
+    private val canaraNamed = Regex("""(?i)An amount of $INR has been (DEBITED|CREDITED) on $CDATE (?:from|to) your account X*(\d{3,6}) (?:to|from) (.{1,60}?) with (?:(UPI|IMPS|NEFT|RTGS) )?Ref(?:erence)? No\.?\s*:?\s*([A-Za-z0-9]{6,22})$CBAL""")
+    /** "... credited to XXX148 on 01/12/2026 towards NEFT by Sender ACME, IFSC ..., Sender A/c XXXX5837, ..., UTR HDFCH01441428993, Total Avail. Bal INR ...". */
+    private val canaraIncoming = Regex("""(?i)An amount of $INR has been credited to X*(\d{3,6}) on $CDATE towards (NEFT|RTGS|IMPS) by (?:Sender )?(.{1,80}?), IFSC [A-Z0-9]+,.{0,200}?UTR(?: No\.?)?\s*:?\s*([A-Za-z0-9]{6,30}),$CBAL""")
+    private val slashDate4 = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+    private val slashDate2 = DateTimeFormatter.ofPattern("dd/MM/yy")
+    private fun slashDay(d: String): LocalDate = LocalDate.parse(d, if (d.length == 10) slashDate4 else slashDate2)
+
+    /**
+     * Canara Bank. Its plainest alert says "DEBITED to your account": the verb decides, not the preposition. Only the payment's own
+     * sentence can make it a cash withdrawal; the subject ("ATM/IMPS/UPI Transaction Alert") names three kinds at once and the small
+     * print speaks of ATM PINs. The sender of an incoming NEFT is printed with their own account number, which is never this account.
+     */
+    private fun canara(t: String): Reading? {
+        canaraNamed.find(t)?.let { m ->
+            val (amt, dir, d, last4, who, mode, ref, bal) = m.destructured
+            val out = dir.equals("DEBITED", true)
+            return BankTxn("Canara Bank", "bank", last4, signed(amt, out), null, slashDay(d), tidy(who), null, mode.uppercase().ifEmpty { "OTHER" }, ref, m.value.trim(), minor(bal))
+        }
+        canaraIncoming.find(t)?.let { m ->
+            val (amt, last4, d, mode, who, utr, bal) = m.destructured
+            return BankTxn("Canara Bank", "bank", last4, signed(amt, false), null, slashDay(d), tidy(who), null, mode.uppercase(), utr, m.value.trim(), minor(bal))
+        }
+        canaraPlain.find(t)?.let { m ->
+            val (amt, dir, last4, d, rest, bal) = m.destructured
+            val mode = if (Regex("(?i)\\bATM\\b").containsMatchIn(rest)) "ATM" else "OTHER"
+            return BankTxn("Canara Bank", "bank", last4, signed(amt, dir.equals("DEBITED", true)), null, slashDay(d), null, null, mode, null, m.value.trim(), minor(bal))
+        }
+        return null
     }
 
     // ---- Axis Bank ----
