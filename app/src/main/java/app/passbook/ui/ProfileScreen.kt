@@ -192,8 +192,9 @@ fun ProfileScreen(
         }
         group("Safekeeping") {
             SettingRow(Glyph.Archive, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
-            SettingRow(Glyph.Copy, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments)
-            SettingRow(Glyph.Trash, "Delete all my data", "", { sheet = "wipe" }, last = true)
+            SettingRow(Glyph.Copy, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last = host.demo)
+            // Not offered while sample data is open: it would delete the real data kept beside the sample, which is not on screen.
+            if (!host.demo) SettingRow(Glyph.Trash, "Delete all my data", "", { sheet = "wipe" }, last = true)
         }
         group("App") {
             SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
@@ -232,7 +233,7 @@ fun ProfileScreen(
                     T("This phone has no screen lock. Set a PIN, pattern or fingerprint in the phone's settings first; Passbook uses that and keeps no password of its own.", PbType.body, c.inkMuted)
                     PrimaryButton("OK", { sheet = null })
                 }
-                "wipe" -> {
+                "wipe" -> if (!host.demo) {
                     // Two steps: the sheet says what goes, and the button works only once the word is typed.
                     var typed by remember { mutableStateOf("") }
                     var wiping by remember { mutableStateOf(false) }
