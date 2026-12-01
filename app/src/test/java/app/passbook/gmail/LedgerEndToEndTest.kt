@@ -362,6 +362,18 @@ class LedgerEndToEndTest {
         assertEquals(3_750_000L - 64_000L, a.balanceMinor); assertEquals("alert email plus 1 alert since", a.balanceSource)
     }
 
+    @Test fun aPaymentPrintedAsLaterThanTheBalanceEmailOnTheSameDayIsTakenOff() = runBlocking {
+        // The balance email arrived at 09:00, so the balance is no later than that; a payment whose own alert prints 18:00 came after it.
+        val d = LocalDate.of(2026, 11, 2)
+        hdfc(d.atTime(9, 0).atZone(zone).toInstant().toEpochMilli(), "The available balance in your account ending XX4321 is Rs. INR 37,500.00 as of 02-NOV-26. The balance")
+        val six = d.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+        db.dao().insertEmails(listOf(Email(id = "late", sender = "alerts@hdfcbank.bank.in", senderName = "HDFC Bank", subject = "Alert", receivedAt = six + 60_000, body = "INR 900 was debited from your account at 18:00.", hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
+        db.dao().insertReadings(listOf(EmailReading("late", "cloud", "txn", "HDFC Bank", "bank", "4321", -90_000, d.toString(), six, "Corner Depot", "Corner Depot", "UPI", null, "Groceries", source = "INR 900 Corner Depot")))
+        rebuild()
+        val a = db.dao().accounts().first().single()
+        assertEquals(3_750_000L - 90_000L, a.balanceMinor); assertEquals("alert email plus 1 alert since", a.balanceSource)
+    }
+
     @Test fun aRefusedPaymentReadBeforeTheCheckExistedIsLeftOut() = runBlocking {
         // Stored by an older version of the app, which took the cloud's word that this was a payment.
         alert(12, -1_500, "Amazon", "Shopping", body = "Dear Customer, your transaction of INR 1,500.00 on ICICI Bank Credit Card XX4821 at AMAZON on 12-03-2026 has been declined due to incorrect PIN.")

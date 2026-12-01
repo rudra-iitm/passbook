@@ -344,11 +344,13 @@ object Ingest {
         // arrived says nothing about when its payment was made (a payment at 08:50 can be announced at 09:05, after a 09:00 balance
         // that already counts it), so only the day decides: a payment on a later day is after the balance; one on the same day is
         // taken to be inside it, since banks print no time on a balance. Adding it twice would be worse than adding it a day late.
-        for ((id, _) in alertAt) {
+        // One same-day case is certain: the balance is no later than its own email, so a payment whose alert prints a time after
+        // that email arrived was made after the balance.
+        for ((id, at) in alertAt) {
             val a = accounts.getValue(id)
             if (a.balanceSource != "alert email") continue
             val day = alertDay.getValue(id)
-            val since = pending.filter { it.accountId == id && it.reading.day > day }.ifEmpty { continue }
+            val since = pending.filter { it.accountId == id && (it.reading.day > day || it.reading.day == day && (it.reading.at ?: 0L) > at) }.ifEmpty { continue }
             accounts[id] = a.copy(balanceMinor = a.balanceMinor!! + since.sumOf { it.reading.amountMinor }, balanceAsOf = since.maxOf { it.postedAt },
                 balanceSource = "alert email plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
         }
