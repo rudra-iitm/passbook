@@ -4,7 +4,7 @@ Single source of truth for the transformation work. Read this first in a new ses
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
 The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
 
-Last updated: 1 Dec 2026, after design batch 2, refunds, fund buys and widget lock were merged; QA pass running.
+Last updated: 1 Dec 2026, end of session 1: QA pass done and its defects fixed.
 
 ## Current phase
 
@@ -14,18 +14,19 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 |---|---|
 | P0 financial correctness, security, build | Done in code and unit-tested, with the open risks listed below. Not yet run against a real ledger |
 | P1 core experience, design system, performance | Design batches 1 and 2 merged. Startup measured; baseline profile not done |
-| P2 polish | Batch 2 covered most audit P2s; QA pass on the emulator in progress |
+| P2 polish | Batch 2 covered most audit P2s; QA pass done (no crashes; 2 wrong-money, 4 broken, 9 unpolished found; all but four minor ones fixed) |
 | P3 intelligence | Refund netting and fund-buy counting done. Stable ids still a design |
 | P4 launch | Drafts written; Android 16 target done; the rest waits on the owner (signing key, Google verification, testers) |
 
 ## Next actions, in order
 
-1. Act on the QA report (P0 and P1 first).
-2. Home shows the cash-flow card first and the net worth hero pops in a moment later: reserve the hero's space while loading.
-3. Baseline profile and a macrobenchmark module; measure on a real phone.
-4. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
-5. Toolchain: AGP 9.x, compileSdk 37, Material3 1.5.0 stable, current Compose BOM.
-6. Owner-only launch steps in `docs/launch/PLAY_CONSOLE.md`.
+1. Run this build against a copy of a real ledger (owner only: real data never left the phone this session) and compare totals before and after; the database copy taken before the first rebuild is the way back.
+2. Baseline profile and a macrobenchmark module; measure startup on a real phone. Debug build on the loaded emulator took 16 s to first frame once; the shrunk build about 2 s.
+3. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
+4. QA leftovers: ±₹1 between net worth and its rounded parts; Home's net cash flow leaves out money invested; a one-point chart on the 1st of a month; black window for 2–3 s after rotation; sample mode started by the adb flag is lost on process death (entering it from the welcome page is kept).
+5. An unmatched credit filed as "Refund" counts as money in (category kind "income"). Decide whether that is wanted.
+6. Toolchain: AGP 9.x, compileSdk 37, Material3 1.5.0 stable, current Compose BOM.
+7. Owner-only launch steps in `docs/launch/PLAY_CONSOLE.md`.
 
 ## Environment facts
 
@@ -126,6 +127,10 @@ Batch 2, merged (9 commits): figures through `Amount()` with tabular numerals, p
 
 Left from the audit: Home "Invested" tile shows ₹0 for a moment while loading; the bank-change pill on Net worth is drawn in the loss colour; Goals empty state uses the chart glyph; Transactions filter is an outlined segmented button; holding detail screen does not exist; tabular numerals were checked on Home's category column only.
 
+## QA pass (emulator, sample data only)
+
+Covered every tab and page, number consistency between Home and each detail page, add/edit/undo/delete flows, back, rotation, 1.5× text, light theme, process death, airplane mode. No crash or ANR in the log. Fixed afterwards: yearly "regular money" figures (were amount × 365 ÷ gap; now a named cadence × count, irregular gaps not annualised); sample data now follows the refund rule; a page left under the Home tab after jumping to another tab; fields and Save hidden by the keyboard; Undo of a category change now restores the earlier state exactly and cannot race the change; card label, month header at large text, Accounts total; Home no longer shows net worth before investments are read. App lock could not be exercised (the emulator has no screen lock).
+
 ## Performance
 
 - Shrunk `perf` APK 15.9 MB; debug 80.4 MB.
@@ -161,3 +166,4 @@ Left from the audit: Home "Invested" tile shows ₹0 for a moment while loading;
 | 1 Dec | After round 2, run by the lead | 404 tests, 2 skipped, 0 failures; debug and shrunk builds succeed |
 | 1 Dec | After the same-day balance refinement and moving the key read off the main thread | 405 tests, 2 skipped, 0 failures; both builds succeed |
 | 1 Dec | After refunds, fund buys, widget lock, holdings correction and design batch 2 merged | 431 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home and first-run page seen on the emulator |
+| 1 Dec | After the QA fixes and the Home loading change | 447 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home seen in sample data, no crash in the log |

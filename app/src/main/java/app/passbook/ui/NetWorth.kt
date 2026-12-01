@@ -45,6 +45,8 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     val cardCreditMinor: Long = 0,
     /** Holdings in [investedMinor] at an older price than today's, and holdings that could not be valued at all and are not in it. */
     val olderPrice: Int = 0, val notValued: Int = 0) {
+    /** False until holdings, purchases and prices have all been read once: before that the investments figure is not yet known, and is not shown as nothing. */
+    var ready: Boolean = true
     val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
     /** Said next to the investments figure whenever it is not all at today's price, so a smaller number is never silent. */
     fun priceNote(): String = listOfNotNull(
@@ -79,12 +81,16 @@ class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: In
 fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRow>): NetWorth {
     val host = LocalContext.current.applicationContext as PassbookApp
     val sdao = remember(host) { host.statements.dao() }
-    val held by remember(sdao) { sdao.latestHoldings() }.collectAsStateWithLifecycle(emptyList())
+    val heldRead by remember(sdao) { sdao.latestHoldings() }.collectAsStateWithLifecycle<List<app.passbook.statements.Holding>?>(null)
+    val held = heldRead.orEmpty()
     val heldDoc by remember(sdao) { sdao.latestHoldingsDoc() }.collectAsStateWithLifecycle(null)
-    val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
-    val prices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle(emptyList())
+    val buysRead by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle<List<app.passbook.data.FundBuy>?>(null)
+    val buys = buysRead.orEmpty()
+    val pricesRead by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle<List<app.passbook.prices.FundPrice>?>(null)
+    val prices = pricesRead.orEmpty()
     val entered by HeldValues.all.collectAsStateWithLifecycle()
-    return remember(accounts, rows, held, heldDoc, buys, prices, entered) {
+    val ready = heldRead != null && buysRead != null && pricesRead != null
+    return remember(accounts, rows, held, heldDoc, buys, prices, entered, ready) {
         val banks = accounts.filter { it.kind == "bank" }
         val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val since = BoughtSince.of(buys, asOn, prices, MoneyTime.today(), held)
@@ -93,7 +99,7 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
             InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, v.count { !it.live && !it.yours }, 0) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
         else InvestedValue.of(app.passbook.prices.Valuation.portfolio(buys, prices, MoneyTime.today())) to "purchases read from email"
         NetWorth.of(accounts, invested, from,
-            combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) }))
+            combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) })).also { it.ready = ready }
     }
 }
 

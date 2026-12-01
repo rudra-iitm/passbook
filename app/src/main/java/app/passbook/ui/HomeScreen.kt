@@ -214,7 +214,8 @@ fun HomeScreen(
         }
         if (accounts.isEmpty() && !accountsRead) item(key = "networth") { Box(Modifier.fillMaxWidth().height(340.dp)) }
         if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
-            HomeHero(rememberNetWorth(dao, accounts, allRows), proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") })
+            val n = rememberNetWorth(dao, accounts, allRows)
+            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") })
         } }
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -227,7 +228,7 @@ fun HomeScreen(
                 QuickAction(Glyph.Wallet, "Budget", openBudget)
             }
         } }
-        if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { NetWorthParts(rememberNetWorth(dao, accounts, allRows), openNetWorth, openInvest, openCards) } }
+        if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { val n = rememberNetWorth(dao, accounts, allRows); if (!n.ready) Box(Modifier.fillMaxWidth().height(84.dp)) else NetWorthParts(n, openNetWorth, openInvest, openCards) } }
         // An empty month is said once, by the period below, not again by a summary of nothing.
         if (accounts.isNotEmpty() && !thisMonthEmpty) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
         item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
