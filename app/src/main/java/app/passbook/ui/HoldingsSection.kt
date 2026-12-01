@@ -99,7 +99,8 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
                     if (live == values.size) "All ${values.size} are valued here at the latest AMFI NAV." else "$live of ${values.size} are valued here at the latest AMFI NAV; the rest at the statement's own rate.",
                 ))
             }
-            val total = values.sumOf { it.valueMinor } + (since?.valueMinor ?: 0L)
+            // The holdings listed below and what was bought since, each as shown, so the figure and its rows add up to the rupee.
+            val total = Rounded.total(values.map { it.valueMinor } + (since?.valueMinor ?: 0L))
             // The line is each statement's own total, then today's value: real points only, a few months apart.
             // Remembered: built afresh on each recomposition, the list restarted the chart's touch handling and left the headline on a stale figure.
             val points = androidx.compose.runtime.remember(history, total) { val now = System.currentTimeMillis(); (history.filter { it.at < now - 86_400_000L } + TrendPoint(now, total)).sortedBy { it.at } }

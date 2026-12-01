@@ -331,13 +331,13 @@ fun HomeScreen(
                 val values = held.map { HoldingValue(it, asOn, enteredValues[it.isin]) }.sortedByDescending { it.valueMinor }
                 val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
                 val since = BoughtSince.of(buys, asOn, fundPrices, MoneyTime.today(), held)
-                InvestWidget("Holdings", values.sumOf { it.valueMinor } + since.valueMinor,
+                InvestWidget("Holdings", Rounded.total(values.map { it.valueMinor } + since.valueMinor),
                     (if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks + since.valueMinor)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: "")) +
                         if (since.buys.isNotEmpty()) " · includes ${since.buys.size} bought since" else "",
                     values.map { InvestLine(app.passbook.statements.HoldingNames.of(it.h, holdingNames), it.valueMinor, null, true) }, openInvest)
             } else {
                 val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, MoneyTime.today())
-                InvestWidget("Purchases read from email", p.valueMinor, "${Money.plain(p.investedCountedMinor)} invested",
+                InvestWidget("Purchases read from email", p.valueMinor?.let { Rounded.total(p.holdings.filter { h -> h.counted }.mapNotNull { h -> h.valueMinor }) }, "${Money.plain(p.investedCountedMinor)} invested",
                     p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
@@ -359,7 +359,7 @@ private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, op
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             T("Net worth", PbType.control, c.inkMuted)
-            Amount(n.totalMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
+            Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
             if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         }
         Gap(PbSpace.s1)

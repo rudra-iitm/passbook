@@ -60,6 +60,20 @@ object Money {
     }
 }
 
+/**
+ * Totals that are shown beside their parts. Each part is shown rounded to the rupee, so a total rounded on its own can be ₹1 off
+ * the parts shown next to it (₹17,077.50 + ₹9,564.50 reads 17,078 + 9,565 = 26,643 beside a total of 26,642). Such a total is the
+ * sum of its parts as shown; a total shown alone is the rounded exact sum, as [Amount] already does. Only what is drawn changes:
+ * the stored and worked-out paise are untouched, and pages that show paise show them exactly.
+ */
+object Rounded {
+    /** [minor] as a figure without paise shows it (half up, away from zero), still in paise. */
+    fun of(minor: Long): Long = (if (minor < 0) -1 else 1) * Money.rupees(minor) * 100
+    /** The total of signed parts, each as shown. */
+    fun total(parts: Iterable<Long>): Long = parts.sumOf { of(it) }
+    fun total(vararg parts: Long): Long = parts.sumOf { of(it) }
+}
+
 object Dates {
     private val zone: ZoneId get() = MoneyTime.zone
     private val en = Locale.ENGLISH

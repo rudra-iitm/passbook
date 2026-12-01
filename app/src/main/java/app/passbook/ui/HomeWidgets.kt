@@ -39,7 +39,7 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
     Card(padded = false) {
         Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
             Label("Accounts", Modifier.weight(1f))
-            accounts.mapNotNull { it.balanceMinor }.takeIf { it.size == accounts.size && it.size > 1 }?.let { Amount(it.sum(), PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in all") }
+            accounts.mapNotNull { it.balanceMinor }.takeIf { it.size == accounts.size && it.size > 1 }?.let { Amount(Rounded.total(it), PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in all") }
         }
         accounts.forEachIndexed { i, a ->
             if (i > 0) Rule(Modifier.padding(start = 68.dp))
