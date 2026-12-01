@@ -29,7 +29,9 @@ object FakeData {
         Spot("Auto ride", "ride.pay@kvb", 4, 60, 320, 7),
         Spot("Dosa Corner", "dosacorner@syb", 3, 120, 420, 6),
         Spot("Pharma Plus", "pharmaplus@kvb", 6, 150, 1400, 2),
-        Spot("Streamly", "streamly.subs@kvb", 7, 199, 199, 1),
+        // A subscription is paid once a month (below), never drawn at random here: extra random ₹199 Streamly rows made its median
+        // gap 9 days. This fixed-price spot takes its place so the random draws for every other row stay as they were.
+        Spot("City Parking", "cityparking@kvb", 4, 40, 40, 1),
         Spot("Brightwear", "brightwear@syb", 5, 900, 3800, 2),
         Spot(null, "q48213907@ybl", null, 80, 1500, 3),           // unknown payee: stays a prompt
         Spot("Mega Mart", "megamart@kvb", null, 600, 3400, 2),     // known payee, no category yet

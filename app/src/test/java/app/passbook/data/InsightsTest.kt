@@ -23,7 +23,7 @@ class InsightsTest {
         val rows = (0..4).map { row(LocalDate.of(2026, 1, 5).plusMonths(it.toLong()), -499, "Streamly") } + row(LocalDate.of(2026, 2, 9), -230, "Cafe Aroma") + row(LocalDate.of(2026, 4, 1), -90, "Cafe Aroma")
         val s = Recurring.find(rows, outgoing = true, today = LocalDate.of(2026, 5, 20), zone = zone).single()
         assertEquals("Streamly", s.name); assertEquals(49_900L, s.typicalMinor); assertTrue(s.everyDays in 28..31)
-        assertEquals("every month", Recurring.rhythm(s.everyDays)); assertTrue(s.yearlyMinor in 580_000L..660_000L); assertFalse(s.late)
+        assertEquals("every month", Recurring.rhythm(s.everyDays)); assertEquals(49_900L * 12, s.yearlyMinor); assertFalse(s.late)
     }
 
     @Test fun aSalaryThatHasNotArrivedIsLate() {

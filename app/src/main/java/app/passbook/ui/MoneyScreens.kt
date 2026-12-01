@@ -172,7 +172,8 @@ fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
         }
         if (out.isNotEmpty()) {
             section("Subscriptions and regular payments")
-            if (out.any { it.rhythmKnown }) item(key = "year") { T("Together these come to about ${Money.plain(out.filter { it.rhythmKnown }.sumOf { it.yearlyMinor })} a year at their usual amounts.", PbType.caption, c.inkMuted) }
+            // Only payments with a named rhythm are annualised; an irregular one is left out of the total rather than guessed at.
+            if (out.any { it.rhythmKnown && it.yearlyMinor != null }) item(key = "year") { T("Together these come to about ${Money.plain(Recurring.yearlyTotal(out))} a year at their usual amounts" + (if (out.any { it.rhythmKnown && it.yearlyMinor == null }) ", leaving out the irregular ones." else "."), PbType.caption, c.inkMuted) }
             item(key = "out") { Card(padded = false) { out.forEachIndexed { i, s -> if (i > 0) Rule(); SeriesRow(s, income = false) } } }
         }
         item(key = "note") { T("Found from the dates and amounts of past payments, and from the bank's own word that a payment was an autopay. Otherwise a payee seen fewer than three times, or at an uneven gap, is not listed.", PbType.caption, c.inkMuted) }
@@ -188,10 +189,17 @@ private fun SeriesRow(s: Recurring.Series, income: Boolean) {
             trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.typicalMinor, PbType.rowAmount, showPaise = false); T("last time", PbType.caption, c.inkMuted) } })
         return
     }
+    val yearly = s.yearlyMinor
+    // A steady gap that fits no named rhythm is shown as irregular, at its usual amount, with no yearly figure and no due date.
+    if (yearly == null) {
+        ValueRow(brandAlias(s.name) ?: s.name, (if (s.autopay) "Autopay · " else "") + "${Money.plain(s.typicalMinor)} · irregular · last ${if (income) "received" else "paid"} ${Dates.dayMonth(s.lastAt)}", leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
+            trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.typicalMinor, PbType.rowAmount, showPaise = false); T("each time", PbType.caption, c.inkMuted) } })
+        return
+    }
     ValueRow(brandAlias(s.name) ?: s.name,
         (if (s.autopay) "Autopay · " else "") + "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
         subtitleColor = if (s.late) c.stale else null, leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
-        trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(s.yearlyMinor, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
+        trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(yearly, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
 }
 
 /** Savings targets against the money actually in the accounts. */

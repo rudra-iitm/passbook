@@ -35,7 +35,8 @@ object Notices {
             if (spentThisMonthMinor > limitMinor) add(Notice("budget-over|$month", "Over this month's limit", "${Money.plain(spentThisMonthMinor)} spent against a limit of ${Money.plain(limitMinor)}."))
             else if (spentThisMonthMinor * 10 >= limitMinor * 8) add(Notice("budget-80|$month", "Most of this month's limit is used", "${Money.plain(limitMinor - spentThisMonthMinor)} left of ${Money.plain(limitMinor)}."))
         }
-        Recurring.find(rows, outgoing = true, today = today, zone = zone).filter { it.nextDue == today.plusDays(1) }.take(3).forEach {
+        // Only a payment with a named rhythm has a day it is usually paid; an irregular one is never announced as due.
+        Recurring.find(rows, outgoing = true, today = today, zone = zone).filter { it.cadence != null && it.nextDue == today.plusDays(1) }.take(3).forEach {
             add(Notice("due|${it.key}|${it.nextDue}", "${it.name} is usually paid tomorrow", "About ${Money.plain(it.typicalMinor)}, going by earlier payments."))
         }
         if (failing && lastGoodSyncAt != null && now - lastGoodSyncAt > 3 * 86_400_000L) add(Notice("sync|${today}", "Bank mail has not been read for ${(now - lastGoodSyncAt) / 86_400_000L} days", "Open Passbook to see why the sync is failing."))

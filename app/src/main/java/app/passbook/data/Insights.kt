@@ -10,15 +10,43 @@ import kotlin.math.pow
 
 /** Money that comes or goes on a rhythm: subscriptions on one side, salary and other regular income on the other. Pure. */
 object Recurring {
-    /** [everyDays] is the usual gap between payments; [nextDue] is one gap after the last. [late]: due more than five days ago. */
+    /**
+     * A named rhythm a detected gap is snapped to when it falls within [days]. [perYear] is how many payments a year it means,
+     * so a year of a ₹1,05,000 monthly salary is twelve of them, not 365 days over a 31-day gap.
+     */
+    enum class Cadence(val label: String, val perYear: Int, val days: IntRange) {
+        WEEKLY("every week", 52, 6..8), FORTNIGHTLY("every two weeks", 26, 13..16), MONTHLY("every month", 12, 26..35),
+        QUARTERLY("every three months", 4, 80..100), HALF_YEARLY("every six months", 2, 170..195), YEARLY("every year", 1, 350..380);
+
+        /** One cycle after [d], on the calendar: a month after the 1st is the 1st, whatever the month's length. */
+        fun after(d: LocalDate): LocalDate = when (this) {
+            WEEKLY -> d.plusWeeks(1); FORTNIGHTLY -> d.plusWeeks(2); MONTHLY -> d.plusMonths(1)
+            QUARTERLY -> d.plusMonths(3); HALF_YEARLY -> d.plusMonths(6); YEARLY -> d.plusYears(1)
+        }
+
+        companion object {
+            /** The cadence a gap of [everyDays] days fits, or null when it fits none (an irregular rhythm). */
+            fun of(everyDays: Int): Cadence? = entries.firstOrNull { everyDays in it.days }
+        }
+    }
+
+    /** [everyDays] is the usual gap between payments; [nextDue] is one cycle after the last. [late]: due more than five days ago. */
     data class Series(val key: String, val name: String, val typicalMinor: Long, val count: Int, val everyDays: Int, val lastAt: Long, val nextDue: LocalDate, val late: Boolean,
         /** Known to recur because the bank took it under a standing instruction, not from its dates and amounts. */
         val autopay: Boolean = false) {
         /** With fewer than three payments the gap between them says nothing reliable about how often it recurs. */
         val rhythmKnown: Boolean get() = !autopay || count >= 3
-        /** What a year of it comes to at the usual amount and rhythm. */
-        val yearlyMinor: Long get() = typicalMinor * 365 / everyDays.coerceAtLeast(1)
+        /** The named rhythm the usual gap fits; null when it fits none and the payments are irregular. */
+        val cadence: Cadence? get() = Cadence.of(everyDays)
+        /** What a year of it comes to at the usual amount and rhythm; null for an irregular rhythm, which is not annualised. */
+        val yearlyMinor: Long? get() = cadence?.let { typicalMinor * it.perYear }
     }
+
+    /** The yearly cost of the series with a known, named rhythm; an irregular one or an autopay seen too few times is left out. */
+    fun yearlyTotal(series: List<Series>): Long = series.filter { it.rhythmKnown }.sumOf { it.yearlyMinor ?: 0L }
+
+    /** One cycle after [last] on the calendar when the gap fits a cadence; otherwise the usual gap in days after it. */
+    private fun dueAfter(last: LocalDate, everyDays: Int): LocalDate = Cadence.of(everyDays)?.after(last) ?: last.plusDays(everyDays.toLong())
 
     /**
      * Payees paid (or paying) at least three times, a steady number of days apart (within a fifth of the usual gap) and for a
@@ -35,25 +63,27 @@ object Recurring {
                 val standing = outgoing && list.count { it.mode == "MANDATE" } >= 2
                 if (standing) {
                     val d = byDate.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }
-                    val every = d.zipWithNext { x, y -> ChronoUnit.DAYS.between(x, y).toInt() }.filter { it > 0 }.sorted().let { g -> if (g.isEmpty()) 30 else g[g.size / 2] }.coerceIn(6, 370)
+                    val every = d.zipWithNext { x, y -> ChronoUnit.DAYS.between(x, y).toInt() }.filter { it > 0 }.sorted().let { g -> if (g.isEmpty()) 30 else g[g.size / 2] }.coerceIn(6, 380)
                     val usual = byDate.last().let { kotlin.math.abs(it.amountMinor) }
-                    val due = d.last().plusDays(every.toLong())
-                    return@mapNotNull Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, usual, list.size, every, byDate.last().postedAt, due, list.size >= 3 && due.plusDays(5).isBefore(today), autopay = true)
+                    val due = dueAfter(d.last(), every)
+                    return@mapNotNull Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, usual, list.size, every, byDate.last().postedAt, due, list.size >= 3 && Cadence.of(every) != null && due.plusDays(5).isBefore(today), autopay = true)
                 }
                 if (list.size < 3) return@mapNotNull null
                 val days = byDate.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() }
                 val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }.filter { it > 0 }
                 if (gaps.size < 2) return@mapNotNull null
                 val every = gaps.sorted()[gaps.size / 2]
-                if (every !in 6..370 || gaps.count { abs(it - every) <= maxOf(3, every / 5) } * 10 < gaps.size * 7) return@mapNotNull null
+                if (every !in 6..380 || gaps.count { abs(it - every) <= maxOf(3, every / 5) } * 10 < gaps.size * 7) return@mapNotNull null
                 val amounts = byDate.map { abs(it.amountMinor) }.sorted()
                 val typical = amounts[amounts.size / 2]
                 if (amounts.count { abs(it - typical) <= typical * amountSlack } * 10 < amounts.size * 7) return@mapNotNull null
-                val next = days.last().plusDays(every.toLong())
-                Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, typical, list.size, every, byDate.last().postedAt, next, next.plusDays(5).isBefore(today))
-            }.sortedWith(compareByDescending<Series> { it.rhythmKnown }.thenByDescending { it.yearlyMinor })
+                val next = dueAfter(days.last(), every)
+                // An irregular rhythm gives no date to be late against.
+                Series(key, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, typical, list.size, every, byDate.last().postedAt, next, Cadence.of(every) != null && next.plusDays(5).isBefore(today))
+            }.sortedWith(compareByDescending<Series> { it.rhythmKnown }.thenByDescending { it.cadence != null }.thenByDescending { it.yearlyMinor ?: it.typicalMinor })
 
-    fun rhythm(everyDays: Int): String = when (everyDays) { in 6..8 -> "every week"; in 13..16 -> "every two weeks"; in 26..35 -> "every month"; in 80..100 -> "every three months"; in 170..195 -> "every six months"; in 350..370 -> "every year"; else -> "every $everyDays days" }
+    /** The named rhythm a gap fits, or "irregular" when it fits none. */
+    fun rhythm(everyDays: Int): String = Cadence.of(everyDays)?.label ?: "irregular"
 }
 
 /** The yearly rate of return that makes a set of dated payments worth what they are worth now (XIRR). Pure arithmetic. */
