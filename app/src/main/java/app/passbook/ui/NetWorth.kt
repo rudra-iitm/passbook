@@ -186,20 +186,35 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
 @Composable
 fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, openCards: () -> Unit) {
     val c = LocalPb.current
-    // Three to a line when they fit. With large text a tile would cut its own name ("On car…"), so they wrap to a second line instead.
-    val tileMin = 104.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
-    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), maxItemsInEachRow = 3) {
+    Tiles {
         n.tiles().zip(listOf(openBank, openInvest, openCards)) { (label, value), open -> Triple(label, value, open) }.forEachIndexed { i, (label, value, open) ->
-            Column(
-                Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
-                    .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = PbSpace.s3),
-            ) {
-                Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i], unknown = value == null)
-            }
+            Tile(open) { Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i], unknown = value == null) }
         }
     }
+}
+
+/**
+ * A row of supporting tiles under a page's hero, as on Home: three to a line when they fit. With large text a tile would cut its
+ * own name ("On car…"), so they wrap to a second line instead.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun Tiles(content: @Composable androidx.compose.foundation.layout.FlowRowScope.() -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), maxItemsInEachRow = 3, content = content)
+}
+
+/** One tile of [Tiles]: a card-coloured block that opens [onClick]. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun androidx.compose.foundation.layout.FlowRowScope.Tile(onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val c = LocalPb.current
+    val tileMin = 104.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+    Column(
+        Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
+            .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = PbSpace.s3),
+        content = content,
+    )
 }
 
 /** One of the round shortcuts under the hero: an icon in a circle with its name beneath. */
