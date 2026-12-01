@@ -438,12 +438,15 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 @Composable
 fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
     val c = LocalPb.current
+    // A light tick under the finger when a chip is chosen. Review files a row with one of these, so filing ticks too.
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val tap: () -> Unit = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onClick() }
     if (leading != null) {
         // With a mark in front, the chip is laid out here rather than by Material's chip, whose icon slot is sized for an 18dp glyph
         // and sets a larger mark off-centre. The mark sits a little in from the rounded end and the name is centred on it.
         val fill = androidx.compose.animation.animateColorAsState(if (selected) c.ink else c.surfaceRaised, PbMotion.effects(), label = "chip-fill").value
         Row(
-            modifier.height(44.dp).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(start = 8.dp, end = 16.dp),
+            modifier.height(44.dp).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             leading()
@@ -452,7 +455,7 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         return
     }
     androidx.compose.material3.FilterChip(
-        selected = selected, onClick = onClick, modifier = modifier.heightIn(min = 36.dp), shape = CircleShape, border = null,
+        selected = selected, onClick = tap, modifier = modifier.heightIn(min = 36.dp), shape = CircleShape, border = null,
         label = { androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp)) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             containerColor = c.surfaceRaised, labelColor = c.ink, selectedContainerColor = c.ink, selectedLabelColor = c.bg,
