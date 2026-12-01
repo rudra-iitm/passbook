@@ -48,7 +48,7 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
             Column {
                 PageHero(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}") {
                     // Money in less money out as the two figures below read, so the three agree to the rupee.
-                    Amount(held?.value ?: Rounded.total(flow.inMinor, -flow.outMinor), PbType.amountDisplay, showSign = true, showPaise = false)
+                    Amount(held?.value ?: Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor), PbType.amountDisplay, showSign = true, showPaise = false)
                 }
                 // With one or two days of transactions a line would be a dot or a stroke over an axis from a day to itself; the figures stand alone.
                 if (flow.chartable) Card { TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it }) }
@@ -66,6 +66,12 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
                     Amount(flow.outMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
                     T("${flow.outCount} transaction${if (flow.outCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
                 }
+            }
+        }
+        // Money back that no payment was matched to: not earned, so not money in, but it did arrive and is in the net.
+        if (flow.refundsMinor != 0L) item(key = "refunds") {
+            Card(padded = false) {
+                ValueRow("Refunds", "${flow.refundCount} not matched to a payment; in the net, not in money in", trailing = { Amount(flow.refundsMinor, PbType.rowAmount, showPaise = false) })
             }
         }
         if (flow.days.size > 1) item(key = "days") {
@@ -88,7 +94,7 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
             section("Largest payments")
             item(key = "outs") { Card(padded = false) { outs.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }) } } }
         }
-        val ins = top.filter { it.amountMinor > 0 }.take(3)
+        val ins = top.filter { it.amountMinor > 0 && !app.passbook.data.Spending.isRefund(it) }.take(3)
         if (ins.isNotEmpty()) {
             section("Money in")
             item(key = "ins") { Card(padded = false) { ins.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }) } } }

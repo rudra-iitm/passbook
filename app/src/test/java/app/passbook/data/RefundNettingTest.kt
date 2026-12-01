@@ -85,6 +85,36 @@ class RefundNettingTest {
         assertEquals(emptyList<Recurring.Series>(), Recurring.find(rows, outgoing = false, today = LocalDate.of(2026, 5, 1), zone = zone))
     }
 
+    /** A credit filed under Refund (an income category) with no payment matched to it. */
+    private fun unmatched(day: String, rupees: Long, payee: String, source: String? = "cloud") =
+        TxnRow(++next, at(day), rupees * 100, payee, Seed.REFUND, "Refund", "income", "Kaveri Bank", "4821", false, day.take(7), payee, source)
+
+    @Test fun anUnmatchedRefundIsNotMoneyInForCashFlowButItsOwnLine() {
+        val f = CashFlow.of(listOf(FlowRow(at("2026-03-02"), -1500_00), FlowRow(at("2026-03-05"), 9000_00), FlowRow(at("2026-03-09"), 300_00, unmatchedRefund = true)), zone)
+        assertEquals(9000_00L, f.inMinor); assertEquals(1, f.inCount)
+        assertEquals(300_00L, f.refundsMinor); assertEquals(1, f.refundCount)
+        assertEquals(1500_00L, f.outMinor)
+        assertEquals(7800_00L, f.netMinor); assertEquals(f.netMinor, f.days.last().runningMinor)
+    }
+
+    @Test fun unmatchedRefundsAreNotARegularIncome() {
+        val rows = (1..4).map { unmatched("2026-0$it-10", 499, "Stream Box") }
+        assertEquals(emptyList<Recurring.Series>(), Recurring.find(rows, outgoing = false, today = LocalDate.of(2026, 5, 1), zone = zone))
+    }
+
+    @Test fun anUnmatchedRefundIsNotIncomeInTheTaxYear() {
+        val rows = listOf(unmatched("2026-05-02", 1000, "Kaveri Bank interest reversal"), unmatched("2026-05-03", 200, "Fund dividend reversal"),
+            row("2026-05-04", 50, "Other income", payee = "Savings interest", kind = "income"))
+        val y = TaxYear.lines(rows, emptyList(), 2026, zone).associateBy { it.title }
+        assertEquals(50_00L, y.getValue("Interest received").totalMinor); assertEquals(1, y.getValue("Interest received").count)
+        assertEquals(0L, y.getValue("Dividends received").totalMinor)
+    }
+
+    @Test fun anUnmatchedRefundLowersNoCategorysSpending() {
+        val rows = listOf(row("2026-03-02", -1200, "Shopping"), unmatched("2026-03-08", 1200, "Corner Depot"), unmatched("2026-03-09", 400, "Corner Depot", source = "refund"))
+        assertEquals(1200_00L, Spending.ofRows(rows))
+    }
+
     @Test fun theMonthsSpendingFromLedgerRowsNetsRefunds() {
         val rows = listOf(row("2026-03-02", -1200, "Shopping"), row("2026-03-08", 1200, "Shopping", source = "refund"), row("2026-03-03", -500, "Travel"),
             row("2026-03-04", -9000, "Own transfer", source = "transfer", kind = "transfer"), row("2026-03-05", 400, "Refund", source = "cloud", kind = "income"))

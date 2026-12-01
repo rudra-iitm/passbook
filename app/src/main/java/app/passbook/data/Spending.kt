@@ -17,6 +17,14 @@ object Spending {
         amountMinor > 0 && categorySource == REFUND_SOURCE && categoryKind == "expense"
     fun nets(r: TxnRow): Boolean = nets(r.amountMinor, r.categorySource, r.categoryKind)
 
+    /**
+     * Money back filed under Refund with no payment matched to it. It is not income (nothing was earned), so it is never money in,
+     * regular income or income at tax time; and since no payment was matched, it lowers no category's spending either.
+     */
+    fun isUnmatchedRefund(r: TxnRow): Boolean = r.amountMinor > 0 && r.categoryId == Seed.REFUND
+    /** Any money back, matched to its payment or not. */
+    fun isRefund(r: TxnRow): Boolean = nets(r) || isUnmatchedRefund(r)
+
     /** Signed amounts (spending positive, refunds negative) by month and category, to category totals each month no less than nothing. */
     fun <K> net(items: List<Triple<String?, K, Long>>): Map<K, Long> {
         val out = LinkedHashMap<K, Long>()

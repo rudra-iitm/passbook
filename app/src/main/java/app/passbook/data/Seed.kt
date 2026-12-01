@@ -4,6 +4,8 @@ object Seed {
     const val OWN_TRANSFER = 9L
     const val PEOPLE = 19L
     const val CASH = 20L
+    /** Money back with no payment matched to it is filed here, an income category; a matched refund is filed under its payment's category instead. */
+    const val REFUND = 11L
     val categories = listOf(
         Category(1, "Rent", "expense"), Category(2, "Groceries", "expense"), Category(3, "Eating out", "expense"),
         Category(4, "Transport", "expense"), Category(5, "Shopping", "expense"), Category(6, "Health", "expense"),

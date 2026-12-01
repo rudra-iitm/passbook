@@ -252,7 +252,7 @@ fun HomeScreen(
                     Column(Modifier.weight(1f)) {
                         Label("Net cash flow · $name")
                         // Money in less money out as the two figures below read, so the three agree to the rupee.
-                        PendingAmount(Rounded.total(flow.inMinor, -flow.outMinor).takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                        PendingAmount(Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor).takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
                         // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend.
                         val inv = investedMinor ?: 0L
                         if (flowRows != null && inv != 0L) T("Before ${Money.plain(inv)} invested", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 1)
@@ -261,6 +261,8 @@ fun HomeScreen(
                         "Net cash flow is money in less money out, added up day by day, for ${period.span(now)}.",
                         "Money in: what came into your accounts, such as salary, interest and money from others.",
                         "Money out: what you paid and spent, less refunds matched to the payment they return.",
+                        "Refunds with no payment matched to them are not money in, since nothing was earned; they are counted on their own line, and in the net" +
+                            (flow.refundsMinor.takeIf { it != 0L }?.let { ": ${Money.plain(it)} this time." } ?: "."),
                         "Invested: what went into funds and other investments. It is not counted in money out, so net cash flow is before it" +
                             (investedMinor?.takeIf { it != 0L }?.let { "; with it, ${Money.plain(flow.netMinor - it)}." } ?: "."),
                         "Transfers between your own accounts and card payments are left out on both sides.",
@@ -293,6 +295,10 @@ fun HomeScreen(
                     Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f).widthIn(min = statMin), tint = c.gain)
                     Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f).widthIn(min = statMin), tint = c.loss)
                     Stat(investedMinor, "Invested", Modifier.weight(1f).widthIn(min = statMin), tint = c.accent)
+                }
+                if (flowRows != null && flow.refundsMinor != 0L) {
+                    Gap(PbSpace.s2)
+                    T("Refunds ${Money.plain(flow.refundsMinor)} · not matched to a payment, so not money in", PbType.caption, c.inkMuted, maxLines = 2)
                 }
             }
         } }
