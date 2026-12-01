@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -149,6 +150,7 @@ fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, ope
         listOf(Triple("In bank", n.bankMinor, openBank), Triple("Invested", n.investedMinor, openInvest), Triple("On cards", n.owedMinor, openCards)).forEachIndexed { i, (label, value, open) ->
             Column(
                 Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
+                    .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
                     .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open).padding(horizontal = 14.dp, vertical = PbSpace.s3),
             ) {
                 Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i])

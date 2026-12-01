@@ -110,11 +110,12 @@ fun Card(modifier: Modifier = Modifier, padded: Boolean = true, onClick: (() -> 
     // "this whole surface is the button" better than a ripple alone.
     val colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = c.glass, contentColor = c.ink)
     val shape = RoundedCornerShape(PbRadius.lg)
+    val border = if (c.edge.alpha > 0f) androidx.compose.foundation.BorderStroke(1.dp, c.edge) else null
     val inner: @Composable ColumnScope.() -> Unit = { Column(if (padded) Modifier.padding(PbSpace.s4) else Modifier, content = content) }
     if (onClick != null) {
         val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source), shape = shape, colors = colors, interactionSource = source, content = inner)
-    } else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, content = inner)
+        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source), shape = shape, colors = colors, border = border, interactionSource = source, content = inner)
+    } else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, border = border, content = inner)
 }
 
 /** Shrinks a surface a touch while it is held and springs it back on release. Skipped when the phone asks for less motion. */

@@ -19,6 +19,11 @@ data class PbColors(
     val gain: Color, val gainSoft: Color, val loss: Color, val lossSoft: Color, val stale: Color, val staleSoft: Color,
     val scrim: Color,
     val toneNeutral: Color, val toneHome: Color, val toneTxn: Color, val toneInvest: Color, val toneSources: Color, val toneWarn: Color,
+    /**
+     * The outline of a card and the floating bar, and the bar's shadow. On ink a card's fill alone separates it from the page, so
+     * both are clear; on paper a white card on an off-white page needs a hairline, and the bar a soft shadow over the cards.
+     */
+    val edge: Color = Color.Transparent, val barShadow: Color = Color.Transparent,
 )
 
 val InkColors = PbColors(
@@ -33,7 +38,7 @@ val InkColors = PbColors(
 )
 
 val PaperColors = PbColors(
-    bg = Color(0xFFF5F5F3), surface = Color(0xFFFFFFFF), glass = Color(0xB8FFFFFF), bar = Color(0xFFFFFFFF),
+    bg = Color(0xFFF2F2EF), surface = Color(0xFFFFFFFF), glass = Color(0xFFFFFFFF), bar = Color(0xFFFFFFFF),
     surfaceRaised = Color(0x0F000000), hairline = Color(0x1A000000), borderControl = Color(0xFF7A7A76),
     ink = Color(0xFF131416), inkMuted = Color(0xFF595B61), inkFaint = Color(0xFF5F6167),
     accent = Color(0xFF3F4BD8), onAccent = Color(0xFFFFFFFF), accentSoft = Color(0xFFE4E6FB),
@@ -41,6 +46,7 @@ val PaperColors = PbColors(
     stale = Color(0xFF8A5A00), staleSoft = Color(0xFFF8ECD2), scrim = Color(0x6616171C),
     toneNeutral = Color(0xFFDFE0DC), toneHome = Color(0xFFD6D8F6), toneTxn = Color(0xFFCFDCF3),
     toneInvest = Color(0xFFE3D3EE), toneSources = Color(0xFFCDE6E8), toneWarn = Color(0xFFF3E3C0),
+    edge = Color(0x17000000), barShadow = Color(0x33000000),
 )
 
 /**
