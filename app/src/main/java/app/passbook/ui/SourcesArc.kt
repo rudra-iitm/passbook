@@ -210,7 +210,8 @@ internal fun SourcesArc(
                     contentAlignment = Alignment.Center,
                 ) {
                     val bank = banks.getOrNull(i)
-                    if (bank != null && !off) BankOnCoin(bank, bank in firstBanks, { cos(turns[i].value) >= 0f || failedNow == i }, still)
+                    // The coin where a run stopped shows its "!" rather than a bank.
+                    if (bank != null && !off && coins.failed != i) BankOnCoin(bank, bank in firstBanks, { cos(turns[i].value) >= 0f || failedNow == i }, still)
                 }
             }
             // The middle coin: white in both themes, since every mark is drawn to sit on white.

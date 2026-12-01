@@ -204,6 +204,8 @@ fun SourcesScreen(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val mem = SyncRunMemory
+    // True from a run's end until its finish has played: the coins stay lit to fall.
+    var finishLit by remember { mutableStateOf(false) }
     val reason = if (busy) null else SyncCoins.stopReason(needsApproval, (status as? GmailStatus.Failed)?.what, outcome?.takeIf { !it.ok }?.let { it.failure.orEmpty() })
     val mode = when { busy -> SyncCoins.Mode.Running; reason != null -> SyncCoins.Mode.Stopped; !connected -> SyncCoins.Mode.Off; else -> SyncCoins.Mode.Idle }
     // A run is the same run while the outcome it will replace stays the same; a new one starts the row from nothing.
@@ -211,11 +213,13 @@ fun SourcesScreen(
     // A stop belongs to the run this page watched only if that run's outcome is the one now shown.
     val watchedStop = mem.endedWith != null && mem.endedWith == outcome?.at
     val stoppedAt = SyncCoins.stopStage(if (watchedStop) mem.lastStage else null)
+    val finishing = finishLit || mem.running
     val coins = when (mode) {
         SyncCoins.Mode.Running -> SyncCoins.running(hero.stage ?: 0, hero.fraction, floor = if (sameRun) mem.floor else 0)
         SyncCoins.Mode.Stopped -> SyncCoins.stopped(stoppedAt, if (watchedStop) mem.lit else 0)
         SyncCoins.Mode.Off -> SyncCoins.Coins(0)
-        SyncCoins.Mode.Idle -> SyncCoins.full
+        // Idle, the row is closed up; pulled open it shows dark coins waiting for the run. Only a run's end shows them all lit.
+        SyncCoins.Mode.Idle -> if (finishing) SyncCoins.full else SyncCoins.Coins(0)
     }
     // The banks on the coins: the senders this page already lists under "Where it comes from". Sample data stores no email, so there
     // the sample accounts' banks stand in.
@@ -270,7 +274,7 @@ fun SourcesScreen(
     LaunchedEffect(busy) {
         if (busy) { seenBusy = true; note = null; return@LaunchedEffect }
         if (!seenBusy) return@LaunchedEffect
-        holdOpen = true; seenBusy = false
+        holdOpen = true; seenBusy = false; finishLit = true
         val frozen = mem.frozen; mem.frozen = null
         try {
             if (outcome?.ok == false || needsApproval || status is GmailStatus.Failed) return@LaunchedEffect
@@ -297,7 +301,7 @@ fun SourcesScreen(
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
             }
             withTimeoutOrNull(1_500) { snapshotFlow { openAnim.value < 0.04f }.first { it } }
-        } finally { holdOpen = false; finish = null }
+        } finally { holdOpen = false; finish = null; finishLit = false }
     }
     LaunchedEffect(note) { if (note != null) { kotlinx.coroutines.delay(4_000); note = null } }
     // A light along the row each time a part of the run is done.
@@ -313,7 +317,7 @@ fun SourcesScreen(
         if (canPull) snapshotFlow { pull.distanceFraction >= 1f }.collect { past -> if (past) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate) }
     }
     val heroCaption = note ?: if (mode == SyncCoins.Mode.Stopped) SyncCoins.stoppedCaption(stoppedAt, reason) else hero.caption
-    val frozenNow = if (busy) mem.frozen else null
+    val frozenNow = if (busy || mem.running) mem.frozen else null
     // A tile's figure: counting toward the new one while a run's end plays, held while a run goes, otherwise as it is. Called from
     // inside each figure, so the count redraws that figure alone.
     val counting = finish
@@ -438,22 +442,22 @@ internal fun SourcesHeroBlock(h: SourcesHero.State, caption: String, onAction: (
     val calm = reducedMotion()
     Column(Modifier.fillMaxWidth().animateContentSize(PbMotion.spatial()).padding(top = PbSpace.s2, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.padding(horizontal = PbSpace.s2)) {
-            AnimatedContent(h.title, label = "hero-title", transitionSpec = {
-                if (calm) EnterTransition.None togetherWith ExitTransition.None
-                else (fadeIn(tween(PbMotion.medium, delayMillis = PbMotion.short)) + slideInVertically(PbMotion.spatial()) { it / 6 }) togetherWith fadeOut(tween(PbMotion.short))
-            }) { title ->
+            val title: @Composable (String) -> Unit = { title ->
                 androidx.compose.foundation.text.BasicText(
                     title, Modifier.semantics { heading() },
                     style = PbType.amountDisplay.copy(color = c.ink, textAlign = TextAlign.Center),
                     maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 30.sp, maxFontSize = PbType.amountDisplay.fontSize, stepSize = 2.sp),
                 )
             }
+            // With animations off the words change in place; otherwise the new state rises in as the old fades.
+            if (calm) title(h.title)
+            else AnimatedContent(h.title, label = "hero-title", transitionSpec = {
+                (fadeIn(tween(PbMotion.medium, delayMillis = PbMotion.short)) + slideInVertically(PbMotion.spatial()) { it / 6 }) togetherWith fadeOut(tween(PbMotion.short))
+            }) { title(it) }
         }
         // What needs you is marked as Home marks a statement that is off: the amber ring, and the line in amber. The ring is set in
         // the line itself, so when the line wraps it stays beside the first word rather than at the edge.
-        AnimatedContent(caption to attention, label = "hero-caption", transitionSpec = {
-            if (calm) EnterTransition.None togetherWith ExitTransition.None else fadeIn(tween(PbMotion.medium)) togetherWith fadeOut(tween(PbMotion.short))
-        }) { (line, amber) ->
+        val line: @Composable (Pair<String, Boolean>) -> Unit = { (line, amber) ->
             val text = androidx.compose.ui.text.buildAnnotatedString {
                 if (amber) { appendInlineContent("mark", "!"); append(" ") }
                 append(line)
@@ -465,6 +469,8 @@ internal fun SourcesHeroBlock(h: SourcesHero.State, caption: String, onAction: (
             androidx.compose.foundation.text.BasicText(text, Modifier.fillMaxWidth().padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4),
                 style = PbType.body.copy(color = if (amber) c.stale else c.inkMuted, textAlign = TextAlign.Center), maxLines = 3, inlineContent = mark)
         }
+        if (calm) line(caption to attention)
+        else AnimatedContent(caption to attention, label = "hero-caption", transitionSpec = { fadeIn(tween(PbMotion.medium)) togetherWith fadeOut(tween(PbMotion.short)) }) { line(it) }
         AnimatedVisibility(h.stage != null,
             enter = if (calm) EnterTransition.None else fadeIn(tween(PbMotion.medium)) + expandVertically(PbMotion.spatial()),
             exit = if (calm) ExitTransition.None else fadeOut(tween(PbMotion.medium, delayMillis = PbMotion.medium)) + shrinkVertically(tween(PbMotion.medium, delayMillis = PbMotion.medium))) {
