@@ -238,11 +238,58 @@ $part
         else -> null
     }
 
+    /** The same, for the statements [waiting] to be read: none is held back when every one of them is read on the phone. */
+    fun notReadWhy(hasKey: Boolean, sendStatements: Boolean, waiting: List<StatementDoc>): String? =
+        if (waiting.all(::readsOnPhone)) null else notReadWhy(hasKey, sendStatements)
+
+    /** The start of the note on a statement read on the phone by [CanaraPassSheet]: what the owner is told, and how it is known later. */
+    const val ON_PHONE = "Read on this phone; nothing was sent to Gemini."
+
+    private fun canara(doc: StatementDoc) = Institutions.of(doc.sender) == "Canara Bank" || (doc.sender == ADDED && doc.institution == "Canara Bank")
+
+    /** A statement Passbook reads on the phone by its own rules: a Canara Bank pass sheet, from Canara's own address or added as Canara's. */
+    fun readsOnPhone(doc: StatementDoc): Boolean = doc.accountKind != HOLDINGS && doc.text != null && canara(doc) && CanaraPassSheet.parse(doc.text) != null
+
+    /** A statement that was read on the phone, not by Gemini. */
+    fun readByRules(doc: StatementDoc): Boolean = doc.note?.startsWith(ON_PHONE) == true
+
+    /**
+     * Reads, on the phone, every opened statement the rules can read ([readsOnPhone]), whatever the Gemini settings are; one that
+     * Gemini read before is read again, once, since the rules copy every figure exactly. Returns how many were read.
+     */
+    internal suspend fun readOnPhone(dao: StatementDao): Int {
+        var n = 0
+        for (doc in dao.allDocs()) {
+            if (doc.status != StatementDoc.TEXT && !(doc.status in setOf(StatementDoc.READ, StatementDoc.FAILED) && !readByRules(doc))) continue
+            if (!readsOnPhone(doc)) continue
+            val p = CanaraPassSheet.parse(doc.text!!) ?: continue
+            // A row whose direction nothing printed proves is not given one: it is left out, and the note says so.
+            val rows = p.rows.mapNotNull { r ->
+                StatementRow(docId = doc.id, idx = r.number - 1, day = r.day.toString(), amountMinor = r.amountMinor ?: return@mapNotNull null, description = r.description,
+                    payee = r.payee?.let(app.passbook.gmail.Readers::tidy), category = r.category, mode = r.mode, reference = r.reference, balanceMinor = r.balanceMinor, chained = r.chained)
+            }
+            val left = p.rows.size - rows.size
+            val note = listOfNotNull(ON_PHONE, p.why?.let { "It does not add up: $it" },
+                if (left > 0) "$left ${if (left == 1) "row was" else "rows were"} left out because nothing printed shows which way the money went." else null).joinToString(" ")
+            dao.saveReading(doc.copy(status = StatementDoc.READ, institution = "Canara Bank", accountKind = "bank", last4 = p.last4,
+                periodFrom = p.from.toString(), periodTo = p.to.toString(), openingMinor = p.openingMinor, closingMinor = p.closingMinor,
+                rows = rows.size, dropped = left, balanced = p.balanced, note = note), rows)
+            n++
+        }
+        return n
+    }
+
     /**
      * [sendToCloud] is the owner's "Send statements to Gemini cloud" setting. Off, nothing here sends anything: the statements stay
-     * opened and waiting, and the answer says why.
+     * opened and waiting, and the answer says why. Statements the phone reads by its own rules ([readOnPhone]) are read first, always.
      */
     suspend fun read(dao: StatementDao, key: String?, model: String, sendToCloud: Boolean, max: Int = 6, onPart: (fraction: Float, name: String) -> Unit = { _, _ -> }, onProgress: (String) -> Unit = {}): Pair<Int, String?> {
+        val local = readOnPhone(dao)
+        val (cloud, why) = readByCloud(dao, key, model, sendToCloud, max, onPart, onProgress)
+        return local + cloud to why
+    }
+
+    private suspend fun readByCloud(dao: StatementDao, key: String?, model: String, sendToCloud: Boolean, max: Int, onPart: (fraction: Float, name: String) -> Unit, onProgress: (String) -> Unit): Pair<Int, String?> {
         val todo = dao.allDocs().filter { it.status == StatementDoc.TEXT && it.text != null && it.accountKind != HOLDINGS }.sortedByDescending { it.receivedAt }.take(max)
         if (todo.isEmpty()) return 0 to null
         notReadWhy(!key.isNullOrBlank(), sendToCloud)?.let { return 0 to it }
@@ -430,11 +477,16 @@ ${missing.joinToString("\n") { "${it.isin}: ${it.name}" }}
             val mine = rows[d.id].orEmpty()
             if (mine.isEmpty()) return@mapNotNull null
             val to = d.periodTo?.let(LocalDate::parse)
+            val rules = readByRules(d)
             Ingest.Statement(
                 docId = d.id, institution = d.institution!!, kind = d.accountKind ?: "bank", last4 = d.last4.orEmpty(),
                 from = d.periodFrom?.let(LocalDate::parse), to = to, closingMinor = d.closingMinor, balanced = d.balanced,
                 origin = d.filename.ifEmpty { d.subject }, receivedAt = d.receivedAt, label = (to?.format(monthYear) ?: "Emailed") + " statement",
-                rows = mine.map { Ingest.StatementLine(LocalDate.parse(it.day), it.amountMinor, it.description, it.payee, it.category, it.mode, it.reference, it.balanceMinor, it.idx + 1) },
+                rows = mine.map { val day = LocalDate.parse(it.day)
+                    // A pass sheet prints the moment of each payment in its narration; the day it was made can be before the day it was posted.
+                    Ingest.StatementLine(day, it.amountMinor, it.description, it.payee, it.category, it.mode, it.reference, it.balanceMinor, it.idx + 1,
+                        txnDay = if (rules) CanaraPassSheet.txnDay(it.description, day) else null) },
+                readBy = if (rules) "rules" else "cloud",
             )
         }
     }

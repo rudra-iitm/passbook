@@ -543,7 +543,7 @@ private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (Strin
             }), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
                     T("Send statements to Gemini cloud", PbType.body)
-                    T(if (sendStatements) "Statement text, with account numbers and every row, is read by Gemini cloud." else "Off. Statements are opened on this phone but not read.", PbType.caption, c.inkMuted)
+                    T(if (sendStatements) "Statement text, with account numbers and every row, is read by Gemini cloud." else "Off. Statements are opened on this phone but not read, except Canara Bank pass sheets, which the phone reads itself.", PbType.caption, c.inkMuted)
                 }
                 androidx.compose.material3.Switch(checked = sendStatements, onCheckedChange = null,
                     colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))

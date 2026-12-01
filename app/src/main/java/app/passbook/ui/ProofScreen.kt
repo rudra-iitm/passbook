@@ -120,10 +120,12 @@ fun ProofScreen(dao: PassbookDao, accountId: Long, onBack: () -> Unit, openTxn: 
             Notice(ProofTone.Off, if (locked.size == 1) "1 statement needs its password" else "${locked.size} statements need their password",
                 "Banks lock statement PDFs. Add the password once and every statement from that bank opens.", "Add the password", openStatements)
         }
+        // Canara pass sheets are read on the phone at the next sync, key or no key.
+        val held = heldBack?.takeIf { Statements.notReadWhy(false, false, waiting) != null }
         if (waiting.isNotEmpty()) item(key = "waiting") {
             Notice(ProofTone.Unknown, if (waiting.size == 1) "1 statement is waiting to be read" else "${waiting.size} statements are waiting to be read",
-                heldBack?.removePrefix("Not read: ")?.replaceFirstChar { it.uppercase() } ?: "They are read at the next sync.",
-                if (heldBack != null) "Open the email reader" else null, openReader)
+                held?.removePrefix("Not read: ")?.replaceFirstChar { it.uppercase() } ?: "They are read at the next sync.",
+                if (held != null) "Open the email reader" else null, openReader)
         }
         if (read.isEmpty()) {
             if (locked.isEmpty() && waiting.isEmpty()) item(key = "none") {

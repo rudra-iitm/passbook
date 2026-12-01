@@ -57,7 +57,8 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
     val docs by androidx.compose.runtime.remember(dao) { dao.docs() }.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var showAll by remember { mutableStateOf(full) }
-    // Opened statements are read only by Gemini cloud; when that cannot happen, each one says why instead of "waiting".
+    // Opened statements are read by Gemini cloud, except Canara pass sheets, which the phone reads itself. When Gemini cannot read one,
+    // it says why instead of "waiting".
     val sendOn by GeminiConsent.statements.collectAsStateWithLifecycle()
     val heldBack = remember(sendOn) { Statements.notReadWhy(Secrets(app).geminiKey != null, sendOn) }
     val real = docs.filter { it.filename.isNotEmpty() }
@@ -76,7 +77,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
             }
             if (real.any { it.status == StatementDoc.LOCKED || it.status == StatementDoc.WRONG }) Pill("Needs password", PillTone.Stale)
             InfoButton("Statements", listOf(
-                "PDFs your banks and Groww email you are opened on this phone, read by Gemini and checked against their own text.",
+                "PDFs your banks and Groww email you are opened on this phone, read by Gemini and checked against their own text. Canara Bank pass sheets are read on this phone by Passbook's own rules, with no Gemini.",
                 "“Adds up” means the opening balance plus every row equals the closing balance printed on the statement.",
                 "A PDF and its password never leave the phone. The statement's text goes to Gemini cloud only while \"Send statements to Gemini cloud\" is on in the email reader's settings.",
             ))
@@ -123,7 +124,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
                         val line = when (d.status) {
                             StatementDoc.READ -> if (d.accountKind == Statements.HOLDINGS) listOfNotNull(d.periodTo?.let { "As on " + LocalDate.parse(it).format(dayMonthYear) }, "${d.rows} holdings").joinToString(" · ")
                                 else listOfNotNull(period(d), "${d.rows} rows").joinToString(" · ")
-                            StatementDoc.TEXT -> if (heldBack != null) "Opened · ${d.pages} pages · $heldBack" else "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
+                            StatementDoc.TEXT -> if (heldBack != null && !Statements.readsOnPhone(d)) "Opened · ${d.pages} pages · $heldBack" else "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
                             StatementDoc.LOCKED -> "Received ${Dates.shortDateTime(d.receivedAt)} · locked"
                             StatementDoc.WRONG -> "Received ${Dates.shortDateTime(d.receivedAt)} · password did not work"
                             else -> "Received ${Dates.shortDateTime(d.receivedAt)}"

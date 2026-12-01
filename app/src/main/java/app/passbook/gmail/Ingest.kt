@@ -38,12 +38,17 @@ object Ingest {
         val drifts: Map<String, List<Reconcile.Drift>> = emptyMap())
 
     /** One line of a read statement. [amountMinor] is signed like the ledger. */
-    class StatementLine(val day: LocalDate, val amountMinor: Long, val description: String, val payee: String?, val category: String?, val mode: String?, val reference: String?, val balanceMinor: Long?, val number: Int)
+    class StatementLine(val day: LocalDate, val amountMinor: Long, val description: String, val payee: String?, val category: String?, val mode: String?, val reference: String?, val balanceMinor: Long?, val number: Int,
+        /** The day the payment was made, where the statement prints it apart from the day it was posted ([day]). */
+        val txnDay: LocalDate? = null)
 
-    /** A statement that has been read and checked. [closingMinor] is signed like the ledger: what is owed on a card is negative. */
+    /**
+     * A statement that has been read and checked. [closingMinor] is signed like the ledger: what is owed on a card is negative.
+     * [readBy] is who read it: "cloud" (Gemini) or "rules" (on the phone), and is the source of the categories its own rows carry.
+     */
     class Statement(
         val docId: String, val institution: String, val kind: String, val last4: String, val from: LocalDate?, val to: LocalDate?, val closingMinor: Long?, val balanced: Boolean?,
-        val origin: String, val receivedAt: Long, val label: String, val rows: List<StatementLine>,
+        val origin: String, val receivedAt: Long, val label: String, val rows: List<StatementLine>, val readBy: String = "cloud",
     )
 
     private class Pending(
@@ -187,7 +192,7 @@ object Ingest {
                     val a = accounts.getValue(accountId)
                     val r = Readers.BankTxn(a.name, a.kind, a.masked, row.amountMinor, null, row.day, row.payee, null, row.mode ?: "OTHER", row.reference, row.description)
                     pending += Pending(accountId, r, row.day.atTime(12, 0).atZone(IST).toInstant().toEpochMilli(), s.origin, s.receivedAt,
-                        Seed.categories.firstOrNull { it.name == row.category }?.id, "cloud", s, row, fromStatement = true, standing = Reconcile.isStanding(row.description))
+                        Seed.categories.firstOrNull { it.name == row.category }?.id, s.readBy, s, row, fromStatement = true, standing = Reconcile.isStanding(row.description))
                     // A statement whose printed totals do not add up had a row misread somewhere. Each row is still printed on it and is
                     // often the only record of that money: it is added, and its note (written below) says it is unchecked.
                     added.merge(s.docId, 1, Int::plus)
