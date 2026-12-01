@@ -37,7 +37,7 @@ object Restate {
             if (f.modes.isNotEmpty()) "by " + f.modes.joinToString(" or ") { if (it == "CARD") "card" else it } else null,
             f.direction?.let { if (it == Direction.Out && q.measure == null) "money out" else if (it == Direction.In && q.measure == null) "money in" else null },
             amounts(f),
-            if (f.times.isNotEmpty()) "paid " + f.times.joinToString(" or ") { "between " + window(it) } else null,
+            if (f.times.isNotEmpty()) "paid " + f.times.joinToString(" or ") { window(it) } else null,
             if (f.weekdays.isNotEmpty()) "on " + days(f.weekdays) else null,
             f.inStatement?.let { if (it) "in a bank statement" else "not yet in a bank statement" },
             f.text?.let { "matching “$it”" },

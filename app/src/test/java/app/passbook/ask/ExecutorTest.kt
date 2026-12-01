@@ -62,7 +62,7 @@ class ExecutorTest {
         val a = answer(spend(filters = rides))
         assertEquals(500_00L, money(a))
         assertEquals(setOf(f.ride1, f.ride2, f.ride3, f.ride4), a.rows.toSet())   // lunch at 1 pm is not a ride
-        assertTrue(a.restatement, a.restatement.contains("₹100 to ₹150, paid between 10:30 am to 11:30 am or between 7 pm to 8 pm"))
+        assertTrue(a.restatement, a.restatement.contains("₹100 to ₹150, paid 10:30 am to 11:30 am or 7 pm to 8 pm"))
         val weekdays = answer(spend(filters = rides.copy(weekdays = DayOfWeek.entries.take(5).toSet())))
         assertEquals(370_00L, money(weekdays))
         assertTrue(weekdays.restatement.contains("on weekdays"))
