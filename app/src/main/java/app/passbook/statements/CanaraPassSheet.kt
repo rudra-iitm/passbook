@@ -78,7 +78,7 @@ object CanaraPassSheet {
     private fun total(side: String) = Regex("(?i)\\b$side Amount\\s*:\\s*(-?[0-9][0-9,]*(?:\\.[0-9]{1,2})?)")
     private val moneyLine = Regex("^($DATE)\\s+(?:(.*?)\\s+)?($AMT)(?:\\[(withdrawal|deposit)])?\\s+($AMT)(?:\\[balance])?$")
     private val startsWithDate = Regex("^$DATE(?:\\s|$)")
-    private val columnHeader = Regex("(?i)^Txn Date\\b.*\\bBalance$")
+    private val columnHeader = Regex("(?i)^(?:Txn )?Date\\b.*\\bBalance$")
     /** Where a row's narration ends: "Cheque No.:<ref>", or "No:<ref>" on the line after one ending in "Cheque". */
     private val chequeNo = Regex("(?i)Cheque\\s*No\\b")
     private val noLine = Regex("(?i)^No\\s*[.:]")
@@ -183,10 +183,12 @@ object CanaraPassSheet {
             val byBalance = previous?.let { prev -> (m.balance - prev).takeIf { abs(it) == m.printed }?.let { if (it < 0) -1 else 1 } }
             var chained = false
             val direction: Int? = when {
-                byBalance != null && (m.tag == null || m.tag == byBalance) && (said == null || said == byBalance) -> { chained = true; byBalance }
+                // The running balance proves which way the money went, and the printed counts and totals check it again below. A
+                // column label is not evidence against it: one generation of the sheet labels every amount "[deposit]", payments
+                // out included. The row's own DR/CR word is evidence, and a row whose word contradicts its balance is left unknown.
+                byBalance != null && (said == null || said == byBalance) -> { chained = true; byBalance }
                 byBalance != null -> {
-                    val other = if (m.tag != null && m.tag != byBalance) "its column" else "its own words"
-                    problems += "On row $n (${m.day}, ${rupees(m.printed)}) the balance shows money ${if (byBalance < 0) "out" else "in"} but $other say${if (other == "its column") "s" else ""} otherwise."
+                    problems += "On row $n (${m.day}, ${rupees(m.printed)}) the balance shows money ${if (byBalance < 0) "out" else "in"} but its own words say otherwise."
                     null
                 }
                 else -> {
@@ -195,7 +197,8 @@ object CanaraPassSheet {
                 }
             }
             previous = m.balance
-            if (m.day < from || m.day > to) problems += "Row $n is dated ${m.day}, outside the statement's period."
+            // A sheet is generated the morning after its period and can carry a row posted that day, or one from the eve of it.
+            if (m.day < from.minusDays(1) || m.day > to.plusDays(1)) problems += "Row $n is dated ${m.day}, outside the statement's period."
             rows += describe(n, m.day, m.printed, direction?.let { it * m.printed }, m.balance, description, chained)
         }
 

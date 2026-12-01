@@ -260,7 +260,9 @@ $part
     internal suspend fun readOnPhone(dao: StatementDao): Int {
         var n = 0
         for (doc in dao.allDocs()) {
-            if (doc.status != StatementDoc.TEXT && !(doc.status in setOf(StatementDoc.READ, StatementDoc.FAILED) && !readByRules(doc))) continue
+            // One the rules read before and could not make add up is read again at every sync: the text is still here, reading it
+            // costs nothing, and a rule corrected since then gets its chance.
+            if (doc.status != StatementDoc.TEXT && !(doc.status in setOf(StatementDoc.READ, StatementDoc.FAILED) && (!readByRules(doc) || doc.balanced != true))) continue
             if (!readsOnPhone(doc)) continue
             val p = CanaraPassSheet.parse(doc.text!!) ?: continue
             // A row whose direction nothing printed proves is not given one: it is left out, and the note says so.

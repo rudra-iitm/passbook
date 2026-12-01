@@ -159,9 +159,27 @@ class CanaraPassSheetTest {
         assertNull(p.rows[1].amountMinor)
     }
 
-    @Test fun aColumnTagThatContradictsTheBalanceMakesTheRowUnknown() {
+    @Test fun aColumnTagIsNotEvidenceWhenTheBalanceAndTheWordsSayOtherwise() {
+        // One generation of the sheet labels every amount "[deposit]", payments out included. The running balance, the row's own
+        // DR/CR word and the printed totals decide; the label does not.
         val p = parse(PassSheets.A.replace("21-Dec-25 65.00[withdrawal]", "21-Dec-25 65.00[deposit]"))
-        assertFalse(p.balanced); assertNull(p.rows[0].amountMinor)
+        assertTrue(p.why, p.balanced); assertEquals(-6_500L, p.rows[0].amountMinor)
+    }
+
+    @Test fun aSheetWhoseEveryAmountIsLabelledDepositAndWhoseHeaderRepeatsIsRead() {
+        val all = PassSheets.A.replace("[withdrawal] ", "[deposit] ").replace("Txn Date Txn Description Debit Credit Balance", "Date Particulars Debit Amount Credit Amount Balance")
+        // The column header is printed again at the top of the next page, in the middle of the rows.
+        val text = all.replaceFirst("\nUPI/".toRegex(), "\nUPI/").let { t -> val i = t.indexOf("\nUPI/", t.indexOf("[balance]\n") + 1); if (i < 0) t else t.substring(0, i) + "\nDate Particulars Debit Amount Credit Amount Balance" + t.substring(i) }
+        val p = parse(text)
+        assertTrue(p.why, p.balanced)
+        assertEquals(parse(PassSheets.A).rows.map { it.amountMinor }, p.rows.map { it.amountMinor })
+        assertTrue(p.rows.none { it.description.contains("Particulars") })
+    }
+
+    @Test fun aRowPostedTheDayAfterThePeriodEndsStillBelongsToTheSheet() {
+        // The sheet is generated the morning after its period and can carry a row posted that day; the balance chain still proves it.
+        assertTrue(parse(PassSheets.C.replace("06-Jul-2026 NEFT SC", "16-Jul-2026 NEFT SC")).balanced)
+        assertTrue(parse(PassSheets.C.replace("06-Jul-2026 NEFT SC", "29-Jun-2026 NEFT SC")).balanced)
     }
 
     @Test fun countsAndClosingAreChecked() {
