@@ -4,7 +4,7 @@ Single source of truth for the transformation work. Read this first in a new ses
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
 The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
 
-Last updated: 1 Dec 2026, end of session 1: QA pass done and its defects fixed.
+Last updated: 1 Dec 2026 (late): Canara Bank support added and installed on a second phone; see "Later the same day".
 
 ## Current phase
 
@@ -135,6 +135,24 @@ The build was installed over the existing app on the owner's phone and a sync ru
 - Final state: same 616 transactions, same ids, same amounts and accounts, no notes lost. 14 rows differ: 7 refunds now filed under their payment's category (one moved to its payment's month); a cash withdrawal and a friend's credit of the same amount no longer paired as an own transfer; one card bill now recognised by its payee's words; two "Card payment" and two "Investment" labels that nothing confirmed now wait in Review. One bank balance fell by two payments made after its last balance email.
 - Lesson: synthetic tests did not cover how banks really print names. The owner-name cases are now in `ReconcileTest` and `LedgerEndToEndTest`.
 
+## Later the same day
+
+**Merged since the check against the first real ledger**
+- Transaction ids stay with their source email (F8): a corrected amount or time no longer orphans a note or tag. No schema change.
+- Category sheet offers "All payments to X / Only this payment"; totals shown beside their parts agree to the rupee; cash-flow card says "Before ₹X invested" and hides a chart with under 3 days of data; unmatched refunds are not money in, regular income or tax-year income.
+- **Canara Bank**, found unreadable on a second real phone: its own alert reader (payee, reference, stated balance), one account for the short and long masks, the sender's account never opened as an account, stored readings re-read once (`Readers.VERSION` 2), "Balance not known yet" instead of a net worth of ₹0, Pass Sheet emails fetched as statements with the Customer ID hint, the sync pill shown only when it has something to say.
+- **Canara Pass Sheets read on the phone** (`statements/CanaraPassSheet.kt`): three layouts, direction proved by the running balance, `balanced` only when the chain, counts and printed totals all agree; rows meet alerts by reference whatever the day and lend a payee to alerts that name none. No cloud, no key.
+- `Ingest.RULES` is 4: a copy of both databases is taken before the first rebuild under each change.
+
+**Privacy incident, fixed.** While describing Canara's wording to a builder, a few real values from the second phone (two references, a branch code, account digits, two balances) were passed as if invented and reached test files and a comment. They were replaced in `500bbdc`; a search finds none now. Earlier local commits still contain them; nothing has been pushed. History was not rewritten (owner's rule). **Before this branch is ever pushed, decide whether to squash or rewrite those commits** (`41ce0d4`..`157f5b2`).
+The owner then asked that nothing from that phone be saved here: no ledger files, screenshots or figures are kept, and the final install was confirmed from the log only (opens, sync finishes, no crash). **The statement reader has therefore not been checked against real statements by the lead**; the owner checks on the phone.
+
+**Stopped, unmerged:** branch `worktree-agent-a7cf3e39994d5cfee` holds five startup commits (timing script, prefs read together, WorkManager off the main thread, a `:baselineprofile` module, a generated profile). Stopped by the owner during its final test run; not verified, not measured after.
+
+**Parked by the owner:** a "routine" rule for payments that share a pattern but not a payee (e.g. daily rides paid to different drivers: amount range + time windows + weekdays → category and tag), with a preview before it files anything.
+
+**Known gaps:** the proof page pairs rows by amount within 3 days and can differ from the ledger for late-posted payments; Canara alerts with no payee stay without one until a statement names it; loan accounts are not tracked; the Net worth page still shows ₹0 when no balance is known (only Home was changed).
+
 ## QA pass (emulator, sample data only)
 
 Covered every tab and page, number consistency between Home and each detail page, add/edit/undo/delete flows, back, rotation, 1.5× text, light theme, process death, airplane mode. No crash or ANR in the log. Fixed afterwards: yearly "regular money" figures (were amount × 365 ÷ gap; now a named cadence × count, irregular gaps not annualised); sample data now follows the refund rule; a page left under the Home tab after jumping to another tab; fields and Save hidden by the keyboard; Undo of a category change now restores the earlier state exactly and cannot race the change; card label, month header at large text, Accounts total; Home no longer shows net worth before investments are read. App lock could not be exercised (the emulator has no screen lock).
@@ -176,3 +194,4 @@ Covered every tab and page, number consistency between Home and each detail page
 | 1 Dec | After refunds, fund buys, widget lock, holdings correction and design batch 2 merged | 431 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home and first-run page seen on the emulator |
 | 1 Dec | After the QA fixes and the Home loading change | 447 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home seen in sample data, no crash in the log |
 | 1 Dec | After the fixes found on the real ledger | 449 tests, 2 skipped, 0 failures; debug build succeeds; installed on the owner's phone, sync ran with no crash |
+| 1 Dec | After Canara alerts, statements and matching | 531 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; shrunk build installed on a second real phone, opens and syncs with no crash (figures not read) |
