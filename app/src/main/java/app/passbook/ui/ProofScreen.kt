@@ -245,7 +245,7 @@ private fun StatementBlock(d: StatementDoc, account: Account?, rows: List<Statem
             val shown = if (expanded) rows else rows.take(4)
             shown.forEachIndexed { i, r ->
                 if (i > 0) Rule(Modifier.padding(start = 56.dp))
-                RowLine(r, matched[r.id]?.let { id -> { openTxn(id) } })
+                RowLine(r, matched[r.id]?.let { id -> accountTxns.firstOrNull { it.id == id }?.payee }, matched[r.id]?.let { id -> { openTxn(id) } })
             }
             if (rows.size > 4) {
                 Rule()
@@ -257,7 +257,7 @@ private fun StatementBlock(d: StatementDoc, account: Account?, rows: List<Statem
 
 /** One row of the statement as the bank printed it: its day, what it says, and its amount. Opens the transaction it confirms. */
 @Composable
-private fun RowLine(r: StatementRow, onClick: (() -> Unit)?) {
+private fun RowLine(r: StatementRow, ledgerPayee: String?, onClick: (() -> Unit)?) {
     val c = LocalPb.current
     val day = date(r.day)
     Row(
@@ -272,9 +272,11 @@ private fun RowLine(r: StatementRow, onClick: (() -> Unit)?) {
             T(day?.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)) ?: "", PbType.caption, c.inkMuted, maxLines = 1)
         }
         Column(Modifier.weight(1f)) {
-            T(r.payee?.let { brandAlias(it) ?: it } ?: r.description, PbType.body, maxLines = 1)
+            // The name the statement gives, else the tidied name the ledger already has for the transaction this row confirms.
+            val name = (r.payee ?: ledgerPayee)?.let { brandAlias(it) ?: it }
+            T(name ?: r.description, PbType.body, maxLines = 1)
             // The bank's own words, under a name; when there is no name they are the title already.
-            if (r.payee != null) T(r.description, PbType.caption, c.inkFaint, maxLines = 1)
+            if (name != null) T(r.description, PbType.caption, c.inkFaint, maxLines = 1)
         }
         // Quieter than the sum above: the rows are the working, the sum is the answer.
         Amount(r.amountMinor, PbType.body.copy(fontFeatureSettings = "tnum"), showSign = true, tint = if (r.amountMinor > 0) c.gain else null)
