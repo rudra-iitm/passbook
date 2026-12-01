@@ -81,6 +81,8 @@ object Manual {
         val accounts = manual.accountsNow().toMutableList()
         for (m in entries) {
             val account = accounts.firstOrNull { it.name == m.accountName && it.masked == m.masked }
+                // Entered against a shorter or longer form of the number the account is now shown by.
+                ?: accounts.filter { it.name == m.accountName && it.kind == m.accountKind && app.passbook.gmail.AccountMasks.same(it.masked, m.masked) }.singleOrNull()
                 ?: Account(
                     // Cash has a fixed place. A bank or card the ledger no longer lists (its emails are gone) is put back so the entry is not lost.
                     id = if (m.accountKind == KIND_CASH) CASH_ID else (accounts.maxOfOrNull { it.id } ?: 0L).coerceAtLeast(CASH_ID) + 1,

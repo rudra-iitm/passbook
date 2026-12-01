@@ -328,6 +328,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         if (again) dao.clearReadings()
+        // A reader that has improved reads again what it read before, once per new version of the rules.
+        else if (prefs.getInt("emailReader", 1) < app.passbook.gmail.Readers.VERSION) app.passbook.ai.Pipeline.readAgainByRules(dao)
+        prefs.edit().putInt("emailReader", app.passbook.gmail.Readers.VERSION).apply()
         SyncState.step.value = SyncStep.Reading
         SyncState.reader.value = Pipeline.Status.Working(0, 0, "starting")
         val read = Pipeline.run(dao, secrets.geminiKey, secrets.model) { SyncState.reader.value = it }

@@ -67,6 +67,24 @@ object Pipeline {
         if (reading.readBy == "rules") (if (cloudUnusable) reading.copy(agreesWithRules = false) else reading)
         else reading.copy(agreesWithRules = reading.agreesWithRules ?: Verify.agree(reading, rules))
 
+    /**
+     * After the rules change ([app.passbook.gmail.Readers.VERSION]), each stored reading the rules made is replaced by what the
+     * rules make of that email now, keeping the mark that the cloud was asked and gave nothing usable. A model's reading is left as it
+     * was, but where the rules read nothing before and read a payment now, it is marked so the ledger settles it against them.
+     * Only readings change: the transaction made from an email keeps its id, which stays with the email ([app.passbook.gmail.Ingest]).
+     */
+    suspend fun readAgainByRules(dao: PassbookDao) {
+        val byId = dao.allEmails().associateBy { it.id }
+        val changed = dao.allReadings().mapNotNull { old ->
+            val e = byId[old.emailId] ?: return@mapNotNull null
+            val rules = rulesReading(e)
+            val now = if (old.readBy == "rules") (rules ?: EmailReading(e.id, "rules", "none")).let { if (old.agreesWithRules == false) it.copy(agreesWithRules = false) else it }
+                else if (old.agreesWithRules == null && rules != null) old.copy(agreesWithRules = Verify.agree(old, rules)) else old
+            now.takeIf { it != old }
+        }
+        if (changed.isNotEmpty()) dao.insertReadings(changed)
+    }
+
     suspend fun run(dao: PassbookDao, apiKey: String?, model: String, onProgress: (Status) -> Unit): Status {
         val hasKey = !apiKey.isNullOrBlank()
         val existing = dao.allReadings().associateBy { it.emailId }

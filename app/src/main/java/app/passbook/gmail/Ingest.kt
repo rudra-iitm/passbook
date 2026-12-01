@@ -119,9 +119,14 @@ object Ingest {
         // Accounts are discovered from the emails that name them.
         val accountIds = LinkedHashMap<String, Long>()
         val accounts = LinkedHashMap<Long, Account>()
+        // A shorter or longer form of a number already known for this institution ([AccountMasks]) is that account, shown by the
+        // fuller form; every form seen is remembered as a key to it. Banks whose emails always print the same number are unaffected.
         fun accountFor(institution: String, kind: String, last4: String): Long =
             accountIds.getOrPut("$institution|$last4") {
-                val id = accountIds.size + 1L
+                val mine = accounts.values.filter { it.name == institution }
+                val onto = AccountMasks.onto(mine.map { it.masked }, last4)?.let { m -> mine.first { it.masked == m } }
+                if (onto != null) { accounts[onto.id] = onto.copy(masked = AccountMasks.fuller(onto.masked, last4)); return@getOrPut onto.id }
+                val id = accounts.size + 1L
                 accounts[id] = Account(id, institution, kind, last4, null, null, null, null)
                 id
             }
@@ -158,7 +163,8 @@ object Ingest {
         for (s in statements.sortedWith(compareBy<Statement> { it.balanced != true }.thenBy { it.to ?: LocalDate.MAX })) {
             val name = if (s.kind == "card" && !s.institution.endsWith("Card")) "${s.institution} Card" else s.institution
             val sameBank = accounts.values.filter { it.name == name }
-            val accountId = sameBank.firstOrNull { s.last4.isNotEmpty() && (it.masked.endsWith(s.last4) || s.last4.endsWith(it.masked)) }?.id
+            val accountId = sameBank.firstOrNull { s.last4.isNotEmpty() && (it.masked.endsWith(s.last4) || s.last4.endsWith(it.masked)) }
+                ?.also { a -> if (AccountMasks.same(a.masked, s.last4)) accounts[a.id] = a.copy(masked = AccountMasks.fuller(a.masked, s.last4)) }?.id
                 ?: sameBank.singleOrNull()?.id
                 ?: accountFor(name, s.kind, s.last4.ifEmpty { "····" })
             statementAccount[s.docId] = accountId
@@ -332,7 +338,7 @@ object Ingest {
         val alertDay = HashMap<Long, LocalDate>()   // and the day that balance is as of
         for ((e, r) in read) {
             if (r !is Readers.Balance) continue
-            val id = accountIds["${r.institution}|${r.last4}"] ?: accountFor(r.institution, "bank", r.last4)
+            val id = accountFor(r.institution, "bank", r.last4)
             val a = accounts.getValue(id)
             if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) { accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email"); alertAt[id] = e.receivedAt; alertDay[id] = r.day }
         }
@@ -383,7 +389,9 @@ object Ingest {
         // payments read after that moment are added on top. What it differed by is kept, so the gap is shown and not hidden.
         val corrections = LinkedHashMap<String, List<Reconcile.Drift>>()
         for ((key, said) in stated) {
-            val a = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key } ?: continue
+            // Typed in against the number then shown; a fuller form of it found since is the same account.
+            val a = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key }
+                ?: accounts.values.filter { it.name == key.substringBeforeLast('|') && AccountMasks.same(it.masked, key.substringAfterLast('|')) }.singleOrNull() ?: continue
             if ((alertAt[a.id] ?: Long.MIN_VALUE) > said.at && a.balanceSource?.startsWith("alert email") == true) continue   // the bank has itself stated a newer balance
             val since = pending.filter { it.accountId == a.id && it.postedAt > said.at }
             val before = a.balanceMinor?.let { it - since.sumOf { p -> p.reading.amountMinor } }
@@ -451,4 +459,19 @@ object Ingest {
 object LedgerRules {
     /** A copy of the databases is due when the ledger was last built by older rules than [current] (0: never recorded). */
     fun copyDue(stored: Int, current: Int = Ingest.RULES): Boolean = stored < current
+}
+
+/**
+ * One account however its number is masked. Canara's alerts print "XXX148" and its pass sheets "XXXXXXXX5148": the same account.
+ * Pure, so the rule is tested on its own.
+ */
+object AccountMasks {
+    /** Both masks name at least three digits and one ends with the other. Equal masks are the same account already. */
+    fun same(a: String, b: String): Boolean = a.length >= 3 && b.length >= 3 && a.all(Char::isDigit) && b.all(Char::isDigit) && (a.endsWith(b) || b.endsWith(a))
+
+    /** The one mask among [known] (one bank's accounts) that [mask] is another form of, or null when there is none or more than one. */
+    fun onto(known: Collection<String>, mask: String): String? = known.filter { it != mask && same(it, mask) }.distinct().singleOrNull()
+
+    /** The fuller of two forms of one mask, which is the one shown. */
+    fun fuller(a: String, b: String): String = if (b.length > a.length) b else a
 }

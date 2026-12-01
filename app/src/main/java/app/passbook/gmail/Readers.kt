@@ -57,7 +57,11 @@ object Institutions {
  * A reader either recognises a message completely or returns null; nothing is guessed.
  */
 object Readers {
-    const val VERSION = 1
+    /**
+     * Raised whenever a reader reads some email differently. On the next sync every email the rules read is read again
+     * ([app.passbook.ai.Pipeline.readAgainByRules]): 2, Canara Bank has a reader of its own and the general reader skips a sender's account.
+     */
+    const val VERSION = 2
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
 
     sealed interface Reading { val source: String }
@@ -121,7 +125,8 @@ object Readers {
     // ---- Any other bank ----
 
     private const val MONEY = """(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
-    private const val DIGITS = """(?:a/c|acct?|account|card)(?: no\.?| number)?[ :]*(?:ending(?: with| in)?[ :]*)?(?:[Xx*]+[ -]?)*([0-9]{3,6})\b"""
+    /** Another party's account ("Sender A/c XXXX5837", "Beneficiary Account ...") is skipped: it is never the owner's. */
+    private const val DIGITS = """(?<!(?:sender|beneficiary|remitter|sender's|beneficiary's|remitter's) )(?:a/c|acct?|account|card)(?: no\.?| number)?[ :]*(?:ending(?: with| in)?[ :]*)?(?:[Xx*]+[ -]?)*([0-9]{3,6})\b"""
     private const val MOVED = """(debited|credited|spent|withdrawn|deposited)"""
     private val outWords = Regex("(?i)\\b(debited|spent|withdrawn|withdrawal|deducted|paid|sent|charged|purchase|used for)\\b")
     private val inWords = Regex("(?i)\\b(credited|deposited|received|refunded|reversed)\\b")
