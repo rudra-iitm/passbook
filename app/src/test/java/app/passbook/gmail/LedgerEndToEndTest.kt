@@ -273,6 +273,11 @@ class LedgerEndToEndTest {
             Case("card bill through CRED", "CRED Club", "CRED", "7788", "card", true, true),
             Case("card bill through Amazon Pay", "Amazon Pay", "AMAZON PAY", "7788", "card", true, true),
             Case("UPI to self, no names learned", "Rudra Pratap Singh", "Rudra Pratap Singh", "0937", "bank", false, true),
+            Case("bank to bank, credit cut short to Rudra Pra", null, "Rudra Pra", "0937", "bank", true, true),
+            Case("bank to bank, credit cut short to RUDR", "beneficiary's account", "RUDR", "0937", "bank", true, true),
+            Case("card bill by the bank's own card payment, credit says MB", "CreditCard Payment XX 7788", "MB", "7788", "card", true, true),
+            Case("debit names the other account's number", "*0937", "SOME BRANCH NAME", "0937", "bank", true, true),
+            Case("a friend with a like-sounding name", null, "Pragya Pr", "0937", "bank", true, false),
             Case("a shop and a friend, names learned", "Swiggy", "AMIT KUMAR", "0937", "bank", true, false),
             // With no names learned the friend's name proves nothing, but the outgoing side is a known shop: a purchase is never a transfer.
             Case("a shop and a friend, no names learned", "Swiggy", "AMIT KUMAR", "0937", "bank", false, false),

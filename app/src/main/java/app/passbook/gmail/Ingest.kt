@@ -193,9 +193,17 @@ object Ingest {
         val owners = Reconcile.ownerNames(emails.asSequence().map { it.body })
         fun shop(payee: String?) = payee != null && !Reconcile.isPaymentRail(payee) &&
             (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) })?.let { it !in Categoriser.moneyDecides } == true
-        val incoming = pending.filter { it.reading.amountMinor > 0 && !Reconcile.isSomeoneElse(it.reading.payee, owners) }.toMutableList()
-        for (out in pending.filter { it.reading.amountMinor < 0 && accounts.getValue(it.accountId).kind != "card" && !shop(it.reading.payee) }) {
-            val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L } ?: continue
+        // The outgoing side can itself say where the money went: it names the other account's number ("*8531"), or it is the bank's
+        // own card payment into a card. Then whatever name the credit carries (a branch, "MB") contradicts nothing.
+        fun namesIt(out: Pending, into: Pending): Boolean {
+            val p = out.reading.payee ?: return false; val dest = accounts.getValue(into.accountId)
+            return dest.masked.filter { it.isDigit() }.let { it.length >= 4 && p.contains(it) } || (dest.kind == "card" && Reconcile.isPaymentRail(p))
+        }
+        val incoming = pending.filter { it.reading.amountMinor > 0 }.toMutableList()
+        // Cash from a machine went into a pocket, never into another account.
+        for (out in pending.filter { it.reading.amountMinor < 0 && accounts.getValue(it.accountId).kind != "card" && it.reading.mode != "ATM" && !shop(it.reading.payee) }) {
+            val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L &&
+                (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.
             val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
             out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)

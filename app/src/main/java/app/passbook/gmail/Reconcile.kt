@@ -42,14 +42,17 @@ object Reconcile {
 
     /**
      * Whether [name] can be the owner, whose name is [owner] (lower-case words, as [ownerNames] gives them), however a bank wrote it:
-     * any case, spacing and punctuation, initials ("R P SINGH"), and words run together ("RUDRAPRATAP SINGH"). Every word of [name]
+     * any case, spacing and punctuation, initials ("R P SINGH"), words run together ("RUDRAPRATAP SINGH") and names cut short. Every word of [name]
      * must be one of the owner's words, its initial, or two or three of them joined; a word that is none of these is someone else.
      */
     fun couldBeOwner(name: String, owner: Set<String>): Boolean {
         val words = name.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() && it !in honorific && it !in noise }
         if (words.isEmpty() || owner.isEmpty()) return false
         val joined = owner.flatMap { a -> owner.filter { it != a }.flatMap { b -> listOf(a + b) + owner.filter { it != a && it != b }.map { a + b + it } } }.toSet()
-        return words.all { w -> w in owner || w in joined || (w.length == 1 && owner.any { it.startsWith(w) }) }
+        // A bank's field is short, and a name is cut wherever it ends ("RUDR", "Rudra Pra", "RUDRAPRA"): a word of three letters or
+        // more that begins one of the owner's words, or their joined form, is the owner's.
+        return words.all { w -> w in owner || w in joined || (w.length == 1 && owner.any { it.startsWith(w) }) ||
+            (w.length >= 3 && (owner.any { it.startsWith(w) } || joined.any { it.startsWith(w) })) }
     }
 
     /**

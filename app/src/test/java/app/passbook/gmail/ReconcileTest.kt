@@ -25,9 +25,11 @@ class ReconcileTest {
 
     @Test fun theOwnerIsRecognisedHoweverABankSpellsTheName() {
         val owner = setOf("rudra", "pratap", "singh")
-        for (n in listOf("R P SINGH", "RUDRAPRATAP SINGH", "Rudra Pratap Singh", "rudra pratap singh", "SINGH RUDRA PRATAP", "Mr. R.P. Singh", "RUDRA P SINGH", "NEFT CR RUDRA PRATAP SINGH", "SINGH"))
+        for (n in listOf("R P SINGH", "RUDRAPRATAP SINGH", "Rudra Pratap Singh", "rudra pratap singh", "SINGH RUDRA PRATAP", "Mr. R.P. Singh", "RUDRA P SINGH", "NEFT CR RUDRA PRATAP SINGH", "SINGH",
+            // Banks cut a name short to fit their field.
+            "Rudra Pra", "RudraPra", "RUDR", "RUDRA PRATAP SIN"))
             assertTrue(n, Reconcile.couldBeOwner(n, owner))
-        for (n in listOf("AMIT KUMAR", "Rudra Kumar", "R K SINGH", "Ananya Iyer", "Singh Traders", ""))
+        for (n in listOf("AMIT KUMAR", "Rudra Kumar", "R K SINGH", "Ananya Iyer", "Singh Traders", "Pragya Pr", "Ru", ""))
             assertFalse(n, Reconcile.couldBeOwner(n, owner))
     }
 
@@ -80,5 +82,12 @@ class ReconcileTest {
         assertEquals(listOf("a"), m[1]!!.map { it.id }); assertEquals(listOf("b"), m[2]!!.map { it.id }); assertEquals(listOf("c"), m[3]!!.map { it.id })
         assertEquals(setOf("x", "y"), m[4]!!.map { it.id }.toSet())
         assertFalse(m.containsKey(5))
+    }
+
+    @Test fun theWordsOfACardOrCashAlertSayWhichWayTheMoneyWent() {
+        assertTrue(Readers.saysDirection("Thank you for using your Debit Card ending 1234 for ATM withdrawal for Rs 5000.00", outgoing = true))
+        assertTrue(Readers.saysDirection("Your Credit Card XX1234 has been used for a transaction of INR 13,017.00", outgoing = true))
+        assertFalse(Readers.saysDirection("Your Credit Card XX1234 has been used for a transaction of INR 13,017.00", outgoing = false))
+        assertFalse(Readers.saysDirection("Amount: Rs.23.43. Sent to: Bank account", outgoing = false))
     }
 }

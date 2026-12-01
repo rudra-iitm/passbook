@@ -113,7 +113,7 @@ object Readers {
     private const val MONEY = """(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
     private const val DIGITS = """(?:a/c|acct?|account|card)(?: no\.?| number)?[ :]*(?:ending(?: with| in)?[ :]*)?(?:[Xx*]+[ -]?)*([0-9]{3,6})\b"""
     private const val MOVED = """(debited|credited|spent|withdrawn|deposited)"""
-    private val outWords = Regex("(?i)\\b(debited|spent|withdrawn|deducted|paid|sent|charged)\\b")
+    private val outWords = Regex("(?i)\\b(debited|spent|withdrawn|withdrawal|deducted|paid|sent|charged|purchase|used for)\\b")
     private val inWords = Regex("(?i)\\b(credited|deposited|received|refunded|reversed)\\b")
     /** Whether the email's own words say money went that way: "debited", "spent", "sent" for out; "credited", "received" for in. */
     fun saysDirection(text: String, outgoing: Boolean): Boolean = (if (outgoing) outWords else inWords).containsMatchIn(text)
