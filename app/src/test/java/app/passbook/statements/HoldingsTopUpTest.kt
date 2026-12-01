@@ -34,12 +34,12 @@ class HoldingsTopUpTest {
         assertEquals(listOf(a), HoldingsTopUp.pick(listOf(again, a), asOn, held, zone))
     }
 
-    @Test fun aSchemeTheStatementDoesNotHoldIsAddedWhateverItsDate() {
+    @Test fun anEarlierPurchaseInASchemeTheStatementDoesNotHoldIsNotAdded() {
         val b = buy("G9", "Cedar Small Cap Fund Direct Growth", LocalDate.of(2026, 3, 10))
-        assertEquals(listOf(b), HoldingsTopUp.pick(listOf(b), asOn, held, zone))
-        // A Regular plan of a held Direct fund is another fund.
-        val r = buy("G10", "Acme Flexi Cap Fund Regular Growth", LocalDate.of(2026, 3, 10))
-        assertEquals(listOf(r), HoldingsTopUp.pick(listOf(r), asOn, held, zone))
+        assertEquals(emptyList<FundBuy>(), HoldingsTopUp.pick(listOf(b), asOn, held, zone))
+        // Bought after the statement, it is added.
+        val later = buy("G10", "Cedar Small Cap Fund Direct Growth", asOn.plusDays(3))
+        assertEquals(listOf(later), HoldingsTopUp.pick(listOf(later), asOn, held, zone))
     }
 
     @Test fun withNoStatementNothingIsAddedOnTopOfIt() {

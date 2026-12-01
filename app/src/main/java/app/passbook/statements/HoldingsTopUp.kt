@@ -29,13 +29,14 @@ object HoldingsTopUp {
 
     /**
      * The purchases to add on top of a statement dated [asOn] whose lines are named [held]: each order once (by its order id),
-     * and only one the statement cannot contain: dated after [asOn], or in a scheme the statement does not hold. With no
-     * statement there is nothing to add on top of. [FundBuy.at] is the purchase's day ([at]).
+     * and only one dated after [asOn]. An earlier purchase in a scheme the statement does not hold is not added either: the
+     * statement is the broker's own list on that day, and a fund missing from it was most likely sold. With no statement there
+     * is nothing to add on top of. [FundBuy.at] is the purchase's day ([at]).
      */
     fun pick(buys: List<FundBuy>, asOn: LocalDate?, held: List<String>, zone: ZoneId): List<FundBuy> {
         if (asOn == null) return emptyList()
         return buys.sortedBy { it.at }.distinctBy { it.orderId }.filter { b ->
-            Instant.ofEpochMilli(b.at).atZone(zone).toLocalDate().isAfter(asOn) || held.none { sameFund(it, b.scheme) }
+            Instant.ofEpochMilli(b.at).atZone(zone).toLocalDate().isAfter(asOn)
         }
     }
 }
