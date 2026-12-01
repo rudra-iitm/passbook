@@ -251,26 +251,38 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Label("Net cash flow · $name")
-                        PendingAmount(flow.netMinor.takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                        // Money in less money out as the two figures below read, so the three agree to the rupee.
+                        PendingAmount(Rounded.total(flow.inMinor, -flow.outMinor).takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                        // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend.
+                        val inv = investedMinor ?: 0L
+                        if (flowRows != null && inv != 0L) T("Before ${Money.plain(inv)} invested", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 1)
                     }
                     InfoButton("Net cash flow", listOf(
-                        "Money in minus money out, added up day by day, for ${period.span(now)}.",
-                        "Covers $counted accounts, with $asOf.",
+                        "Net cash flow is money in less money out, added up day by day, for ${period.span(now)}.",
+                        "Money in: what came into your accounts, such as salary, interest and money from others.",
+                        "Money out: what you paid and spent, less refunds matched to the payment they return.",
+                        "Invested: what went into funds and other investments. It is not counted in money out, so net cash flow is before it" +
+                            (investedMinor?.takeIf { it != 0L }?.let { "; with it, ${Money.plain(flow.netMinor - it)}." } ?: "."),
                         "Transfers between your own accounts and card payments are left out on both sides.",
+                        "Covers $counted accounts, with $asOf.",
                     ))
                 }
-                Gap(PbSpace.s3)
                 val days = flow.days
-                val spanDays = if (days.size > 1) ChronoUnit.DAYS.between(days.first().day, days.last().day).toFloat() else 0f
-                val points = remember(days) {
-                    days.map { ChartPoint(if (spanDays > 0f) ChronoUnit.DAYS.between(days.first().day, it.day) / spanDays else 0.5f, it.runningMinor) }
+                // A line needs a few days to say anything: with one or two days of transactions (the 1st of a month) the figures stand alone,
+                // never over an axis that runs from a day to itself.
+                if (flowRows == null || days.isEmpty() || flow.chartable) {
+                    Gap(PbSpace.s3)
+                    val spanDays = if (days.size > 1) ChronoUnit.DAYS.between(days.first().day, days.last().day).toFloat() else 0f
+                    val points = remember(days) {
+                        days.map { ChartPoint(if (spanDays > 0f) ChronoUnit.DAYS.between(days.first().day, it.day) / spanDays else 0.5f, it.runningMinor) }
+                    }
+                    LineChart(
+                        points, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(),
+                        description = if (days.isEmpty()) "Net cash flow chart, no transactions in $name"
+                        else "Net cash flow chart, ${days.first().day.short()} to ${days.last().day.short()}, one point for each of ${plural(days.size, "day")} with transactions, ending at ${Money.spoken(flow.netMinor)}",
+                        emptyText = if (flowRows != null) "No transactions in this period" else null,
+                    )
                 }
-                LineChart(
-                    points, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(),
-                    description = if (days.isEmpty()) "Net cash flow chart, no transactions in $name"
-                    else "Net cash flow chart, ${days.first().day.short()} to ${days.last().day.short()}, one point for each of ${plural(days.size, "day")} with transactions, ending at ${Money.spoken(flow.netMinor)}",
-                    emptyText = if (flowRows != null) "No transactions in this period" else null,
-                )
                 if (note != null) { Gap(PbSpace.s2); T(note, PbType.caption, c.stale) }
                 Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                 // Three figures, one question each: what came in, what went out, what was put away.

@@ -47,9 +47,11 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
         item(key = "hero") {
             Column {
                 PageHero(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}") {
-                    Amount(held?.value ?: flow.netMinor, PbType.amountDisplay, showSign = true, showPaise = false)
+                    // Money in less money out as the two figures below read, so the three agree to the rupee.
+                    Amount(held?.value ?: Rounded.total(flow.inMinor, -flow.outMinor), PbType.amountDisplay, showSign = true, showPaise = false)
                 }
-                Card { TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it }) }
+                // With one or two days of transactions a line would be a dot or a stroke over an axis from a day to itself; the figures stand alone.
+                if (flow.chartable) Card { TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it }) }
             }
         }
         item(key = "sides") {

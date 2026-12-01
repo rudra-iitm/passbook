@@ -27,6 +27,14 @@ class CashFlowTest {
         assertEquals(f.netMinor, f.days.last().runningMinor)
     }
 
+    @Test fun aLineIsDrawnOnlyFromTheThirdDayWithTransactions() {
+        // On the 1st, with one day of data, a line would be a lone dot over an axis from "1 Dec" to "1 Dec".
+        assertEquals(false, CashFlow.of(listOf(FlowRow(at("2026-12-01"), -100_00), FlowRow(at("2026-12-01", 18), 50_00)), zone).chartable)
+        assertEquals(false, CashFlow.of(listOf(FlowRow(at("2026-12-01"), -100_00), FlowRow(at("2026-12-02"), 50_00)), zone).chartable)
+        assertEquals(true, CashFlow.of(listOf(FlowRow(at("2026-12-01"), -100_00), FlowRow(at("2026-12-02"), 50_00), FlowRow(at("2026-12-03"), -10_00)), zone).chartable)
+        assertEquals(false, CashFlow.Empty.chartable)
+    }
+
     @Test fun daysFollowTheLocalCalendar() {
         // 23:30 and 00:30 local time are different days even though they are an hour apart.
         val f = CashFlow.of(listOf(FlowRow(at("2026-03-02", 23) + 30 * 60_000, -100), FlowRow(at("2026-03-03", 0) + 30 * 60_000, -100)), zone)

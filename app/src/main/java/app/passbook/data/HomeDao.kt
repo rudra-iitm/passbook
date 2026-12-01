@@ -71,6 +71,8 @@ data class FlowDay(val day: LocalDate, val netMinor: Long, val runningMinor: Lon
 /** Money in and out over a period. [outMinor] is positive. [days] holds only days with transactions. */
 data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val outCount: Int, val days: List<FlowDay>) {
     val netMinor: Long get() = inMinor - outMinor
+    /** Enough days with transactions for a line to say something: fewer than three would be a dot or a single stroke, and one day an axis from a day to itself. */
+    val chartable: Boolean get() = days.size >= 3
 
     companion object {
         val Empty = CashFlow(0, 0, 0, 0, emptyList())
