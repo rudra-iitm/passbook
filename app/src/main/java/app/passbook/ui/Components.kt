@@ -622,7 +622,8 @@ fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.c
 fun DetailAmount(label: String, minor: Long) {
     val c = LocalPb.current
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
+        // A long label wraps under itself rather than being cut off; the value beside it stays on one line.
+        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 3)
         Amount(minor, PbType.figure, showPaise = false)
     }
 }
@@ -632,7 +633,8 @@ fun DetailLine(label: String, value: String, copy: String? = null, valueColor: C
     val c = LocalPb.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1)
+        // A long label wraps under itself rather than being cut off; the value beside it stays on one line.
+        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 3)
         T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), valueColor ?: c.ink, maxLines = 1)
         if (copy != null) androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copy)) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.inkMuted, 18.dp) }
     }

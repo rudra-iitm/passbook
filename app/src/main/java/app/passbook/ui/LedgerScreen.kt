@@ -185,8 +185,10 @@ private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color) {
             .semantics { heading() },
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
-            T(Dates.monthYear(month), PbType.bodyStrong, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1)
-            T("${list.size} transaction${if (list.size == 1) "" else "s"}${if (list.all { it.inStatement }) " · in statement" else ""}", PbType.caption, c.inkMuted, maxLines = 1)
+            // The month is measured first and never cut short; at a large text size the count gives way instead.
+            T(Dates.monthYear(month), PbType.bodyStrong, modifier = Modifier.padding(end = PbSpace.s2), maxLines = 1)
+            T("${list.size} transaction${if (list.size == 1) "" else "s"}${if (list.all { it.inStatement }) " · in statement" else ""}",
+                PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.End), c.inkMuted, Modifier.weight(1f), maxLines = 1)
         }
     }
 }
