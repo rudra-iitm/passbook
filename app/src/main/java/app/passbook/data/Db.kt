@@ -10,6 +10,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.withLock
+import androidx.room.withTransaction
 
 /** Money is stored as integer paise. Times are epoch milliseconds. */
 
@@ -173,6 +175,51 @@ suspend fun PassbookDao.decide(t: TxnRow, categoryId: Long, applyToSimilar: Bool
     applyRules(); applyTxnChoices(); applyTxnIdChoices()
 }
 
+/** One transaction's category, who chose it, and its payee: what a category decision can change on a row. */
+data class TxnChoice(val id: Long, val categoryId: Long?, val categorySource: String?, val payee: String?)
+
+/** What a category decision changed, kept so [undoDecision] can put back exactly what was there. */
+data class DecisionUndo(
+    /** Every rule key the decision may have written or removed, with the rule it held before (null: there was none). */
+    val rules: List<Pair<String, PayeeRule?>>,
+    /** The rows the decision changed, as they were before it. */
+    val rows: List<TxnChoice>,
+)
+
+/** [decide], returning what undoes it. Run inside one transaction, so the "before" is the state the decision was made on. */
+suspend fun PassbookDao.decideUndoable(t: TxnRow, categoryId: Long, applyToSimilar: Boolean = true, name: String? = null): DecisionUndo {
+    val keys = listOfNotNull(RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor), RuleKeys.txnId(t.id), t.payeeRaw?.let { RuleKeys.payee(t.amountMinor < 0, it) })
+    val rulesBefore = keys.map { it to rule(it) }
+    val before = txnChoices().associateBy { it.id }
+    decide(t, categoryId, applyToSimilar, name)
+    val changed = txnChoices().filter { before[it.id] != it }.mapNotNull { before[it.id] }
+    return DecisionUndo(rulesBefore, changed)
+}
+
+/** Puts back what [decideUndoable] changed: its rules as they were (the new one gone, a replaced one back), then each row it touched. */
+suspend fun PassbookDao.undoDecision(u: DecisionUndo) {
+    for ((key, was) in u.rules) if (was == null) deleteRule(key) else upsertRule(was)
+    for (r in u.rows) setTxnChoice(r.id, r.categoryId, r.categorySource, r.payee)
+}
+
+/**
+ * Category changes made from a transaction's page, and their undo. One lock serialises them, and an undo waits for the change it
+ * undoes, so an Undo tapped before the change was saved cannot run first and then be overwritten by it. Each runs in one database
+ * transaction, on a scope that outlives the page, so leaving the page does not cut a change short.
+ */
+object Decisions {
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    private val lock = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun change(db: PassbookDb, t: TxnRow, categoryId: Long, applyToSimilar: Boolean = true, name: String? = null): DecisionUndo =
+        lock.withLock { db.withTransaction { db.dao().decideUndoable(t, categoryId, applyToSimilar, name) } }
+
+    suspend fun undo(db: PassbookDb, change: kotlinx.coroutines.Deferred<DecisionUndo>) {
+        val u = change.await()
+        lock.withLock { db.withTransaction { db.dao().undoDecision(u) } }
+    }
+}
+
 
 data class CategoryTotal(val categoryId: Long?, val name: String?, val totalMinor: Long, val count: Int)
 data class TxnRow(
@@ -237,6 +284,10 @@ interface PassbookDao {
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun upsertRule(rule: PayeeRule)
     @Query("SELECT * FROM PayeeRule ORDER BY `key`") suspend fun rules(): List<PayeeRule>
+    @Query("SELECT * FROM PayeeRule WHERE `key` = :key") suspend fun rule(key: String): PayeeRule?
+    @Query("SELECT id, categoryId, categorySource, payee FROM Txn") suspend fun txnChoices(): List<TxnChoice>
+    @Query("UPDATE Txn SET categoryId = :categoryId, categorySource = :categorySource, payee = :payee WHERE id = :id")
+    suspend fun setTxnChoice(id: Long, categoryId: Long?, categorySource: String?, payee: String?)
     /**
      * Rules never touch amounts or own transfers; they set the display name and category only. A transaction kept for the owner
      * to check (`check`) stays in the review queue under any rule but the owner's own: the doubt is about that one payment.

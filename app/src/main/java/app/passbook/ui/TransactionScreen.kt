@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -51,9 +53,16 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     var picked by remember(t?.categoryId) { mutableStateOf(t?.categoryId) }
     var choosing by remember { mutableStateOf(false) }
     // What the category was before the last change, so one tap puts it back. Offered for a few seconds, then forgotten.
-    var undo by remember { mutableStateOf<Long?>(null) }
-    if (undo != null) androidx.compose.runtime.LaunchedEffect(undo, picked) { kotlinx.coroutines.delay(8_000); undo = null }
-    if (choosing && t != null) CategorySheet(t, picked, onPick = { if (it != t.categoryId) undo = t.categoryId; picked = it; onPickCategory(t, it); choosing = false }, onDismiss = { choosing = false })
+    // The change is saved on a scope that outlives the page; Undo waits for it and puts back the categories, who chose them and the
+    // rules exactly as they were, so an automatic category comes back as automatic, not as "Chosen by you".
+    val db = (androidx.compose.ui.platform.LocalContext.current.applicationContext as app.passbook.PassbookApp).db
+    var undo by remember { mutableStateOf<Pair<kotlinx.coroutines.Deferred<app.passbook.data.DecisionUndo>, Long?>?>(null) }
+    if (undo != null) androidx.compose.runtime.LaunchedEffect(undo) { kotlinx.coroutines.delay(8_000); undo = null }
+    if (choosing && t != null) CategorySheet(t, picked, onPick = {
+        if (it != t.categoryId) { val chosen = it; undo = app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, chosen) } to t.categoryId }
+        else onPickCategory(t, it)   // the same category again: confirmed as the owner's choice, nothing to undo
+        picked = it; choosing = false
+    }, onDismiss = { choosing = false })
 
     val missing = rememberMissing(t != null)
     Screen(c.toneTxn, "Transaction", root = false, onBack = onBack) {
@@ -129,7 +138,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         if (undo != null) item(key = "undo") {
             Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                 T("Category changed" + if (t.payeeRaw != null) " for this payee." else ".", PbType.body, modifier = Modifier.weight(1f))
-                QuietButton("Undo", { undo?.let { before -> picked = before; onPickCategory(t, before) }; undo = null })
+                QuietButton("Undo", { undo?.let { (change, before) -> picked = before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, change) } }; undo = null })
             }
         }
         item(key = "yours") { TxnNotes(t, tagNames) }
