@@ -125,7 +125,7 @@ object Readers {
     // ---- Any other bank ----
 
     private const val MONEY = """(?:Rs\.?|INR|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
-    /** Another party's account ("Sender A/c XXXX5837", "Beneficiary Account ...") is skipped: it is never the owner's. */
+    /** Another party's account ("Sender A/c XXXX2690", "Beneficiary Account ...") is skipped: it is never the owner's. */
     private const val DIGITS = """(?<!(?:sender|beneficiary|remitter|sender's|beneficiary's|remitter's) )(?:a/c|acct?|account|card)(?: no\.?| number)?[ :]*(?:ending(?: with| in)?[ :]*)?(?:[Xx*]+[ -]?)*([0-9]{3,6})\b"""
     private const val MOVED = """(debited|credited|spent|withdrawn|deposited)"""
     private val outWords = Regex("(?i)\\b(debited|spent|withdrawn|withdrawal|deducted|paid|sent|charged|purchase|used for)\\b")
@@ -171,11 +171,11 @@ object Readers {
     private const val INR = """INR\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
     private const val CDATE = """(\d{2}/\d{2}/(?:\d{4}|\d{2}))"""
     private const val CBAL = """\.? ?Total Avail(?:able|\.)? ?bal(?:ance)?\.? $INR"""
-    /** "An amount of INR 500.00 has been DEBITED to your account XXX148 on 05/11/2026. Total Avail.bal INR ...": no payee, no reference. */
+    /** "An amount of INR 500.00 has been DEBITED to your account XXX372 on 05/11/2026. Total Avail.bal INR ...": no payee, no reference. */
     private val canaraPlain = Regex("""(?i)An amount of $INR has been (DEBITED|CREDITED) (?:to|from|in) your account X*(\d{3,6}) on $CDATE([^.]{0,40}?)$CBAL""")
-    /** "... DEBITED on 01/12/26 from your account XXX148 to RAVI SO KU with UPI Ref No.:320434926234. Total Available Balance INR ..." */
+    /** "... DEBITED on 01/12/26 from your account XXX372 to RAVI SO KU with UPI Ref No.:615203948172. Total Available Balance INR ..." */
     private val canaraNamed = Regex("""(?i)An amount of $INR has been (DEBITED|CREDITED) on $CDATE (?:from|to) your account X*(\d{3,6}) (?:to|from) (.{1,60}?) with (?:(UPI|IMPS|NEFT|RTGS) )?Ref(?:erence)? No\.?\s*:?\s*([A-Za-z0-9]{6,22})$CBAL""")
-    /** "... credited to XXX148 on 01/12/2026 towards NEFT by Sender ACME, IFSC ..., Sender A/c XXXX5837, ..., UTR HDFCH01441428993, Total Avail. Bal INR ...". */
+    /** "... credited to XXX372 on 01/12/2026 towards NEFT by Sender ACME, IFSC ..., Sender A/c XXXX2690, ..., UTR HDFCH07720915364, Total Avail. Bal INR ...". */
     private val canaraIncoming = Regex("""(?i)An amount of $INR has been credited to X*(\d{3,6}) on $CDATE towards (NEFT|RTGS|IMPS) by (?:Sender )?(.{1,80}?), IFSC [A-Z0-9]+,.{0,200}?UTR(?: No\.?)?\s*:?\s*([A-Za-z0-9]{6,30}),$CBAL""")
     private val slashDate4 = DateTimeFormatter.ofPattern("dd/MM/yyyy")
     private val slashDate2 = DateTimeFormatter.ofPattern("dd/MM/yy")

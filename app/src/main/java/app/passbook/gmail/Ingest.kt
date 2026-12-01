@@ -462,7 +462,7 @@ object LedgerRules {
 }
 
 /**
- * One account however its number is masked. Canara's alerts print "XXX148" and its pass sheets "XXXXXXXX5148": the same account.
+ * One account however its number is masked. Canara's alerts print "XXX372" and its pass sheets "XXXXXXXX9372": the same account.
  * Pure, so the rule is tested on its own.
  */
 object AccountMasks {

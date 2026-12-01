@@ -54,22 +54,22 @@ class GeneralReaderTest {
 
 class GeneralReaderOtherPartyTest {
     @Test fun theSendersOrBeneficiarysAccountIsNeverTheAccount() {
-        val r = Readers.read("alerts@kotak.com", "Alert", "INR 14,000.00 credited by NEFT from Sender A/c XXXX5837 to your A/c XX4821 on 01/12/2026. UTR HDFCH01441428993.") as Readers.BankTxn
+        val r = Readers.read("alerts@kotak.com", "Alert", "INR 14,000.00 credited by NEFT from Sender A/c XXXX2690 to your A/c XX4821 on 01/12/2026. UTR HDFCH07720915364.") as Readers.BankTxn
         assertEquals("4821", r.last4)
-        assertNull(Readers.read("alerts@kotak.com", "Alert", "INR 14,000.00 credited on 01/12/2026 towards NEFT by ACME, Sender A/c XXXX5837, HDFC BANK."))
-        assertNull(Readers.read("alerts@kotak.com", "Alert", "INR 2,000.00 debited on 01/12/2026 to Beneficiary Account XXXX5837 by IMPS."))
-        assertNull(Readers.read("alerts@kotak.com", "Alert", "INR 2,000.00 credited on 01/12/2026 from Remitter A/c XXXX5837 by IMPS."))
+        assertNull(Readers.read("alerts@kotak.com", "Alert", "INR 14,000.00 credited on 01/12/2026 towards NEFT by ACME, Sender A/c XXXX2690, HDFC BANK."))
+        assertNull(Readers.read("alerts@kotak.com", "Alert", "INR 2,000.00 debited on 01/12/2026 to Beneficiary Account XXXX2690 by IMPS."))
+        assertNull(Readers.read("alerts@kotak.com", "Alert", "INR 2,000.00 credited on 01/12/2026 from Remitter A/c XXXX2690 by IMPS."))
     }
 }
 
 class AccountMasksTest {
     @Test fun aLongerMaskFromTheSameBankThatEndsWithAShorterOneIsTheSameAccount() {
-        assertEquals("148", AccountMasks.onto(listOf("148"), "5148"))
-        assertEquals("5148", AccountMasks.onto(listOf("5148"), "148"))
-        assertNull(AccountMasks.onto(listOf("148"), "148"))                 // the same mask needs no merging
-        assertNull(AccountMasks.onto(listOf("148", "2148"), "52148"))       // two candidates: nothing is merged
+        assertEquals("372", AccountMasks.onto(listOf("372"), "9372"))
+        assertEquals("9372", AccountMasks.onto(listOf("9372"), "372"))
+        assertNull(AccountMasks.onto(listOf("372"), "372"))                 // the same mask needs no merging
+        assertNull(AccountMasks.onto(listOf("372", "2372"), "92372"))       // two candidates: nothing is merged
         assertNull(AccountMasks.onto(listOf("4821"), "4822"))
-        assertNull(AccountMasks.onto(listOf("48"), "5148"))                 // two digits say too little
-        assertNull(AccountMasks.onto(listOf("····"), "5148"))
+        assertNull(AccountMasks.onto(listOf("72"), "9372"))                 // two digits say too little
+        assertNull(AccountMasks.onto(listOf("····"), "9372"))
     }
 }

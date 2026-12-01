@@ -278,7 +278,7 @@ object Extract {
     private val account = Regex("""(?:a/c|acct|account|card)[^0-9\n]{0,24}?(?:[xX*]+\s*|ending\s+(?:with\s+|in\s+)?)([0-9]{3,4})\b""", RegexOption.IGNORE_CASE)
     private val notAlert = Regex("""\b(otp|one time password|offer|pre-?approved|cashback up to|webinar|newsletter)\b""", RegexOption.IGNORE_CASE)
     private val statementWords = Regex("""\b(statement|contract note|account summary|cas|pass ?sheet)\b""", RegexOption.IGNORE_CASE)
-    /** "E- Pass Sheet For Your Account Number: XXXXXXXX5148": the account a statement's subject names. */
+    /** "E- Pass Sheet For Your Account Number: XXXXXXXX9372": the account a statement's subject names. */
     private val subjectAccount = Regex("""(?i)account (?:number|no\.?)\s*:?\s*[X*]*([0-9]{3,6})\b""")
 
     fun read(subject: String, body: String, hasAttachment: Boolean): Reading {

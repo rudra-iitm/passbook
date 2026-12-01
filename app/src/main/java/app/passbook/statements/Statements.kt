@@ -47,7 +47,7 @@ object Statements {
     /** What the owner is told about a statement's password: the email's own words, else the bank's known rule, else nothing. */
     fun hintFor(sender: String, body: String): String? = passwordHint(body) ?: knownPasswords[Institutions.of(sender)]
 
-    /** The kind and account a statement's subject names: Canara's "E- Pass Sheet For Your Account Number: XXXXXXXX5148" is bank account 5148. */
+    /** The kind and account a statement's subject names: Canara's "E- Pass Sheet For Your Account Number: XXXXXXXX9372" is bank account 9372. */
     fun subjectAccount(subject: String): Pair<String, String>? =
         Regex("""(?i)\bpass ?sheet\b.*?account (?:number|no\.?)\s*:?\s*[X*]*([0-9]{3,6})\b""").find(subject)?.let { "bank" to it.groupValues[1].takeLast(4) }
 

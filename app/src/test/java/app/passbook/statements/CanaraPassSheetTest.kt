@@ -9,13 +9,13 @@ import org.junit.Test
 
 /** Canara Bank's "E- Pass Sheet" emails: statements with a password-protected PDF. Every number here is invented. */
 class CanaraPassSheetTest {
-    private val subject = "E- Pass Sheet For Your Account Number: XXXXXXXX5148"
+    private val subject = "E- Pass Sheet For Your Account Number: XXXXXXXX9372"
     private val body = "Dear Customer, Thank you for banking with us. Your account Pass sheet is now available through E Mail in password protected PDF format. The password for opening the PDF is your Customer ID . Your account details are attached."
 
     @Test fun aPassSheetWithItsPdfIsAStatementOfThatAccount() {
         val r = Extract.read(subject, body, hasAttachment = true)
-        assertEquals("statement", r.kind); assertEquals("5148", r.last4)
-        assertEquals("bank" to "5148", Statements.subjectAccount(subject))
+        assertEquals("statement", r.kind); assertEquals("9372", r.last4)
+        assertEquals("bank" to "9372", Statements.subjectAccount(subject))
         assertNull(Statements.subjectAccount("Customer Satisfaction Survey"))
     }
 
