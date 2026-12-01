@@ -200,10 +200,20 @@ object MerchantBrands {
         var start = 0
         while (start < tokens.size) {
             entries.firstOrNull { fits(it, tokens, start) }?.let { return it.brand }
-            if (tokens[start] !in gateway) return null
+            if (tokens[start] !in gateway) return cutShort(tokens.drop(start))
             start++
         }
         return null
+    }
+
+    /**
+     * A bank that cuts payees to a dozen characters can cut inside a brand's only word ("MAKEMYTR"). A payee that is that one word,
+     * of eight letters or more, and the beginning of exactly one open brand's single-word name, is that brand. Anything shorter,
+     * followed by more words, or the start of more than one brand is left alone.
+     */
+    private fun cutShort(rest: List<String>): Brand? {
+        val t = rest.singleOrNull()?.takeIf { it.length >= 8 && it.all(Char::isLetter) } ?: return null
+        return entries.filter { !it.strict && it.phrase.size == 1 && it.phrase[0].length > t.length && it.phrase[0].startsWith(t) }.map { it.brand }.distinct().singleOrNull()
     }
 
     private fun fits(e: Entry, tokens: List<String>, start: Int): Boolean {

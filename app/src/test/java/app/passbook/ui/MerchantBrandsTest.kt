@@ -144,3 +144,27 @@ class MerchantBrandsTest {
         assertEquals(0, Transfers.counterparts(rows).size)
     }
 }
+
+/** Canara cuts a payee to about twelve characters. Only what the merchant table already knows is mapped. Names are made up. */
+class CutPayeeTest {
+    private fun name(payee: String?) = MerchantBrands.match(payee)?.name
+
+    @Test fun exactShortBrandsAreKnown() {
+        assertEquals("Jio", name("Jio")); assertEquals("Airtel", name("Airtel")); assertEquals("Meesho", name("Meesho"))
+    }
+
+    @Test fun aBrandCutShortInItsOnlyWordIsKnownByEightLettersOrMore() {
+        assertEquals("MakeMyTrip", name("Makemytr"))
+        assertEquals("BookMyShow", name("BOOKMYSHO"))
+        assertEquals("Travel", app.passbook.gmail.Categoriser.fromMerchant("Makemytr", true))
+    }
+
+    @Test fun anythingLessCertainIsLeftForReview() {
+        assertNull(name("Makemy"))            // fewer than eight letters
+        assertNull(name("Bharatpe"))          // not the beginning of any one brand word in the table
+        assertNull(name("Bharat Conne"))
+        assertNull(name("Sandeep stor"))
+        assertNull(name("Ravi So Ku"))
+        assertNull(name("Makemytr Ravi"))     // a cut word is the last word, never one followed by more
+    }
+}
