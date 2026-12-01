@@ -326,6 +326,15 @@ fun AppRoot(
     // an entry that is no longer resumed and is dropped, so a quick double tap cannot stack the same page twice.
     fun go(to: String) { if (nav.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) nav.navigate(to) }
 
+    // Jumps from a page to a tab. Whatever was pushed over Home is popped first and not saved: saved, it became Home's state
+    // and came back (a Profile page with no bars) the next time Home was tapped. The tab's own saved state is restored as usual
+    // unless [restore] is false. The bottom bar does not use this: it is shown only on a tab, where nothing is pushed to drop.
+    fun toTab(t: Tab, restore: Boolean = true) {
+        nav.popBackStack(Tab.Home.route, inclusive = false, saveState = false)
+        if (t == Tab.Home) return
+        nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = restore }
+    }
+
     Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
         // Tabs are peers, so one fades through to the next. Everything else is a step deeper: it slides in a short way from the
         // trailing edge while fading, and going back plays the same move in reverse. Short distances keep it quick and calm.
@@ -349,17 +358,16 @@ fun AppRoot(
             composable(Tab.Home.route) {
                 HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") }, openBudget = { go("budget") }, open = { go(it) },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
-                    openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } },
-                    openSources = { nav.navigate(Tab.Sources.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }, onAdd = { go("manual/0") })
+                    openInvest = { toTab(Tab.Invest) }, openSources = { toTab(Tab.Sources) }, onAdd = { go("manual/0") })
             }
             composable("profile") {
-                val tab = { t: Tab -> nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } }
+                val tab = { t: Tab -> toTab(t) }
                 app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openSources = { tab(Tab.Sources) }, openInvest = { tab(Tab.Invest) }, openLedger = { tab(Tab.Ledger) },
                     openCards = { go("cards") }, openNetWorth = { go("networth") }, openBills = { go("bills") }, openPreview = { go("workflow") }, openBackup = { go("backup") }, openDocuments = { go("documents") })
             }
             composable("review") {
                 app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },
-                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true } })
+                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); toTab(Tab.Ledger, restore = false) })
             }
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") }) }
             composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
@@ -376,7 +384,7 @@ fun AppRoot(
             composable("backup") { app.passbook.ui.BackupScreen(onBack = { nav.popBackStack() }) }
             composable("networth") {
                 app.passbook.ui.NetWorthScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }, openCards = { go("cards") },
-                    openInvest = { nav.navigate(Tab.Invest.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } })
+                    openInvest = { toTab(Tab.Invest) })
             }
             composable("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
