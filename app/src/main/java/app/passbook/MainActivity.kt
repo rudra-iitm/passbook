@@ -93,6 +93,8 @@ class PassbookApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Starts every preferences file read below at once; the loads that follow then wait for the slowest file, not the sum.
+        PrefsPrefetch.start(this)
         ErrorLog.install(this)
         demo = getSharedPreferences(APP_PREFS, MODE_PRIVATE).getBoolean("demo", false)
         // Gemini Nano answers only for the app in front; this is how the rest of the app knows whether that is us.
