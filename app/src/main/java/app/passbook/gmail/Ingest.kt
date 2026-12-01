@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 2   // 2: a matched refund is filed under its payment's category and month, and nets against it
+    const val RULES = 3   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara)
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
