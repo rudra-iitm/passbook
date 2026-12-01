@@ -89,8 +89,9 @@ private fun historyNote(earliestMs: Long?, period: Period, now: YearMonth): Stri
 @Composable
 private fun PeriodChips(selected: Period, onSelect: (Period) -> Unit) {
     // Material 3 single-select: one chip is always selected, and the group is announced as a set of exclusive choices.
-    // Scrolls sideways rather than cutting the last chip off when the text is large or the screen narrow.
-    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+    // Wraps to a second line rather than cutting the last chip off when the text is large or the screen narrow.
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         Period.entries.forEach { p -> ChoiceChip(p.chip, selected = p == selected, onClick = { onSelect(p) }) }
     }
 }
