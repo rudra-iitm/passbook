@@ -4,7 +4,7 @@ Single source of truth for the transformation work. Read this first in a new ses
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
 The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
 
-Last updated: 1 Dec 2026, after financial round 2.
+Last updated: 1 Dec 2026, after design batch 2, refunds, fund buys and widget lock were merged; QA pass running.
 
 ## Current phase
 
@@ -13,19 +13,19 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 | Priority | State |
 |---|---|
 | P0 financial correctness, security, build | Done in code and unit-tested, with the open risks listed below. Not yet run against a real ledger |
-| P1 core experience, design system, performance | Design batch 1 done. Startup speed and design batch 2 **next** |
-| P2 polish | Not started beyond batch 1 |
-| P3 intelligence | Not started. Three designs written down (stable ids, fund buys, refunds) |
+| P1 core experience, design system, performance | Design batches 1 and 2 merged. Startup measured; baseline profile not done |
+| P2 polish | Batch 2 covered most audit P2s; QA pass on the emulator in progress |
+| P3 intelligence | Refund netting and fund-buy counting done. Stable ids still a design |
 | P4 launch | Drafts written; Android 16 target done; the rest waits on the owner (signing key, Google verification, testers) |
 
 ## Next actions, in order
 
-1. Startup: measure the shrunk build on a quiet machine (the Keystore read is now off the main thread); consider a baseline profile.
-   Design batch 2 is running in a worktree (brief: audit items, first run led by the statement check, haptics, hide Delete in sample data).
-2. Design batch 2 (list under Backlog).
-3. QA pass on the emulator in demo mode: every tab, light theme, 1.5× text, back, rotation, process death.
-4. Align `docs/launch/*` with what shipped (S12 is merged; blocker 1 is done).
-5. Final report.
+1. Act on the QA report (P0 and P1 first).
+2. Home shows the cash-flow card first and the net worth hero pops in a moment later: reserve the hero's space while loading.
+3. Baseline profile and a macrobenchmark module; measure on a real phone.
+4. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
+5. Toolchain: AGP 9.x, compileSdk 37, Material3 1.5.0 stable, current Compose BOM.
+6. Owner-only launch steps in `docs/launch/PLAY_CONSOLE.md`.
 
 ## Environment facts
 
@@ -74,8 +74,8 @@ Round 1 (13 commits, `309cb31`..`a100c6a`) was independently reviewed; the revie
 | F6 | Alert balance ignored later payments | Fixed: payments on a later day are added, and same-day ones whose alert prints a time after the balance email arrived. **Open:** a same-day payment with no printed time is not taken off until the next balance email |
 | F7 | Card in credit counted as debt | Fixed |
 | F8 | Notes/tags orphaned when a transaction's time changes | **Open.** Round 2 keeps ids stable through settling (test `LedgerIdsKeptTest`), but a corrected amount still makes a new id. Design below |
-| F9 | Fund purchase counted on top of a statement holding | **Open.** Design below |
-| F10 | Refunds never reduce spending | **Open.** Design below |
+| F9 | Fund purchase counted on top of a statement holding | Fixed (`HoldingsTopUp.pick`): each order once, added only when dated after the statement. **Open:** no reader records the allotment date yet, so the date is still the email's arrival |
+| F10 | Refunds never reduce spending | Fixed. A matched refund is filed under its payment's category and month and taken off spending everywhere it is summed; never counted as income; a category's month never goes below zero |
 | F11 | Same alert stored twice counted twice | Partly. Merged when the reference or the printed time matches. With neither, both are counted (two equal fares in a day look the same, and nothing stored proves two emails are one) |
 | F12 | "Rs. 1,234.00" failed to parse | Fixed |
 | F13 | Net worth dropped funds with stale prices | Fixed |
@@ -89,19 +89,20 @@ Round 1 (13 commits, `309cb31`..`a100c6a`) was independently reviewed; the revie
 - A failed payment followed by "credited back", with no debit alert, adds income.
 - Two payments of the same amount in the same minute on one account are merged.
 - Rows from statements that do not add up now appear, marked unchecked.
+- Spent, budgets, breakdowns, money in/out, tags and tax lines drop by matched refunds; a refund of last month's payment lowers last month's total and is grouped there (it still shows its real date).
+- Fund purchases emailed after a holdings statement but in a scheme that statement does not hold are counted as before; duplicates by order id are now counted once.
 - Statements misread by the old "Rs." bug cannot be re-checked without sending them to Gemini again; left as they are.
 
-**Designs for the three open items**
+**Design for the remaining open item**
 - **Stable ids:** add `txnKey` = hash(account, Indian day, amount, reference or else email id) in the next schema change; move owner choices to it once; fall back to the old key.
-- **Fund buys:** count each by order id, dated by the allotment date in the email; skip one already inside a statement holding (`ui/HoldingsSection.kt` ~74).
-- **Refunds:** let a refund carry the paid transaction's id; spending totals net it against that category in that month; the refund stays visible as its own row.
 
 ## Security and privacy
 
 Fixed and merged (23 new tests): S1 Gemini consent (cloud statements off by default for new installs, blocking dialog before a key is saved), S2 lock kept on restore, S3 private notifications, S4 Drive backup requires a password, S7 strong biometrics or device credential and pages not drawn while locked, S8 path containment, S9 PDF parse guarded with a 400-page cap, S11 honest "what leaves the phone" list and web logos off by default, S12 "Delete all my data".
 
 Open: S5 encrypted backups held whole in memory; S6 no database encryption at rest; S10 sender trust rests on the From header.
-Noticed since: the home-screen widget shows figures even when app lock is on; users with daily Drive backup and no password will see an error until they set one; "Delete all my data" is reachable in demo mode and would delete real data too.
+Fixed since: the home-screen widget is redrawn as "Locked" the moment app lock is turned on; "Delete all my data" is hidden while sample data is open.
+Still open: users with daily Drive backup and no password will see an error until they set one.
 
 Checked and clean: no cleartext traffic, only the launcher activity exported, FileProvider scoped, system backup off, secrets under a Keystore key, zip-slip guarded, statement link fetch host-checked, logs carry no financial data, release build minified and not debuggable, no secrets in git history.
 
@@ -121,19 +122,23 @@ Checked and clean: no cleartext traffic, only the launcher activity exported, Fi
 
 Batch 1, merged: "Statement check" proof page (`ui/ProofScreen.kt`, `ui/Proof.kt`), Home proof line "Adds up to your bank statements", demo data with six balanced statements, misleading figures corrected (Cards due/unbilled, Bills, Budget, XIRR under a year), Review label, Accounts list, ten new icons, search off the main thread, one card-number mask, fixed-width nav bar.
 
-Batch 2, not started: every figure through `Amount()` with tabular numerals; radii (cards 20, sheets 28, fields 12, badges 8); Net worth chart label and tile truncation; light theme card separation; transaction detail, Add, Goals and Bills P2 items; holding detail screen; first run led by the statement check; haptics; Cards hero paise; period chips at 1.5× text; raw "UPI/…" payee text on the proof page.
+Batch 2, merged (9 commits): figures through `Amount()` with tabular numerals, paise only where they matter; radii tokens (cards 20, sheets 28); Net worth chart labelled "Bank balance over time"; Home tiles and period chips wrap at 1.5× text; light theme hairline and nav bar shadow; first run leads with a worked statement sum and "Every rupee, checked against your bank's own statement."; transaction detail, Add transaction and Goals sheet P2s; haptic tick on choice chips.
+
+Left from the audit: Home "Invested" tile shows ₹0 for a moment while loading; the bank-change pill on Net worth is drawn in the loss colour; Goals empty state uses the chart glyph; Transactions filter is an outlined segmented button; holding detail screen does not exist; tabular numerals were checked on Home's category column only.
 
 ## Performance
 
 - Shrunk `perf` APK 15.9 MB; debug 80.4 MB.
-- Cold start of the shrunk build on the emulator: 5.5, 5.4, 4.2, 5.2 s (first run 15.2 s), measured **while other builds were running** (host load about 9), on the first-run page. Not a trustworthy number; to be repeated on a quiet machine.
-- Known main-thread work before first frame: `secrets.geminiKey` (Keystore) in `MainActivity.onCreate`; prefs, sync state, holding names and profile loads in `PassbookApp.onCreate`.
+- Cold start of the shrunk build on the emulator, first-run page: 5.5, 5.4, 4.2, 5.2 s with host load about 9; then 2.5, 1.8, 1.7, 2.1, 2.2, 2.3 s with host load about 4.5 after the Keystore read was moved off the main thread. The two sets are not comparable (different load), and an emulator is not a phone. No baseline profile yet.
+- Main-thread work still before first frame: prefs, sync state, holding names and profile loads in `PassbookApp.onCreate`.
 - The app froze twice under emulator load during the audit (Search typing, since fixed; Home scroll).
 
 ## Decisions
 
 - Rules are the authority for money whenever they read an email; AI may add payee and category. Stored readings are never rewritten; settling happens in memory on each rebuild.
 - Only money-matching code may mark something a transfer, card payment or investment; an AI label alone waits in Review.
+- A refund belongs to the month of the payment it returns, so a past month's spending can go down after it has ended.
+- A fund purchase is added on top of a holdings statement only when dated after it; a fund missing from the statement is taken as sold.
 - A statement that does not add up keeps its rows and balance, labelled unchecked; only a balanced one confirms. (Reversed from round 1, which hid them.)
 - When two readings cannot be proven to be one payment, both are counted and shown; never merged on wording alone.
 - Before the first rebuild under changed ledger rules, both databases are copied (`Ingest.RULES`).
@@ -143,7 +148,7 @@ Batch 2, not started: every figure through `Amount()` with tabular numerals; rad
 ## Skills and agents used
 
 - Skills invoked: superpowers (using-superpowers, test-driven-development in agent briefs), gstack `qa` (loaded; pass not yet run).
-- Agents (Opus unless noted): competitor research, Play policy research, financial audit, security audit, design audit on emulator, financial fixes round 1, security fixes (worktree), design batch 1 (worktree), independent review of the financial fixes, financial fixes round 2. The lead reviewed the security branch, both merges and round 2's ledger changes.
+- Agents (Opus unless noted): competitor research, Play policy research, financial audit, security audit, design audit on emulator, financial fixes round 1, security fixes (worktree), design batch 1 (worktree), independent review of the financial fixes, financial fixes round 2, design batch 2 (worktree), refunds/fund buys/widget lock, QA pass on the emulator. The lead reviewed the security branch, both merges and round 2's ledger changes.
 
 ## Verification log
 
@@ -155,3 +160,4 @@ Batch 2, not started: every figure through `Amount()` with tabular numerals; rad
 | 1 Dec | After merging security + design + round 1, API 36 | 381 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; app opens |
 | 1 Dec | After round 2, run by the lead | 404 tests, 2 skipped, 0 failures; debug and shrunk builds succeed |
 | 1 Dec | After the same-day balance refinement and moving the key read off the main thread | 405 tests, 2 skipped, 0 failures; both builds succeed |
+| 1 Dec | After refunds, fund buys, widget lock, holdings correction and design batch 2 merged | 431 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home and first-run page seen on the emulator |
