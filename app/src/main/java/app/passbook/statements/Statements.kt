@@ -41,6 +41,16 @@ object Statements {
         return flat.substring(start, minOf(flat.length, start + 520)).trim()
     }
 
+    /** Where an email says nothing usable about the password, what a bank is known to use. Only rules a bank prints in its own mail. */
+    private val knownPasswords = mapOf("Canara Bank" to "Canara Bank's statements open with your Customer ID.")
+
+    /** What the owner is told about a statement's password: the email's own words, else the bank's known rule, else nothing. */
+    fun hintFor(sender: String, body: String): String? = passwordHint(body) ?: knownPasswords[Institutions.of(sender)]
+
+    /** The kind and account a statement's subject names: Canara's "E- Pass Sheet For Your Account Number: XXXXXXXX5148" is bank account 5148. */
+    fun subjectAccount(subject: String): Pair<String, String>? =
+        Regex("""(?i)\bpass ?sheet\b.*?account (?:number|no\.?)\s*:?\s*[X*]*([0-9]{3,6})\b""").find(subject)?.let { "bank" to it.groupValues[1].takeLast(4) }
+
     /** The sender recorded for a statement the owner added from a file. */
     const val ADDED = "added by you"
 
@@ -125,7 +135,8 @@ object Statements {
             m.pdfs.forEachIndexed { i, (name, attachmentId) ->
                 val id = "${e.id}:$i"
                 withContext(Dispatchers.IO) { file(context, id).writeBytes(Gmail.attachment(token, e.id, attachmentId)) }
-                dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, name, e.receivedAt, passwordHint(e.body), StatementDoc.LOCKED, accountKind = if (holdings) HOLDINGS else null))
+                val named = if (holdings) null else subjectAccount(e.subject)
+                dao.upsert(StatementDoc(id, e.id, e.sender, e.subject, name, e.receivedAt, hintFor(e.sender, e.body), StatementDoc.LOCKED, accountKind = if (holdings) HOLDINGS else named?.first, last4 = named?.second))
                 added++
                 onProgress(added, total)
             }
@@ -263,7 +274,8 @@ $part
             }
             val whole = doc.text
             val card = head.accountKind.equals("card", ignoreCase = true) || (head.accountKind.isEmpty() && doc.subject.contains("card", ignoreCase = true))
-            val last4 = head.last4.filter(Char::isDigit).takeLast(4).takeIf { it.length >= 2 && whole.contains(it) }
+            // What the statement prints, else the account its email's subject named.
+            val last4 = head.last4.filter(Char::isDigit).takeLast(4).takeIf { it.length >= 2 && whole.contains(it) } ?: doc.last4
             fun printed(s: String) = StatementCheck.money(s)?.takeIf { v -> whole.replace(",", "").contains(java.math.BigDecimal(kotlin.math.abs(v)).movePointLeft(2).setScale(2).toPlainString()) }
             var a = StatementCheck.assemble(card, checked, printed(head.opening), printed(closing))
             // A wrong total is a common misreading (a statement prints many). If the rows lead from one printed total

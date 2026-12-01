@@ -91,7 +91,11 @@ object Gmail {
 
     /** Bank and card statement emails with a PDF attached, newest first, skipping messages in [known]. */
     suspend fun statementMails(token: String, known: Set<String>, days: Int = 400, max: Int = 40): List<StatementMail> =
-        mailsWithPdf(token, "from:(${senderHints.filter { it != "groww" }.joinToString(" OR ")}) has:attachment filename:pdf subject:statement newer_than:${days}d", known, max)
+        mailsWithPdf(token, statementQuery(days), known, max)
+
+    /** What Gmail is asked for statements by. Canara calls its statement an "E- Pass Sheet" and never uses the word. */
+    fun statementQuery(days: Int): String =
+        "from:(${senderHints.filter { it != "groww" }.joinToString(" OR ")}) has:attachment filename:pdf subject:(statement OR \"pass sheet\") newer_than:${days}d"
 
     /** Groww's monthly statement of what is held (units and shares). Its weekly ledgers, contract notes and margin reports are left alone. */
     suspend fun holdingMails(token: String, known: Set<String>, days: Int = 200, max: Int = 8): List<StatementMail> =
@@ -273,11 +277,13 @@ object Extract {
     private val inWords = Regex("""\b(credited|received|deposited|refund(ed)?)\b""", RegexOption.IGNORE_CASE)
     private val account = Regex("""(?:a/c|acct|account|card)[^0-9\n]{0,24}?(?:[xX*]+\s*|ending\s+(?:with\s+|in\s+)?)([0-9]{3,4})\b""", RegexOption.IGNORE_CASE)
     private val notAlert = Regex("""\b(otp|one time password|offer|pre-?approved|cashback up to|webinar|newsletter)\b""", RegexOption.IGNORE_CASE)
-    private val statementWords = Regex("""\b(statement|contract note|account summary|cas)\b""", RegexOption.IGNORE_CASE)
+    private val statementWords = Regex("""\b(statement|contract note|account summary|cas|pass ?sheet)\b""", RegexOption.IGNORE_CASE)
+    /** "E- Pass Sheet For Your Account Number: XXXXXXXX5148": the account a statement's subject names. */
+    private val subjectAccount = Regex("""(?i)account (?:number|no\.?)\s*:?\s*[X*]*([0-9]{3,6})\b""")
 
     fun read(subject: String, body: String, hasAttachment: Boolean): Reading {
         val text = "$subject\n$body"
-        if (hasAttachment && statementWords.containsMatchIn(subject)) return Reading("statement", null, null)
+        if (hasAttachment && statementWords.containsMatchIn(subject)) return Reading("statement", null, subjectAccount.find(subject)?.groupValues?.get(1)?.takeLast(4))
         val a = amount.find(text)?.groupValues?.get(1)?.replace(",", "")?.toBigDecimalOrNull()
         val out = outWords.containsMatchIn(text); val inn = inWords.containsMatchIn(text)
         if (a == null || (!out && !inn) || notAlert.containsMatchIn(subject)) return Reading("other", null, null)
