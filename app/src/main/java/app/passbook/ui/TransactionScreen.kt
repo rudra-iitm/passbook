@@ -192,7 +192,8 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         }
         // The Record row above already says where the transaction stands; only a warning is repeated here.
         // A warning is amber; a plain fact about what the money paid for is not.
-        if (note != null) item(key = "match") { T(note!!, PbType.caption, if (note!!.startsWith("No matching")) c.stale else c.inkMuted) }
+        val shownNote = TxnNote.shown(note, t.categorySource)
+        if (shownNote != null) item(key = "match") { T(shownNote, PbType.caption, if (shownNote.startsWith("No matching")) c.stale else c.inkMuted) }
     }
 }
 
@@ -236,6 +237,17 @@ private fun FactsSkeleton() {
     }
 }
 
+
+/**
+ * The note the ledger build writes on a transaction (never the owner's own note, which is kept apart in [TxnExtras]), as the
+ * page shows it. The reader's doubt about whether a payment was an investment or a card payment asks the owner to confirm it;
+ * once the owner has chosen the category, that doubt is settled and is no longer shown. Pure.
+ */
+internal object TxnNote {
+    private val doubt = Regex("\\s*The reader thought this was (an investment|a card payment)\\. Confirm it in Review\\.")
+    fun shown(note: String?, categorySource: String?): String? =
+        if (categorySource != "you") note else note?.replace(doubt, "")?.trim()?.takeIf { it.isNotEmpty() }
+}
 
 /** A category change made on this page: what undoes it, the category before it, and what the line offering Undo says. */
 private data class Changed(val change: kotlinx.coroutines.Deferred<app.passbook.data.DecisionUndo>, val before: Long?, val text: String)

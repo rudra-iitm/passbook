@@ -218,7 +218,7 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
     fun have(g: GoalStore.Goal) = shares[g.id] ?: 0L
 
     Screen(c.toneHome, "Goals", root = false, onBack = onBack, trailing = { QuietButton("Add", { editing = GoalStore.Goal(System.currentTimeMillis(), "", 0, today.plusMonths(12), 0) }) }) {
-        if (goals.isEmpty()) item(key = "none") { EmptyState(Glyph.Chart, "No goals yet", "Name an amount and a date. Passbook shares what is in your bank accounts across your goals, earliest first, so there is nothing to keep up to date.", PbData.hues(c)[0]) }
+        if (goals.isEmpty()) item(key = "none") { EmptyState(Glyph.Target, "No goals yet", "Name an amount and a date. Passbook shares what is in your bank accounts across your goals, earliest first, so there is nothing to keep up to date.", PbData.hues(c)[0]) }
         goals.forEach { g ->
             item(key = "goal-${g.id}") {
                 val p = GoalStore.progress(g, have(g), today)

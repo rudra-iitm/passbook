@@ -149,11 +149,12 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
         if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         if (change != null) {
             val up = change >= 0
+            // Less in the bank is ordinary spending, never drawn as a loss: a fall keeps its arrow in the plain ink colour.
             Row(
-                Modifier.padding(top = PbSpace.s3).clip(androidx.compose.foundation.shape.CircleShape).background(if (up) c.gainSoft else c.lossSoft).padding(horizontal = PbSpace.s3, vertical = 6.dp),
+                Modifier.padding(top = PbSpace.s3).clip(androidx.compose.foundation.shape.CircleShape).background(if (up) c.gainSoft else c.surfaceRaised).padding(horizontal = PbSpace.s3, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.loss, maxLines = 1)
+                T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.ink, maxLines = 1)
                 T("  in bank since ${Dates.dayMonth(recent.first().at)}", PbType.caption, c.ink.copy(alpha = 0.78f), maxLines = 1)
             }
         }
@@ -219,7 +220,8 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         item(key = "hero") {
             PageHero(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "From the latest balances known", below = {
                 val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
-                if (first != null && last != null && shown.size > 1) DeltaPill((if (last >= first) "▲ " else "▼ ") + Money.plain(abs(last - first)), "in bank over this period", up = last >= first, modifier = Modifier.padding(top = PbSpace.s3))
+                // Less in the bank is ordinary spending, never drawn as a loss: a fall keeps its arrow in the plain ink colour.
+                if (first != null && last != null && shown.size > 1) DeltaPill((if (last >= first) "▲ " else "▼ ") + Money.plain(abs(last - first)), "in bank over this period", up = if (last >= first) true else null, modifier = Modifier.padding(top = PbSpace.s3))
             }) { Amount(held?.value ?: n.totalShownMinor, PbType.amountDisplay, showPaise = false) }
         }
         item(key = "chart") {
