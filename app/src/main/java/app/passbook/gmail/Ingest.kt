@@ -81,6 +81,7 @@ object Ingest {
         val byId = emails.associateBy { it.id }
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
         val doubtful = HashSet<Readers.BankTxn>()   // a model's reading whose direction the email's own words do not bear out
+        val fundDay = HashMap<Readers.FundBuy, String?>()   // the allotment day a fund purchase's reading gives, if any
         val read = dao.allReadings().mapNotNull { stored ->
             val e = byId[stored.emailId] ?: return@mapNotNull null
             // Where the rules read the same email as a payment, they settle the money ([app.passbook.ai.Verify.settle]), here in memory
@@ -100,7 +101,7 @@ object Ingest {
                     if (x.readBy != "rules" && rules == null && !Readers.saysDirection(app.passbook.ai.Verify.normalise(e), it.amountMinor < 0)) doubtful += it
                 }
                 "balance" -> Readers.Balance(bank(e.sender, x.institution, "bank") ?: return@mapNotNull null, x.last4.orEmpty(), x.amountMinor ?: return@mapNotNull null, java.time.LocalDate.parse(x.day ?: return@mapNotNull null), x.source.orEmpty())
-                "fund" -> Readers.FundBuy(x.scheme ?: return@mapNotNull null, x.amountMinor ?: return@mapNotNull null, (x.units ?: "0").toBigDecimal(), (x.nav ?: "0").toBigDecimal(), x.orderId ?: x.emailId, x.source.orEmpty())
+                "fund" -> Readers.FundBuy(x.scheme ?: return@mapNotNull null, x.amountMinor ?: return@mapNotNull null, (x.units ?: "0").toBigDecimal(), (x.nav ?: "0").toBigDecimal(), x.orderId ?: x.emailId, x.source.orEmpty()).also { fundDay[it] = x.day }
                 else -> null
             }
             reading?.takeIf { from == null || it !is Readers.BankTxn || it.day >= from }?.let { Triple(e, it, anchor) }
@@ -399,7 +400,9 @@ object Ingest {
                 rawText = line.description + " · " + app.passbook.ui.Money.plain(line.amountMinor, true) + (line.balanceMinor?.let { " · balance " + app.passbook.ui.Money.plain(it, true) } ?: ""))
             dao.insertRecords(records)
         }
-        val buys = read.mapNotNull { (e, r) -> (r as? Readers.FundBuy)?.let { FundBuy(it.orderId, it.scheme, it.amountMinor, it.units.toPlainString(), it.nav.toPlainString(), e.receivedAt, it.source) } }
+        // Dated by the allotment day the email gives, else by its arrival (app.passbook.statements.HoldingsTopUp.at).
+        val buys = read.mapNotNull { (e, r) -> (r as? Readers.FundBuy)?.let { FundBuy(it.orderId, it.scheme, it.amountMinor, it.units.toPlainString(), it.nav.toPlainString(),
+            app.passbook.statements.HoldingsTopUp.at(fundDay[it], e.receivedAt, IST), it.source) } }
         dao.insertFundBuys(buys)
         dao.applyRules()   // decisions already made about payees survive a rebuild
         dao.applyTxnChoices()   // and so do categories chosen for single transactions that name no payee

@@ -85,7 +85,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         c.toneInvest, "Investments", root = true,
         trailing = { if (!loaded || portfolio.holdings.isNotEmpty()) RefreshControl(busy, enabled = loaded) { requested = true; onRefreshPrices() } },
     ) {
-        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today), enteredValues)
+        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today, held), enteredValues)
         if (loaded && portfolio.holdings.isEmpty() && held.isNotEmpty()) return@Screen
         if (loaded && portfolio.holdings.isEmpty()) {
             item(key = "empty") {

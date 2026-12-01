@@ -63,16 +63,16 @@ internal class HoldingValue(val h: Holding, asOn: LocalDate?, entered: HeldValue
 }
 
 /**
- * Fund purchases made after the statement's date. A holdings statement is a picture of one day; units bought since are real
- * money invested that it cannot show, so they are added on top until the next statement takes them in.
+ * Fund purchases the statement cannot contain ([app.passbook.statements.HoldingsTopUp.pick]): made after its date, or in a scheme
+ * it does not hold. A holdings statement is a picture of one day; units bought since are real money invested that it cannot
+ * show, so they are added on top until the next statement takes them in. Each order is counted once.
  * Each is valued at the fund's latest NAV when one is known, and at what was paid otherwise.
  */
 class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Long) {
     val paidMinor: Long get() = buys.sumOf { it.amountMinor }
     companion object {
-        fun of(buys: List<app.passbook.data.FundBuy>, asOn: LocalDate?, prices: List<app.passbook.prices.FundPrice>, today: LocalDate, zone: java.time.ZoneId = MoneyTime.zone): BoughtSince {
-            if (asOn == null) return BoughtSince(emptyList(), 0)
-            val after = buys.filter { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate().isAfter(asOn) }
+        fun of(buys: List<app.passbook.data.FundBuy>, asOn: LocalDate?, prices: List<app.passbook.prices.FundPrice>, today: LocalDate, held: List<Holding>, zone: java.time.ZoneId = MoneyTime.zone): BoughtSince {
+            val after = app.passbook.statements.HoldingsTopUp.pick(buys, asOn, held.map { it.name }, zone)
             if (after.isEmpty()) return BoughtSince(emptyList(), 0)
             val p = app.passbook.prices.Valuation.portfolio(after, prices, today)
             return BoughtSince(after, (p.valueMinor ?: 0L) + p.investedExcludedMinor)
@@ -120,7 +120,7 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             Gap(PbSpace.s2)
             since.buys.sortedByDescending { it.at }.forEach { b -> Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) { T(b.scheme, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1); T(Dates.dayMonth(b.at) + " · " + Money.plain(b.amountMinor), PbType.body, c.inkMuted, maxLines = 1) } }
             Gap(PbSpace.s1)
-            T("Fund purchases confirmed by email after ${asOn?.format(dayMonth) ?: "the statement"}: ${Money.plain(since.paidMinor)} paid, valued at the latest NAV where one is known. The next statement replaces this.", PbType.caption, c.inkFaint)
+            T("Fund purchases confirmed by email and not in the statement of ${asOn?.format(dayMonth) ?: "its date"}: ${Money.plain(since.paidMinor)} paid, valued at the latest NAV where one is known. The next statement replaces this.", PbType.caption, c.inkFaint)
         }
     }
     item(key = "held-mix") {

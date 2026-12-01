@@ -324,7 +324,7 @@ fun HomeScreen(
             if (held.isNotEmpty()) {
                 val values = held.map { HoldingValue(it, asOn, enteredValues[it.isin]) }.sortedByDescending { it.valueMinor }
                 val stocks = values.filter { HoldingKind.of(it.h, holdingNames) == HoldingKind.Listed }.sumOf { it.valueMinor }
-                val since = BoughtSince.of(buys, asOn, fundPrices, MoneyTime.today())
+                val since = BoughtSince.of(buys, asOn, fundPrices, MoneyTime.today(), held)
                 InvestWidget("Holdings", values.sumOf { it.valueMinor } + since.valueMinor,
                     (if (stocks > 0) "Mutual funds ${Money.plain(values.sumOf { it.valueMinor } - stocks + since.valueMinor)} · Stocks and ETFs ${Money.plain(stocks)}" else "Per Groww statement" + (asOn?.let { " of ${it.short()}" } ?: "")) +
                         if (since.buys.isNotEmpty()) " · includes ${since.buys.size} bought since" else "",

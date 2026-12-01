@@ -85,7 +85,7 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
     return remember(accounts, rows, held, heldDoc, buys, prices, entered) {
         val banks = accounts.filter { it.kind == "bank" }
         val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        val since = BoughtSince.of(buys, asOn, prices, MoneyTime.today())
+        val since = BoughtSince.of(buys, asOn, prices, MoneyTime.today(), held)
         val (invested, from) = if (held.isNotEmpty()) held.map { HoldingValue(it, asOn, entered[it.isin]) }.let { v ->
             // A line not at a live price or a value the owner entered is at the statement's own, older, rate.
             InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, v.count { !it.live && !it.yours }, 0) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
