@@ -1,7 +1,7 @@
 # Passbook privacy policy
 
 Draft, 1 December 2026. Before publishing: host this page at a public web address, and fill in the two items marked **[to fill]**.
-It describes the app as it will behave once the consent and deletion changes listed in `STARTUP_TRANSFORMATION.md` (S1, S11, S12) are merged; check it against the app before it goes live.
+The consent and deletion behaviour it describes is now in the app (`STARTUP_TRANSFORMATION.md`, S1, S11, S12); check it against the build that ships before it goes live.
 
 ## The short version
 

@@ -2,31 +2,42 @@
 
 Single source of truth for the transformation work. Read this first in a new session; update it after each milestone.
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
+The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
 
-Last updated: 1 Dec 2026 (session 1, audit complete, fixes starting).
+Last updated: 1 Dec 2026, after financial round 2.
 
 ## Current phase
 
-P0 and P1 in progress. Three lines of work, each on its own branch until reviewed and merged into `overnight/polish`:
+All work is on `overnight/polish` (nothing pushed, no PR). Security and design batch 1 are merged; the app targets Android 16; two rounds of financial fixes are in.
 
-| Work | Where | State (1 Dec, mid-session) |
-|---|---|---|
-| Financial fixes F1–F7, F11–F16 | main checkout, `overnight/polish` | In progress; commits landing one per fix |
-| Security fixes S1–S4, S7–S9, S11, S12 | branch `worktree-agent-a75a09d3dbc68b4fc` | Done there: 346 tests pass, debug build passes. Reviewed by the lead. **Not merged yet** |
-| Design batch 1 (statement proof page, Home proof line, misleading figures, search, icons) | a second worktree, built on the security branch | In progress |
+| Priority | State |
+|---|---|
+| P0 financial correctness, security, build | Done in code and unit-tested, with the open risks listed below. Not yet run against a real ledger |
+| P1 core experience, design system, performance | Design batch 1 done. Startup speed and design batch 2 **next** |
+| P2 polish | Not started beyond batch 1 |
+| P3 intelligence | Not started. Three designs written down (stable ids, fund buys, refunds) |
+| P4 launch | Drafts written; Android 16 target done; the rest waits on the owner (signing key, Google verification, testers) |
 
-Merge order: security → design → then re-run all tests on `overnight/polish` with the financial fixes.
-The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
+## Next actions, in order
 
-## Environment facts (1 Dec 2026)
+1. Startup: measure the shrunk build on a quiet machine (the Keystore read is now off the main thread); consider a baseline profile.
+   Design batch 2 is running in a worktree (brief: audit items, first run led by the statement check, haptics, hide Delete in sample data).
+2. Design batch 2 (list under Backlog).
+3. QA pass on the emulator in demo mode: every tab, light theme, 1.5× text, back, rotation, process death.
+4. Align `docs/launch/*` with what shipped (S12 is merged; blocker 1 is done).
+5. Final report.
 
-- Branch `overnight/polish`, clean at start, 69 commits. No remote work, no PR.
+## Environment facts
+
 - The shell has no Java by default: `export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home` before `./gradlew`.
-- `~/.gradle` had been emptied. Gradle 8.12 was re-fetched with curl (Java's own download times out on the GitHub redirect) and checked against gradle.org's published SHA-256.
-- No phone connected. Both emulators (`pixel`, `pixel16k`) exist but their system images are no longer on disk, so nothing has been run on a device or emulator this session.
-- Screens can still be drawn without a device through the Roborazzi tests (`app/src/test/snapshots`).
+- Gradle 8.12 was re-fetched with curl and checked against gradle.org's SHA-256 (Java's own download times out).
+- Emulator `emulator-5554` (AVD `pixel`, Android 16, 1080×2400); system image reinstalled from Google this session. No phone connected.
+- adb: `~/Library/Android/sdk/platform-tools/adb`.
+- Demo mode (debug build only): `adb shell am start -n app.passbook/.MainActivity --ez demo true`. The shrunk `perf` build ignores the flag.
+- Screens can also be drawn without a device through the Roborazzi tests (`-PrecordShots` re-records).
+- Only synthetic data has been used on the emulator, in screenshots and in research. No real ledger has been opened.
 
-## Product thesis (from the competitor research, evidence in the session report)
+## Product thesis
 
 - **User:** salaried Android user, 25–40, several accounts at banks that email every alert (HDFC, ICICI, Axis, Kotak), cards, mutual funds; has left Walnut or Fold over trust or staleness.
 - **The one capability nobody else has:** the ledger is reconciled on the phone against the bank's own statement and shown to add up, with every line that does not. Account Aggregator apps show what the bank sends; SMS apps guess.
@@ -36,53 +47,61 @@ The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/
 - **Business models that keep privacy:** paid subscription with a lifetime option (Fold Plus ₹2,999/yr, Copilot $95/yr, Cashew lifetime are the precedents); free core with paid power features.
 - **Why an investor would pass:** Indians rarely pay for finance apps; Google controls the Gmail scope; Account Aggregator may become good enough. Each needs evidence we do not have yet (conversion, a passed Google verification, measured parse rates per bank).
 
-## Launch blockers found (Play policy research, sources in the session report)
+## Launch blockers
 
-1. **Target API 36 is required** for new apps since 31 Aug 2026. The app targets 35. Edge-to-edge can no longer be opted out of at 36; predictive back is on by default.
-2. **Gmail read access is a restricted scope.** Without Google's verification the app shows a warning screen and stops at 100 users. Needs a privacy policy with the Limited Use statement, a demo video, and possibly a yearly paid security assessment (about US$500–600) — likely avoidable if no mail data reaches a server of ours.
-3. **Sending Gmail text to Gemini cloud on a free-tier key likely breaks Google's Limited Use policy** (free tier lets Google train on it). Needs: on-device or rules as default, cloud only after explicit consent, paid key recommended.
-4. Play Console: financial features declaration, Data safety form (emails and financial info count as collected when sent to Gemini or Drive), data deletion, 18+ rating (ML Kit GenAI terms).
-5. A personal developer account created after Nov 2023 needs a closed test with 12 testers for 14 days first. Developer identity verification becomes global in Jan 2027.
-6. Gemini Nano runs only while the app is in the foreground and takes under 4,000 tokens; it cannot run inside background sync. Rules must remain the primary reader.
-7. Libraries are behind: Compose BOM 2025.02 (current 2026.11.01), Material3 1.5.0-alpha18 (1.5.0 is stable), AGP 8.9 (9.5 current).
+| # | Blocker | State |
+|---|---|---|
+| 1 | Target API 36 | **Done** (`efa37d9`); builds, tests pass, opens on Android 16. Edge-to-edge and predictive back still need a walk-through |
+| 2 | Gmail read access is a restricted scope: warning screen and 100-user cap until Google verifies; possibly a paid yearly security assessment (about US$500–600) | Owner. Material drafted in `docs/launch/PLAY_CONSOLE.md` |
+| 3 | Gmail text to Gemini cloud on a free-tier key conflicts with Google's Limited Use policy | Mitigated: cloud statements are off by default and a consent dialog blocks saving a key. Still a review risk |
+| 4 | Play Console declarations, Data safety form, deletion, 18+ | Answers drafted; "Delete all my data" is built |
+| 5 | Closed test, 12 testers for 14 days; developer verification from Jan 2027 | Owner |
+| 6 | Release signing key | Owner (`RELEASE.md`) |
+| 7 | Gemini Nano runs only in the foreground, under 4,000 tokens | Design constraint: rules stay the primary reader |
+| 8 | Libraries behind: Material3 1.5.0 stable needs AGP 9.1 and compileSdk 37; Compose BOM 2025.02 | Backlog; tried and reverted this session |
 
-## Financial correctness findings (audit by reading code; none fixed yet)
+## Financial correctness
 
-| # | Sev | Finding | Where | Status |
-|---|---|---|---|---|
-| F1 | P0 | A repeating mandate/SIP debit after the first is dropped: the mandate's permanent id is used as the duplicate key | `gmail/Readers.kt:177`, `gmail/Ingest.kt:99` | confirmed in code by me |
-| F2 | P1 | Gemini's reading is kept even when it disagrees with the exact rules on direction or amount | `ai/Pipeline.kt:87-119`, `ai/Extracted.kt:59` | to verify |
-| F3 | P1 | One AI vote of "Card payment"/"Investment" removes a purchase from spending and lowers the card's owed amount | `ai/Extracted.kt:22`, `gmail/Categorise.kt:175-193`, `Ingest.kt:262-268` | to verify |
-| F4 | P1 | Any equal debit and credit on two accounts within 36 h become an "own transfer" | `Ingest.kt:149-154` | to verify |
-| F5 | P1 | A statement that does not add up still adds rows and sets the balance; "not checked" is shown as confirmed | `Ingest.kt:110,253` | to verify |
-| F6 | P1 | A balance taken from an alert email ignores payments after it | `Ingest.kt:245-250` | to verify |
-| F7 | P1 | A card in credit is counted as debt in net worth | `ui/NetWorth.kt:62` | to verify |
-| F8 | P1 | Notes, tags, one-off categories and attachments are orphaned when a transaction's time changes | `Ingest.kt:299-300` | to verify |
-| F9 | P1 | A fund purchase can be added on top of a statement that already holds it (decided by email arrival time) | `ui/HoldingsSection.kt:74` | unconfirmed |
-| F10 | P1 | Refunds never reduce spending or budgets | `data/Seed.kt:11`, `data/HomeDao.kt:15` | to verify |
-| F11 | P1 | The same alert stored twice (two Gmail accounts) with no reference is counted twice | `Ingest.kt:99,123` | to verify |
-| F12 | P2 | "Rs. 1,234.00" fails to parse | `statements/StatementCheck.kt:52` | to verify |
-| F13 | P2 | Net worth silently drops funds with a stale or missing price | `ui/NetWorth.kt:58` | to verify |
-| F14 | P2 | Shown amounts truncate paise instead of rounding | `ui/Format.kt:26` | to verify |
-| F15 | P2 | Month boundaries mix IST and the phone's timezone | `CashFlow`, Brief, Budgets, TaxYear | to verify |
-| F16 | P2 | Declined/failed alerts are not rejected | `Verify` | unconfirmed |
+Round 1 (13 commits, `309cb31`..`a100c6a`) was independently reviewed; the review found six of them could themselves damage a ledger. Round 2 (10 commits, `856fa08`..`eddae8d`) corrected them.
 
-## Security and privacy findings (audit by reading code; none fixed yet)
+| # | Finding | State |
+|---|---|---|
+| F1 | Repeating mandate/SIP debits dropped after the first | Fixed. A payment's own reference dedupes across days; a mandate's includes the day |
+| F2 | AI reading kept when it disagrees with the rules | Fixed. Bank-specific readers decide amount, direction, account, day; the general reader only amount and direction. Stored readings are never rewritten |
+| F3 | One AI vote of "Card payment"/"Investment" removes a purchase from spending | Fixed. Such a vote needs the money to bear it out; otherwise the payment waits in Review with a note |
+| F4 | Any equal debit and credit within 36 h became an own transfer | Fixed. Not paired when the outgoing side is a known shop or the credit names someone the owner cannot be; payment apps are not shops |
+| F5 | A statement that does not add up treated as confirmed | Fixed. Its rows and balance are kept and labelled unchecked; only a balanced statement confirms |
+| F6 | Alert balance ignored later payments | Fixed: payments on a later day are added, and same-day ones whose alert prints a time after the balance email arrived. **Open:** a same-day payment with no printed time is not taken off until the next balance email |
+| F7 | Card in credit counted as debt | Fixed |
+| F8 | Notes/tags orphaned when a transaction's time changes | **Open.** Round 2 keeps ids stable through settling (test `LedgerIdsKeptTest`), but a corrected amount still makes a new id. Design below |
+| F9 | Fund purchase counted on top of a statement holding | **Open.** Design below |
+| F10 | Refunds never reduce spending | **Open.** Design below |
+| F11 | Same alert stored twice counted twice | Partly. Merged when the reference or the printed time matches. With neither, both are counted (two equal fares in a day look the same, and nothing stored proves two emails are one) |
+| F12 | "Rs. 1,234.00" failed to parse | Fixed |
+| F13 | Net worth dropped funds with stale prices | Fixed |
+| F14 | Amounts truncated instead of rounded | Fixed (±₹1 between a rounded total and rounded parts is possible) |
+| F15 | Month boundaries mixed IST and phone timezone | Fixed on every money screen |
+| F16 | Declined/failed alerts not rejected | Fixed; "credited back" wording is read, help text refuses nothing |
 
-| # | Sev | Finding | Where |
-|---|---|---|---|
-| S1 | High | Email text, whole statements and holdings go to Gemini cloud once a key is saved, every 30 min in background; the screen does not say so before saving | `ai/Gemini.kt:65-71`, `statements/Statements.kt:156-167,284-291`, `ui/SourcesScreen.kt:539` |
-| S2 | Med | Restoring a backup silently turns the app lock off (only String settings are kept) | `backup/BackupRunner.kt:51-52,190-197` |
-| S3 | Med | Notifications show amounts and payees on the lock screen even with app lock on | `sync/Notices.kt:31-65` |
-| S4 | Med | Daily Drive backups are plain zips unless a password was set | `backup/DriveBackup.kt:58-64` |
-| S5 | Med | Encrypted backups are held whole in memory (single-shot AES-GCM); PBKDF2 at 210k rounds | `backup/BackupCrypto.kt` — unconfirmed |
-| S6 | Low | No database encryption at rest | `data/Db.kt:329` |
-| S7 | Low | App lock allows weak biometrics; recents preview shows balances when lock is off | `ui/AppLock.kt:49`, `MainActivity.kt:202` |
-| S8 | Low | A crafted backup can point document paths outside the documents folder | `data/Documents.kt:106,146` |
-| S9 | Low | A crafted PDF can crash every sync (StackOverflowError not caught, no page cap) | `statements/PdfText.kt:81-93` — unconfirmed |
-| S10 | Low | Sender trust rests on the From header only | `gmail/Gmail.kt:198`, `Readers.kt:46` |
-| S11 | Low | In-app privacy text says nothing else leaves the device (it omits AMFI, HDFC link fetch, favicons, Drive); web logos are on by default | `ui/ProfileScreen.kt:69,242` |
-| S12 | Low | No "delete all my data"; old database copies and a Drive temp file persist | `BackupRunner.kt:155`, `DriveBackup.kt:79` |
+**What can still change an existing ledger on the first sync with this build** (a copy of both databases is taken first, `LedgerRules.copyDue`):
+- Where the rules correct a misread amount or direction, that transaction gets a new id; a note or one-off category on it is orphaned.
+- An alert with no time and no reference, stored from two linked Gmail accounts, counts twice.
+- A failed payment followed by "credited back", with no debit alert, adds income.
+- Two payments of the same amount in the same minute on one account are merged.
+- Rows from statements that do not add up now appear, marked unchecked.
+- Statements misread by the old "Rs." bug cannot be re-checked without sending them to Gemini again; left as they are.
+
+**Designs for the three open items**
+- **Stable ids:** add `txnKey` = hash(account, Indian day, amount, reference or else email id) in the next schema change; move owner choices to it once; fall back to the old key.
+- **Fund buys:** count each by order id, dated by the allotment date in the email; skip one already inside a statement holding (`ui/HoldingsSection.kt` ~74).
+- **Refunds:** let a refund carry the paid transaction's id; spending totals net it against that category in that month; the refund stays visible as its own row.
+
+## Security and privacy
+
+Fixed and merged (23 new tests): S1 Gemini consent (cloud statements off by default for new installs, blocking dialog before a key is saved), S2 lock kept on restore, S3 private notifications, S4 Drive backup requires a password, S7 strong biometrics or device credential and pages not drawn while locked, S8 path containment, S9 PDF parse guarded with a 400-page cap, S11 honest "what leaves the phone" list and web logos off by default, S12 "Delete all my data".
+
+Open: S5 encrypted backups held whole in memory; S6 no database encryption at rest; S10 sender trust rests on the From header.
+Noticed since: the home-screen widget shows figures even when app lock is on; users with daily Drive backup and no password will see an error until they set one; "Delete all my data" is reachable in demo mode and would delete real data too.
 
 Checked and clean: no cleartext traffic, only the launcher activity exported, FileProvider scoped, system backup off, secrets under a Keystore key, zip-slip guarded, statement link fetch host-checked, logs carry no financial data, release build minified and not debuggable, no secrets in git history.
 
@@ -90,36 +109,49 @@ Checked and clean: no cleartext traffic, only the launcher activity exported, Fi
 
 | Data | Host | When | Told beforehand |
 |---|---|---|---|
-| Alert email text + sender | generativelanguage.googleapis.com | after a Gemini key is saved, every sync | No |
-| Statement and holdings text | generativelanguage.googleapis.com | sync, when a key is saved | No |
+| Alert email text + sender | generativelanguage.googleapis.com | after a Gemini key is saved and consent given, every sync | Yes |
+| Statement and holdings text | same | only with "Send statements to Gemini cloud" on | Yes |
 | Gmail requests | gmail.googleapis.com | connect, every sync | Yes |
-| Full backup | Google Drive (drive.file) | manual or daily | Partly |
-| Merchant/bank domains | google.com/s2/favicons | any list, on by default | No |
-| NAV file download (IP only) | portal.amfiindia.com | after sync | No |
-| Statement link | HDFC hosts | sync | No |
+| Full backup, encrypted | Google Drive (drive.file) | manual or daily | Yes |
+| Merchant/bank domains | google.com/s2/favicons | only with web logos on (off by default) | Yes |
+| NAV file download (IP only) | portal.amfiindia.com | after sync | Listed in Profile |
+| Statement link | HDFC hosts | sync | Listed in Profile |
 
-## Backlog (in order)
+## Design
 
-1. Baseline: full unit test run, debug build. **In progress.**
-2. P0/P1 financial fixes F1–F11 with a failing test first for each; then F12–F16.
-3. Security fixes S1–S4, S7–S9, S11, S12; then S5.
-4. Target API 36, library updates to stable, edge-to-edge and predictive back check.
-5. Design system audit and screen-by-screen polish (needs emulator image or Roborazzi).
-6. First-run flow built around the reconciliation moment; "how was this calculated" on every total.
-7. Performance: baseline profile, startup measurement (needs emulator or device).
-8. Launch assets: privacy policy with Limited Use statement, Data safety answers, store listing, deletion.
+Batch 1, merged: "Statement check" proof page (`ui/ProofScreen.kt`, `ui/Proof.kt`), Home proof line "Adds up to your bank statements", demo data with six balanced statements, misleading figures corrected (Cards due/unbilled, Bills, Budget, XIRR under a year), Review label, Accounts list, ten new icons, search off the main thread, one card-number mask, fixed-width nav bar.
+
+Batch 2, not started: every figure through `Amount()` with tabular numerals; radii (cards 20, sheets 28, fields 12, badges 8); Net worth chart label and tile truncation; light theme card separation; transaction detail, Add, Goals and Bills P2 items; holding detail screen; first run led by the statement check; haptics; Cards hero paise; period chips at 1.5× text; raw "UPI/…" payee text on the proof page.
+
+## Performance
+
+- Shrunk `perf` APK 15.9 MB; debug 80.4 MB.
+- Cold start of the shrunk build on the emulator: 5.5, 5.4, 4.2, 5.2 s (first run 15.2 s), measured **while other builds were running** (host load about 9), on the first-run page. Not a trustworthy number; to be repeated on a quiet machine.
+- Known main-thread work before first frame: `secrets.geminiKey` (Keystore) in `MainActivity.onCreate`; prefs, sync state, holding names and profile loads in `PassbookApp.onCreate`.
+- The app froze twice under emulator load during the audit (Search typing, since fixed; Home scroll).
 
 ## Decisions
 
-- Rules are the authority for amount, direction, account and date whenever they read an email; AI may only add payee and category. (Financial correctness outranks coverage.)
-- Only money-matching code may mark something a transfer or card payment; an AI label alone may not.
-- A statement that does not add up may confirm alerts but may not add rows or set a balance.
+- Rules are the authority for money whenever they read an email; AI may add payee and category. Stored readings are never rewritten; settling happens in memory on each rebuild.
+- Only money-matching code may mark something a transfer, card payment or investment; an AI label alone waits in Review.
+- A statement that does not add up keeps its rows and balance, labelled unchecked; only a balanced one confirms. (Reversed from round 1, which hid them.)
+- When two readings cannot be proven to be one payment, both are counted and shown; never merged on wording alone.
+- Before the first rebuild under changed ledger rules, both databases are copied (`Ingest.RULES`).
+- Cloud reading of statements is opt-in; on-device and rules are the default.
+- Material3 stays on 1.5.0-alpha18 until the build tools move to AGP 9.
+
+## Skills and agents used
+
+- Skills invoked: superpowers (using-superpowers, test-driven-development in agent briefs), gstack `qa` (loaded; pass not yet run).
+- Agents (Opus unless noted): competitor research, Play policy research, financial audit, security audit, design audit on emulator, financial fixes round 1, security fixes (worktree), design batch 1 (worktree), independent review of the financial fixes, financial fixes round 2. The lead reviewed the security branch, both merges and round 2's ledger changes.
 
 ## Verification log
 
 | When | What | Result |
 |---|---|---|
-| 1 Dec | First test run | Did not run (no Java in shell); the "323" figure seen was from old result files |
-| 1 Dec | Emulator boot | Failed: system image missing; image reinstalled from Google, emulator now runs (Android 36, 1080×2400) |
+| 1 Dec | First test run | Did not run (no Java in shell); the "323" seen was from old result files |
 | 1 Dec | Unit tests, fresh run, untouched code | 323 tests, 2 skipped, 0 failures |
-| 1 Dec | Debug build installed on emulator, demo mode opens Home | Yes |
+| 1 Dec | Debug build on emulator, demo mode opens Home | Yes |
+| 1 Dec | After merging security + design + round 1, API 36 | 381 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; app opens |
+| 1 Dec | After round 2, run by the lead | 404 tests, 2 skipped, 0 failures; debug and shrunk builds succeed |
+| 1 Dec | After the same-day balance refinement and moving the key read off the main thread | 405 tests, 2 skipped, 0 failures; both builds succeed |

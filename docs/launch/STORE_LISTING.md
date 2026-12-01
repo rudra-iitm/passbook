@@ -1,6 +1,6 @@
 # Store listing draft
 
-Draft, 1 December 2026. Every claim below must be true of the build that ships; the ones that depend on unmerged work are marked.
+Draft, 1 December 2026. Every claim below must be true of the build that ships; check each against the app before submitting.
 
 ## Name
 
@@ -26,7 +26,7 @@ Connect Gmail (read-only) and Passbook finds your bank, card and broker emails. 
 
 **Sorted without the chores**
 - Transfers between your own accounts and credit card bill payments are recognised, so they are not counted as spending.
-- Refunds are matched to the payment they return.
+- Refunds are matched to the payment they return. *(They are labelled, but do not yet reduce that category's spending total.)*
 - Payees are tidied to the name you know, and categorised. Correct one and the rest follow.
 
 **The whole picture**
@@ -37,7 +37,7 @@ Connect Gmail (read-only) and Passbook finds your bank, card and broker emails. 
 **Yours to keep**
 - App lock with your fingerprint or screen lock.
 - Encrypted backup to a file or your own Google Drive.
-- Delete everything in one step. *(depends on unmerged work: S12)*
+- Delete everything in one step.
 
 **Good to know**
 Passbook sees a transaction only if your bank emails it. Most large private banks email every card and UPI transaction; some banks send only SMS for small payments, and those will be missing until your statement arrives.
