@@ -178,14 +178,14 @@ private fun Notice(tone: ProofTone, title: String, text: String, action: String?
 
 /** One line of the sum: what it is on the left, the operator and the figure in a right-aligned column of tabular digits. */
 @Composable
-private fun SumLine(label: String, op: String, minor: Long?, strong: Boolean = false) {
+internal fun SumLine(label: String, op: String, minor: Long?, strong: Boolean = false, paise: Boolean = true) {
     val c = LocalPb.current
     val style = if (strong) PbType.heading.copy(fontFeatureSettings = "tnum") else PbType.body.copy(fontFeatureSettings = "tnum")
     Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
         // The operator leads in a column of its own, as a sum is written down the margin; the figures keep a clean right edge.
         T(op, style.copy(fontWeight = FontWeight.Medium), if (strong) c.ink else c.inkMuted, Modifier.width(PbSpace.s5))
         T(label, if (strong) PbType.bodyStrong else PbType.body, if (strong) c.ink else c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 2)
-        if (minor != null) Amount(minor, style) else T("Not printed", PbType.caption, c.inkFaint)
+        if (minor != null) Amount(minor, style, showPaise = paise) else T("Not printed", PbType.caption, c.inkFaint)
     }
 }
 
