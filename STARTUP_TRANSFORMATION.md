@@ -20,7 +20,7 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 
 ## Next actions, in order
 
-1. Run this build against a copy of a real ledger (owner only: real data never left the phone this session) and compare totals before and after; the database copy taken before the first rebuild is the way back.
+1. Owner to look through Review on the phone (4 items put there by the new rules) and confirm the figures read right.
 2. Baseline profile and a macrobenchmark module; measure startup on a real phone. Debug build on the loaded emulator took 16 s to first frame once; the shrunk build about 2 s.
 3. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
 4. QA leftovers: ±₹1 between net worth and its rounded parts; Home's net cash flow leaves out money invested; a one-point chart on the 1st of a month; black window for 2–3 s after rotation; sample mode started by the adb flag is lost on process death (entering it from the welcome page is kept).
@@ -127,6 +127,14 @@ Batch 2, merged (9 commits): figures through `Amount()` with tabular numerals, p
 
 Left from the audit: Home "Invested" tile shows ₹0 for a moment while loading; the bank-change pill on Net worth is drawn in the loss colour; Goals empty state uses the chart glyph; Transactions filter is an outlined segmented button; holding detail screen does not exist; tabular numerals were checked on Home's category column only.
 
+## Check against a real ledger (1 Dec, at the owner's request)
+
+The build was installed over the existing app on the owner's phone and a sync run. The ledger before and after was compared by totals and counts; the snapshots used were deleted from this machine afterwards. The phone keeps its own pre-rebuild copy (`files/backups/before-upgrade/*.rules0`).
+
+- First comparison found two faults in the new rules, both fixed and re-checked: own transfers were un-paired because banks cut the owner's name short ("first name + 3 letters"), and cash withdrawals and card purchases were flagged as "direction unclear" because their wording ("withdrawal", "used for") was not recognised.
+- Final state: same 616 transactions, same ids, same amounts and accounts, no notes lost. 14 rows differ: 7 refunds now filed under their payment's category (one moved to its payment's month); a cash withdrawal and a friend's credit of the same amount no longer paired as an own transfer; one card bill now recognised by its payee's words; two "Card payment" and two "Investment" labels that nothing confirmed now wait in Review. One bank balance fell by two payments made after its last balance email.
+- Lesson: synthetic tests did not cover how banks really print names. The owner-name cases are now in `ReconcileTest` and `LedgerEndToEndTest`.
+
 ## QA pass (emulator, sample data only)
 
 Covered every tab and page, number consistency between Home and each detail page, add/edit/undo/delete flows, back, rotation, 1.5× text, light theme, process death, airplane mode. No crash or ANR in the log. Fixed afterwards: yearly "regular money" figures (were amount × 365 ÷ gap; now a named cadence × count, irregular gaps not annualised); sample data now follows the refund rule; a page left under the Home tab after jumping to another tab; fields and Save hidden by the keyboard; Undo of a category change now restores the earlier state exactly and cannot race the change; card label, month header at large text, Accounts total; Home no longer shows net worth before investments are read. App lock could not be exercised (the emulator has no screen lock).
@@ -167,3 +175,4 @@ Covered every tab and page, number consistency between Home and each detail page
 | 1 Dec | After the same-day balance refinement and moving the key read off the main thread | 405 tests, 2 skipped, 0 failures; both builds succeed |
 | 1 Dec | After refunds, fund buys, widget lock, holdings correction and design batch 2 merged | 431 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home and first-run page seen on the emulator |
 | 1 Dec | After the QA fixes and the Home loading change | 447 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; Home seen in sample data, no crash in the log |
+| 1 Dec | After the fixes found on the real ledger | 449 tests, 2 skipped, 0 failures; debug build succeeds; installed on the owner's phone, sync ran with no crash |
