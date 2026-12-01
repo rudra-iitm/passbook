@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import androidx.compose.foundation.layout.imePadding
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -156,7 +157,7 @@ fun DocumentSheet(doc: Document, onDismiss: () -> Unit, onOpenFailed: () -> Unit
     // Opens at full height: half open, the Save and Delete buttons were below the fold.
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             T(doc.title, PbType.section, maxLines = 2)
             T(documentLine(doc) + " · added ${Dates.dayMonth(doc.addedAt)}", PbType.caption, c.inkMuted)
             PrimaryButton("Open", { if (!DocumentFiles.open(context, doc)) { onOpenFailed(); onDismiss() } })

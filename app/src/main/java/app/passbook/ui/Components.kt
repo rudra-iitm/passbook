@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,12 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.passbook.data.TxnRow
 import kotlin.math.abs
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
 
 // ---- Text ----
 
@@ -463,11 +471,44 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
     )
 }
 
+/**
+ * Keeps a text field in sight while it is being typed in. A field scrolls itself into view when it takes focus, but the keyboard
+ * then rises and shrinks the page under it (a phone on its side keeps only a strip), so the field is brought into view again each
+ * time the keyboard settles at a new height while it has focus.
+ */
+@Composable
+fun Modifier.keepInViewWhileTyping(): Modifier {
+    val requester = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val ime = WindowInsets.ime
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.LaunchedEffect(focused) {
+        if (!focused) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { ime.getBottom(density) }.collectLatest {
+            kotlinx.coroutines.delay(60)   // once the keyboard has stopped moving
+            requester.bringIntoView()
+        }
+    }
+    return this.bringIntoViewRequester(requester).onFocusChanged { focused = it.hasFocus }
+}
+
+/**
+ * The body of a bottom sheet that has fields: it ends above the keyboard, its [content] scrolls, and its [actions] (Save and the
+ * like) stay below the content and above the keyboard, so the button is never hidden while typing.
+ */
+@Composable
+fun SheetForm(actions: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3), content = content)
+        Column(Modifier.padding(top = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s3), content = actions)
+    }
+}
+
 /** A text field for secrets and short entries: Material 3 outlined field themed from the tokens. */
 @Composable
 fun EntryField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, secret: Boolean = false, number: Boolean = false) {
     androidx.compose.material3.OutlinedTextField(
-        value = value, onValueChange = onChange, singleLine = true, modifier = modifier.fillMaxWidth(),
+        value = value, onValueChange = onChange, singleLine = true, modifier = modifier.fillMaxWidth().keepInViewWhileTyping(),
         label = { androidx.compose.material3.Text(label) }, textStyle = PbType.body, shape = RoundedCornerShape(PbRadius.md),
         visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false,

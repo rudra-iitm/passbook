@@ -252,7 +252,12 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
         // Opens all the way, so Save is on screen from the start rather than below a half-open sheet.
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink,
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            val ok = name.isNotBlank() && (amount.toLongOrNull() ?: 0) > 0 && (months.toIntOrNull() ?: 0) > 0
+            // Save stays above the keyboard while the fields are typed in.
+            SheetForm(actions = {
+                PrimaryButton("Save", { GoalStore.save(context, g.copy(name = name.trim(), targetMinor = amount.toLong() * 100, by = today.plusMonths(months.toLong()), accountId = account, savedMinor = saved.toLongOrNull()?.times(100))); editing = null }, enabled = ok)
+                if (goals.any { it.id == g.id }) QuietButton("Remove this goal", { GoalStore.remove(context, g.id); editing = null }, danger = true)
+            }) {
                 T("Goal", PbType.section)
                 EntryField(name, { name = it.take(40) }, "What it is for")
                 EntryField(amount, { amount = it.filter(Char::isDigit).take(10) }, "Amount in rupees", number = true)
@@ -265,9 +270,6 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
                     ChoiceChip("All accounts", account == 0L, { account = 0 })
                     banks.take(3).forEach { a -> ChoiceChip(bankOf(a) + " ··" + a.masked, account == a.id, { account = a.id }) }
                 }
-                val ok = name.isNotBlank() && (amount.toLongOrNull() ?: 0) > 0 && (months.toIntOrNull() ?: 0) > 0
-                PrimaryButton("Save", { GoalStore.save(context, g.copy(name = name.trim(), targetMinor = amount.toLong() * 100, by = today.plusMonths(months.toLong()), accountId = account, savedMinor = saved.toLongOrNull()?.times(100))); editing = null }, enabled = ok)
-                if (goals.any { it.id == g.id }) QuietButton("Remove this goal", { GoalStore.remove(context, g.id); editing = null }, danger = true)
             }
         }
     }

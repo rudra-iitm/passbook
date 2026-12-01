@@ -323,7 +323,7 @@ private fun AmountEntry(value: String, onChange: (String) -> Unit, problem: Stri
         androidx.compose.foundation.text.BasicTextField(
             value, onChange, singleLine = true, textStyle = style, cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Amount in rupees" },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).keepInViewWhileTyping().semantics { contentDescription = "Amount in rupees" },
             decorationBox = { field ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     T("₹", style.copy(fontSize = style.fontSize * 0.55f), if (problem != null) c.loss else c.inkMuted, Modifier.padding(top = 6.dp, end = 2.dp))

@@ -170,12 +170,13 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
     editing?.let { key ->
         var draft by remember(key) { mutableStateOf(limits[key]?.let { (it / 100).toString() }.orEmpty()) }
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
-            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            SheetForm(actions = {
+                PrimaryButton("Save", { BudgetStore.set(context, key, draft.toLongOrNull()?.times(100)); editing = null }, enabled = draft.isNotEmpty())
+                if (limits[key] != null) QuietButton("Remove this limit", { BudgetStore.set(context, key, null); editing = null }, danger = true)
+            }) {
                 T(if (key == BudgetStore.TOTAL) "Monthly limit" else "Limit for $key", PbType.section)
                 T("In rupees, for each calendar month. It is only a line to measure against; nothing is blocked.", PbType.caption, c.inkMuted)
                 EntryField(draft, { draft = it.filter(Char::isDigit).take(9) }, "Rupees a month", number = true)
-                PrimaryButton("Save", { BudgetStore.set(context, key, draft.toLongOrNull()?.times(100)); editing = null }, enabled = draft.isNotEmpty())
-                if (limits[key] != null) QuietButton("Remove this limit", { BudgetStore.set(context, key, null); editing = null }, danger = true)
             }
         }
     }

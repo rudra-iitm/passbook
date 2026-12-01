@@ -106,15 +106,16 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         val has = remember(correcting) { app.passbook.sync.StatedBalances.all(appContext).containsKey(key) }
         @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { correcting = false }, containerColor = c.surface, contentColor = c.ink) {
-            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                T(if (card) "What is owed now" else "Balance now", PbType.section)
-                T("Type the figure your bank's own app shows right now. Passbook starts from it and adds what it reads afterwards. The difference from its own figure is kept under Ledger health, and a later statement takes over again.", PbType.caption, c.inkMuted)
-                EntryField(draft, { draft = it.filter { ch -> ch.isDigit() || ch == '.' }.take(14) }, "Rupees", number = true)
+            SheetForm(actions = {
                 PrimaryButton("Save", {
                     Money.parse(draft)?.let { app.passbook.sync.StatedBalances.set(appContext, key, it); app.passbook.sync.SyncWork.now(appContext, fetch = false) }
                     correcting = false
                 }, enabled = Money.parse(draft) != null)
                 if (has) QuietButton("Go back to Passbook's own figure", { app.passbook.sync.StatedBalances.set(appContext, key, null); app.passbook.sync.SyncWork.now(appContext, fetch = false); correcting = false }, danger = true)
+            }) {
+                T(if (card) "What is owed now" else "Balance now", PbType.section)
+                T("Type the figure your bank's own app shows right now. Passbook starts from it and adds what it reads afterwards. The difference from its own figure is kept under Ledger health, and a later statement takes over again.", PbType.caption, c.inkMuted)
+                EntryField(draft, { draft = it.filter { ch -> ch.isDigit() || ch == '.' }.take(14) }, "Rupees", number = true)
             }
         }
     }

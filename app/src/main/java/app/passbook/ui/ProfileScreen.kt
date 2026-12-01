@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -226,7 +228,8 @@ fun ProfileScreen(
     }
 
     if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
-        Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        // Ends above the keyboard and scrolls, so the button under the typed word stays reachable.
+        Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             when (sheet) {
                 "nolock" -> {
                     T("App lock", PbType.section)

@@ -169,12 +169,13 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
                 val c = LocalPb.current
                 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
                 androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
-                    androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(PbSpace.s3)) {
+                    SheetForm(actions = {
+                        PrimaryButton("Save", { Money.parse(draft)?.let { HeldValues.set(context, v.h.isin, it) }; editing = null }, enabled = Money.parse(draft) != null)
+                        if (v.yours) QuietButton("Go back to the statement's value", { HeldValues.set(context, v.h.isin, null); editing = null }, danger = true)
+                    }) {
                         T(app.passbook.statements.HoldingNames.of(v.h, live), PbType.section)
                         T("No price can be fetched for this holding, so it stays at the statement's value of ${Money.plain(v.h.valueMinor)}. Type what all ${v.h.quantity} ${kind.unit} are worth today, as your broker's app shows it. The next statement takes over again.", PbType.caption, c.inkMuted)
                         EntryField(draft, { draft = it.filter { ch -> ch.isDigit() || ch == '.' }.take(14) }, "Current value in rupees", number = true)
-                        PrimaryButton("Save", { Money.parse(draft)?.let { HeldValues.set(context, v.h.isin, it) }; editing = null }, enabled = Money.parse(draft) != null)
-                        if (v.yours) QuietButton("Go back to the statement's value", { HeldValues.set(context, v.h.isin, null); editing = null }, danger = true)
                     }
                 }
             }

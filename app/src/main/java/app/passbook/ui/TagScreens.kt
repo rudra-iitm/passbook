@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -122,9 +123,9 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
         // Without a search the newest transactions are offered; near the tag's own dates is where the rest of a trip usually is.
         val offered = remember(text, all, extras) { all.filter { q.matches(it, extras[it.id]?.note.orEmpty()) }.take(60) }
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = c.surface, contentColor = c.ink) {
-            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 T("Add to $shown", PbType.section)
-                SearchField(text, { text = it })
+                SearchField(text, { text = it }, Modifier.keepInViewWhileTyping())
                 T("Tap a transaction to add it, or again to take it out.", PbType.caption, c.inkMuted)
                 Card(padded = false) {
                     offered.forEachIndexed { i, t ->
@@ -141,12 +142,13 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
     if (renaming) {
         var draft by remember { mutableStateOf(shown) }
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { renaming = false }, containerColor = c.surface, contentColor = c.ink) {
-            Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                T("Tag", PbType.section)
-                EntryField(draft, { draft = it.take(24) }, "Name")
+            SheetForm(actions = {
                 PrimaryButton("Rename", { val to = TxnExtras.tag(draft); TxnExtras.rename(context, shown, to); shown = to; renaming = false }, enabled = TxnExtras.tag(draft).isNotEmpty() && !TxnExtras.tag(draft).equals(shown, true))
                 QuietButton("Remove this tag from all ${group.rows.size} transactions", { TxnExtras.rename(context, shown, ""); renaming = false; onBack() }, danger = true)
                 T("The transactions themselves are not touched.", PbType.caption, c.inkMuted)
+            }) {
+                T("Tag", PbType.section)
+                EntryField(draft, { draft = it.take(24) }, "Name")
             }
         }
     }
