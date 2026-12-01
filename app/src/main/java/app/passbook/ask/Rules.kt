@@ -21,7 +21,22 @@ object Rules {
     enum class AdviceTopic { Investing, Tax, Other }
 
     /** Names on the phone the patterns may recognise without a preposition: account names and digits, tag names. Never sent anywhere. */
-    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet())
+    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet()) {
+        companion object {
+            private val generic = setOf("bank", "card", "cards", "savings", "salary", "account", "credit", "debit", "current", "wallet", "the", "and")
+            /** The names on this phone the parser may know without a preposition. Used on the phone only. */
+            fun of(ledger: Ledger): Known {
+                fun words(s: String) = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+                val categoryish = categoryWords.flatMap { (re, _) -> re.split('|') }.toSet()
+                return Known(
+                    accountWords = ledger.accounts.flatMap { words(it.name) }.filter { it.length >= 3 && it !in generic && it.all(Char::isLetter) }.toSet(),
+                    tags = ledger.tags.values.flatten().distinctBy { it.lowercase() },
+                    payeeWords = Resolver.payees(ledger.rows).flatMap { it.key.split(' ') }
+                        .filter { it.length >= 4 && it.all(Char::isLetter) && it !in filler && it !in stops && it !in generic && it !in categoryish && months.none { m -> it.startsWith(m) } }.toSet(),
+                )
+            }
+        }
+    }
 
     // ---- normalising ----
 
