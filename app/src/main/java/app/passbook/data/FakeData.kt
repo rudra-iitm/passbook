@@ -19,6 +19,8 @@ object FakeData {
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private val shortDate = DateTimeFormatter.ofPattern("dd-MM-yy")
     private val slashDate = DateTimeFormatter.ofPattern("dd/MM/yy")
+    private val dayMonth = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
+    private const val REFUND = 11L   // Seed category "Refund", where Ingest first files a matched refund
 
     private data class Spot(val payee: String?, val handle: String, val categoryId: Long?, val min: Int, val max: Int, val weight: Int)
 
@@ -116,7 +118,17 @@ object FakeData {
                 // In the open month, the newest few alerts have no statement row yet.
                 add(dao, if (onCard) 3 else 1, at, -(rupees * 100L + paise), s.payee, s.categoryId, if (onCard) "CARD" else "UPI", ref(rnd), inStatement, if (onCard) (s.payee ?: "POS ${s.handle}").uppercase() else "VPA ${s.handle}")
             }
-            if (back == 1) add(dao, 3, ym.atDay(18).atTime(15, 20), 115000, "Brightwear", 11, "CARD", ref(rnd), true, "REFUND BRIGHTWEAR")
+            if (back == 1) {
+                // A return, filed as a rebuild files a matched refund (Ingest, then PassbookDao.settleRefund): marked "refund", with the
+                // notes the ledger builder writes, then moved to its payment's category and cash-flow month, so it nets off Shopping
+                // there and is never counted as money in. The payment's reference is fixed so the random draws after it stay as they were.
+                val paidAt = ym.atDay(9).atTime(13, 10); val backAt = ym.atDay(18).atTime(15, 20)
+                val paid = add(dao, 3, paidAt, -115000, "Brightwear", 5, "CARD", "6${ym.year}${ym.monthValue}0091150", true, "BRIGHTWEAR",
+                    note = "Refunded in full on ${backAt.format(dayMonth)}.")
+                val returned = add(dao, 3, backAt, 115000, "Brightwear", REFUND, "CARD", ref(rnd), true, "REFUND BRIGHTWEAR",
+                    source = Spending.REFUND_SOURCE, note = "Refund of the payment on ${paidAt.format(dayMonth)}.")
+                if (paid != null && returned != null) dao.settleRefund(returned, paid, REFUND)
+            }
         }
         return statements(dao, thisMonth)
     }
@@ -180,16 +192,16 @@ object FakeData {
 
     private suspend fun add(
         dao: PassbookDao, accountId: Long, at: LocalDateTime, amountMinor: Long, payee: String?, categoryId: Long?,
-        mode: String, reference: String, inStatement: Boolean, detail: String, transfer: Boolean = false,
-    ) {
+        mode: String, reference: String, inStatement: Boolean, detail: String, transfer: Boolean = false, source: String? = null, note: String? = null,
+    ): Long? {
         val masked = when (accountId) { 1L -> "4821"; 2L -> "0937"; else -> "7716" }
         val bank = when (accountId) { 1L -> "kaveribank"; 2L -> "sahyadribank"; else -> "malabarcard" }
         val rupees = "%.2f".format(kotlin.math.abs(amountMinor) / 100.0)
         val verb = if (amountMinor < 0) "debited from" else "credited to"
-        if (at.isAfter(until)) return
+        if (at.isAfter(until)) return null
         val id = dao.insertTxn(
             Txn(accountId = accountId, postedAt = at.ms(), amountMinor = amountMinor, payee = payee, payeeRaw = payee, categoryId = categoryId,
-                mode = mode, reference = reference, inStatement = inStatement, cashflowMonth = at.format(monthKey), categorySource = if (transfer) "transfer" else null)
+                mode = mode, reference = reference, inStatement = inStatement, cashflowMonth = at.format(monthKey), categorySource = if (transfer) "transfer" else source, note = note)
         )
         openRows += accountId to (at to amountMinor)
         if (inStatement) made += Made(id, accountId, at, amountMinor, payee, mode, reference, detail)
@@ -199,5 +211,6 @@ object FakeData {
                     else "INR $rupees credited to card XX$masked on ${at.format(shortDate)}. $detail. Ref $reference")
                 else "Rs.$rupees $verb A/c XX$masked on ${at.format(shortDate)} $detail $mode Ref $reference")
         ))
+        return id
     }
 }
