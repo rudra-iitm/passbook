@@ -392,7 +392,7 @@ object Ingest {
             val s = list.maxWith(compareBy<Statement> { it.to!! }.thenBy { it.balanced == true })
             val a = accounts.getValue(accountId)
             val end = s.to!!.plusDays(1).atStartOfDay(IST).toInstant().toEpochMilli() - 1
-            val since = pending.filter { it.accountId == accountId && it.reading.day > s.to }
+            val since = pending.filter { it.accountId == accountId && !it.absent && it.reading.day > s.to }
             // A card bill paid from a bank account is often announced only by the bank. Such a payment, made after the statement
             // closed and not already paired with a credit on the card, still reduces what the card is owed.
             val paid = if (a.kind != "card") 0L else {
@@ -422,7 +422,7 @@ object Ingest {
             val a = accounts.getValue(id)
             if (a.balanceSource != "alert email") continue
             val day = alertDay.getValue(id)
-            val since = pending.filter { it.accountId == id && (it.reading.day > day || it.reading.day == day && (it.reading.at ?: 0L) > at) }.ifEmpty { continue }
+            val since = pending.filter { it.accountId == id && !it.absent && (it.reading.day > day || it.reading.day == day && (it.reading.at ?: 0L) > at) }.ifEmpty { continue }
             accounts[id] = a.copy(balanceMinor = a.balanceMinor!! + since.sumOf { it.reading.amountMinor }, balanceAsOf = since.maxOf { it.postedAt },
                 balanceSource = "alert email plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
         }
@@ -435,7 +435,7 @@ object Ingest {
             val a = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key }
                 ?: accounts.values.filter { it.name == key.substringBeforeLast('|') && AccountMasks.same(it.masked, key.substringAfterLast('|')) }.singleOrNull() ?: continue
             if ((alertAt[a.id] ?: Long.MIN_VALUE) > said.at && a.balanceSource?.startsWith("alert email") == true) continue   // the bank has itself stated a newer balance
-            val since = pending.filter { it.accountId == a.id && it.postedAt > said.at }
+            val since = pending.filter { it.accountId == a.id && !it.absent && it.postedAt > said.at }   // a payment the statements prove never happened moved no balance
             val before = a.balanceMinor?.let { it - since.sumOf { p -> p.reading.amountMinor } }
             val sign = if (a.kind == "card") -1 else 1   // what is owed on a card is kept negative, and typed in as a plain amount
             val now = sign * said.balanceMinor + since.sumOf { it.reading.amountMinor }
@@ -494,7 +494,7 @@ object Ingest {
         val drifts = read.mapNotNull { (e, r) -> (r as? Readers.Balance)?.let { b -> (accountIds["${b.institution}|${b.last4}"] ?: return@mapNotNull null) to Reconcile.Stated(e.receivedAt, b.balanceMinor) } }
             .groupBy({ it.first }, { it.second }).mapNotNull { (accountId, stated) ->
                 val a = accounts.getValue(accountId)
-                Reconcile.drift(stated, pending.filter { it.accountId == accountId }.map { Reconcile.Moved(it.postedAt, it.reading.amountMinor) }).takeIf { it.isNotEmpty() }?.let { "${a.name}|${a.masked}" to it }
+                Reconcile.drift(stated, pending.filter { it.accountId == accountId && !it.absent }.map { Reconcile.Moved(it.postedAt, it.reading.amountMinor) }).takeIf { it.isNotEmpty() }?.let { "${a.name}|${a.masked}" to it }
             }.toMap() + corrections
         return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled, drifts)
     }
