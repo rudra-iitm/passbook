@@ -3,7 +3,7 @@ package app.passbook.baselineprofile
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
-import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.Until
 
 const val PACKAGE = "app.passbook"
@@ -30,30 +30,44 @@ fun MacrobenchmarkScope.awaitHome() {
     device.waitForIdle()
 }
 
-private fun MacrobenchmarkScope.list(): UiObject2? =
-    device.wait(Until.findObject(By.scrollable(true)), WAIT)?.also { it.setGestureMargin(device.displayWidth / 5) }
+/**
+ * Flings the page's list. The list is looked up afresh each time: pages swap their loading placeholder for the real list, and
+ * a page fading out can still be on screen, so a list found once can be gone by the next fling. (UiObject2.fling waits up to
+ * 5 s for a scroll event Compose lists do not send it, so a generation run takes about 10 minutes; the profile is unaffected.)
+ */
+private fun MacrobenchmarkScope.fling(direction: Direction) {
+    repeat(3) {
+        val list = device.wait(Until.findObject(By.scrollable(true)), WAIT) ?: return
+        try {
+            list.setGestureMargin(device.displayWidth / 5)
+            list.fling(direction); device.waitForIdle(); return
+        } catch (e: StaleObjectException) { device.waitForIdle() }
+    }
+}
 
 fun MacrobenchmarkScope.scrollHome() {
-    val l = list() ?: return
-    repeat(2) { l.fling(Direction.DOWN); device.waitForIdle() }
-    l.fling(Direction.UP); device.waitForIdle()
+    repeat(2) { fling(Direction.DOWN) }
+    fling(Direction.UP)
 }
 
 fun MacrobenchmarkScope.openTransactionsAndScroll() {
     device.findObject(By.desc("Transactions"))?.click()
-    // Each row's second line reads "<category> · <account>".
+    // The bar names only the tab that is open; then wait for rows, whose second line reads "<category> · <account>".
+    device.wait(Until.hasObject(By.text("Transactions")), WAIT)
     device.wait(Until.hasObject(By.textContains(" · ")), WAIT)
-    val l = list() ?: return
-    repeat(3) { l.fling(Direction.DOWN); device.waitForIdle() }
-    repeat(2) { l.fling(Direction.UP); device.waitForIdle() }
+    device.waitForIdle()
+    repeat(3) { fling(Direction.DOWN) }
+    repeat(2) { fling(Direction.UP) }
 }
 
 /** Opens one transaction from the list on screen, then comes back. */
 fun MacrobenchmarkScope.openOneTransaction() {
     val top = device.displayHeight / 4; val bottom = device.displayHeight * 3 / 4
-    val row = device.wait(Until.findObjects(By.textContains(" · ")), WAIT)
-        ?.firstOrNull { it.visibleBounds.centerY() in top..bottom } ?: return
-    row.click()
+    try {
+        val row = device.wait(Until.findObjects(By.textContains(" · ")), WAIT)
+            ?.firstOrNull { it.visibleBounds.centerY() in top..bottom } ?: return
+        row.click()
+    } catch (e: StaleObjectException) { return }
     device.wait(Until.gone(By.desc("Transactions")), WAIT)
     device.waitForIdle()
     device.pressBack()
