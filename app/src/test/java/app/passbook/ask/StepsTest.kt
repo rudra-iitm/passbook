@@ -36,6 +36,11 @@ class StepsTest {
         assertEquals(listOf(StepKind.Read, StepKind.Read, StepKind.Match, StepKind.Run, StepKind.Run, StepKind.Check), s.map { it.kind })
     }
 
+    @Test fun aTagNamedExactlyIsSaidOnce() = runBlocking {
+        val s = stages(AskPipeline.run("how much on hill trip this year", null, f.today, l, Interpreter(emptyList())).toList())
+        assertEquals("tag Hill trip", s.single { it.kind == StepKind.Match }.detail)
+    }
+
     @Test fun aTitleMatchedIsShownWithHowManyPaymentsCarryIt() = runBlocking {
         val titled = Ledger(f.rows, f.accounts, f.today, f.zone, f.tags, titles = mapOf(f.lunch.id to "Hair oil", f.novPharma.id to "Hair oil"))
         val s = stages(AskPipeline.run("how much on hair oil this year", null, f.today, titled, Interpreter(emptyList())).toList())

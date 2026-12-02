@@ -91,7 +91,9 @@ object AskPipeline {
         fun list(names: List<String>) = if (names.size <= 3) names.joinToString(", ") else names.take(2).joinToString(", ") + " and ${names.size - 2} more"
         return listOfNotNull(
             if (r.payeeNames.isNotEmpty() && !f.payeeExact) "${f.payees.joinToString(" or ")} → ${list(r.payeeNames)}" else if (r.payeeNames.isNotEmpty()) list(r.payeeNames) else null,
-            if (r.tagNames.isNotEmpty()) "tag ${f.tags.joinToString(" or ")} → ${list(r.tagNames)}" else null,
+            if (r.tagNames.isEmpty()) null
+            else if (r.tagNames.map { it.lowercase() } == f.tags.map { it.lowercase() }) "tag ${list(r.tagNames)}"
+            else "tag ${f.tags.joinToString(" or ")} → ${list(r.tagNames)}",
             r.routineName?.let { "routine $it → ${r.routineIds?.size ?: 0} payments it filed" },
             titled,
         ).joinToString("; ").ifEmpty { null }

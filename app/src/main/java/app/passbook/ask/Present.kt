@@ -340,7 +340,7 @@ object FollowUps {
                 }
                 if (who != null && onlyWho && spending && q.intent != Intent.Compare) {
                     add("By month", "$who by month") { it.intent == Intent.Trend && sameWho(it) }
-                    if (f.payees.isEmpty() && q.intent != Intent.Top) add("Its payees", "Top payees for $who") { it.intent == Intent.Top && it.by == GroupBy.Payee && sameWho(it) }
+                    if (f.payees.isEmpty() && q.intent != Intent.Top) add("Its payees", "Top payees for $who" + (pw?.let { " $it" } ?: "")) { it.intent == Intent.Top && it.by == GroupBy.Payee && sameWho(it) && it.period == q.period }
                 }
                 if (q.intent != Intent.Compare && q.intent != Intent.Top && f.account == null && spending) add("Only cards", "Only on cards") { it.filters.account == "card" && sameWho(it) && it.intent == q.intent }
                 if (q.intent != Intent.Compare && q.intent != Intent.Top && f.modes.isEmpty() && spending) add("Only UPI") { it.filters.modes == listOf("UPI") && sameWho(it) && it.intent == q.intent }

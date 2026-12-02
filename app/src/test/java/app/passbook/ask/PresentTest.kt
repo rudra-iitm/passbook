@@ -163,6 +163,7 @@ class PresentTest {
         val next = FollowUps.of(tag, f.today, k)
         assertTrue(next.map { it.label }.toString(), next.any { it.label == "By month" && it.query.intent == Intent.Trend && it.query.filters.tags == tag.filters.tags })
         assertTrue(next.map { it.label }.toString(), next.any { it.label == "Its payees" && it.query.intent == Intent.Top && it.query.by == GroupBy.Payee && it.query.filters.tags == tag.filters.tags })
+        assertEquals("its payees over the same month, not all time", tag.period, next.first { it.label == "Its payees" }.query.period)
         val trend = read("hill trip by month")
         assertTrue(FollowUps.of(trend, f.today, k).any { it.query.intent == Intent.Total && it.query.filters.tags == tag.filters.tags })
         val title = read("how much on hair oil this month")
