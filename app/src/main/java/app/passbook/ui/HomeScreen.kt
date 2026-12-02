@@ -605,7 +605,7 @@ private fun PinnedTag(tag: String, rows: List<TxnRow>, accounts: List<Account>, 
             TagBadge(tag, 32.dp)
             Column(Modifier.weight(1f)) {
                 T(tag, PbType.bodyStrong, maxLines = 1)
-                T("This month · ${f.payments} payment${if (f.payments == 1) "" else "s"}", PbType.caption, c.inkMuted, maxLines = 1)
+                T("This month · ${f.payments} payment${if (f.payments == 1) "" else "s"}", PbType.caption, c.inkMuted, maxLines = 2)
             }
             Amount(f.spentMinor, PbType.rowAmount, showPaise = false)
             LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)

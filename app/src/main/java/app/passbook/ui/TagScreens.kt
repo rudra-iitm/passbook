@@ -375,7 +375,7 @@ private fun TagHero(p: TagPage, i: TagAnalysis.Input, month: YearMonth?, hue: Co
         Amount(f.spentMinor, PbType.amountDisplay, showPaise = false)
     }
     Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-        p.comparison?.let { T(TagAnalysis.against(f.spentMinor, it), PbType.body, c.ink, maxLines = 2) }
+        p.comparison?.let { T(TagAnalysis.against(f.spentMinor, it), PbType.body.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.ink, maxLines = 3) }
         T(plural(f.payments, "payment") + (if (f.refundsMinor > 0) " · ${Money.plain(f.refundsMinor)} refunded and taken off" else ""), PbType.caption, c.inkMuted, maxLines = 2)
         if (f.receivedMinor > 0) {
             Gap(PbSpace.s2)
@@ -431,7 +431,7 @@ private fun MonthBars(months: List<TagAnalysis.MonthLine>, selected: YearMonth?,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp), contentAlignment = Alignment.BottomCenter) {
-                    val fill = when { m.spentMinor == 0L -> c.surfaceRaised; on -> hue; selected != null -> hue.copy(alpha = 0.32f); else -> hue.copy(alpha = if (m.partial) 0.45f else 0.8f) }
+                    val fill = when { m.spentMinor == 0L -> c.surfaceRaised; on -> hue; selected != null -> hue.copy(alpha = 0.42f); else -> hue.copy(alpha = if (m.partial) 0.45f else 0.8f) }
                     Box(Modifier.fillMaxWidth().fillMaxHeight(if (m.spentMinor > 0) share.coerceAtLeast(0.03f) else 0.02f).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(fill))
                 }
                 T(m.month.format(monthShort).take(1), PbType.label, if (on) c.ink else c.inkFaint, Modifier.padding(top = 4.dp), maxLines = 1)
@@ -448,7 +448,7 @@ private fun MonthTable(lines: List<TagAnalysis.MonthLine>, selected: YearMonth?,
     Row(Modifier.fillMaxWidth().padding(vertical = PbSpace.s1)) {
         T("Month", PbType.caption, c.inkMuted, Modifier.weight(1.3f), maxLines = 1)
         T("Spent", num, c.inkMuted, Modifier.weight(1f), maxLines = 1)
-        T("Payments", num, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+        T("Count", num, c.inkMuted, Modifier.weight(1f), maxLines = 1)
         T("Average", num, c.inkMuted, Modifier.weight(1f), maxLines = 1)
     }
     lines.forEach { m ->
@@ -540,7 +540,7 @@ private fun PatternCard(pattern: TagAnalysis.Pattern, words: String, hue: Color)
             }
         }
         Gap(PbSpace.s2)
-        T("Numbers are payments; darker is more spent. Morning is 4 am to noon, afternoon to 5 pm, evening to 9 pm, night after that." +
+        T("Numbers are payments; the stronger the colour, the more spent. Morning is 4 am to noon, afternoon to 5 pm, evening to 9 pm, night after that." +
             if (pattern.unknownTime > 0) " ${plural(pattern.unknownTime, "payment")} with no known time of day ${if (pattern.unknownTime == 1) "is" else "are"} left out." else "", PbType.caption, c.inkMuted)
     }
 }
