@@ -267,16 +267,40 @@ internal fun SettingRow(
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
         .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
         LineIcon(place.glyph, ink, 22.dp, Modifier.padding(end = 14.dp))
-        if (caption == null) T(place.title, PbType.body, ink, Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 2)
-        else Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
-            T(place.title, PbType.body, ink, maxLines = 2)
-            T(caption, PbType.caption, c.inkMuted, maxLines = 2)
-        }
-        if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
-        if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
+        // The name keeps room for its longest word; a long value gives way and ends in "…" rather than squeezing the name out at large text.
+        NameAndValue(Modifier.weight(1f), name = {
+            if (caption == null) T(place.title, PbType.body, ink, maxLines = 2)
+            else Column {
+                T(place.title, PbType.body, ink, maxLines = 2)
+                T(caption, PbType.caption, c.inkMuted, maxLines = 2)
+            }
+        }, value = if (extra == null && value.isEmpty()) null else ({
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
+                if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
+            }
+        }))
         if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
     }
     if (!last) Rule(Modifier.padding(start = 52.dp))
+}
+
+/** A row's name at the start and its value at the end. The value is measured first but never takes the room the name needs for its longest word. */
+@Composable
+private fun NameAndValue(modifier: Modifier, name: @Composable () -> Unit, value: (@Composable () -> Unit)?) {
+    androidx.compose.ui.layout.Layout(content = { name(); value?.invoke() }, modifier = modifier) { ms, c ->
+        val gap = PbSpace.s2.roundToPx()
+        val v = ms.getOrNull(1)?.let { m ->
+            val room = (c.maxWidth - ms[0].minIntrinsicWidth(c.maxHeight) - gap).coerceAtLeast(0)
+            m.measure(androidx.compose.ui.unit.Constraints(maxWidth = room))
+        }
+        val n = ms[0].measure(androidx.compose.ui.unit.Constraints(maxWidth = (c.maxWidth - (v?.let { it.width + gap } ?: 0)).coerceAtLeast(0)))
+        val h = maxOf(n.height, v?.height ?: 0)
+        layout(c.maxWidth, h) {
+            n.place(0, (h - n.height) / 2)
+            v?.place(c.maxWidth - v.width, (h - v.height) / 2)
+        }
+    }
 }
 
 /** One appearance choice, drawn as a little page in that theme (the system choice is half and half). */
