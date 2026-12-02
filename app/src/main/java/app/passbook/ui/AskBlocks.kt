@@ -58,6 +58,7 @@ import app.passbook.ask.Figure
 import app.passbook.ask.FollowUp
 import app.passbook.ask.SourceChip
 import app.passbook.ask.SourceKind
+import androidx.compose.ui.graphics.graphicsLayer
 import app.passbook.ask.TableRow
 import app.passbook.data.TxnRow
 import kotlin.math.abs
@@ -204,9 +205,16 @@ private fun VersusBars(ch: AskChart.Versus, alt: String, open: () -> Unit) {
 @Composable
 private fun RankedBars(ch: AskChart.Ranked, act: AskActions) {
     val c = LocalPb.current
+    // Parts of one whole also get the app's ring (as a tag's page and the month's breakdown draw it); a slice tapped lights its row.
+    var picked by androidx.compose.runtime.saveable.rememberSaveable(ch) { androidx.compose.runtime.mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (ch.donut) {
+            val slices = remember(ch, c) { ch.bars.map { Slice(it.label, it.minor, PbData.hueFor(it.label, c)) } }
+            Box(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), contentAlignment = Alignment.Center) { Donut(slices, picked, { picked = it }, diameter = 168.dp) }
+        }
         ch.bars.forEachIndexed { i, b ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(PbRadius.md))
+                .then(if (picked != null && picked != i) Modifier.graphicsLayer { alpha = 0.4f } else Modifier)
                 .then(if (b.ask != null) Modifier.clickable(role = Role.Button) { act.run(b.label, b.ask) } else Modifier).padding(vertical = 6.dp, horizontal = PbSpace.s1),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 T("${i + 1}", PbType.figure, c.inkFaint, Modifier.width(18.dp), maxLines = 1)

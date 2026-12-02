@@ -36,6 +36,14 @@ class StepsTest {
         assertEquals(listOf(StepKind.Read, StepKind.Read, StepKind.Match, StepKind.Run, StepKind.Run, StepKind.Check), s.map { it.kind })
     }
 
+    @Test fun aTitleMatchedIsShownWithHowManyPaymentsCarryIt() = runBlocking {
+        val titled = Ledger(f.rows, f.accounts, f.today, f.zone, f.tags, titles = mapOf(f.lunch.id to "Hair oil", f.novPharma.id to "Hair oil"))
+        val s = stages(AskPipeline.run("how much on hair oil this year", null, f.today, titled, Interpreter(emptyList())).toList())
+        assertEquals("title Hair oil → 2 payments", s.single { it.kind == StepKind.Match }.detail)
+        val none = stages(AskPipeline.run("how much did I spend this month", null, f.today, titled, Interpreter(emptyList())).toList())
+        assertTrue("nothing named, nothing matched", none.none { it.kind == StepKind.Match })
+    }
+
     @Test fun aModelReadingTheQuestionIsShownLiveAndAdviceSkipsTheRun() = runBlocking {
         val nano = FakeModel(Source.Nano, mutableListOf("""{"v":1,"intent":"total","measure":"spending","period":{"named":"this_month"}}"""))
         val s = stages(AskPipeline.run("zzq qqz kharchi tally", null, f.today, l, Interpreter(listOf(nano))).toList())
@@ -78,6 +86,8 @@ class StepsTest {
         assertTrue(cards.size in 4..6)
         assertEquals(Suggest.Kind.Category, cards.first().kind)
         assertTrue(cards.any { it.kind == Suggest.Kind.Routine && "Office rides" in it.question })
+        // The tag used most gets a card of its own.
+        assertTrue(cards.toString(), cards.any { it.kind == Suggest.Kind.Tag && "Hill trip" in it.question })
         cards.forEach { assertTrue(it.question, Rules.parse(it.question, f.today, known) is Rules.Understood) }
     }
 

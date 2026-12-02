@@ -154,6 +154,31 @@ class PresentTest {
         assertTrue(FollowUps.of(asked[7], f.today, known).any { it.query.intent == Intent.Holdings })
     }
 
+    @Test fun nextQuestionsKnowTheTagOrTitleAsked() {
+        val titled = Ledger(f.rows, f.accounts, f.today, f.zone, f.tags, titles = mapOf(f.lunch.id to "Hair oil", f.novPharma.id to "Hair oil"))
+        val k = Rules.Known.of(titled)
+        fun read(q: String) = (Rules.parse(q, f.today, k) as Rules.Understood).query
+        val tag = read("how much on hill trip this month")
+        assertEquals(listOf("Hill trip"), tag.filters.tags)
+        val next = FollowUps.of(tag, f.today, k)
+        assertTrue(next.map { it.label }.toString(), next.any { it.label == "By month" && it.query.intent == Intent.Trend && it.query.filters.tags == tag.filters.tags })
+        assertTrue(next.map { it.label }.toString(), next.any { it.label == "Its payees" && it.query.intent == Intent.Top && it.query.by == GroupBy.Payee && it.query.filters.tags == tag.filters.tags })
+        val trend = read("hill trip by month")
+        assertTrue(FollowUps.of(trend, f.today, k).any { it.query.intent == Intent.Total && it.query.filters.tags == tag.filters.tags })
+        val title = read("how much on hair oil this month")
+        // A next question never drops the title it was about.
+        FollowUps.of(title, f.today, k).forEach { assertEquals(it.label, "Hair oil", it.query.filters.text) }
+        listOf(tag, trend, title).forEach { q -> FollowUps.of(q, f.today, k).forEach { chip -> assertEquals(chip.label, chip.query, FollowUps.read(chip.question, q, f.today, k)) } }
+    }
+
+    @Test fun categoriesRankedAsSharesOfAWholeAreARingPayeesAreBars() {
+        val cats = Present.chart(f.answer(AskQuery(Intent.Top, Measure.Spending, thisMonth, by = GroupBy.Category, n = 20)), l) as AskChart.Ranked
+        assertTrue(cats.donut)
+        assertFalse("the top two of more are not the whole", (Present.chart(f.answer(AskQuery(Intent.Top, Measure.Spending, thisMonth, by = GroupBy.Category, n = 2)), l) as AskChart.Ranked).donut)
+        val payees = Present.chart(f.answer(AskQuery(Intent.Top, Measure.Spending, thisMonth, by = GroupBy.Payee)), l) as AskChart.Ranked
+        assertFalse(payees.donut)
+    }
+
     // ---- Copy and share ----
 
     @Test fun copiedTextIsTheQuestionTheSentenceAndWhatWasCounted() {

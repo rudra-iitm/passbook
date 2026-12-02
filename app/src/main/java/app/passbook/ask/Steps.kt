@@ -80,16 +80,20 @@ object AskPipeline {
         else -> emptyList()
     }
 
-    /** What the question's words were matched to on the phone, or null when it named no payee, tag or routine. */
+    /** What the question's words were matched to on the phone, or null when it named no payee, tag, routine or title. */
     fun match(q: AskQuery, ledger: Ledger): String? {
         val f = q.filters
-        if (f.payees.isEmpty() && f.tags.isEmpty() && f.routine == null) return null
-        val r = (Resolver.resolve(q, ledger) { emptyList() } as? Resolver.Ok)?.r ?: return null
+        // A title the owner gave: matched on the phone, said with how many payments carry it.
+        val title = f.text?.let { t -> ledger.titles.values.firstOrNull { it.equals(t, ignoreCase = true) } }
+        val titled = title?.let { t -> "title $t → ${ledger.titles.count { (id, v) -> v.equals(t, ignoreCase = true) && ledger.rows.any { it.id == id } }.let { n -> "$n payment${if (n == 1) "" else "s"}" }}" }
+        if (f.payees.isEmpty() && f.tags.isEmpty() && f.routine == null) return titled
+        val r = (Resolver.resolve(q, ledger) { emptyList() } as? Resolver.Ok)?.r ?: return titled
         fun list(names: List<String>) = if (names.size <= 3) names.joinToString(", ") else names.take(2).joinToString(", ") + " and ${names.size - 2} more"
         return listOfNotNull(
             if (r.payeeNames.isNotEmpty() && !f.payeeExact) "${f.payees.joinToString(" or ")} → ${list(r.payeeNames)}" else if (r.payeeNames.isNotEmpty()) list(r.payeeNames) else null,
             if (r.tagNames.isNotEmpty()) "tag ${f.tags.joinToString(" or ")} → ${list(r.tagNames)}" else null,
             r.routineName?.let { "routine $it → ${r.routineIds?.size ?: 0} payments it filed" },
+            titled,
         ).joinToString("; ").ifEmpty { null }
     }
 

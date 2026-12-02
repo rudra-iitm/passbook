@@ -42,8 +42,11 @@ sealed interface AskChart {
     /** A comparison: two bars and the difference between them in words. */
     data class Versus(val a: Side, val b: Side, val difference: String) : AskChart
     data class Side(val label: String, val minor: Long, val count: Int)
-    /** A top-N: one bar per thing, longest first, as a share of the first. */
-    data class Ranked(val bars: List<RankBar>) : AskChart
+    /**
+     * A top-N: one bar per thing, longest first, as a share of the first. [donut]: the things are parts of one whole (categories of
+     * spending), so their shares are also drawn as the app's ring.
+     */
+    data class Ranked(val bars: List<RankBar>, val donut: Boolean = false) : AskChart
     data class RankBar(val label: String, val detail: String?, val minor: Long, val fraction: Float, val ask: AskQuery?, val logo: Boolean)
     /** A month's total as it built up day by day, against the month before ([before]) over the same days of the month. */
     data class Cumulative(val now: List<Long>, val before: List<Long>?, val days: Int, val nowLabel: String, val beforeLabel: String?) : AskChart
@@ -108,7 +111,10 @@ object Present {
             }
             Intent.Top -> {
                 val peak = a.items.maxOfOrNull { abs(it.minor ?: 0) }?.takeIf { it > 0 } ?: return null
-                AskChart.Ranked(a.items.map { AskChart.RankBar(it.label, it.detail, it.minor ?: 0, abs(it.minor ?: 0).toFloat() / peak, it.ask, logo = q.by == GroupBy.Payee) })
+                // A ring only when the things listed are the whole: every category of the period's spending, none left out of the top N.
+                val parts = q.by == GroupBy.Category && (q.measure == null || q.measure == Measure.Spending) && a.items.size >= 2 && a.items.all { (it.minor ?: 0) > 0 } &&
+                    ((Executor.run(AskQuery(Intent.Total, Measure.Spending, q.period, filters = q.filters), ledger) as? Outcome.Answered)?.answer?.figure as? Figure.Money)?.minor == a.items.sumOf { it.minor ?: 0 }
+                AskChart.Ranked(a.items.map { AskChart.RankBar(it.label, it.detail, it.minor ?: 0, abs(it.minor ?: 0).toFloat() / peak, it.ask, logo = q.by == GroupBy.Payee) }, donut = parts)
             }
             Intent.Total -> cumulative(a, ledger)
             Intent.Balance -> if (q.balance == BalanceOf.NetWorth) ledger.netWorth?.let { n ->
@@ -305,7 +311,12 @@ object FollowUps {
         val cands = mutableListOf<Triple<String, String, (AskQuery) -> Boolean>>()
         fun add(label: String, question: String = label, ok: (AskQuery) -> Boolean) { cands += Triple(label, question, ok) }
         val f = q.filters
-        val sameWho: (AskQuery) -> Boolean = { it.filters.categories == f.categories && it.filters.payees == f.payees && it.filters.tags == f.tags && it.filters.routine == f.routine }
+        val sameWho: (AskQuery) -> Boolean = { it.filters.categories == f.categories && it.filters.payees == f.payees && it.filters.tags == f.tags && it.filters.routine == f.routine && it.filters.text == f.text }
+        // The one thing the question was about, by the owner's own name for it: a tag, a title, a payee or a category.
+        val who = f.tags.singleOrNull() ?: f.text?.takeIf { t -> known.titles.any { it.equals(t, ignoreCase = true) } }
+            ?: f.payees.singleOrNull() ?: f.categories.singleOrNull()?.takeIf { it != "Uncategorised" }
+        val onlyWho = who != null && f.copy(categories = if (f.categories.size == 1) emptyList() else f.categories, payees = if (f.payees.size == 1) emptyList() else f.payees,
+            payeeExact = false, tags = if (f.tags.size == 1) emptyList() else f.tags, tagExact = false, text = null).empty
         when (q.intent) {
             Intent.Total, Intent.List, Intent.Count, Intent.Average, Intent.Largest, Intent.Smallest, Intent.Top, Intent.Compare -> {
                 val named = (period as? Period.Named)?.name
@@ -327,10 +338,17 @@ object FollowUps {
                     if (q.by != GroupBy.Category) add("By category", "Top categories $pw") { it.intent == Intent.Top && it.by == GroupBy.Category }
                     if (q.by != GroupBy.Payee) add("By payee", "Top payees $pw") { it.intent == Intent.Top && it.by == GroupBy.Payee }
                 }
+                if (who != null && onlyWho && spending && q.intent != Intent.Compare) {
+                    add("By month", "$who by month") { it.intent == Intent.Trend && sameWho(it) }
+                    if (f.payees.isEmpty() && q.intent != Intent.Top) add("Its payees", "Top payees for $who") { it.intent == Intent.Top && it.by == GroupBy.Payee && sameWho(it) }
+                }
                 if (q.intent != Intent.Compare && q.intent != Intent.Top && f.account == null && spending) add("Only cards", "Only on cards") { it.filters.account == "card" && sameWho(it) && it.intent == q.intent }
                 if (q.intent != Intent.Compare && q.intent != Intent.Top && f.modes.isEmpty() && spending) add("Only UPI") { it.filters.modes == listOf("UPI") && sameWho(it) && it.intent == q.intent }
             }
-            Intent.Trend -> {
+            Intent.Trend -> if (who != null && onlyWho) {
+                add("This month", "How much on $who this month") { it.intent == Intent.Total && it.period == Period.Named(NamedPeriod.ThisMonth) && sameWho(it) }
+                if (f.payees.isEmpty()) add("Its payees", "Top payees for $who") { it.intent == Intent.Top && it.by == GroupBy.Payee && sameWho(it) }
+            } else {
                 if (period != Period.Named(NamedPeriod.ThisYear)) add("This year", "Spending by month this year") { it.intent == Intent.Trend && it.period == Period.Named(NamedPeriod.ThisYear) }
                 add("Top categories", "Top categories this month") { it.intent == Intent.Top }
             }

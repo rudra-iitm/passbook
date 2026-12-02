@@ -390,7 +390,7 @@ private fun Opening(ledger: Ledger?, name: String, privacy: String, ask: (String
 private fun SuggestionCard(card: Suggest.Card, hue: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     val c = LocalPb.current
     val glyph = when (card.kind) {
-        Suggest.Kind.Category -> Glyph.Tag; Suggest.Kind.Payment -> Glyph.Receipt; Suggest.Kind.NetWorth -> Glyph.Wallet; Suggest.Kind.Bill -> Glyph.Calendar
+        Suggest.Kind.Category -> Glyph.Target; Suggest.Kind.Tag -> Glyph.Tag; Suggest.Kind.Payment -> Glyph.Receipt; Suggest.Kind.NetWorth -> Glyph.Wallet; Suggest.Kind.Bill -> Glyph.Calendar
         Suggest.Kind.Routine -> Glyph.Clock; Suggest.Kind.Compare -> Glyph.Chart; Suggest.Kind.Trend -> Glyph.History; Suggest.Kind.Month -> Glyph.List
     }
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
