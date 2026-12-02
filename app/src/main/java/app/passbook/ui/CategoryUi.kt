@@ -98,7 +98,7 @@ fun CategoryPicker(picked: Long?, onPick: (Long) -> Unit, allow: (Category) -> B
                 run.forEach { t -> ChoiceChip(t.name, t.id == picked, { onPick(t.id) }) }
             }
         }
-        if (canAdd) PromptChip("+ New subcategory", onClick = { adding = true })
+        if (canAdd) PromptChip("New subcategory", onClick = { adding = true })
     }
     if (adding) NewCategorySheet(
         parents = tops.filter { book.canHoldChildren(it.id) }, initialParent = book.rootOf(picked)?.takeIf { p -> tops.any { it.id == p } && book.canHoldChildren(p) },

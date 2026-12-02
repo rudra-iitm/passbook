@@ -379,6 +379,7 @@ private fun FilterSheet(
  * While rows are chosen: how many and what they come to, and what can be done to all of them. Floats above the tab bar, clear of it,
  * and is read out as one group. Rows the ledger does not count are in the count but not in the money.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, modifier: Modifier, onTag: () -> Unit, onUntag: () -> Unit, onTitle: () -> Unit, onCategory: () -> Unit, onClose: () -> Unit) {
     val c = LocalPb.current
@@ -386,23 +387,27 @@ private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long
     val out = picked.filter { !it.excluded && it.amountMinor < 0 }.sumOf { -it.amountMinor }
     val inn = picked.filter { !it.excluded && it.amountMinor > 0 }.sumOf { it.amountMinor }
     val anyTagged = picked.any { p -> extras[p.id]?.tags.orEmpty().any { it != TxnExtras.BOOKMARK } }
-    Row(
+    // Two lines: what is chosen, then what can be done to it, so neither is cut short however many actions there are or however large the text.
+    Column(
         modifier.padding(horizontal = PbSpace.s4).padding(bottom = 92.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
             .widthIn(max = 560.dp).fillMaxWidth()
             .then(if (c.barShadow.alpha > 0f) Modifier.shadow(16.dp, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg), ambientColor = c.barShadow, spotColor = c.barShadow) else Modifier)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.bar).padding(start = PbSpace.s1, end = PbSpace.s2, top = PbSpace.s1, bottom = PbSpace.s1),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.material3.IconButton(onClick = onClose, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Stop choosing" }) { LineIcon(Glyph.Close, c.inkMuted, 20.dp) }
-        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-            T("${chosen.size} chosen", PbType.bodyStrong, maxLines = 1)
-            T(listOfNotNull(if (out > 0) Money.plain(out) + " out" else null, if (inn > 0) Money.plain(inn) + " in" else null).joinToString(" · ").ifEmpty { "Nothing counted" }, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.IconButton(onClick = onClose, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Stop choosing" }) { LineIcon(Glyph.Close, c.inkMuted, 20.dp) }
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                T("${chosen.size} chosen", PbType.bodyStrong, maxLines = 1)
+                T(listOfNotNull(if (out > 0) Money.plain(out) + " out" else null, if (inn > 0) Money.plain(inn) + " in" else null).joinToString(" · ").ifEmpty { "Nothing counted" }, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+            }
         }
-        QuietButton("Category", onCategory)
-        QuietButton("Title", onTitle)
-        if (anyTagged) QuietButton("Untag", onUntag)
-        androidx.compose.material3.Button(onClick = onTag, shape = androidx.compose.foundation.shape.CircleShape,
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg)) { androidx.compose.material3.Text("Tag", style = PbType.control) }
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1, Alignment.End), verticalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically) {
+            QuietButton("Category", onCategory)
+            QuietButton("Title", onTitle)
+            if (anyTagged) QuietButton("Untag", onUntag)
+            androidx.compose.material3.Button(onClick = onTag, shape = androidx.compose.foundation.shape.CircleShape,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg)) { androidx.compose.material3.Text("Tag", style = PbType.control) }
+        }
     }
 }
 

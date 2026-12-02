@@ -74,8 +74,9 @@ fun CategoriesScreen(dao: PassbookDao, homeDao: HomeDao, onBack: () -> Unit, ope
         item(key = "intro") {
             Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 T("Make categories of your own, or subcategories inside any category, such as Office travel inside Transport. A subcategory is counted in its category everywhere and can be opened on its own. Only you file payments under the ones you make.", PbType.body, c.inkMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    QuietButton("New category", { adding = true to null }, Modifier.offset((-12).dp))
+                // On two lines at large text rather than cut short.
+                FlowRow(Modifier.offset((-12).dp), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    QuietButton("New category", { adding = true to null })
                     QuietButton("New subcategory", { adding = false to null })
                 }
             }
@@ -118,7 +119,7 @@ private fun CategoryLine(id: Long, name: String, spentMinor: Long?, count: Int, 
         CategoryMark(id, name, if (indent) 28.dp else 36.dp)
         Column(Modifier.weight(1f)) {
             T(name, if (indent) PbType.body else PbType.bodyStrong, maxLines = 2)
-            T(listOfNotNull(if (builtIn) "Built in" else if (indent) "Subcategory" else "Yours", if (count > 0) "$count payment${if (count == 1) "" else "s"}" else null).joinToString(" · "), PbType.caption, c.inkMuted, maxLines = 1)
+            T(listOfNotNull(if (builtIn) "Built in" else if (indent) "Subcategory" else "Yours", if (count > 0) "$count payment${if (count == 1) "" else "s"} in all" else null).joinToString(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         }
         if (spentMinor != null && spentMinor > 0) Amount(spentMinor, PbType.rowAmount, showPaise = false)
     }
@@ -164,8 +165,8 @@ private fun EditCategorySheet(id: Long, book: CategoryBook, used: Map<Long?, Int
                     if (problem == null) onDone()
                 }
             }, enabled = check == null && name.isNotBlank())
-            Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                if (book.canHoldChildren(id)) QuietButton("Add a subcategory", onAddSub, Modifier.offset((-12).dp))
+            FlowRow(Modifier.offset((-12).dp), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                if (book.canHoldChildren(id)) QuietButton("Add a subcategory", onAddSub)
                 if (book.kindOf(id) == "expense") QuietButton("This month's payments", onOpen)
             }
             if (own != null) QuietButton("Delete ${own.name}", { deleting = true }, Modifier.offset((-12).dp), danger = true)
@@ -199,10 +200,10 @@ private fun DeleteCategoryDialog(id: Long, book: CategoryBook, used: Map<Long?, 
     val payments = "${if (n == 0) "No" else n} payment${if (n == 1) "" else "s"}"
     val plan = to?.let { book.removal(id, it) }
     val what = when {
-        parent != null -> "$payments filed under $name go back to ${book.name(parent)}, and your rules and choices that named it now name ${book.name(parent)}. Totals do not change."
+        parent != null -> "$payments filed under $name ${if (n == 1) "goes" else "go"} back to ${book.name(parent)}, and your rules and choices that named it now name ${book.name(parent)}. Totals do not change."
         to == null -> "Choose where its $n payment${if (n == 1) "" else "s"} and your rules for it go."
         else -> buildString {
-            append("$payments filed under $name move to ${book.label(to)}, and your rules, choices and routines that named it now name ${book.label(to)}.")
+            append("$payments filed under $name ${if (n == 1) "moves" else "move"} to ${book.label(to)}, and your rules, choices and routines that named it now name ${book.label(to)}.")
             if (subs.isNotEmpty()) {
                 val kept = subs.filter { plan?.book?.own(it.id) != null }; val merged = subs - kept.toSet()
                 if (kept.isNotEmpty()) append(" ${kept.joinToString { it.name }} ${if (kept.size == 1) "becomes a subcategory" else "become subcategories"} of ${book.name(to)}.")
@@ -217,6 +218,7 @@ private fun DeleteCategoryDialog(id: Long, book: CategoryBook, used: Map<Long?, 
         title = { androidx.compose.material3.Text("Delete $name?", style = PbType.heading) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                if (parent == null) androidx.compose.material3.Text("Move its payments to", style = PbType.bodyStrong)
                 if (parent == null) FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     destinations.forEach { d -> ChoiceChip(d.name, d.id == to, { to = d.id }) }
                 }
