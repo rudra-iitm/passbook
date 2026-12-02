@@ -175,7 +175,8 @@ fun HomeScreen(
     Screen(c.toneHome, "Home", root = true, header = {
         // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
         Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).semantics(mergeDescendants = false) {}, verticalAlignment = Alignment.CenterVertically) {
-            Avatar(onClick = openProfile, size = 44.dp)
+            // The same avatar every tab has: a tap opens Profile, a long press Settings. Without the app's pages around it, a plain button.
+            if (LocalProfileNav.current != null) ProfileButton() else Avatar(onClick = openProfile, size = 44.dp)
             Column(Modifier.weight(1f).padding(horizontal = PbSpace.s3)) {
                 T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
                 T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)

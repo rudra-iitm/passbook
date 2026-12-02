@@ -274,7 +274,7 @@ fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifi
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
 
 enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan, Check, Alert,
-    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image }
+    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image, Store, Contrast, Share }
 
 @Composable
 fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -326,11 +326,17 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Check -> { m(5.5f, 12.5f); l(10f, 17f); l(18.5f, 7.5f) }
             // An exclamation mark on its own: something wants a look.
             Glyph.Alert -> { m(12f, 5.5f); l(12f, 13.5f); m(12f, 18.2f); l(12f, 18.4f) }
+            // A shopping bag: who the money went to.
+            Glyph.Store -> { m(6f, 8f); l(18f, 8f); l(19f, 20f); l(5f, 20f); p.close(); m(9f, 10.5f); l(9f, 7f); p.cubicTo(9f * u, 3.2f * u, 15f * u, 3.2f * u, 15f * u, 7f * u); l(15f, 10.5f) }
+            // A circle half shaded: light or dark.
+            Glyph.Contrast -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 3.5f); l(12f, 20.5f); m(12f, 8f); l(19.2f, 8f); m(12f, 12f); l(20f, 12f); m(12f, 16f); l(19.2f, 16f) }
+            // An arrow leaving a tray: what goes out from the phone.
+            Glyph.Share -> { m(4.5f, 13f); l(4.5f, 20f); l(19.5f, 20f); l(19.5f, 13f); m(12f, 15f); l(12f, 4f); m(7.5f, 8.5f); l(12f, 4f); l(16.5f, 8.5f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }
         }
         // Glyphs made of straight segments get their corners rounded off, so the house, the envelope and the chart line read as soft shapes.
         val soft = glyph in setOf(Glyph.Home, Glyph.Mail, Glyph.Chart, Glyph.Chevron, Glyph.Back, Glyph.Copy, Glyph.Hourglass, Glyph.Bank, Glyph.CardIcon, Glyph.Doc,
-            Glyph.Lock, Glyph.Receipt, Glyph.Calendar, Glyph.Tag, Glyph.Wallet, Glyph.Archive, Glyph.Trash, Glyph.Image)
+            Glyph.Lock, Glyph.Receipt, Glyph.Calendar, Glyph.Tag, Glyph.Wallet, Glyph.Archive, Glyph.Trash, Glyph.Image, Glyph.Store, Glyph.Share)
         drawPath(p, color, style = Stroke(width = 1.75f * u, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (soft) PathEffect.cornerPathEffect(2.6f * u) else null))
     }
 }

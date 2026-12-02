@@ -6,6 +6,8 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -88,16 +91,20 @@ object Profile {
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
 }
 
-/** The owner's mark: initials once a name is set, a person outline until then. With [onClick] it is a button. */
+/** The owner's mark: initials once a name is set, a person outline until then. With [onClick] it is a button; [onLongClick] adds a long press. */
 @Composable
-fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null) {
+fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, label: String = "Profile") {
     val c = LocalPb.current
     val name by Profile.name.collectAsStateWithLifecycle()
     val letters = Profile.initials(name)
     Box(
         modifier.size(size).clip(CircleShape).background(c.surfaceRaised)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .semantics { contentDescription = if (onClick != null) "Profile" else "Your profile picture" },
+            .then(when {
+                onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onClickLabel = "Open profile", onLongClickLabel = "Open settings", onLongClick = onLongClick, onClick = onClick)
+                onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
+                else -> Modifier
+            })
+            .semantics { contentDescription = if (onClick != null) label else "Your profile picture" },
         contentAlignment = Alignment.Center,
     ) {
         if (letters.isEmpty()) LineIcon(Glyph.Person, c.ink, size * 0.55f)
@@ -105,17 +112,22 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
     }
 }
 
-/** The institution in an account name, without "Card" or "Account" after it. */
+/** The avatar at the top-left of every tab: a tap opens Profile, a long press opens Settings. Nothing is drawn outside the app's pages. */
+@Composable
+fun ProfileButton(size: Dp = 44.dp) {
+    val nav = LocalProfileNav.current ?: return
+    Avatar(size = size, onClick = nav.profile, onLongClick = nav.settings, label = "Profile and settings")
+}
 
 /**
- * The profile page, opened from the avatar on Home: who you are, the places you would go to change how the app is fed,
- * a grid counting what it holds for you, and how complete the ledger is. The gear opens the few settings there are.
+ * The profile page, opened from the avatar at the top-left of any tab: who you are, then your money, organised. Where it is kept,
+ * what it means and why it can be trusted, each row with what it holds now. How the app behaves is on Settings, behind the gear.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
-    dao: PassbookDao, billsDao: BillsDao, open: (String) -> Unit = {}, onClose: () -> Unit, openSources: () -> Unit, openInvest: () -> Unit, openLedger: () -> Unit,
-    openCards: () -> Unit, openNetWorth: () -> Unit, openBills: () -> Unit, openPreview: () -> Unit, openBackup: () -> Unit = {}, openDocuments: () -> Unit = {},
+    dao: PassbookDao, billsDao: BillsDao, open: (String) -> Unit = {}, onClose: () -> Unit, openInvest: () -> Unit,
+    openCards: () -> Unit, openBills: () -> Unit, openSettings: () -> Unit, openDocuments: () -> Unit = {},
 ) {
     val c = LocalPb.current
     val context = LocalContext.current
@@ -123,106 +135,62 @@ fun ProfileScreen(
     val name by Profile.name.collectAsStateWithLifecycle()
     val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val rows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
-    val emails by androidx.compose.runtime.remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(0)
     val buys by androidx.compose.runtime.remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(emptyList())
     val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
     val held by remember(host) { host.statements.dao().latestHoldings() }.collectAsStateWithLifecycle(emptyList())
     val bills by androidx.compose.runtime.remember(billsDao) { billsDao.bills() }.collectAsStateWithLifecycle(emptyList())
-    val lastSync by SyncState.lastSyncAt.collectAsStateWithLifecycle()
-    val hasKey = remember { Secrets(context).geminiKey != null }
-    var sheet by remember { mutableStateOf<String?>(null) }   // "name", "look" or "data"
-    // Read each time the page is shown, so it is right on the way back from the Backup page.
-    val backupAt = listOfNotNull(app.passbook.backup.BackupRunner.lastBackupAt(context), app.passbook.backup.DriveBackup.lastAt(context)).maxOrNull()
-    val documentCount by remember { (context.applicationContext as app.passbook.PassbookApp).db.documentDao().count() }.collectAsStateWithLifecycle(0)
+    var sheet by remember { mutableStateOf<String?>(null) }   // "name"
+    val documentCount by remember { host.db.documentDao().count() }.collectAsStateWithLifecycle(0)
 
-    val theme by Profile.theme.collectAsStateWithLifecycle()
-    val lockOn by Profile.lock.collectAsStateWithLifecycle()
-    // Large payments, budget warnings, payments due and a failing sync. Off until switched on; Android asks its own permission once.
-    var noticesOn by remember { mutableStateOf(app.passbook.sync.Notices.enabled(context) && app.passbook.sync.Notices.allowed(context)) }
-    val askNotices = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
-        app.passbook.sync.Notices.setEnabled(context, granted); noticesOn = granted
-    }
-    val logosOn by Profile.webLogos.collectAsStateWithLifecycle()
     val banks = accounts.filter { it.kind == "bank" }
     val cards = accounts.filter { it.kind == "card" }
     val fundCount = if (held.isNotEmpty()) held.size else buys.map { it.scheme }.distinct().size
-    val connected = emails > 0
     val total = rows.size.toFloat()
-    fun pct(n: Int) = if (rows.isEmpty()) "—" else "${(n / total * 100).toInt()}%"
+    fun pct(n: Int) = (n / total * 100).toInt()
+    val statements = docs.filter { it.filename.isNotEmpty() }
+    val taxYear = remember { app.passbook.data.TaxYear.of(app.passbook.data.MoneyTime.today()) }
 
-    // After the settings pages of finance apps on Mobbin (Plata Card, Ubank, Monarch): picture and name centred, then short
-    // one-line rows in small labelled groups, each with its current value at the trailing edge.
-    Screen(c.toneNeutral, "", root = false, onBack = onClose) {
+    Screen(c.toneNeutral, "Profile", root = false, onBack = onClose, trailing = {
+        androidx.compose.material3.IconButton(onClick = openSettings, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Settings" }) {
+            LineIcon(Glyph.Gear, c.ink, 22.dp)
+        }
+    }) {
+        // Modest: you, then your money. The name is a quiet line to tap, not a call to action.
         item(key = "me") {
-            Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(size = 88.dp, onClick = { sheet = "name" })
-                Gap(PbSpace.s3)
-                T(name.ifBlank { "Add your name" }, PbType.title, if (name.isBlank()) c.accent else c.ink, Modifier.androidxMinTouch().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }.padding(horizontal = PbSpace.s2), maxLines = 1)
-                T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions · kept on this phone", PbType.caption, c.inkMuted, Modifier.padding(top = 2.dp))
+            Row(Modifier.fillMaxWidth().padding(start = PbSpace.s1, bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(size = 56.dp, onClick = { sheet = "name" }, label = "Edit name")
+                Column(Modifier.weight(1f).padding(start = PbSpace.s3)) {
+                    if (name.isBlank()) T("Add your name", PbType.body, c.inkMuted, Modifier.androidxMinTouch().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }, maxLines = 1)
+                    else T(name, PbType.heading, c.ink, Modifier.clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }, maxLines = 1)
+                    T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions · kept on this phone", PbType.caption, c.inkMuted, maxLines = 2)
+                }
             }
         }
-        group("Your money") {
-            SettingRow(Glyph.Bank, "Accounts", banks.size.toString(), { open("accounts") }, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
-            SettingRow(Glyph.CardIcon, "Cards", cards.size.toString(), openCards, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
-            SettingRow(Glyph.Chart, "Investments", if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest)
-            SettingRow(Glyph.Receipt, "Bills", bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last = true)
-        }
-        group("Where it comes from") {
-            SettingRow(Glyph.Mail, "Gmail", if (connected) "Connected" else "Not connected", openSources, valueColor = if (connected) c.gain else c.stale)
-            SettingRow(Glyph.Scan, "Email reader", if (hasKey) "Gemini" else "On this phone", openSources)
-            SettingRow(Glyph.Doc, "Statements", docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() }.let { if (it == 0) "None read" else "$it read" }, openSources, last = true)
-        }
-        if (rows.isNotEmpty()) group("How complete the ledger is") {
-            SettingRow(null, "Categorised", pct(rows.count { it.categoryId != null }), openLedger)
-            SettingRow(null, "Payee named", pct(rows.count { it.payee != null || it.isOwnTransfer }), openLedger)
-            // Counted, not a percentage: the same "109 of 140" Ledger health and the account pages give.
-            SettingRow(null, "Confirmed by a statement", "${rows.count { it.inStatement }} of ${rows.size}", { open("proof/-1") }, last = true)
-        }
-        // Pages reached by name, so a new one needs no new parameter here.
-        group("Planning") {
-            SettingRow(Glyph.Wallet, "Budget", "", { open("budget") })
-            SettingRow(Glyph.History, "Regular money", "", { open("recurring") })
-            SettingRow(Glyph.Target, "Goals", "", { open("goals") })
-            SettingRow(Glyph.Hourglass, "Owed to you", "", { open("owed") })
-            SettingRow(Glyph.Calendar, "Tax year", "", { open("tax") }, last = true)
-        }
-        group("Keeping it right") {
-            SettingRow(Glyph.Tag, "Tags", "", { open("tags") })
-            SettingRow(Glyph.Person, "Payees", "", { open("payees") })
-            SettingRow(Glyph.Check, "Ledger health", "", { open("health") })
-            SettingRow(Glyph.List, "Activity log", "", { open("log") }, last = true)
-        }
-        group("Safekeeping") {
-            SettingRow(Glyph.Archive, "Backup", backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, valueColor = if (backupAt == null) c.stale else null)
-            SettingRow(Glyph.Copy, "Documents", if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last = host.demo)
-            // Not offered while sample data is open: it would delete the real data kept beside the sample, which is not on screen.
-            if (!host.demo) SettingRow(Glyph.Trash, "Delete all my data", "", { sheet = "wipe" }, last = true)
-        }
-        group("App") {
-            SettingRow(Glyph.Gear, "Appearance", when (theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "System" }, { sheet = "look" })
-            SettingRow(Glyph.Lock, "App lock", if (lockOn) "On" else "Off", {
-                val activity = context as? android.app.Activity
-                when {
-                    lockOn -> Profile.setLock(context, false)
-                    activity == null || !AppLock.possible(context) -> sheet = "nolock"
-                    // Turning it on asks once now, so nobody is locked out by a lock they cannot pass.
-                    else -> AppLock.ask(activity, "Turn on app lock") { ok -> if (ok) Profile.setLock(context, true) }
+        Places.profile().forEach { g ->
+            group(g.title) {
+                g.places.forEachIndexed { i, p ->
+                    val last = i == g.places.lastIndex
+                    when (p) {
+                        Place.Accounts -> SettingRow(p, banks.size.toString(), { open("accounts") }, last, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+                        Place.Cards -> SettingRow(p, cards.size.toString(), openCards, last, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+                        Place.Investments -> SettingRow(p, if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest, last)
+                        Place.Bills -> SettingRow(p, bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last)
+                        Place.Budget -> SettingRow(p, "", { open("budget") }, last)
+                        Place.Goals -> SettingRow(p, "", { open("goals") }, last)
+                        Place.Recurring -> SettingRow(p, "", { open("recurring") }, last)
+                        Place.Owed -> SettingRow(p, "", { open("owed") }, last)
+                        Place.Tax -> SettingRow(p, "$taxYear–${(taxYear + 1) % 100}", { open("tax") }, last)
+                        Place.Tags -> SettingRow(p, "", { open("tags") }, last)
+                        // How many payments have a payee named, and how many have a category: what was "How complete the ledger is".
+                        Place.Payees -> SettingRow(p, if (rows.isEmpty()) "" else "${pct(rows.count { it.payee != null || it.isOwnTransfer })}% named", { open("payees") }, last)
+                        Place.Health -> SettingRow(p, if (rows.isEmpty()) "" else "${pct(rows.count { it.categoryId != null })}% categorised", { open("health") }, last)
+                        Place.Statements -> SettingRow(p, if (statements.isEmpty()) "None read" else "${statements.count { it.balanced == true }} of ${statements.size} add up", { open("statements") }, last)
+                        Place.Log -> SettingRow(p, "", { open("log") }, last)
+                        Place.Documents -> SettingRow(p, if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last)
+                        Place.Settings -> SettingRow(p, "", openSettings, last)
+                        else -> Unit
+                    }
                 }
-            })
-            SettingRow(Glyph.Bell, "Notifications", if (noticesOn) "On" else "Off", {
-                if (noticesOn) { app.passbook.sync.Notices.setEnabled(context, false); noticesOn = false }
-                else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
-                else askNotices.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            })
-            SwitchRow(Glyph.Image, "Merchant logos", if (logosOn) "Fetched from the internet" else "Initials only", logosOn) { Profile.setWebLogos(context, it) }
-            // The stage-by-stage preview is a developer's tool with test chips, so only a debuggable build lists it, and says so.
-            val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
-            SettingRow(Glyph.Info, "What leaves this phone", "", { sheet = "data" }, last = !debuggable)
-            if (debuggable) SettingRow(Glyph.Clock, "Sync stages (developer preview)", "", openPreview, last = true)
-        }
-        item(key = "foot") {
-            Box(Modifier.fillMaxWidth().padding(top = PbSpace.s3), contentAlignment = Alignment.Center) {
-                T("Passbook " + runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(), PbType.caption, c.inkFaint)
             }
         }
     }
@@ -230,50 +198,11 @@ fun ProfileScreen(
     if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
         // Ends above the keyboard and scrolls, so the button under the typed word stays reachable.
         Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            when (sheet) {
-                "nolock" -> {
-                    T("App lock", PbType.section)
-                    T("This phone has no screen lock. Set a PIN, pattern or fingerprint in the phone's settings first; Passbook uses that and keeps no password of its own.", PbType.body, c.inkMuted)
-                    PrimaryButton("OK", { sheet = null })
-                }
-                "wipe" -> if (!host.demo) {
-                    // Two steps: the sheet says what goes, and the button works only once the word is typed.
-                    var typed by remember { mutableStateOf("") }
-                    var wiping by remember { mutableStateOf(false) }
-                    T("Delete all my data", PbType.section)
-                    T("Everything Passbook holds on this phone is deleted: emails and what was read from them, transactions, rules, bills, budgets, goals, statements and their PDFs, documents, the copies kept before restores and updates, the Gemini key, statement passwords and the backup password. Google is asked to withdraw the Gmail and Drive access you gave. Passbook then starts again as if newly installed.", PbType.body)
-                    T("This cannot be undone. Backup files you saved elsewhere or in Google Drive are not touched; delete those yourself if you want them gone.", PbType.body, c.inkMuted)
-                    EntryField(typed, { typed = it }, "Type DELETE to confirm")
-                    QuietButton(if (wiping) "Deleting…" else "Delete everything", danger = true, enabled = !wiping && typed.trim() == "DELETE", onClick = {
-                        wiping = true
-                        // Not tied to this screen: once begun it runs to the restart.
-                        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-                        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) { Wipe.everything(host) }
-                    })
-                }
-                "name" -> {
-                    var draft by remember { mutableStateOf(name) }
-                    T("Your name", PbType.section)
-                    EntryField(draft, { draft = it }, "Name")
-                    T("Shown here and as your initials on Home. It stays on this phone.", PbType.caption, c.inkMuted)
-                    PrimaryButton("Save", { Profile.setName(context, draft); sheet = null })
-                }
-                "look" -> {
-                    T("Appearance", PbType.section)
-                    // Each choice is drawn as the page it gives you, as a small picture, with its name beneath.
-                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                        listOf("light" to "Light", "dark" to "Dark", "system" to "System").forEach { (key, label) -> LookChoice(key, label, theme == key, Modifier.weight(1f)) { Profile.setTheme(context, key) } }
-                    }
-                }
-                else -> {
-                    T("What leaves this phone", PbType.section)
-                    T("What Passbook reads and works out is stored on this phone. These are the only places it talks to, with what each one gets:", PbType.body)
-                    // Worked out from the settings as they are now, so the list names exactly what is switched on.
-                    val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
-                    val drive = app.passbook.backup.DriveBackup.auto(context) || app.passbook.backup.DriveBackup.lastAt(context) != null
-                    Privacy.destinations(gemini = hasKey, statements = sendStatements, drive = drive, logos = logosOn).forEach { T("• $it", PbType.body, c.inkMuted) }
-                }
-            }
+            var draft by remember { mutableStateOf(name) }
+            T("Your name", PbType.section)
+            EntryField(draft, { draft = it }, "Name")
+            T("Shown here and as your initials at the top of each tab. It stays on this phone.", PbType.caption, c.inkMuted)
+            PrimaryButton("Save", { Profile.setName(context, draft); sheet = null })
         }
     }
 }
@@ -291,11 +220,11 @@ object Privacy {
     }
 }
 
-/** A small labelled group of rows in one card. */
-private fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, rows: @Composable () -> Unit) {
-    item(key = "g-$label") {
+/** A small labelled group of rows in one card; the heading sits outside the card, as on Home. A blank [label] draws the card alone. */
+internal fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, rows: @Composable () -> Unit) {
+    item(key = "g-${label.ifBlank { "plain" }}") {
         Column {
-            T(label, PbType.caption.copy(fontWeight = FontWeight.Medium), LocalPb.current.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s2))
+            if (label.isNotBlank()) T(label, PbType.caption.copy(fontWeight = FontWeight.Medium), LocalPb.current.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s2).semantics { heading() })
             Card(padded = false) { rows() }
         }
     }
@@ -303,14 +232,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, 
 
 /** A setting that is on or off: the whole row flips it, and a switch (not a chevron) says so. [caption] says what "on" means now. */
 @Composable
-private fun SwitchRow(glyph: Glyph, title: String, caption: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(place: Place, caption: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
     val c = LocalPb.current
     Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-        .padding(start = PbSpace.s4, end = PbSpace.s3).height(62.dp), verticalAlignment = Alignment.CenterVertically) {
-        LineIcon(glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
+        .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 62.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(place.glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
         Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
-            T(title, PbType.body, maxLines = 1)
-            T(caption, PbType.caption, c.inkMuted, maxLines = 1)
+            T(place.title, PbType.body, maxLines = 2)
+            T(caption, PbType.caption, c.inkMuted, maxLines = 2)
         }
         // Drawn only: the row above takes the touch, so the switch and its label are one target.
         androidx.compose.material3.Switch(checked = checked, onCheckedChange = null,
@@ -319,23 +248,31 @@ private fun SwitchRow(glyph: Glyph, title: String, caption: String, checked: Boo
     if (!last) Rule(Modifier.padding(start = 52.dp))
 }
 
-/** One line of a settings group: a line icon, what it is, its current value at the trailing edge, and a chevron. */
+/**
+ * One line of a group: a line icon, what it is, its current value at the trailing edge, and a chevron when it opens something.
+ * Without [onClick] it only states a fact (the version). [danger] draws it in the loss colour, for the one row that deletes.
+ */
 @Composable
-private fun SettingRow(glyph: Glyph?, title: String, value: String, onClick: () -> Unit, last: Boolean = false, valueColor: androidx.compose.ui.graphics.Color? = null, extra: (@Composable () -> Unit)? = null) {
+internal fun SettingRow(
+    place: Place, value: String, onClick: (() -> Unit)?, last: Boolean = false, valueColor: androidx.compose.ui.graphics.Color? = null,
+    danger: Boolean = false, extra: (@Composable () -> Unit)? = null,
+) {
     val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(start = PbSpace.s4, end = PbSpace.s3).height(54.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (glyph != null) LineIcon(glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
-        T(title, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1)
+    val ink = if (danger) c.loss else c.ink
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
+        .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(place.glyph, ink, 22.dp, Modifier.padding(end = 14.dp))
+        T(place.title, PbType.body, ink, Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 2)
         if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
         if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
-        LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
+        if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
     }
-    if (!last) Rule(Modifier.padding(start = if (glyph != null) 52.dp else PbSpace.s4))
+    if (!last) Rule(Modifier.padding(start = 52.dp))
 }
 
 /** One appearance choice, drawn as a little page in that theme (the system choice is half and half). */
 @Composable
-private fun LookChoice(key: String, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun LookChoice(key: String, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalPb.current
     Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.size(width = 64.dp, height = 104.dp).clearAndSetSemantics { }) {
@@ -357,4 +294,4 @@ private fun LookChoice(key: String, label: String, selected: Boolean, modifier: 
 
 /** At least 48dp to touch, however small the text inside is. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-private fun Modifier.androidxMinTouch(): Modifier = this.then(Modifier.minimumInteractiveComponentSize())
+internal fun Modifier.androidxMinTouch(): Modifier = this.then(Modifier.minimumInteractiveComponentSize())
