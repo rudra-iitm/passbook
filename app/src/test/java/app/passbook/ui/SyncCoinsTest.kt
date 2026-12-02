@@ -228,4 +228,34 @@ class SyncCoinsTest {
         assertEquals("4 of 4 · Updating the ledger", SyncCoins.stageLine(9))
         assertEquals("1 of 4 · Fetching", SyncCoins.stageLine(-1))
     }
+
+    // ---- The row catching up with the truth ----
+
+    @Test fun theShownRowFillsTowardTheRealStateInAboutHalfASecondNeverJumping() {
+        var shown = 0f; var ms = 0f; var firstCoinAt = -1f; var lastLit = 0
+        while (shown < 1f && ms < 5_000f) {
+            shown = SyncCoins.shownStep(shown, 1f, 16f); ms += 16f
+            val lit = SyncCoins.litAt(shown)
+            assertTrue("one coin at a time", lit - lastLit <= 1); lastLit = lit
+            if (firstCoinAt < 0 && lit >= 1) firstCoinAt = ms
+        }
+        assertEquals(1f, shown, 0f)
+        assertTrue("caught up in $ms ms", ms in 400f..800f)
+        assertTrue(firstCoinAt in 0f..100f)
+    }
+
+    @Test fun theShownRowNeverGoesBackInARunButANewRunStartsFromNothing() {
+        // A smaller share of the same coin (the next part re-estimated) holds; fewer whole coins is a new run.
+        assertEquals(0.53f, SyncCoins.shownStep(0.53f, 0.51f, 16f), 0f)
+        assertEquals(0f, SyncCoins.shownStep(1f, 0f, 16f), 0f)
+        // Animations off: the truth at once.
+        assertEquals(0.75f, SyncCoins.shownStep(0.1f, 0.75f, 16f, still = true), 0f)
+    }
+
+    @Test fun theFractionShownIsTheLitCoinsAndTheNextsShareAndAStopCountsOnlyWhatWasLit() {
+        assertEquals(4.5f / 12, SyncCoins.fractionOf(Coins(4, partial = 0.5f)), 1e-6f)
+        assertEquals(1f, SyncCoins.fractionOf(SyncCoins.full), 0f)
+        assertEquals(4f / 12, SyncCoins.fractionOf(SyncCoins.failedAt(4)), 1e-6f)
+        assertEquals(3, SyncCoins.litAt(3f / 12))
+    }
 }

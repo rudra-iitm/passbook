@@ -11,7 +11,7 @@ enum class ArcBadge { None, Tick, Attention }
  *
  * The row is the run's progress bar: twelve coins, three for each of the four parts of a run ([SourcesHero.stages]). A coin turns
  * bright for each twelfth of the work actually done. A part whose amount is not known lights nothing it has not earned: the next coin
- * pulses instead, so "working, amount unknown" never looks like "40% done". Within one run the row never goes backwards.
+ * breathes instead, so "working, amount unknown" never looks like "40% done". Within one run the row never goes backwards.
  */
 object SyncCoins {
     const val COINS = 12
@@ -211,4 +211,32 @@ object SyncCoins {
         t <= 0f -> from
         else -> from + ((to - from) * ease(t)).roundToInt()
     }
+
+    // ---- What the row shows, catching up with the truth ----
+
+    /** How far along the row [coins] are, 0..1: the lit coins and the share of the next. A stop counts only what was lit. */
+    fun fractionOf(coins: Coins): Float =
+        if (coins.failed != null) coins.lit.toFloat() / COINS else ((coins.lit + coins.partial) / COINS).coerceIn(0f, 1f)
+
+    /** How long the finished, fully lit row is held before it settles to the compact mark. */
+    const val HOLD_MS = 700L
+
+    /**
+     * The row's shown fraction [dtMs] after it was [shown], moving toward the real [target]. A short sync can be over in a second; the
+     * row does not jump there but fills toward it, most of any gap in about half a second and a whole row in well under a second, so
+     * the coins light one after another and the track runs. It is only the picture catching up: the sync and every word and button
+     * follow the real state at once. It never goes back within a run; a target whole coins below what is shown is a new run, and is
+     * shown at once. [still] (animations off) shows the target at once.
+     */
+    fun shownStep(shown: Float, target: Float, dtMs: Float, still: Boolean = false): Float {
+        val t = target.coerceIn(0f, 1f)
+        if (still) return t
+        if (t <= shown) return if ((t * COINS + 1e-4f).toInt() < (shown * COINS + 1e-4f).toInt()) t else shown
+        val gap = t - shown
+        val move = maxOf(gap * dtMs / 160f, dtMs / 1_000f)
+        return minOf(t, shown + move)
+    }
+
+    /** Coins lit in a row shown at [shown]. */
+    fun litAt(shown: Float): Int = (shown * COINS + 1e-3f).toInt().coerceIn(0, COINS)
 }

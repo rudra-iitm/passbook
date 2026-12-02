@@ -99,4 +99,17 @@ class SourcesHeroTest {
         assertTrue(alerts.contains("Gemini")); assertFalse(alerts.contains("nothing is sent")); assertFalse(alerts.contains("statement"))
         assertTrue(SourcesHero.privacy(hasKey = true, sendStatements = true).contains("whole text of each statement"))
     }
+
+    @Test fun aShortRunsEndFlipsTheStateAtOnceWhileOnlyTheRowsPictureCatchesUp() {
+        // Reading 1 of 12 emails: the row is barely started when the run ends.
+        val going = hero(busy = true, step = SyncStep.Reading, reader = Pipeline.Status.Working(1, 12, "rules"))
+        assertEquals(SourcesHero.SYNCING, going.title); assertNull(going.action)
+        val shownWhenItEnded = SyncCoins.fractionOf(SyncCoins.running(going.stage!!, going.fraction))
+        // The very next frame after it ends: the words and the button already say it is over...
+        val done = hero(busy = false, lastSync = now)
+        assertEquals("Up to date", done.title); assertEquals(Action.SyncNow, done.action)
+        // ...while the row's full is still being filled in, a frame at a time.
+        val next = SyncCoins.shownStep(shownWhenItEnded, SyncCoins.fractionOf(SyncCoins.full), 16f)
+        assertTrue(next > shownWhenItEnded && next < 1f)
+    }
 }

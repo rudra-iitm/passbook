@@ -41,6 +41,7 @@ import app.passbook.sync.SyncState
 import app.passbook.sync.SyncStep
 import app.passbook.sync.headline
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** What the pill says, from what the sync really reports. Null means there is nothing worth saying (Gmail was never connected). */
 internal fun syncPillText(step: SyncStep, lastSyncAt: Long?, needsApproval: Boolean, failed: Boolean, now: Long): String? = when {
@@ -175,20 +176,21 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
     val open = mode == SyncCoins.Mode.Running || mode == SyncCoins.Mode.Stopped || finishing
     val openAnim = remember { androidx.compose.animation.core.Animatable(if (open) 1f else 0f) }
     LaunchedEffect(open, still) { if (still) openAnim.snapTo(if (open) 1f else 0f) else openAnim.animateTo(if (open) 1f else 0f, arcSpring()) }
-    // A run that ends while the sheet is open: every coin lit, one light along the row, then it folds onto the tick.
-    var sweepKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // A run that ends while the sheet is open: the row finishes filling, holds every coin lit with the tick, then folds onto the tick.
+    // Only the picture waits; the words and the button follow the run at once.
+    val arcShown = remember { ArcShown() }
     var watched by remember { mutableStateOf(busy) }
     LaunchedEffect(busy) {
         if (busy) { watched = true; return@LaunchedEffect }
         if (!watched) return@LaunchedEffect
         watched = false
         if (outcome?.ok == false || approval || gmail is GmailStatus.Failed || still) return@LaunchedEffect
-        finishing = true; sweepKey++
-        try { delay(1_100) } finally { finishing = false }
+        finishing = true
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(1_500) { androidx.compose.runtime.snapshotFlow { arcShown.shown >= 0.999f }.first { it } }
+            delay(SyncCoins.HOLD_MS)
+        } finally { finishing = false }
     }
-    // A light along the row each time a part of the run is done, as on Sources.
-    val lastStage = remember { intArrayOf(hero.stage ?: -1) }
-    LaunchedEffect(hero.stage) { val s = hero.stage ?: -1; if (busy && s > lastStage[0] && lastStage[0] >= 0) sweepKey++; lastStage[0] = s }
 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         // Scrolls: one block per account soon outgrows the sheet.
@@ -196,9 +198,9 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
             val align = if (open) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start
             ArcAndWords(open = { openAnim.value }, centred = open,
                 arc = {
-                    ProgressArc(coins, SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing), spoken,
+                    ProgressArc(coins, if (finishing) app.passbook.ui.workflow.Mark.Tick else SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing), spoken,
                         mode = mode, badge = SyncCoins.badge(mode, hero), banks = if (mode == SyncCoins.Mode.Off) emptyList() else banks,
-                        open = { openAnim.value }, sweepKey = sweepKey)
+                        open = { openAnim.value }, display = arcShown)
                 },
                 words = {
                     T(when {
@@ -206,7 +208,7 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
                         mode == SyncCoins.Mode.Stopped -> SyncCoins.stoppedCaption(stoppedAt, reason)
                         else -> last?.let { "Last sync ${ago(it, now)}" } ?: "Not synced yet"
                     }, PbType.body.copy(textAlign = align), if (mode == SyncCoins.Mode.Stopped) c.stale else c.inkMuted)
-                    T(when { busy -> "Syncing now"; approval -> "Waiting for your approval"; mode == SyncCoins.Mode.Stopped -> "Sync stopped"; last == null -> "Connect Gmail in Sources"; else -> "Next sync " + (syncPillText(step, last, false, false, now) ?: "soon").replace("~", "about ") },
+                    T(when { mode == SyncCoins.Mode.Running -> hero.caption; busy -> "Syncing now"; approval -> "Waiting for your approval"; mode == SyncCoins.Mode.Stopped -> "Sync stopped"; last == null -> "Connect Gmail in Sources"; else -> "Next sync " + (syncPillText(step, last, false, false, now) ?: "soon").replace("~", "about ") },
                         PbType.heading.copy(textAlign = align), modifier = Modifier.padding(top = 2.dp))
                 })
             if (!busy) PrimaryButton(if (approval) "Approve Gmail access" else "Sync now", { tapped = true; if (approval) onSync() else (PretendSources.sync ?: onSync)() })

@@ -228,7 +228,8 @@ fun SourcesScreen(
         else -> null
     }
     val spoken = SyncCoins.spoken(mode, if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage, banks, counted?.first, counted?.second, upToDate = hero.title == SourcesHero.UP_TO_DATE)
-    val mark = SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing)
+    // While a finished run's full row is held, the middle coin carries the tick.
+    val mark = if (finishLit && mode == SyncCoins.Mode.Idle) app.passbook.ui.workflow.Mark.Tick else SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing)
     val badge = SyncCoins.badge(mode, hero)
 
     // The tiles' figures. While a run goes they hold what they showed when it began, so its end can count up to the new ones.
@@ -253,6 +254,8 @@ fun SourcesScreen(
     var holdOpen by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     val targets = remember { FallTargets() }
+    // What the row has on screen: it catches up with the run rather than jumping, so a run of a second still shows its coins lighting.
+    val arcShown = remember { ArcShown() }
     val openTarget = if (busy || seenBusy || holdOpen || mode == SyncCoins.Mode.Stopped || mode == SyncCoins.Mode.Off) 1f else 0f
     val openAnim = remember { Animatable(openTarget) }
     LaunchedEffect(openTarget, still) { if (still) openAnim.snapTo(openTarget) else openAnim.animateTo(openTarget, arcSpring()) }
@@ -264,6 +267,10 @@ fun SourcesScreen(
         val frozen = mem.frozen; mem.frozen = null
         try {
             if (outcome?.ok == false || needsApproval || status is GmailStatus.Failed) return@LaunchedEffect
+            // The row finishes filling (it may be behind a short run), then the full, lit row holds with its tick before it settles.
+            // Only the picture waits: the page's words and buttons already say the run is over.
+            withTimeoutOrNull(1_500) { snapshotFlow { arcShown.shown >= 0.999f }.first { it } }
+            kotlinx.coroutines.delay(SyncCoins.HOLD_MS)
             val o = outcome
             val from = Figures(
                 live.emails?.let { SyncCoins.countFrom(frozen?.emails, it, o?.emailsRead ?: 0) }, live.txns?.let { SyncCoins.countFrom(frozen?.txns, it, o?.txnsAdded ?: 0) },
@@ -290,10 +297,6 @@ fun SourcesScreen(
         } finally { holdOpen = false; finish = null; finishLit = false }
     }
     LaunchedEffect(note) { if (note != null) { kotlinx.coroutines.delay(4_000); note = null } }
-    // A light along the row each time a part of the run is done.
-    var sweepKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val lastStage = remember { intArrayOf(hero.stage ?: -1) }
-    LaunchedEffect(hero.stage) { val s = hero.stage ?: -1; if (busy && s > lastStage[0] && lastStage[0] >= 0) sweepKey++; lastStage[0] = s }
 
     // ---- Pull to sync ----
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
@@ -321,7 +324,7 @@ fun SourcesScreen(
                     coins, mark, spoken, mode = mode, badge = badge, banks = if (mode == SyncCoins.Mode.Off) emptyList() else banks,
                     open = { maxOf(openAnim.value, pullOpen()) },
                     zoom = { zoom + if (mode == SyncCoins.Mode.Off) (pull.distanceFraction.coerceIn(0f, 1.5f) * 0.05f) else 0f },
-                    finish = finish?.let { f -> Finish(f.tileOf, f.fall) }, targets = targets, sweepKey = sweepKey,
+                    finish = finish?.let { f -> Finish(f.tileOf, f.fall) }, targets = targets, display = arcShown,
                     modifier = Modifier.padding(top = PbSpace.s2),
                 )
                 SourcesHeroBlock(hero, heroCaption, onAction, attention = hero.tone == SourcesHero.Tone.Attention && note == null)
