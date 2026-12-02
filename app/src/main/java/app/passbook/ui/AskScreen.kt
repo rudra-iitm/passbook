@@ -191,7 +191,9 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     }
     fun send() { val q = text; text = ""; ask(q) }
 
-    LaunchedEffect(ledger != null) { if (ledger != null && initial.isNotBlank() && turns.none { it.question == initial.trim() }) ask(initial) }
+    // A question handed over from Search is asked once for this page, not again when the page is rebuilt (a theme change, a rotation) or after Clear.
+    var handedOver by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(ledger != null) { if (ledger != null && initial.isNotBlank() && !handedOver) { handedOver = true; ask(initial) } }
     LaunchedEffect(turns.size, turns.lastOrNull()?.outcome) {
         if (turns.isNotEmpty()) { val last = list.layoutInfo.totalItemsCount - 1; if (last >= 0) { if (reduced) list.scrollToItem(last) else list.animateScrollToItem(last) } }
     }
