@@ -91,6 +91,8 @@ internal fun <T> arcSpring() = spring<T>(dampingRatio = 0.82f, stiffness = 320f)
 internal class ArcShown {
     var shown by mutableFloatStateOf(0f)
     var target by mutableFloatStateOf(0f)
+    /** False until the row is first drawn: a row that appears mid-run starts at the truth, and only changes after that are caught up. */
+    var started = false
     val caughtUp: Boolean get() = abs(shown - target) < 1e-3f
 }
 
@@ -125,6 +127,7 @@ internal fun ProgressArc(
     // The shown fraction moves toward the real one every frame until it gets there. Closed up, the row is out of sight and simply
     // takes the truth, so it opens already showing it.
     val target = SyncCoins.fractionOf(coins)
+    if (!display.started) { display.started = true; display.shown = target }
     display.target = target
     val stillNow by rememberUpdatedState(still)
     LaunchedEffect(display) {
@@ -147,7 +150,7 @@ internal fun ProgressArc(
     val current = coins.failed ?: if (running && shownLit < n && (shownLit > 0 || target > 0f || breathing)) shownLit else null
 
     // Each coin's angle in radians: 0 shows the bright face, PI the dim one. A coin lights by turning over as the fill passes it.
-    val turns = remember { List(n) { Animatable(if (it < coins.lit || coins.failed == it) 0f else PI.toFloat()) } }
+    val turns = remember { List(n) { Animatable(if (it < SyncCoins.litAt(display.shown) || coins.failed == it) 0f else PI.toFloat()) } }
     LaunchedEffect(shownLit, coins.failed, still) {
         val hidden = open() < 0.12f
         for (i in 0 until n) {
