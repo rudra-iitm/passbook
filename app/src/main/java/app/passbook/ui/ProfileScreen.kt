@@ -177,7 +177,8 @@ fun ProfileScreen(
                         Place.Bills -> SettingRow(p, bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last)
                         Place.Budget -> SettingRow(p, "", { open("budget") }, last)
                         Place.Goals -> SettingRow(p, "", { open("goals") }, last)
-                        Place.Ask -> SettingRow(p, "Ask about your own money", { open(askRoute()) }, last)
+                        // What it is goes under its name, not at the trailing edge where figures go: there it would crowd the name out at large text.
+                        Place.Ask -> SettingRow(p, "", { open(askRoute()) }, last, caption = "Ask about your own money")
                         Place.Recurring -> SettingRow(p, "", { open("recurring") }, last)
                         Place.Routines -> SettingRow(p, routinesSummary(rows), { open("routines") }, last)
                         Place.Owed -> SettingRow(p, "", { open("owed") }, last)
@@ -259,14 +260,18 @@ internal fun SwitchRow(place: Place, caption: String, checked: Boolean, last: Bo
 @Composable
 internal fun SettingRow(
     place: Place, value: String, onClick: (() -> Unit)?, last: Boolean = false, valueColor: androidx.compose.ui.graphics.Color? = null,
-    danger: Boolean = false, extra: (@Composable () -> Unit)? = null,
+    danger: Boolean = false, extra: (@Composable () -> Unit)? = null, caption: String? = null,
 ) {
     val c = LocalPb.current
     val ink = if (danger) c.loss else c.ink
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
         .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
         LineIcon(place.glyph, ink, 22.dp, Modifier.padding(end = 14.dp))
-        T(place.title, PbType.body, ink, Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 2)
+        if (caption == null) T(place.title, PbType.body, ink, Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 2)
+        else Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
+            T(place.title, PbType.body, ink, maxLines = 2)
+            T(caption, PbType.caption, c.inkMuted, maxLines = 2)
+        }
         if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
         if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
         if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
