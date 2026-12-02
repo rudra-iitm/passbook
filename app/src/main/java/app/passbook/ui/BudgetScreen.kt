@@ -103,7 +103,7 @@ object Budgets {
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
+fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.PassbookDao? = null, open: (String) -> Unit = {}) {
     val c = LocalPb.current
     val context = LocalContext.current
     val today = remember { app.passbook.data.MoneyTime.today() }
@@ -113,6 +113,20 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
     val lastRows by remember(homeDao) { homeDao.spendRows(listOf(lastKey)) }.collectAsStateWithLifecycle(null as List<Spend>?)
     val limits by BudgetStore.limits.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<String?>(null) }   // a limit key being set; BudgetStore.TOTAL for the month
+    // A tag with a limit is a budget made of chosen payments: only what carries the tag counts.
+    val tagLimits by TagStore.limits.collectAsStateWithLifecycle()
+    val extras by TxnExtras.all.collectAsStateWithLifecycle()
+    val txns by androidx.compose.runtime.produceState<List<app.passbook.data.TxnRow>?>(null, dao) { if (dao != null) dao.allTxns().collect { value = it } }
+    val accounts by androidx.compose.runtime.produceState<List<app.passbook.data.Account>>(emptyList(), dao) { if (dao != null) dao.accounts().collect { value = it } }
+    val tagBudgets = remember(tagLimits, extras, txns, accounts) {
+        val all = txns ?: return@remember emptyList()
+        val names = extras.values.flatMap { it.tags }.distinctBy { it.lowercase() }
+        tagLimits.mapNotNull { (key, limit) ->
+            val name = names.firstOrNull { it.lowercase() == key } ?: return@mapNotNull null
+            val rows = app.passbook.data.TagAnalysis.input(all, Tags.byId(extras), name, Tags.outOfSpend(accounts)).rows
+            Triple(name, limit, app.passbook.data.TagAnalysis.limitHistory(rows, limit, today))
+        }.sortedBy { it.first.lowercase() }
+    }
 
     Screen(c.toneHome, "Budget", root = false, onBack = onBack) {
         val now = nowRows; val last = lastRows
@@ -166,7 +180,12 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit) {
                 }
             }
         }
-        item(key = "note") { T("Tap a category to give it a limit of its own. Transfers, card payments and investments are not spending and are left out.", PbType.caption, c.inkMuted) }
+        if (tagBudgets.isNotEmpty()) {
+            section("Tags with a limit")
+            tagBudgets.forEach { (name, limit, history) -> item(key = "tagbudget-${name.lowercase()}") { TagBudgetCard(name, limit, history, today) { open("tag/" + android.net.Uri.encode(name)) } } }
+        }
+        item(key = "note") { T("Tap a category to give it a limit of its own. Transfers, card payments and investments are not spending and are left out." +
+            " A tag's limit counts only the payments you tagged; set one on the tag's page.", PbType.caption, c.inkMuted) }
     }
 
     editing?.let { key ->
@@ -192,5 +211,35 @@ private fun Meter(spent: Long, limit: Long) {
     // Read out as a share of the limit, since the bar itself says nothing to a screen reader.
     Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = "${(share * 100).toInt()} percent of the limit used" }) {
         Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape).background(if (spent > limit) c.stale else c.accent))
+    }
+}
+
+/** A tag's limit, treated as the category limits are: this month's meter and what is left, then the months before against the same limit. */
+@Composable
+private fun TagBudgetCard(name: String, limit: Long, history: List<app.passbook.data.TagAnalysis.LimitMonth>, today: LocalDate, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val now = history.firstOrNull { it.partial }?.spentMinor ?: 0L
+    Card(onClick = onClick) {
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            TagBadge(name, 28.dp)
+            T(name, PbType.heading, modifier = Modifier.weight(1f), maxLines = 1)
+            Amount(now, PbType.rowAmount, showPaise = false)
+        }
+        Gap(PbSpace.s2)
+        Meter(now, limit)
+        val p = Budgets.pace(now, limit, today)
+        T(if (now <= limit) "${Money.plain(limit - now)} left of ${Money.plain(limit)} · ${Money.plain(p.perDay)} a day" else "Over ${Money.plain(limit)} by ${Money.plain(now - limit)}", PbType.caption, if (now > limit) c.stale else c.inkMuted, Modifier.padding(top = PbSpace.s1))
+        val past = history.filter { !it.partial }
+        if (past.isNotEmpty()) {
+            Gap(PbSpace.s2); Rule(); Gap(PbSpace.s1)
+            past.forEach { m ->
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    T(m.month.format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH)), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                    Amount(m.spentMinor, PbType.caption.copy(fontFeatureSettings = "tnum"), showPaise = false)
+                    T(if (m.overMinor > 0) "  over by ${Money.plain(m.overMinor)}" else "  ${Money.plain(-m.overMinor)} under", PbType.caption.copy(fontFeatureSettings = "tnum"), if (m.overMinor > 0) c.stale else c.inkMuted, maxLines = 1)
+                }
+            }
+            T("Earlier months are set against today's limit.", PbType.caption, c.inkFaint)
+        }
     }
 }

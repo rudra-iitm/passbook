@@ -401,7 +401,7 @@ fun AppRoot(
             composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
             composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }
             composable("owed") { app.passbook.ui.OwedScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
-            composable("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { nav.popBackStack() }) }
+            composable("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { nav.popBackStack() }, dao = dao, open = { go(it) }) }
             composable("routines") { app.passbook.ui.RoutinesScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("payees") { app.passbook.ui.PayeesScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide) }
             composable("documents") { app.passbook.ui.DocumentsScreen(onBack = { nav.popBackStack() }) }

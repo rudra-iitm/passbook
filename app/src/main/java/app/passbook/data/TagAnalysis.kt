@@ -328,6 +328,18 @@ object TagAnalysis {
         Order.MostUsed -> list.sortedWith(compareByDescending<Summary> { it.count }.thenBy { it.name.lowercase() })
     }
 
+    /** One month against a tag's limit. [overMinor] is spent less the limit: above nothing when over, below when under. */
+    data class LimitMonth(val month: YearMonth, val spentMinor: Long, val limitMinor: Long, val partial: Boolean) {
+        val overMinor: Long get() = spentMinor - limitMinor
+    }
+
+    /**
+     * The last [n] months, newest first, against [limitMinor] (the limit as set now: earlier limits are not kept), from the first month with
+     * anything tagged; the month still going is marked partial.
+     */
+    fun limitHistory(rows: List<TxnRow>, limitMinor: Long, today: LocalDate, n: Int = 6): List<LimitMonth> =
+        table(months(rows, today, n), rows).map { LimitMonth(it.month, it.spentMinor, limitMinor, it.partial) }
+
     /** Paise divided and rounded half up, once. */
     fun div(a: Long, b: Long): Long = BigDecimal(a).divide(BigDecimal(b), 0, RoundingMode.HALF_UP).toLong()
 }

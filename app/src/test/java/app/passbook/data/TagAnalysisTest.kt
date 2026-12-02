@@ -176,6 +176,14 @@ class TagAnalysisTest {
         assertEquals("Goa trip", TagAnalysis.sort(s, TagAnalysis.Order.MostUsed).first().name)
     }
 
+    @Test fun aTagsLimitIsSetAgainstEachOfTheLastSixMonthsFromItsFirst() {
+        val rows = listOf(ride("2026-09-04", "09:00", 6_000), ride("2026-11-06", "09:00", 4_000), ride("2026-12-01", "09:00", 500))
+        val h = TagAnalysis.limitHistory(rows, 5_500_00, today)
+        assertEquals(listOf(12, 11, 10, 9), h.map { it.month.monthValue })
+        assertTrue(h[0].partial); assertEquals(-5_000_00L, h[0].overMinor)
+        assertEquals(-1_500_00L, h[1].overMinor); assertEquals(-5_500_00L, h[2].overMinor); assertEquals(50_000L, h[3].overMinor)
+    }
+
     @Test fun periodsCoverTheRightMonths() {
         assertEquals(listOf("2026-10", "2026-11", "2026-12"), TagAnalysis.range(Period.ThreeMonths, today).months!!.map { it.toString() })
         assertEquals(12, TagAnalysis.range(Period.ThisYear, today).months!!.size)

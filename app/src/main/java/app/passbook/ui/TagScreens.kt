@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -163,7 +164,7 @@ private fun TagCard(s: TagAnalysis.Summary, onClick: () -> Unit) {
     val hue = tagHue(s.name)
     Card(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(hue))
+            TagBadge(s.name, 32.dp)
             T(s.name, PbType.heading, modifier = Modifier.weight(1f), maxLines = 2)
             LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
         }
@@ -238,7 +239,8 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
     var monthKey by rememberSaveable { mutableStateOf("") }              // a month picked on the chart
     val period = TagAnalysis.Period.of(periodKey)
     val month = monthKey.takeIf { it.isNotEmpty() }?.let(YearMonth::parse)
-    var sheet by remember { mutableStateOf<String?>(null) }              // "add", "rename", "limit", "remove"
+    var sheet by remember { mutableStateOf<String?>(null) }              // "add", "rename", "limit", "remove", "style"
+    var catSel by rememberSaveable { mutableStateOf("") }               // a category chosen on the donut: the payments below are only its
 
     val input by produceState<TagAnalysis.Input?>(null, every, accounts, extras, shown) {
         val all = every ?: return@produceState; val acc = accounts ?: return@produceState
@@ -274,6 +276,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
                 if (!isBookmark) Chip(if (pinned?.equals(shown, true) == true) "Pinned to Home" else "Pin to Home", selected = pinned?.equals(shown, true) == true,
                     onClick = { TagStore.pin(context, if (pinned?.equals(shown, true) == true) null else shown) })
                 if (!isBookmark && limits[shown.lowercase()] == null) Chip("Set a monthly limit", onClick = { sheet = "limit" })
+                if (!isBookmark) Chip("Colour and mark", onClick = { sheet = "style" })
             }
         }
         if (i.leftOut > 0) item(key = "left-out") {
@@ -305,14 +308,31 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
         }
         if (p.categories.isNotEmpty()) item(key = "splits") {
             Card {
-                Split("By category", p.categories, hue)
+                if (p.categories.size > 1) {
+                    val shown = p.categories.take(6)
+                    val shades = PbData.hues(c)
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Donut(shown.mapIndexed { n, sh -> Slice(sh.name, sh.minor, splitColor(n, hue, shades)) }, shown.indexOfFirst { it.name == catSel }.takeIf { it >= 0 },
+                            { n -> catSel = n?.let { shown[it].name }.orEmpty() }, centreLabel = "Spent " + p.range.words)
+                    }
+                    Gap(PbSpace.s2)
+                    T("Tap a slice or a category to see only its payments below.", PbType.caption, c.inkMuted)
+                    Gap(PbSpace.s3)
+                }
+                Split("By category", p.categories, hue, catSel.takeIf { p.categories.size > 1 }) { name -> catSel = if (catSel == name) "" else name }
                 if (p.accounts.isNotEmpty()) { Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3); Split("By account", p.accounts, hue) }
                 if (p.modes.isNotEmpty()) { Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3); Split("By how you paid", p.modes, hue) }
             }
         }
-        section("Payments, ${p.range.words}")
-        if (p.groups.isEmpty()) item(key = "no-rows") { T("Nothing with this tag ${p.range.words}.", PbType.body, c.inkMuted) }
-        p.groups.forEach { g ->
+        val groups = if (catSel.isEmpty() || p.categories.none { it.name == catSel }) p.groups else TagAnalysis.groups(i.rows.filter { TagAnalysis.categoryOf(it) == catSel }, p.range)
+        item(key = "list-head") {
+            Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+                T("Payments, ${p.range.words}" + if (groups !== p.groups) ", $catSel" else "", PbType.section, modifier = Modifier.weight(1f).semantics { heading() })
+                if (groups !== p.groups) QuietButton("Show all", { catSel = "" })
+            }
+        }
+        if (groups.isEmpty()) item(key = "no-rows") { T("Nothing with this tag ${p.range.words}.", PbType.body, c.inkMuted) }
+        groups.forEach { g ->
             item(key = "gh-${g.month}") {
                 Row(Modifier.fillMaxWidth().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                     T(g.month.format(monthLong), PbType.bodyStrong, modifier = Modifier.weight(1f), maxLines = 1)
@@ -335,6 +355,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
         "add" -> AddToTagSheet(every.orEmpty().filter { !it.excluded }, extras, shown) { sheet = null }
         "rename" -> RenameSheet(shown, extras, onDone = { to -> if (to != null) { TagActions.rename(context, shown, to); shown = TxnExtras.tag(to); monthKey = "" }; sheet = null })
         "limit" -> LimitSheet(shown, limits[shown.lowercase()]) { sheet = null }
+        "style" -> StyleSheet(shown) { sheet = null }
         "remove" -> androidx.compose.material3.AlertDialog(
             onDismissRequest = { sheet = null }, containerColor = c.surface,
             title = { androidx.compose.material3.Text("Remove the tag $shown?", style = PbType.section) },
@@ -526,7 +547,10 @@ private fun PatternCard(pattern: TagAnalysis.Pattern, words: String, hue: Color)
 
 /** A breakdown in a few lines: a bar of shares and each one's total. One share alone is said in a sentence. */
 @Composable
-private fun Split(title: String, shares: List<TagAnalysis.Share>, hue: Color) {
+private fun splitColor(n: Int, hue: Color, shades: List<Color>): Color = if (n == 0) hue else shades[(n + 1) % shades.size]
+
+@Composable
+private fun Split(title: String, shares: List<TagAnalysis.Share>, hue: Color, chosen: String? = null, pick: ((String) -> Unit)? = null) {
     val c = LocalPb.current
     Label(title)
     Gap(PbSpace.s2)
@@ -540,7 +564,9 @@ private fun Split(title: String, shares: List<TagAnalysis.Share>, hue: Color) {
     }
     Gap(PbSpace.s2)
     (top + listOfNotNull(rest)).forEachIndexed { n, s ->
-        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        val choosable = pick != null && n < top.size
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(PbRadius.sm)).background(if (choosable && chosen == s.name) c.surfaceRaised else Color.Transparent)
+            .then(if (choosable) Modifier.clickable(role = Role.Button, onClick = { pick!!(s.name) }) else Modifier), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(if (n >= top.size) c.surfaceRaised else if (n == 0) hue else shades[(n + 1) % shades.size]))
             T(s.name, PbType.body, modifier = Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 2)
             T(s.count.toString(), PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, Modifier.padding(end = PbSpace.s3), maxLines = 1)
@@ -765,5 +791,54 @@ internal fun TagChips(t: TxnRow, suggestions: List<String>, dao: PassbookDao? = 
             }
         }
         if (mine.isEmpty() && suggestions.isEmpty() && !typing) T("Tag a transaction to group it with others: a trip, an event, a claim.", PbType.caption, c.inkMuted)
+    }
+}
+
+/** A tag's mark on its colour, in a circle: on its card, Home's pinned line and rows by purpose. */
+@Composable
+internal fun TagBadge(name: String, size: androidx.compose.ui.unit.Dp = 32.dp) {
+    val hue = tagHue(name)
+    Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(tagGlyph(name), hue, size * 0.56f) }
+}
+
+/** Chooses a tag's mark from the app's own glyphs and its colour from the data hues; "From its name" goes back to the default. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun StyleSheet(tag: String, onDone: () -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val styles by TagStore.styles.collectAsStateWithLifecycle()
+    val now = styles[tag.lowercase()] ?: TagStore.Style()
+    var glyph by remember { mutableStateOf(now.glyph) }
+    var hue by remember { mutableStateOf(now.hue) }
+    val hues = PbData.hues(c)
+    val shown = hue?.let { hues[Math.floorMod(it, hues.size)] } ?: PbData.hueFor(tag, c)
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        SheetForm(actions = {
+            PrimaryButton("Save", { TagStore.setStyle(context, tag, if (glyph == Glyph.Tag && hue == null) null else TagStore.Style(glyph, hue)); onDone() })
+        }) {
+            T("Colour and mark for $tag", PbType.section)
+            T("Shown on its chips, its rows when Transactions is by purpose, and its charts.", PbType.caption, c.inkMuted)
+            T("Mark", PbType.bodyStrong)
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                TagStore.Style.glyphs.forEach { g ->
+                    val on = g == glyph
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) shown.copy(alpha = 0.28f) else c.surfaceRaised)
+                        .clickable(role = Role.RadioButton, onClick = { glyph = g }).semantics { selected = on; contentDescription = g.name }, contentAlignment = Alignment.Center) {
+                        LineIcon(g, if (on) shown else c.inkMuted, 24.dp)
+                    }
+                }
+            }
+            T("Colour", PbType.bodyStrong)
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+                ChoiceChip("From its name", hue == null, { hue = null })
+                hues.forEachIndexed { i, h ->
+                    val on = hue == i
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent).padding(4.dp).clip(CircleShape).background(h)
+                        .clickable(role = Role.RadioButton, onClick = { hue = i }).semantics { selected = on; contentDescription = "Colour ${i + 1}" })
+                }
+            }
+        }
     }
 }

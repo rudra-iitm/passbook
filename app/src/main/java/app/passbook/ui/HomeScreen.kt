@@ -498,6 +498,7 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
     val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
     val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
     val note = historyNote(earliest, period, now)
+    var chosenSlice by rememberSaveable(periodKey) { mutableStateOf<Int?>(null) }
 
     Screen(c.toneHome, "$name spend", root = false, onBack = onBack) {
         if (loadedRows == null) { pageSkeleton(); return@Screen }
@@ -512,11 +513,18 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
                 if (note != null) T(note, PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
             }) { Amount(spend, PbType.amountDisplay, showPaise = false) }
         }
+        if (rows.size > 1) item(key = "donut") {
+            // The shares as a ring, coloured as the rows below are; tapping a slice shows only its row.
+            Box(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2), contentAlignment = Alignment.Center) {
+                Donut(rows.mapIndexed { i, r -> Slice(r.name ?: "Uncategorised", r.totalMinor, if (r.name == null) c.inkFaint else PbData.hues(c).let { it[i % it.size] }) }, chosenSlice, { chosenSlice = it }, centreLabel = "Spent in $name")
+            }
+        }
         item(key = "rows") {
             Card(padded = false) {
                 if (rows.isEmpty()) T("No spending recorded in this period.", PbType.body, c.inkMuted, Modifier.padding(PbSpace.s4))
                 rows.forEachIndexed { i, r ->
-                    if (i > 0) Rule()
+                    if (chosenSlice != null && chosenSlice != i) return@forEachIndexed
+                    if (i > 0 && chosenSlice == null) Rule()
                     val share = if (spend > 0) r.totalMinor.toFloat() / spend else 0f
                     val hue = if (r.name == null) c.inkFaint else PbData.hues(c).let { it[i % it.size] }   // by rank, as on Home's bar
                     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show transactions") { openCategory(r.categoryId) }.padding(horizontal = PbSpace.s4, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
@@ -541,6 +549,7 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
             val sum = rows.sumOf { it.totalMinor }
             val text = if (sum == spend) "${rows.size} ${if (rows.size == 1) "category" else "categories"} · rows add up to ${Money.plain(sum, paise = true)}, the figure above"
             else "Rows add up to ${Money.plain(sum, paise = true)}; the figure above is ${Money.plain(spend, paise = true)}"
+            if (chosenSlice != null) QuietButton("Show every category", { chosenSlice = null })
             T(text, PbType.caption, c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
         }
     }
@@ -593,7 +602,7 @@ private fun PinnedTag(tag: String, rows: List<TxnRow>, accounts: List<Account>, 
     }
     Card(onClick = onClick, padded = false) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tagHue(tag)))
+            TagBadge(tag, 32.dp)
             Column(Modifier.weight(1f)) {
                 T(tag, PbType.bodyStrong, maxLines = 1)
                 T("This month · ${f.payments} payment${if (f.payments == 1) "" else "s"}", PbType.caption, c.inkMuted, maxLines = 1)
