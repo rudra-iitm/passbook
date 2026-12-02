@@ -1,0 +1,109 @@
+package app.passbook.ask
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import java.time.LocalDate
+
+/** The stages a question really goes through, in order. Only the ones that happen are shown. */
+enum class StepKind { Read, Match, Run, Check }
+
+/**
+ * One stage as the page shows it. [live] is true while it is still going on (a model reading the question, the ledger being run),
+ * false once [detail] says what came of it.
+ */
+data class Step(val kind: StepKind, val title: String, val detail: String?, val live: Boolean)
+
+sealed interface AskEvent {
+    /** A stage began or ended; a later event for the same [Step.kind] replaces the earlier one. */
+    data class Stage(val step: Step) : AskEvent
+    /** The end: what the question came to, how it was read, and how the page sets it out. */
+    data class Finished(val outcome: Outcome, val source: Source?, val blocks: List<Block>) : AskEvent
+}
+
+/**
+ * A question from words to answer, as a flow of what is happening. Nothing is staged: each event is sent when the work it names
+ * starts or ends, so a question the rules read on the phone sends them all within milliseconds, and one a model reads waits on the
+ * model at "Reading your question". Cancelling the collector cancels the model call.
+ */
+object AskPipeline {
+    const val READ = "Reading your question"
+    const val MATCH = "Matching names"
+    fun runTitle(n: Int) = "Running it over $n transaction${if (n == 1) "" else "s"}"
+    const val CHECK = "Checking against statements"
+
+    /** Who reads a question, in the page's words: no product names, only where it happens. */
+    fun reader(s: Source): String = when (s) {
+        Source.Rules -> "On this phone"
+        Source.Nano -> "On-device model"
+        Source.Cloud -> "Cloud model · only the words are sent"
+    }
+
+    fun run(text: String, previous: AskQuery?, today: LocalDate, ledger: Ledger, interpreter: Interpreter, known: Rules.Known = Rules.Known.of(ledger)): Flow<AskEvent> = flow {
+        emit(AskEvent.Stage(Step(StepKind.Read, READ, reader(Source.Rules), live = true)))
+        val r = interpreter.interpret(text, previous, today, known) { s -> emit(AskEvent.Stage(Step(StepKind.Read, READ, reader(s), live = true))) }
+        val source = (r as? Interpreter.Read)?.source ?: (r as? Interpreter.Unsupported)?.source
+        emit(AskEvent.Stage(Step(StepKind.Read, READ, when (r) {
+            is Interpreter.Read -> reader(r.source)
+            is Interpreter.Unsupported -> reader(r.source) + " · not something your records hold"
+            is Interpreter.AdviceAsked -> reader(Source.Rules) + " · asks for advice"
+            is Interpreter.NotRead -> "Could not be read"
+        }, live = false)))
+        if (r is Interpreter.Read) {
+            match(r.query, ledger)?.let { emit(AskEvent.Stage(Step(StepKind.Match, MATCH, it, live = false))) }
+            emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), null, live = true)))
+        }
+        val outcome = AskFlow.outcome(r, ledger, previous)
+        if (r is Interpreter.Read) emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), "With the same rules as every page", live = false)))
+        val answer = (outcome as? Outcome.Answered)?.answer ?: (outcome as? Outcome.Advice)?.facts
+        check(answer)?.let { emit(AskEvent.Stage(Step(StepKind.Check, CHECK, it, live = false))) }
+        emit(AskEvent.Finished(outcome, source, blocks(outcome, ledger, known)))
+    }
+
+    /** The blocks of an outcome: an answer's own; for advice, its facts' only. */
+    fun blocks(o: Outcome, ledger: Ledger, known: Rules.Known): List<Block> = when (o) {
+        is Outcome.Answered -> Present.blocks(o.answer, ledger, known)
+        is Outcome.Advice -> o.facts?.let { Present.blocks(it, ledger, known) }.orEmpty()
+        else -> emptyList()
+    }
+
+    /** What the question's words were matched to on the phone, or null when it named no payee, tag or routine. */
+    fun match(q: AskQuery, ledger: Ledger): String? {
+        val f = q.filters
+        if (f.payees.isEmpty() && f.tags.isEmpty() && f.routine == null) return null
+        val r = (Resolver.resolve(q, ledger) { emptyList() } as? Resolver.Ok)?.r ?: return null
+        fun list(names: List<String>) = if (names.size <= 3) names.joinToString(", ") else names.take(2).joinToString(", ") + " and ${names.size - 2} more"
+        return listOfNotNull(
+            if (r.payeeNames.isNotEmpty() && !f.payeeExact) "${f.payees.joinToString(" or ")} → ${list(r.payeeNames)}" else if (r.payeeNames.isNotEmpty()) list(r.payeeNames) else null,
+            if (r.tagNames.isNotEmpty()) "tag ${f.tags.joinToString(" or ")} → ${list(r.tagNames)}" else null,
+            r.routineName?.let { "routine $it → ${r.routineIds?.size ?: 0} payments it filed" },
+        ).joinToString("; ").ifEmpty { null }
+    }
+
+    /** How many of an answer's rows a statement holds, or null when it has no rows to check. */
+    fun check(a: Answer?): String? {
+        val rows = a?.rows?.filter { it.amountMinor != 0L } ?: return null
+        if (rows.isEmpty()) return null
+        val held = rows.count { it.inStatement }
+        return "$held of ${rows.size} in a bank or card statement"
+    }
+}
+
+/**
+ * The only pause the page adds: when stages arrive faster than the eye can follow, each is held back at most [GAP_MS] after the one
+ * before, never more than [CAP_MS] over a whole question, and not at all with animations off. A stage that took longer than the gap
+ * on its own (a model reading) is shown the moment it arrives.
+ */
+class Pace(private val reduced: Boolean) {
+    companion object { const val GAP_MS = 70L; const val CAP_MS = 350L }
+    private var last: Long? = null
+    private var added = 0L
+
+    /** How long to wait before showing an event that arrived at [now] (milliseconds, any clock). */
+    fun wait(now: Long): Long {
+        val prev = last
+        val w = if (reduced || prev == null) 0L else (GAP_MS - (now - prev)).coerceIn(0L, CAP_MS - added)
+        added += w
+        last = now + w
+        return w
+    }
+}

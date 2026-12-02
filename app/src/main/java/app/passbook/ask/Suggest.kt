@@ -40,4 +40,30 @@ object Suggest {
             "Spending by month",
         ).distinct()
     }
+
+    /** What a suggestion card is about, so the page can give it a glyph. */
+    enum class Kind { Category, Payment, NetWorth, Bill, Routine, Compare, Trend, Month }
+    data class Card(val kind: Kind, val question: String)
+
+    /**
+     * The opening page's cards, from what this ledger actually holds: this month's top category, its biggest payment, net worth, a real
+     * bill, a routine, the comparison with last month and the trend. Each is a question the rules parser reads ([SuggestTest]).
+     */
+    fun cards(ledger: Ledger): List<Card> {
+        val month = YearMonth.from(ledger.today).toString()
+        val spend = ledger.rows.filter { it.cashflowMonth == month && ledger.counts(it) && (Spending.isSpend(it) || Spending.nets(it)) }
+        val top = spend.groupBy { it.categoryName }.filterKeys { it != null }.mapValues { Spending.ofRows(it.value) }.maxByOrNull { it.value }?.takeIf { it.value > 0 }?.key
+        val bill = ledger.bills?.let { b -> (b.overdue + b.upcoming + b.paid).firstOrNull()?.bill?.name }
+        val routine = ledger.routines.entries.firstOrNull { it.value.isNotEmpty() }?.key
+        return listOfNotNull(
+            top?.let { Card(Kind.Category, "How much on $it this month?") } ?: Card(Kind.Month, "How much did I spend this month?"),
+            if (spend.any { it.amountMinor < 0 }) Card(Kind.Payment, "Biggest payment this month") else Card(Kind.Payment, "Biggest payment last month"),
+            Card(Kind.NetWorth, "What's my net worth?"),
+            bill?.let { Card(Kind.Bill, "When is $it due?") },
+            routine?.let { Card(Kind.Routine, "How much did $it cost this month?") },
+            Card(Kind.Compare, "Compare this month with last month"),
+            Card(Kind.Trend, "Spending by month"),
+            Card(Kind.Month, "How much did I spend this month?"),
+        ).distinctBy { it.question }.take(6)
+    }
 }

@@ -4,7 +4,11 @@ import app.passbook.data.TxnRow
 import java.time.LocalDate
 
 /** One question asked and what came of it. [source] is how it was read; null for an answer that needed no reading (a chip). */
-data class Turn(val id: Int, val question: String, val outcome: Outcome?, val source: Source? = null) {
+data class Turn(val id: Int, val question: String, val outcome: Outcome?, val source: Source? = null,
+    /** The stages it went through, as they happened ([AskPipeline]). */
+    val steps: List<Step> = emptyList(),
+    /** How the page sets the outcome out ([Present]); null until there is an outcome. */
+    val blocks: List<Block>? = null) {
     val thinking: Boolean get() = outcome == null
 }
 
@@ -42,9 +46,30 @@ object AskFlow {
 object AskEntry {
     private val starts = Regex("^(how|what|whats|what's|when|which|who|where|why|show|list|compare|top|biggest|largest|smallest|total|average|kitna|kitne|is|are|did|do|does|net worth|balance|spent|spending)\\b", RegexOption.IGNORE_CASE)
 
+    private val askWords = Regex("^(how|what|whats|what's|when|which|who|where|why|kitna|kitne|kitni|kab|kaha|kahan|kya|did|do|does|is|are|show|list|compare|top|biggest|largest|smallest|total|average)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether Search offers "Ask Passbook: …" as its first row: as soon as there are two words, or one word that starts a question
+     * ("kitna", "how"). Asking is one tap away, never automatic; the keyboard's search key asks only what [looksLikeQuestion].
+     */
+    fun offerAsk(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        return t.split(Regex("\\s+")).size >= 2 || askWords.containsMatchIn(t)
+    }
+
     fun looksLikeQuestion(text: String, today: LocalDate): Boolean {
         val t = text.trim()
         if (t.length < 4 || t.split(Regex("\\s+")).size < 2) return false
         return t.endsWith("?") || starts.containsMatchIn(t) || Rules.parse(t, today) is Rules.Understood
+    }
+}
+
+/** The one quiet line on Ask's opening page about where questions are read, true to the switches as they are. */
+object AskPrivacy {
+    fun line(cloudOn: Boolean, onDevice: Boolean): String = when {
+        cloudOn -> "Figures are always worked out on this phone. A question it can't read may go to a cloud model, words only."
+        onDevice -> "Read and worked out on this phone, by fixed rules or the on-device model. Nothing leaves it."
+        else -> "Read and worked out on this phone, from your own records. Nothing leaves it."
     }
 }
