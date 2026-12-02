@@ -170,7 +170,7 @@ fun SourcesScreen(
 
     // A tap shows at once, before the activity or the system has answered. The flag lives only until real state takes over.
     var tapped by remember { mutableStateOf(false) }
-    val engaged = step != SyncStep.Idle || status is GmailStatus.Connecting || requested > 0 || queued?.fetch == true || queued?.running == true
+    val engaged = SyncCoins.engaged(step, status, requested, queued)
     val engagedNow by rememberUpdatedState(engaged)
     LaunchedEffect(tapped) {
         if (tapped) { withTimeoutOrNull(8_000) { snapshotFlow { engagedNow }.first { it } }; tapped = false }
@@ -207,20 +207,15 @@ fun SourcesScreen(
     // True from a run's end until its finish has played: the coins stay lit to fall.
     var finishLit by remember { mutableStateOf(false) }
     val reason = if (busy) null else SyncCoins.stopReason(needsApproval, (status as? GmailStatus.Failed)?.what, outcome?.takeIf { !it.ok }?.let { it.failure.orEmpty() })
-    val mode = when { busy -> SyncCoins.Mode.Running; reason != null -> SyncCoins.Mode.Stopped; !connected -> SyncCoins.Mode.Off; else -> SyncCoins.Mode.Idle }
+    val mode = SyncCoins.mode(busy, reason != null, connected)
     // A run is the same run while the outcome it will replace stays the same; a new one starts the row from nothing.
     val sameRun = mem.running && mem.runOf == outcome?.at
     // A stop belongs to the run this page watched only if that run's outcome is the one now shown.
     val watchedStop = mem.endedWith != null && mem.endedWith == outcome?.at
     val stoppedAt = SyncCoins.stopStage(if (watchedStop) mem.lastStage else null)
     val finishing = finishLit || mem.running
-    val coins = when (mode) {
-        SyncCoins.Mode.Running -> SyncCoins.running(hero.stage ?: 0, hero.fraction, floor = if (sameRun) mem.floor else 0)
-        SyncCoins.Mode.Stopped -> SyncCoins.stopped(stoppedAt, if (watchedStop) mem.lit else 0)
-        SyncCoins.Mode.Off -> SyncCoins.Coins(0)
-        // Idle, the row is closed up; pulled open it shows dark coins waiting for the run. Only a run's end shows them all lit.
-        SyncCoins.Mode.Idle -> if (finishing) SyncCoins.full else SyncCoins.Coins(0)
-    }
+    // Idle, the row is closed up; pulled open it shows dark coins waiting for the run. Only a run's end shows them all lit.
+    val coins = SyncCoins.of(mode, hero.stage, hero.fraction, if (sameRun) mem.floor else 0, stoppedAt, if (watchedStop) mem.lit else 0, finishing)
     // The banks on the coins: the senders this page already lists under "Where it comes from". Sample data stores no email, so there
     // the sample accounts' banks stand in.
     val found = if (senders.isNotEmpty()) senders.map { it.senderName to it.total }
@@ -233,17 +228,8 @@ fun SourcesScreen(
         else -> null
     }
     val spoken = SyncCoins.spoken(mode, if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage, banks, counted?.first, counted?.second, upToDate = hero.title == SourcesHero.UP_TO_DATE)
-    val mark = when (hero.stage.takeIf { busy }) {
-        2 -> if (phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing) app.passbook.ui.workflow.Mark.Gemini else app.passbook.ui.workflow.Mark.Files
-        3 -> app.passbook.ui.workflow.Mark.Book
-        else -> app.passbook.ui.workflow.Mark.Gmail
-    }
-    val badge = when {
-        mode != SyncCoins.Mode.Idle -> ArcBadge.None
-        hero.title == SourcesHero.UP_TO_DATE -> ArcBadge.Tick
-        hero.tone == SourcesHero.Tone.Attention -> ArcBadge.Attention
-        else -> ArcBadge.None
-    }
+    val mark = SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing)
+    val badge = SyncCoins.badge(mode, hero)
 
     // The tiles' figures. While a run goes they hold what they showed when it began, so its end can count up to the new ones.
     val readDocs = docs.filter { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != Statements.HOLDINGS }
@@ -331,8 +317,8 @@ fun SourcesScreen(
     Screen(c.toneSources, "Sources", root = true, trailing = { InfoButton("Gmail", info(connected, count, latest, lastSync, outcome)) }) {
         item(key = "hero") {
             Column(Modifier.zIndex(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                SourcesArc(
-                    mode, coins, if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage, mark, badge, if (mode == SyncCoins.Mode.Off) emptyList() else banks, spoken,
+                ProgressArc(
+                    coins, mark, spoken, mode = mode, badge = badge, banks = if (mode == SyncCoins.Mode.Off) emptyList() else banks,
                     open = { maxOf(openAnim.value, pullOpen()) },
                     zoom = { zoom + if (mode == SyncCoins.Mode.Off) (pull.distanceFraction.coerceIn(0f, 1.5f) * 0.05f) else 0f },
                     finish = finish?.let { f -> Finish(f.tileOf, f.fall) }, targets = targets, sweepKey = sweepKey,

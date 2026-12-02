@@ -3,8 +3,7 @@ package app.passbook.ui
 import app.passbook.backup.BackupCrypto
 import app.passbook.ai.Secrets
 import app.passbook.ui.workflow.OpState
-import app.passbook.ui.workflow.WorkflowStage
-import app.passbook.ui.workflow.WorkflowScene
+import app.passbook.ui.workflow.Mark
 import androidx.compose.foundation.layout.Column
 import android.content.Intent
 import android.net.Uri
@@ -231,7 +230,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 // Restoring replaces the databases and restarts the app; while it runs, the dialog shows that work is going on and cannot be dismissed.
                 if (restoring) {
                     Gap(PbSpace.s4)
-                    WorkflowScene(WorkflowStage.OrganizingResults, OpState.Running)
+                    WorkArc(null, Mark.Files, OpState.Running, "Restoring the backup", Modifier.align(Alignment.CenterHorizontally), width = 168.dp)
                     androidx.compose.material3.Text("Restoring. Keep Passbook open; it restarts when this is done.", Modifier.fillMaxWidth(), style = PbType.caption.copy(color = c.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
                 }
                 }
@@ -310,7 +309,10 @@ fun BackupScreen(onBack: () -> Unit) {
                 // While Drive is being reached, and then while the file is on its way, the same pictures the sync uses say so.
                 androidx.compose.animation.AnimatedVisibility(driveBusy != null, enter = androidx.compose.animation.expandVertically(PbMotion.spatial()) + androidx.compose.animation.fadeIn(PbMotion.effects()), exit = androidx.compose.animation.shrinkVertically(PbMotion.spatial()) + androidx.compose.animation.fadeOut(PbMotion.effects())) {
                     Column {
-                        WorkflowScene(if (driveBusy == "Working") WorkflowStage.UploadingToDrive else WorkflowStage.ConnectingDrive, OpState.Running)
+                        // The Drive call reports no byte count, so the next coin pulses; once it answers, the row fills and shows the tick as
+                        // it folds away (or the amber coin, when it failed).
+                        WorkArc(null, Mark.Drive, when { driveBusy != null -> OpState.Running; driveError != null -> OpState.Failed; else -> OpState.Done },
+                            if (driveBusy == "Working") "Uploading to Google Drive" else "Connecting to Google Drive", Modifier.align(Alignment.CenterHorizontally))
                         Gap(PbSpace.s3)
                     }
                 }

@@ -2,9 +2,12 @@ package app.passbook.ui
 
 import kotlin.math.roundToInt
 
+/** The compact coin's badge. */
+enum class ArcBadge { None, Tick, Attention }
+
 /**
  * What the row of coins at the top of Sources shows, worked out from the sync's reported state. Plain Kotlin, so every rule is tested;
- * the drawing is in SourcesArc.kt.
+ * the drawing is in ProgressArc.kt.
  *
  * The row is the run's progress bar: twelve coins, three for each of the four parts of a run ([SourcesHero.stages]). A coin turns
  * bright for each twelfth of the work actually done. A part whose amount is not known lights nothing it has not earned: the next coin
@@ -38,6 +41,69 @@ object SyncCoins {
 
     /** Every coin bright: the run finished, or there is nothing to do. */
     val full = Coins(COINS)
+
+    /**
+     * One piece of work that is not a sync (a download, a backup): [fraction] of it done over the whole row, or null when its size
+     * is not known, which lights nothing new and pulses the next coin. Never below [floor] coins lit.
+     */
+    fun ofFraction(fraction: Float?, floor: Int = 0): Coins {
+        val f = floor.coerceIn(0, COINS)
+        if (fraction == null) return Coins(f, pulse = if (f < COINS) f else null)
+        val exact = fraction.coerceIn(0f, 1f) * COINS
+        val earned = (exact + 1e-4f).toInt()
+        val lit = maxOf(f, earned).coerceIn(0, COINS)
+        return Coins(lit, partial = if (lit == earned && lit < COINS) (exact - earned).coerceIn(0f, 1f) else 0f)
+    }
+
+    /** Work that stopped with [litSoFar] coins bright: those stay, and the next one (the one it was on) is the amber coin. */
+    fun failedAt(litSoFar: Int): Coins {
+        val at = litSoFar.coerceIn(0, COINS - 1)
+        return Coins(lit = at, failed = at)
+    }
+
+    /**
+     * A sync counts as going from the moment it is asked for: the worker's step, Google being asked for access, a request not yet
+     * handed to the system, or one the system holds. The same rule for every place that shows the sync.
+     */
+    fun engaged(step: app.passbook.sync.SyncStep, gmail: GmailStatus, requested: Int, queued: app.passbook.sync.ActiveSync?): Boolean =
+        step != app.passbook.sync.SyncStep.Idle || gmail is GmailStatus.Connecting || requested > 0 || queued?.fetch == true || queued?.running == true
+
+    /** Going wins; then a stop; then not connected; otherwise idle. */
+    fun mode(busy: Boolean, stopped: Boolean, connected: Boolean): Mode = when {
+        busy -> Mode.Running; stopped -> Mode.Stopped; !connected -> Mode.Off; else -> Mode.Idle
+    }
+
+    /**
+     * The row for a sync: going at [stage] (with [fraction] when counted, never below [floor]); stopped at [stoppedAt] keeping
+     * [litSoFar]; idle dark, or all lit while a finished run's end plays ([finishing]).
+     */
+    fun of(mode: Mode, stage: Int?, fraction: Float?, floor: Int, stoppedAt: Int, litSoFar: Int, finishing: Boolean): Coins = when (mode) {
+        Mode.Running -> running(stage ?: 0, fraction, floor)
+        Mode.Stopped -> stopped(stoppedAt, litSoFar)
+        Mode.Off -> Coins(0)
+        Mode.Idle -> if (finishing) full else Coins(0)
+    }
+
+    /** The middle coin's mark: Gmail, then the statements (Gemini while one is parsed), then the ledger's book. */
+    fun mark(stage: Int?, parsing: Boolean): app.passbook.ui.workflow.Mark = when (stage) {
+        2 -> if (parsing) app.passbook.ui.workflow.Mark.Gemini else app.passbook.ui.workflow.Mark.Files
+        3 -> app.passbook.ui.workflow.Mark.Book
+        else -> app.passbook.ui.workflow.Mark.Gmail
+    }
+
+    /** The compact coin's badge: a tick when up to date, the amber ring when something needs the owner; nothing otherwise. */
+    fun badge(mode: Mode, hero: SourcesHero.State): ArcBadge = when {
+        mode != Mode.Idle -> ArcBadge.None
+        hero.title == SourcesHero.UP_TO_DATE -> ArcBadge.Tick
+        hero.tone == SourcesHero.Tone.Attention -> ArcBadge.Attention
+        else -> ArcBadge.None
+    }
+
+    /** "2 of 4 · Reading": which part of the run is going, by the names the Sources progress line uses. */
+    fun stageLine(stage: Int): String {
+        val s = stage.coerceIn(0, SourcesHero.stages.size - 1)
+        return "${s + 1} of ${SourcesHero.stages.size} · ${SourcesHero.stages[s]}"
+    }
 
     /**
      * A run that stopped at [stage] with [litSoFar] coins bright. Those stay bright; the coin it was working on when it stopped is the

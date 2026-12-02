@@ -76,7 +76,7 @@ private val bookBowl by lazy { svg("M24 16h10a10.500 10.500 0 0 1 0 21h-10") }
 private val tick by lazy { svg("M19 33l9 9 17-19") }
 
 /** Which service a moment belongs to: its mark sits in the middle of the ring. */
-enum class Mark { Gmail, Drive, Gemini, Files, Book }
+enum class Mark { Gmail, Drive, Gemini, Files, Book, Tick }
 
 
 /** A service mark drawn [size] units square with its top-left corner at the origin. */
@@ -89,14 +89,15 @@ internal fun DrawScope.drawMarkAt(which: Mark, size: Float, ink: Color) {
             Mark.Gemini -> drawPath(gemini, geminiBrush)
             Mark.Files -> { drawPath(sheet, ink, style = Stroke(4f, join = StrokeJoin.Round)); drawPath(sheetLines, ink, style = Stroke(4f, cap = StrokeCap.Round)) }
             Mark.Book -> { drawPath(bookBowl, Color(0xFF6E69F0), style = Stroke(9f, cap = StrokeCap.Round, join = StrokeJoin.Round)); drawPath(bookStem, Color(0xFF2E2A8C), style = Stroke(9f, cap = StrokeCap.Round)) }
+            Mark.Tick -> drawPath(tick, Color(0xFF1E8E3E), style = Stroke(7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
 
-/** The moving figure above a stage's words. */
+/** The moving figure above a stage's words: the app's one row of coins, with the stage's mark, starting afresh at each stage. */
 @Composable
 fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier, progress: Float? = null) =
-    CoinArc(state, progress, modifier, if (stage == WorkflowStage.Complete && state == OpState.Done) null else markOf(stage))
+    app.passbook.ui.WorkArc(progress, markOf(stage), state, stage.title, modifier, key = stage)
 
 private fun markOf(stage: WorkflowStage): Mark = when (stage) {
     WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive -> Mark.Drive
@@ -106,9 +107,6 @@ private fun markOf(stage: WorkflowStage): Mark = when (stage) {
     else -> Mark.Gmail
 }
 
-/** The picture alone, for a page that already says what is happening in its own words (the Drive backup card). */
-@Composable
-fun WorkflowScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifier) = StoryScene(stage, state, modifier)
 
 @Composable
 private fun hueOf(group: WorkflowGroup): Color = PbData.hues(LocalPb.current).let { h ->
@@ -122,7 +120,8 @@ private val stepNames = mapOf(
 
 /**
  * A run of work, shown whole: the picture, what is happening now in a sentence, and the four steps of a run being ticked off.
- *  - The picture is the service being worked with, in a ring that circles while work is under way and closes when it ends.
+ *  - The picture is the app's one row of coins round the mark of the service being worked with: lit as the work is really done,
+ *    the next coin pulsing when its amount is not known, every coin lit and a tick once the stage is done.
  *  - The headline and its line change by fading through, so a new stage reads as the same thing continuing.
  *  - The steps are a short list (after Yazio's "fine-tuning your plan"): finished ones carry a tick that is drawn in, the current
  *    one the loading shape and its count, the rest an empty ring.
@@ -137,7 +136,7 @@ fun WorkflowStatusCard(status: WorkflowStatus, modifier: Modifier = Modifier, ac
     val stage = status.stage
     val running = status.state == OpState.Running
     val finished = stage == WorkflowStage.Complete && status.state == OpState.Done
-    // A connection that has just succeeded gets its moment: the ring closes and the tick is drawn, then the next stage sets it circling again.
+    // A connection that has just succeeded gets its moment: every coin lights and the middle one turns to a tick; the next stage starts the row afresh.
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Gap(PbSpace.s3)
         StoryScene(stage, status.state, progress = status.progress)

@@ -2,6 +2,7 @@ package app.passbook.ui
 
 import app.passbook.ui.SyncCoins.Coins
 import app.passbook.ui.SyncCoins.Mode
+import app.passbook.ui.workflow.Mark
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -148,5 +149,83 @@ class SyncCoinsTest {
     @Test fun withAnimationsOffTheCountJumpsToTheNewFigure() {
         assertEquals(220, SyncCoins.countAt(120, 220, 0f, still = true))
         assertEquals(220, SyncCoins.countAt(120, 220, 0.3f, still = true))
+    }
+
+    // ---- One piece of work that is not a sync (a download, a backup) ----
+
+    @Test fun aCountedPieceOfWorkLightsTheRowAsItIsDone() {
+        assertEquals(Coins(0), SyncCoins.ofFraction(0f))
+        assertEquals(6, SyncCoins.ofFraction(0.5f).lit)
+        assertEquals(8, SyncCoins.ofFraction(2f / 3).lit)                // exactly 8 even with float error
+        assertEquals(0.5f, SyncCoins.ofFraction(0.125f).partial, 1e-3f)  // 1.5 coins: one lit, the next half way
+        assertNull(SyncCoins.ofFraction(0.4f).pulse)
+        assertEquals(SyncCoins.full, SyncCoins.ofFraction(1f))
+        assertEquals(12, SyncCoins.ofFraction(3f).lit); assertEquals(0, SyncCoins.ofFraction(-1f).lit)
+    }
+
+    @Test fun anUncountedPieceOfWorkPulsesTheNextCoinAndNeverGoesBack() {
+        assertEquals(Coins(0, pulse = 0), SyncCoins.ofFraction(null))
+        assertEquals(Coins(5, pulse = 5), SyncCoins.ofFraction(null, floor = 5))
+        assertEquals(5, SyncCoins.ofFraction(0.1f, floor = 5).lit)
+        assertEquals(0f, SyncCoins.ofFraction(0.1f, floor = 5).partial, 0f)
+        assertEquals(Coins(12), SyncCoins.ofFraction(null, floor = 12))
+    }
+
+    @Test fun workThatFailedKeepsWhatItLitAndMarksTheNextCoin() {
+        assertEquals(Coins(4, failed = 4), SyncCoins.failedAt(4))
+        assertEquals(Coins(11, failed = 11), SyncCoins.failedAt(12))
+        assertEquals(Coins(0, failed = 0), SyncCoins.failedAt(-3))
+    }
+
+    // ---- The same sync state for Sources and the sync sheet ----
+
+    @Test fun aSyncIsGoingFromTheMomentItIsAskedFor() {
+        val idle = app.passbook.sync.SyncStep.Idle
+        assertTrue(!SyncCoins.engaged(idle, GmailStatus.Idle, 0, null))
+        assertTrue(SyncCoins.engaged(app.passbook.sync.SyncStep.Reading, GmailStatus.Idle, 0, null))
+        assertTrue(SyncCoins.engaged(idle, GmailStatus.Connecting, 0, null))
+        assertTrue(SyncCoins.engaged(idle, GmailStatus.Idle, 1, null))
+        assertTrue(SyncCoins.engaged(idle, GmailStatus.Idle, 0, app.passbook.sync.ActiveSync(fetch = true, again = false)))
+        assertTrue(SyncCoins.engaged(idle, GmailStatus.Idle, 0, app.passbook.sync.ActiveSync(fetch = false, again = true, running = true)))
+        assertTrue(!SyncCoins.engaged(idle, GmailStatus.Idle, 0, app.passbook.sync.ActiveSync(fetch = false, again = true)))
+    }
+
+    @Test fun theModeWeighsGoingThenStoppedThenNotConnected() {
+        assertEquals(Mode.Running, SyncCoins.mode(busy = true, stopped = true, connected = false))
+        assertEquals(Mode.Stopped, SyncCoins.mode(busy = false, stopped = true, connected = false))
+        assertEquals(Mode.Off, SyncCoins.mode(busy = false, stopped = false, connected = false))
+        assertEquals(Mode.Idle, SyncCoins.mode(busy = false, stopped = false, connected = true))
+    }
+
+    @Test fun theRowForEachMode() {
+        assertEquals(SyncCoins.running(1, 0.5f, 2), SyncCoins.of(Mode.Running, 1, 0.5f, 2, 0, 0, false))
+        assertEquals(SyncCoins.stopped(1, 4), SyncCoins.of(Mode.Stopped, null, null, 0, 1, 4, false))
+        assertEquals(Coins(0), SyncCoins.of(Mode.Off, null, null, 0, 0, 0, true))
+        assertEquals(Coins(0), SyncCoins.of(Mode.Idle, null, null, 0, 0, 0, false))
+        assertEquals(SyncCoins.full, SyncCoins.of(Mode.Idle, null, null, 0, 0, 0, true))
+    }
+
+    @Test fun theMiddleCoinCarriesTheMarkOfThePartGoing() {
+        assertEquals(Mark.Gmail, SyncCoins.mark(null, false)); assertEquals(Mark.Gmail, SyncCoins.mark(0, false)); assertEquals(Mark.Gmail, SyncCoins.mark(1, false))
+        assertEquals(Mark.Files, SyncCoins.mark(2, false)); assertEquals(Mark.Gemini, SyncCoins.mark(2, true)); assertEquals(Mark.Book, SyncCoins.mark(3, false))
+    }
+
+    @Test fun theBadgeIsATickOnlyWhenIdleAndUpToDate() {
+        val up = SourcesHero.State(SourcesHero.UP_TO_DATE, "", null, SourcesHero.Tone.Calm)
+        val needs = SourcesHero.State(SourcesHero.NEEDS_YOU, "", null, SourcesHero.Tone.Attention)
+        val stale = SourcesHero.State(SourcesHero.NOT_CURRENT, "", null, SourcesHero.Tone.Calm)
+        assertEquals(ArcBadge.Tick, SyncCoins.badge(Mode.Idle, up))
+        assertEquals(ArcBadge.Attention, SyncCoins.badge(Mode.Idle, needs))
+        assertEquals(ArcBadge.None, SyncCoins.badge(Mode.Idle, stale))
+        assertEquals(ArcBadge.None, SyncCoins.badge(Mode.Running, up))
+        assertEquals(ArcBadge.None, SyncCoins.badge(Mode.Stopped, needs))
+    }
+
+    @Test fun theStageLineNamesThePartAndWhereItSits() {
+        assertEquals("1 of 4 · Fetching", SyncCoins.stageLine(0))
+        assertEquals("2 of 4 · Reading", SyncCoins.stageLine(1))
+        assertEquals("4 of 4 · Updating the ledger", SyncCoins.stageLine(3))
+        assertEquals("4 of 4 · Updating the ledger", SyncCoins.stageLine(9))
+        assertEquals("1 of 4 · Fetching", SyncCoins.stageLine(-1))
     }
 }

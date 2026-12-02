@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import app.passbook.ui.workflow.Mark
@@ -49,8 +50,8 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
-// The horseshoe, as the workflow coins draw it: twelve coins from the left foot, over the top, to the right foot, around a white coin
-// carrying the service's mark. Sizes are those of the 236dp workflow row.
+// The horseshoe: twelve coins from the left foot, over the top, to the right foot, around a white coin carrying the service's mark.
+// Sizes are those of the full 236dp row; a smaller row scales every one of them.
 private const val ARC_FROM = 205f
 private const val ARC_SPAN = 230f
 private val ARC_W = 236.dp
@@ -75,21 +76,27 @@ internal class FallTargets {
  */
 internal class Finish(val tileOf: IntArray, val fall: Animatable<Float, *>)
 
-enum class ArcBadge { None, Tick, Attention }
-
 /** A soft spring for the whole row opening and closing: the same family as [PbMotion.spatial], slower, for a larger move. */
 internal fun <T> arcSpring() = spring<T>(dampingRatio = 0.82f, stiffness = 320f)
 
 /**
- * The row of coins at the top of Sources. [open] is 0 for the compact mark (the middle coin alone, 56dp) and 1 for the full arc; it
- * is read during layout, so the row opens and closes without the page recomposing. Each coin turns over on a spring to light; the
- * banks found in the mail sit on the coins in [banks] order. TalkBack hears the row as one sentence, [spoken].
+ * The app's one progress picture: a row of coins round a white coin carrying the mark of what is being worked with. It is the row at
+ * the top of Sources, the sync sheet's, and every other long wait's (see [WorkArc]).
+ *
+ * [coins] says which are lit, which one pulses (work of unknown size) and which one is the amber stop ([SyncCoins]). [open] is 0 for
+ * the compact mark (the middle coin alone, 56dp at full [width]) and 1 for the full arc; it is read during layout, so the row opens and
+ * closes without the page recomposing. Each coin turns over on a spring to light; the banks in [banks] sit on the coins in order.
+ * [finish] and [targets] play a run's end into the Sources tiles. TalkBack hears the row as one sentence, [spoken].
  */
 @Composable
-internal fun SourcesArc(
-    mode: SyncCoins.Mode, coins: SyncCoins.Coins, stage: Int?, mark: Mark, badge: ArcBadge, banks: List<String>, spoken: String,
-    open: () -> Float, zoom: () -> Float, finish: Finish?, targets: FallTargets, sweepKey: Int, modifier: Modifier = Modifier,
+internal fun ProgressArc(
+    coins: SyncCoins.Coins, mark: Mark, spoken: String, modifier: Modifier = Modifier,
+    mode: SyncCoins.Mode = SyncCoins.Mode.Running, badge: ArcBadge = ArcBadge.None, banks: List<String> = emptyList(),
+    open: () -> Float = { 1f }, zoom: () -> Float = { 1f }, finish: Finish? = null, targets: FallTargets? = null, sweepKey: Int = 0,
+    width: Dp = ARC_W,
 ) {
+    val k = width / ARC_W
+    val coinDp = COIN * k
     val c = LocalPb.current
     val still = reducedMotion()
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -146,7 +153,7 @@ internal fun SourcesArc(
     val dim = remember(c) { lerp(c.toneSources, c.ink, if (c.bg.luminance() > 0.5f) 0.10f else 0.16f) }
     val dimRim = remember(c) { lerp(dim, c.bg, 0.35f) }
     val off = mode == SyncCoins.Mode.Off
-    val coinPx = with(density) { COIN.toPx() }
+    val coinPx = with(density) { coinDp.toPx() }
     // Light from the crown of each coin, dark at its foot: one brush for every coin, made once.
     val shade = remember(coinPx) { Brush.verticalGradient(0f to Color.White.copy(alpha = 0.24f), 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.28f), startY = 0f, endY = coinPx) }
     val dimShade = remember(coinPx) { Brush.verticalGradient(0f to Color.White.copy(alpha = 0.05f), 1f to Color.Black.copy(alpha = 0.18f), startY = 0f, endY = coinPx) }
@@ -166,7 +173,7 @@ internal fun SourcesArc(
             for (i in 0 until n) {
                 val hue = stageHue[i / per]
                 Box(
-                    Modifier.size(COIN).drawBehind {
+                    Modifier.size(coinDp).drawBehind {
                         val phi = turns[i].value
                         val face = cos(phi)
                         val r = size.minDimension / 2f
@@ -211,11 +218,11 @@ internal fun SourcesArc(
                 ) {
                     val bank = banks.getOrNull(i)
                     // The coin where a run stopped shows its "!" rather than a bank.
-                    if (bank != null && !off && coins.failed != i) BankOnCoin(bank, bank in firstBanks, { cos(turns[i].value) >= 0f || failedNow == i }, still)
+                    if (bank != null && !off && coins.failed != i) BankOnCoin(bank, coinDp, bank in firstBanks, { cos(turns[i].value) >= 0f || failedNow == i }, still)
                 }
             }
             // The middle coin: white in both themes, since every mark is drawn to sit on white.
-            Box(Modifier.size(MIDDLE).drawBehind {
+            Box(Modifier.size(MIDDLE * k).drawBehind {
                 val r = size.minDimension / 2f
                 val lightPage = bg.luminance() > 0.5f
                 drawCircle(if (modeNow == SyncCoins.Mode.Off) lerp(Color.White, bg, 0.55f) else Color.White, r, center)
@@ -227,7 +234,7 @@ internal fun SourcesArc(
                 if (modeNow == SyncCoins.Mode.Off) drawCircle(bg.copy(alpha = 0.45f), r, center)
             })
             // Its badge: a tick when everything is up to date, the amber ring when something needs you. Drawn at the compact size.
-            Box(Modifier.size(20.dp).drawBehind {
+            Box(Modifier.size(20.dp * k).drawBehind {
                 val r = size.minDimension / 2f
                 when (badge) {
                     ArcBadge.None -> {}
@@ -248,22 +255,23 @@ internal fun SourcesArc(
         },
         modifier = modifier
             .clearAndSetSemantics { contentDescription = spoken }
-            .onGloballyPositioned { val p = it.positionInRoot(); targets.originX = p.x; targets.originY = p.y },
+            .then(if (targets == null) Modifier else Modifier.onGloballyPositioned { val p = it.positionInRoot(); targets.originX = p.x; targets.originY = p.y }),
     ) { measurables, constraints ->
         val loose = Constraints()
         val placeables = measurables.map { it.measure(loose) }
         val o = open().coerceIn(0f, 1.06f)
         val oc = o.coerceIn(0f, 1f)
         val z = zoom()
-        val w = ARC_W.roundToPx().coerceAtMost(constraints.maxWidth)
-        val compactH = COMPACT_H.toPx()
-        val h = (compactH + (FULL_H.toPx() * z - compactH) * oc).toInt()
+        // Closed up, the row is only as wide as its middle coin, so it can sit beside words; open, the arc's own width.
+        val compactH = COMPACT_H.toPx() * k
+        val w = (compactH + (ARC_W.toPx() * k - compactH) * oc).toInt().coerceAtMost(constraints.maxWidth)
+        val h = (compactH + (FULL_H.toPx() * k * z - compactH) * oc).toInt()
         layout(w, h) {
-            val coin = COIN.toPx()
-            val ring = RING.toPx() * o * z
+            val coin = coinDp.toPx()
+            val ring = RING.toPx() * k * o * z
             // At full size the arc's centre sits low in its box; compact, the middle coin is centred in its smaller one.
             val cx = w / 2f
-            val cy = compactH / 2f + ((coin / 2f + RING.toPx() + 2.dp.toPx()) * z - compactH / 2f) * oc
+            val cy = compactH / 2f + ((coin / 2f + (RING.toPx() + 2.dp.toPx()) * k) * z - compactH / 2f) * oc
             val fall = finish?.fall?.value ?: 0f
             for (i in 0 until n) {
                 // Coins wind out from the left foot one by one as the row opens, each to its own place.
@@ -275,7 +283,7 @@ internal fun SourcesArc(
                 var scale = own.coerceAtMost(1f) * z
                 var alpha = (own * 2.5f).coerceIn(0f, 1f)
                 val tile = finish?.tileOf?.getOrNull(i) ?: -1
-                if (tile >= 0 && !targets.x[tile].isNaN() && fall > 0f) {
+                if (tile >= 0 && targets != null && !targets.x[tile].isNaN() && fall > 0f) {
                     // Released, a coin hops a little and drops into its tile's figure, shrinking as it lands.
                     val delay = 0.22f * (i % 4) / 3f + 0.06f * (i / 4)
                     val q = ((fall - delay) / (1f - 0.34f)).coerceIn(0f, 1f)
@@ -283,7 +291,7 @@ internal fun SourcesArc(
                     val ty = targets.y[tile] - targets.originY
                     val ex = q * q * (3f - 2f * q)
                     x += (tx - x) * ex
-                    y += (ty - y) * q * q - 28.dp.toPx() * 4f * q * (1f - q)
+                    y += (ty - y) * q * q - 28.dp.toPx() * k * 4f * q * (1f - q)
                     scale *= 1f - 0.45f * q
                     alpha *= if (q > 0.82f) (1f - q) / 0.18f else 1f
                 }
@@ -297,13 +305,13 @@ internal fun SourcesArc(
                 }
             }
             val mid = placeables[n]
-            val m = (COMPACT.toPx() + (MIDDLE.toPx() * z - COMPACT.toPx()) * oc) / MIDDLE.toPx()
+            val m = (COMPACT.toPx() + (MIDDLE.toPx() * z - COMPACT.toPx()) * oc) / MIDDLE.toPx()  // a share of the middle coin, so the same at any width
             mid.placeWithLayer((cx - mid.width / 2f).toInt(), (cy - mid.height / 2f).toInt()) {
                 scaleX = m * abs(cos(midTurn.value)).coerceAtLeast(0.02f)
                 scaleY = m
             }
             val badgeP = placeables[n + 1]
-            val br = COMPACT.toPx() / 2f
+            val br = COMPACT.toPx() * k / 2f
             badgeP.placeWithLayer((cx + br * 0.62f - badgeP.width / 2f).toInt(), (cy + br * 0.62f - badgeP.height / 2f).toInt()) {
                 this.alpha = (1f - oc * 2.5f).coerceIn(0f, 1f)
                 scaleX = this.alpha.coerceAtLeast(0.6f); scaleY = scaleX
@@ -312,14 +320,42 @@ internal fun SourcesArc(
     }
 }
 
+/**
+ * The row for one piece of work that is not a sync (a model download, a backup, a restore, a workflow stage): [fraction] lights the
+ * coins as it is really done, null pulses the next coin, and the row never goes back while [key] stays the same. [OpState.Done]
+ * lights every coin and turns the middle one over to a tick; [OpState.Failed] holds what was lit and shows the amber coin.
+ */
+@Composable
+internal fun WorkArc(
+    fraction: Float?, mark: Mark, state: app.passbook.ui.workflow.OpState, spoken: String, modifier: Modifier = Modifier,
+    width: Dp = ARC_W, key: Any? = null,
+) {
+    val floor = remember(key) { intArrayOf(0) }
+    val coins = when (state) {
+        app.passbook.ui.workflow.OpState.Done -> SyncCoins.full
+        app.passbook.ui.workflow.OpState.Failed -> SyncCoins.failedAt(floor[0])
+        app.passbook.ui.workflow.OpState.Empty -> SyncCoins.Coins(0)
+        app.passbook.ui.workflow.OpState.Running -> SyncCoins.ofFraction(fraction, floor[0])
+    }
+    androidx.compose.runtime.SideEffect { if (state == app.passbook.ui.workflow.OpState.Running) floor[0] = coins.lit }
+    // One light along the row when the work completes.
+    var sweepKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(state) { if (state == app.passbook.ui.workflow.OpState.Done) sweepKey++ }
+    ProgressArc(
+        coins, if (state == app.passbook.ui.workflow.OpState.Done) Mark.Tick else mark, spoken, modifier,
+        mode = if (state == app.passbook.ui.workflow.OpState.Failed) SyncCoins.Mode.Stopped else SyncCoins.Mode.Running,
+        sweepKey = sweepKey, width = width,
+    )
+}
+
 /** A bank's logo on a coin: the app's own Logo (so the web-logo setting holds), round, landing with a small spring when found. */
 @Composable
-private fun BankOnCoin(name: String, already: Boolean, bright: () -> Boolean, still: Boolean) {
+private fun BankOnCoin(name: String, coin: Dp, already: Boolean, bright: () -> Boolean, still: Boolean) {
     val landed = remember(name) { Animatable(if (still || already) 1f else 0f) }
     LaunchedEffect(name) { if (landed.value < 1f) landed.animateTo(1f, PbMotion.spatial()) }
     // The logo sits on its own disc in the card colour, inside a band of the coin's colour, so a bank's monogram reads on any coin
     // and the coin still shows whether it is lit.
-    val size = COIN - 7.dp
+    val size = coin - 7.dp * (coin / COIN)
     val ground = LocalPb.current.surface
     Box(
         Modifier.size(size).graphicsLayer {

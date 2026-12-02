@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.passbook.ai.OnDevice
 import com.google.mlkit.genai.common.DownloadStatus
 import kotlinx.coroutines.CancellationException
@@ -73,8 +74,8 @@ fun OnDeviceCard() {
                     }
                 })
             }
-            // The same coins as every other long wait; they fill once Android says how large the download is.
-            OnDevice.State.Downloading -> { Gap(PbSpace.s3); app.passbook.ui.workflow.CoinArc(app.passbook.ui.workflow.OpState.Running, fraction, mark = app.passbook.ui.workflow.Mark.Gemini, width = androidx.compose.ui.unit.Dp(168f)) }
+            // The app's one row of coins: it pulses until Android says how large the download is, then lights as the bytes arrive.
+            OnDevice.State.Downloading -> { Gap(PbSpace.s3); WorkArc(fraction, app.passbook.ui.workflow.Mark.Gemini, app.passbook.ui.workflow.OpState.Running, progress ?: "Downloading", Modifier.align(Alignment.CenterHorizontally), width = 168.dp) }
             else -> {}
         }
         failed?.let { Gap(PbSpace.s3); Banner("Not downloaded.", it) }
