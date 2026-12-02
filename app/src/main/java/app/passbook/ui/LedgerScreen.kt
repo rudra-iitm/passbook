@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -38,6 +39,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.shadow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
@@ -79,16 +85,25 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     var accountSel by rememberSaveable { mutableStateOf("") }
     var categorySel by rememberSaveable { mutableStateOf("") }
     var band by rememberSaveable { mutableStateOf(Band.Any) }
+    var tagSel by rememberSaveable { mutableStateOf("") }      // tag names in lower case, ";"-separated
     var sheet by remember { mutableStateOf(false) }
+    // Rows chosen by a long press, to tag many at once. Choosing ends with Back, the close button, or once an action is done.
+    var chosen by remember { mutableStateOf(emptySet<Long>()) }
+    var tagSheet by remember { mutableStateOf<Boolean?>(null) }      // true: add a tag, false: take one off
+    val selecting = chosen.isNotEmpty()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    androidx.activity.compose.BackHandler(enabled = selecting) { chosen = emptySet() }
     val now = remember { Dates.currentMonth() }
     // Home's "To categorise" row asks for the list already narrowed to those rows.
     androidx.compose.runtime.LaunchedEffect(Unit) { LedgerRequest.take()?.let { filter = it } }
     val months = span.monthKeys(now)
-    val query = LedgerQuery(text, filter, direction, accountSel.split(';').filter { it.isNotEmpty() }.toSet(), categorySel.split(';').filter { it.isNotEmpty() }.toSet(), months, band)
+    val query = LedgerQuery(text, filter, direction, accountSel.split(';').filter { it.isNotEmpty() }.toSet(), categorySel.split(';').filter { it.isNotEmpty() }.toSet(), months, band,
+        tagSel.split(';').filter { it.isNotEmpty() }.toSet())
 
     val pairs = remember(rows) { Transfers.counterparts(rows.orEmpty().counted()) }
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
-    val found = remember(rows, query, extras) { rows.orEmpty().filter { r -> query.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) } }
+    val found = remember(rows, query, extras) { rows.orEmpty().filter { r -> val x = extras[r.id]; query.matches(r, x?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty(), x?.tags.orEmpty()) } }
+    val tagNames = remember(rows, extras) { Tags.suggestions(rows.orEmpty(), extras) }
     // What is found can be saved as a spreadsheet, for a claim or an accountant.
     val exportContext = androidx.compose.ui.platform.LocalContext.current
     val export = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -104,13 +119,15 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     }
 
     if (sheet) FilterSheet(
-        rows.orEmpty(), filter, direction, span, query.accounts, query.categories, text, band,
-        onApply = { sh, d, sp, acc, cat, b -> filter = sh; direction = d; span = sp; accountSel = acc.joinToString(";"); categorySel = cat.joinToString(";"); band = b },
+        rows.orEmpty(), filter, direction, span, query.accounts, query.categories, text, band, tagNames, query.tags, extras,
+        onApply = { sh, d, sp, acc, cat, b, tg -> filter = sh; direction = d; span = sp; accountSel = acc.joinToString(";"); categorySel = cat.joinToString(";"); band = b; tagSel = tg.joinToString(";") },
         onDismiss = { sheet = false },
     )
+    tagSheet?.let { adding -> TagManySheet(adding, chosen, extras, tagNames, onDone = { done -> tagSheet = null; if (done) chosen = emptySet() }) }
 
     // Each set of filters is its own list with its own scroll position; typing in the search box does not reset it.
-    key(filter, direction, span, accountSel, categorySel, band) {
+    Box(Modifier.fillMaxSize()) {
+    key(filter, direction, span, accountSel, categorySel, band, tagSel) {
         Screen(c.toneTxn, "Transactions", root = true, trailing = {
             androidx.compose.material3.FilledTonalIconButton(onClick = onAdd, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Add a transaction" },
                 colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.surfaceRaised)) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
@@ -132,7 +149,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                     val net = found.counted().sumOf { it.amountMinor }
                     T("${found.size} transaction${if (found.size == 1) "" else "s"} · net ${Money.plain(net)}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                     QuietButton("Export", { export.launch("passbook-transactions.csv") }, enabled = found.isNotEmpty())
-                    QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any })
+                    QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any; tagSel = "" })
                 }
             }
             if (rows == null) {
@@ -151,7 +168,10 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
             }
             groups.forEach { (month, group) ->
                 val (list, days) = group
-                stickyHeader(key = "m-$month") { MonthHeader(month, list, c.toneTxn) }
+                stickyHeader(key = "m-$month") {
+                    val all = list.all { it.id in chosen }
+                    MonthHeader(month, list, c.toneTxn, if (!selecting) null else ({ chosen = if (all) chosen - list.map { it.id }.toSet() else chosen + list.map { it.id } }), all)
+                }
                 // One card per day, rows inside it: dense enough to scan, with the date said once.
                 // The month is the bank's (Indian) month and the day is the phone's: away from India one local day can sit in two
                 // months, so the key carries both. Without the month, two items shared a key and the list crashed.
@@ -161,11 +181,20 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                         T(when (age) { 0L -> "Today"; 1L -> "Yesterday"; else -> Dates.longDate(rows.first().postedAt).substringBeforeLast(" ") }, PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1, top = PbSpace.s1))
                     }
                     item(key = "dc-$month-$day") {
-                        Card(padded = false) { rows.forEachIndexed { i, r -> if (i > 0) Rule(); TxnRowItem(r, onClick = { openTxn(r.id) }, counterpart = pairs[r.id]) } }
+                        Card(padded = false) {
+                            rows.forEachIndexed { i, r ->
+                                if (i > 0) Rule()
+                                TxnRowItem(r, onClick = { if (selecting) chosen = if (r.id in chosen) chosen - r.id else chosen + r.id else openTxn(r.id) }, counterpart = pairs[r.id],
+                                    tags = extras[r.id]?.tags.orEmpty(), selected = if (selecting) r.id in chosen else null,
+                                    onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); chosen = if (r.id in chosen) chosen - r.id else chosen + r.id })
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+    if (selecting) SelectionBar(chosen, rows.orEmpty(), extras, Modifier.align(Alignment.BottomCenter), onTag = { tagSheet = true }, onUntag = { tagSheet = false }, onClose = { chosen = emptySet() })
     }
 }
 
@@ -174,7 +203,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
  * header's own position, so it hides the cards under it without showing as a band.
  */
 @Composable
-private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color) {
+private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color, selectAll: (() -> Unit)? = null, allChosen: Boolean = false) {
     val c = LocalPb.current
     var top by remember { mutableFloatStateOf(0f) }
     Column(
@@ -190,6 +219,10 @@ private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
             // The month is measured first and never cut short; at a large text size the count gives way instead.
             T(Dates.monthYear(month), PbType.bodyStrong, modifier = Modifier.padding(end = PbSpace.s2), maxLines = 1)
+            if (selectAll != null) {
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                QuietButton(if (allChosen) "Clear month" else "Select all ${list.size}", selectAll)
+            } else
             T("${list.size} transaction${if (list.size == 1) "" else "s"}${if (list.all { it.inStatement }) " · in statement" else ""}",
                 PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.End), c.inkMuted, Modifier.weight(1f), maxLines = 1)
         }
@@ -233,7 +266,8 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mo
 @Composable
 private fun FilterSheet(
     rows: List<TxnRow>, show: LedgerFilter, direction: Direction, span: Span, accounts: Set<String>, categories: Set<String>, text: String, band: Band,
-    onApply: (LedgerFilter, Direction, Span, Set<String>, Set<String>, Band) -> Unit, onDismiss: () -> Unit,
+    allTags: List<String>, tags: Set<String>, extras: Map<Long, TxnExtras.Extra>,
+    onApply: (LedgerFilter, Direction, Span, Set<String>, Set<String>, Band, Set<String>) -> Unit, onDismiss: () -> Unit,
 ) {
     val c = LocalPb.current
     val allAccounts = remember(rows) { rows.map { it.accountLabel }.distinct().sorted() }
@@ -244,10 +278,11 @@ private fun FilterSheet(
     var dAcc by remember { mutableStateOf(accounts) }
     var dCat by remember { mutableStateOf(categories) }
     var dBand by remember { mutableStateOf(band) }
+    var dTags by remember { mutableStateOf(tags) }
     val now = remember { Dates.currentMonth() }
     val months = dSpan.monthKeys(now)
-    val draft = LedgerQuery(text, dShow, dDir, dAcc, dCat, months, dBand)
-    val hits = remember(rows, draft) { rows.filter(draft::matches) }
+    val draft = LedgerQuery(text, dShow, dDir, dAcc, dCat, months, dBand, dTags)
+    val hits = remember(rows, draft, extras) { rows.filter { r -> val x = extras[r.id]; draft.matches(r, x?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty(), x?.tags.orEmpty()) } }
 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s5).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
@@ -304,9 +339,83 @@ private fun FilterSheet(
                     allCategories.forEach { k -> ChoiceChip(k, k in dCat, { dCat = if (k in dCat) dCat - k else dCat + k }) }
                 }
             }
+            if (allTags.isNotEmpty()) {
+                Rule(); T("Tag", PbType.bodyStrong)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    allTags.forEach { t -> val k = t.lowercase(); ChoiceChip(t, k in dTags, { dTags = if (k in dTags) dTags - k else dTags + k }) }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                QuietButton("Reset", { dShow = LedgerFilter.All; dDir = Direction.Any; dSpan = Span.All; dAcc = emptySet(); dCat = emptySet(); dBand = Band.Any })
-                PrimaryButton("Show ${hits.size} transaction${if (hits.size == 1) "" else "s"}", { onApply(dShow, dDir, dSpan, dAcc, dCat, dBand); onDismiss() }, Modifier.weight(1f))
+                QuietButton("Reset", { dShow = LedgerFilter.All; dDir = Direction.Any; dSpan = Span.All; dAcc = emptySet(); dCat = emptySet(); dBand = Band.Any; dTags = emptySet() })
+                PrimaryButton("Show ${hits.size} transaction${if (hits.size == 1) "" else "s"}", { onApply(dShow, dDir, dSpan, dAcc, dCat, dBand, dTags); onDismiss() }, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * While rows are chosen: how many and what they come to, and what can be done to all of them. Floats above the tab bar, clear of it,
+ * and is read out as one group. Rows the ledger does not count are in the count but not in the money.
+ */
+@Composable
+private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, modifier: Modifier, onTag: () -> Unit, onUntag: () -> Unit, onClose: () -> Unit) {
+    val c = LocalPb.current
+    val picked = remember(chosen, rows) { rows.filter { it.id in chosen } }
+    val out = picked.filter { !it.excluded && it.amountMinor < 0 }.sumOf { -it.amountMinor }
+    val inn = picked.filter { !it.excluded && it.amountMinor > 0 }.sumOf { it.amountMinor }
+    val anyTagged = picked.any { p -> extras[p.id]?.tags.orEmpty().any { it != TxnExtras.BOOKMARK } }
+    Row(
+        modifier.padding(horizontal = PbSpace.s4).padding(bottom = 92.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+            .widthIn(max = 560.dp).fillMaxWidth()
+            .then(if (c.barShadow.alpha > 0f) Modifier.shadow(16.dp, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg), ambientColor = c.barShadow, spotColor = c.barShadow) else Modifier)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.bar).padding(start = PbSpace.s1, end = PbSpace.s2, top = PbSpace.s1, bottom = PbSpace.s1),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.IconButton(onClick = onClose, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Stop choosing" }) { LineIcon(Glyph.Close, c.inkMuted, 20.dp) }
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+            T("${chosen.size} chosen", PbType.bodyStrong, maxLines = 1)
+            T(listOfNotNull(if (out > 0) Money.plain(out) + " out" else null, if (inn > 0) Money.plain(inn) + " in" else null).joinToString(" · ").ifEmpty { "Nothing counted" }, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+        }
+        if (anyTagged) QuietButton("Remove tag", onUntag)
+        androidx.compose.material3.Button(onClick = onTag, shape = androidx.compose.foundation.shape.CircleShape,
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg)) { androidx.compose.material3.Text("Tag", style = PbType.control) }
+    }
+}
+
+/** Puts a tag on every chosen row ([adding]), picked from those in use or typed new; or takes one of theirs off them all. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>, tagNames: List<String>, onDone: (Boolean) -> Unit) {
+    val c = LocalPb.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var draft by remember { mutableStateOf("") }
+    fun apply(tag: String) {
+        val n = TxnExtras.tagAll(context, chosen, tag, add = adding)
+        android.widget.Toast.makeText(context, (if (adding) "Tagged " else "Took $tag off ") + "$n transaction${if (n == 1) "" else "s"}" + (if (adding) " $tag" else "") + ".", android.widget.Toast.LENGTH_SHORT).show()
+        onDone(true)
+    }
+    // To take off: the tags the chosen rows carry, each with how many of them carry it.
+    val carried = remember(chosen, extras) { chosen.flatMap { id -> extras[id]?.tags.orEmpty().filter { it != TxnExtras.BOOKMARK } }.groupBy { it.lowercase() }.map { (_, v) -> v.first() to v.size }.sortedByDescending { it.second } }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            T(if (adding) "Tag ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}" else "Take a tag off", PbType.section)
+            if (adding) {
+                if (tagNames.isNotEmpty()) {
+                    T("Tap a tag to put it on all of them.", PbType.caption, c.inkMuted)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                        tagNames.take(16).forEach { t -> Chip(t, onClick = { apply(t) }) }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    EntryField(draft, { draft = it.take(24) }, "New tag, such as Office travel", Modifier.weight(1f).keepInViewWhileTyping())
+                    QuietButton("Add", { apply(draft) }, enabled = TxnExtras.tag(draft).isNotEmpty())
+                }
+            } else {
+                T("Tap a tag to take it off every chosen transaction that has it. The transactions themselves are not changed.", PbType.caption, c.inkMuted)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    carried.forEach { (t, n) -> Chip("$t · $n", onClick = { apply(t) }) }
+                }
             }
         }
     }

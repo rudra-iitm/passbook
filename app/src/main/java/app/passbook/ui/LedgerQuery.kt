@@ -37,16 +37,19 @@ data class LedgerQuery(
     val categories: Set<String> = emptySet(),   // category names, or UNCATEGORISED
     val months: Set<String>? = null,            // yyyy-MM keys; null = any
     val band: Band = Band.Any,
+    /** Tag names in lower case; a row must carry at least one. Empty: any row, tagged or not. */
+    val tags: Set<String> = emptySet(),
 ) {
     /** How many filters are set, not counting the search text. Shown on the filter button. */
-    val active: Int get() = (if (show != LedgerFilter.All) 1 else 0) + (if (direction != Direction.Any) 1 else 0) + (if (accounts.isNotEmpty()) 1 else 0) + (if (categories.isNotEmpty()) 1 else 0) + (if (band != Band.Any) 1 else 0) + (if (months != null) 1 else 0)
+    val active: Int get() = (if (show != LedgerFilter.All) 1 else 0) + (if (direction != Direction.Any) 1 else 0) + (if (accounts.isNotEmpty()) 1 else 0) + (if (categories.isNotEmpty()) 1 else 0) + (if (band != Band.Any) 1 else 0) + (if (months != null) 1 else 0) + (if (tags.isNotEmpty()) 1 else 0)
     val narrowed: Boolean get() = active > 0 || text.isNotBlank()
 
     /** The search words, split once per query rather than once per row. */
     private val words: List<String> = text.trim().lowercase().split(whitespace).filter { it.isNotEmpty() }.map { it.replace(",", "").removePrefix("₹") }
 
-    /** [yours]: the owner's own note and tags for this transaction, which the search also looks in. */
-    fun matches(r: TxnRow, yours: String = ""): Boolean {
+    /** [yours]: the owner's own note and tags for this transaction, which the search also looks in. [rowTags]: its tags, for [tags]. */
+    fun matches(r: TxnRow, yours: String = "", rowTags: List<String> = emptyList()): Boolean {
+        if (tags.isNotEmpty() && rowTags.none { it.lowercase() in tags }) return false
         when (show) {
             LedgerFilter.All -> {}
             LedgerFilter.Attention -> if (!r.needsAttention) return false

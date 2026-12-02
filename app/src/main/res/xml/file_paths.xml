@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the documents folder can be handed to a viewer app, one file at a time, read-only. -->
+<!-- Only the documents folder can be handed to a viewer app, one file at a time, read-only; and a spreadsheet the owner shares
+     from a tag's page, written to the cache and replaced each time. -->
 <paths>
     <files-path name="documents" path="documents/" />
+    <cache-path name="shared" path="shared/" />
 </paths>

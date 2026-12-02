@@ -115,6 +115,8 @@ fun HomeScreen(
     val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val now = remember { Dates.currentMonth() }
     val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
+    val pinnedTag by TagStore.pinned.collectAsStateWithLifecycle()
+    val tagExtras by TxnExtras.all.collectAsStateWithLifecycle()
     lastHomeRows = allRows
     // A month with nothing in it yet (the 1st, before any payment) would fill Home with large zeros, so Home then opens on last
     // month. Once the owner picks a period, their choice stands.
@@ -337,6 +339,10 @@ fun HomeScreen(
                 } else T(period.span(now), PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
             }
         } }
+        // One tag the owner pinned from its page, under the month's spending: a line, not another chart.
+        pinnedTag?.let { tag -> if (accounts.isNotEmpty()) item(key = "pinned-tag") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            PinnedTag(tag, allRows, accounts, tagExtras) { open("tag/" + android.net.Uri.encode(tag)) }
+        } } }
         if (attention > 0) item(key = "rows") {
             Card(padded = false) {
                 ListRow("To review", caption = "Transactions with no category or no payee", onClick = openLedger, trailing = { T(attention.toString(), PbType.bodyStrong, c.inkMuted) })
@@ -573,5 +579,27 @@ fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, catego
             }
         }
         items(rows, key = { "t-${it.id}" }) { r -> TxnCard(r, onClick = { openTxn(r.id) }) }
+    }
+}
+
+/** Home's line for the tag pinned from its page: what it came to this month and in how many payments, as the tag's page counts them. */
+@Composable
+private fun PinnedTag(tag: String, rows: List<TxnRow>, accounts: List<Account>, extras: Map<Long, TxnExtras.Extra>, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val today = remember { MoneyTime.today() }
+    val f = remember(tag, rows, accounts, extras) {
+        val i = app.passbook.data.TagAnalysis.input(rows, Tags.byId(extras), tag, Tags.outOfSpend(accounts))
+        app.passbook.data.TagAnalysis.figures(i.rows, app.passbook.data.TagAnalysis.range(app.passbook.data.TagAnalysis.Period.ThisMonth, today))
+    }
+    Card(onClick = onClick, padded = false) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tagHue(tag)))
+            Column(Modifier.weight(1f)) {
+                T(tag, PbType.bodyStrong, maxLines = 1)
+                T("This month · ${f.payments} payment${if (f.payments == 1) "" else "s"}", PbType.caption, c.inkMuted, maxLines = 1)
+            }
+            Amount(f.spentMinor, PbType.rowAmount, showPaise = false)
+            LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+        }
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -396,11 +397,16 @@ fun InfoButton(title: String, lines: List<String>, modifier: Modifier = Modifier
 @Composable
 fun ValueRow(
     title: String, subtitle: String?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, subtitleColor: Color? = null,
-    leading: (@Composable () -> Unit)? = null, trailing: @Composable () -> Unit = {},
+    leading: (@Composable () -> Unit)? = null, onLongClick: (() -> Unit)? = null, below: (@Composable () -> Unit)? = null, trailing: @Composable () -> Unit = {},
 ) {
     val c = LocalPb.current
+    val press = when {
+        onLongClick != null && onClick != null -> Modifier.combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
+        onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
+        else -> Modifier
+    }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 68.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(horizontal = PbSpace.s4, vertical = 10.dp),
+        modifier.fillMaxWidth().heightIn(min = 68.dp).then(press).padding(horizontal = PbSpace.s4, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
     ) {
         if (leading != null) leading()
@@ -408,6 +414,7 @@ fun ValueRow(
             // Two lines each: at large text sizes a single line cuts fund names and the account a payment came from.
             T(title, PbType.bodyStrong.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
             if (subtitle != null) T(subtitle, PbType.caption, subtitleColor ?: c.inkMuted, maxLines = 2)
+            if (below != null) below()
         }
         trailing()
     }

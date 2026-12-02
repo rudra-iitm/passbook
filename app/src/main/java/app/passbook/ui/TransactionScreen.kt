@@ -36,7 +36,7 @@ import app.passbook.data.TxnRow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCategory: (TxnRow, Long) -> Unit, onEdit: (Long) -> Unit = {}) {
+fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCategory: (TxnRow, Long) -> Unit, onEdit: (Long) -> Unit = {}, open: (String) -> Unit = {}) {
     val c = LocalPb.current
     val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(TxnPeek.row?.takeIf { it.id == id })
     val records by androidx.compose.runtime.remember(dao, id) { dao.records(id) }.collectAsStateWithLifecycle(emptyList())
@@ -156,7 +156,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 QuietButton("Undo", { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null })
             }
         }
-        item(key = "yours") { TxnNotes(t, tagNames) }
+        item(key = "yours") { TxnNotes(t, tagNames, dao, open) }
         if (records.isNotEmpty()) section("Record")
         if (records.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -309,7 +309,7 @@ private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, forAll: Bo
 
 /** What the owner adds to a transaction: a note, tags to find it by, and a share someone else owes. Saved as it is typed. */
 @Composable
-private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>) {
+private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>, dao: PassbookDao? = null, openPage: (String) -> Unit = {}) {
     val c = LocalPb.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
@@ -322,11 +322,11 @@ private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>) {
     Card {
         // Tags are always in reach; the note and a share someone owes open on request.
         Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            if (!open) { TagChips(t, suggestions)
+            if (!open) { TagChips(t, suggestions, dao, openPage)
                 // A text button keeps room around its words for touch; pulled back by that much, the words line up with "Tags" above.
                 QuietButton("Add a note or someone's share", { open = true }, Modifier.offset(x = (-12).dp)); return@Card }
             EntryField(note, { note = it.take(200); save() }, "Note")
-            TagChips(t, suggestions)
+            TagChips(t, suggestions, dao, openPage)
             Rule()
             if (t.amountMinor < 0) {
                 Rule()
