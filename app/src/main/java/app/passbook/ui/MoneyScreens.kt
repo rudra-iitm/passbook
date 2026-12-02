@@ -72,12 +72,47 @@ object TxnExtras {
         val x = all.value[id] ?: Extra()
         set(context, id, x.copy(tags = if (x.tags.any { it.equals(t, true) }) x.tags.filterNot { it.equals(t, true) } else (x.tags + t).take(8)))
     }
-    /** Gives every transaction tagged [old] the tag [new] instead; an empty [new] removes the tag everywhere. */
-    fun rename(context: Context, old: String, new: String) {
+
+    /**
+     * What changes when [name] is put on ([add]) or taken off every one of [ids]: only the entries that change. A transaction that has it
+     * already keeps its spelling; one with eight tags already is left as it is. Pure, so it is tested.
+     */
+    internal fun tagged(current: Map<Long, Extra>, ids: Collection<Long>, name: String, add: Boolean): Map<Long, Extra> {
+        val t = tag(name); if (t.isEmpty()) return emptyMap()
+        return ids.distinct().mapNotNull { id ->
+            val x = current[id] ?: Extra()
+            val has = x.tags.any { it.equals(t, true) }
+            when {
+                add && !has && x.tags.size < 8 -> id to x.copy(tags = x.tags + t)
+                !add && has -> id to x.copy(tags = x.tags.filterNot { it.equals(t, true) })
+                else -> null
+            }
+        }.toMap()
+    }
+
+    /** Puts [name] on, or takes it off, many transactions at once, in one write. Returns how many changed. */
+    fun tagAll(context: Context, ids: Collection<Long>, name: String, add: Boolean): Int = tagged(all.value, ids, name, add).also { write(context, it) }.size
+
+    /**
+     * Every transaction tagged [old] given [new] instead; an empty [new] takes the tag off. When [new] is a tag already in use this is a
+     * merge: a transaction carrying both keeps one. Only the entries that change. Pure.
+     */
+    internal fun renamed(current: Map<Long, Extra>, old: String, new: String): Map<Long, Extra> {
         val to = tag(new)
-        all.value.filter { (_, x) -> x.tags.any { it.equals(old, true) } }.forEach { (id, x) ->
-            set(context, id, x.copy(tags = (x.tags.filterNot { it.equals(old, true) } + listOfNotNull(to.takeIf { it.isNotEmpty() })).distinctBy { it.lowercase() }))
+        return current.filter { (_, x) -> x.tags.any { it.equals(old, true) } }.mapValues { (_, x) ->
+            val rest = x.tags.filterNot { it.equals(old, true) }
+            x.copy(tags = if (to.isEmpty()) rest else (rest + to).distinctBy { it.lowercase() })
         }
+    }
+
+    /** Gives every transaction tagged [old] the tag [new] instead; an empty [new] removes the tag everywhere. One write, however many. */
+    fun rename(context: Context, old: String, new: String) = write(context, renamed(all.value, old, new))
+
+    private fun write(context: Context, changes: Map<Long, Extra>) {
+        if (changes.isEmpty()) return
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        changes.forEach { (id, x) -> if (x.empty) e.remove(id.toString()) else e.putString(id.toString(), encode(x)) }
+        e.apply(); all.value = all.value.toMutableMap().apply { changes.forEach { (id, x) -> if (x.empty) remove(id) else put(id, x) } }
     }
 
     fun load(context: Context) {

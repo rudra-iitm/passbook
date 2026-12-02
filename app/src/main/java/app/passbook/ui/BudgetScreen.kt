@@ -37,7 +37,9 @@ object BudgetStore {
     val limits = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     fun load(context: Context) {
-        limits.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
+        val all = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+        TagStore.load(all)   // a tag's limit and Home's pinned tag are kept in the same file; never a category's limit
+        limits.value = all.filterKeys { !TagStore.ours(it) }.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
     }
     /** A null or zero [minor] removes the limit. */
     fun set(context: Context, key: String, minor: Long?) {
