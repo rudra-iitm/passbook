@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -111,6 +112,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -211,6 +213,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     var routineDraft by remember { mutableStateOf<app.passbook.data.Routines.Routine?>(null) }
     var sheetRows by remember { mutableStateOf<List<TxnRow>?>(null) }
     val list = rememberLazyListState()
+    // The conversation's tallest visible height so far: with the keyboard down, so a question keeps its place when the keyboard goes.
+    var viewportPx by remember { mutableIntStateOf(0) }
 
     fun update(id: Int, f: (Turn) -> Turn) { val i = turns.indexOfFirst { it.id == id }; if (i >= 0) turns[i] = f(turns[i]) }
 
@@ -259,7 +263,9 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     LaunchedEffect(turns.size) {
         val last = turns.lastOrNull() ?: return@LaunchedEffect
         val index = 2 * (turns.size - 1)   // each turn is two items: its question, then its answer
-        if (last.thinking) { if (reduced) list.scrollToItem(index) else list.animateScrollToItem(index) }
+        if (!last.thinking) return@LaunchedEffect
+        snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > index + 1 }
+        if (reduced) list.scrollToItem(index) else list.animateScrollToItem(index)
     }
     // The keyboard coming up keeps the newest part of the conversation in view, as it was before.
     val density = LocalDensity.current
@@ -267,8 +273,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     LaunchedEffect(Unit) {
         var atEnd = true; var lastIme = -1
         snapshotFlow { ime.getBottom(density) to list.canScrollForward }.collect { (b, canMore) ->
-            // Only the keyboard moving brings the end back into view; an answer growing, or the owner scrolling, never does.
-            if (b != lastIme && lastIme >= 0) { if (atEnd && canMore && turns.isNotEmpty()) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), 100_000) }
+            // Only the keyboard rising brings the end back into view; an answer growing, or the owner scrolling, never does.
+            if (b != lastIme && lastIme >= 0) { if (b > lastIme && atEnd && canMore && turns.isNotEmpty()) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), 100_000) }
             else atEnd = !canMore
             lastIme = b
         }
@@ -286,15 +292,17 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
                 }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "New chat" }) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
                 androidx.compose.material3.IconButton(onClick = { settings = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "How questions are read" }) { LineIcon(Glyph.Gear, c.inkMuted, 22.dp) }
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally), state = list,
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).onSizeChanged { viewportPx = maxOf(viewportPx, it.height) }, state = list,
                 contentPadding = PaddingValues(top = PbSpace.s2, bottom = PbSpace.s5), verticalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
                 if (turns.isEmpty()) item(key = "opening") {
                     Opening(ledger, ownerName(), AskPrivacy.line(cloudOn && hasKey, onDevice), ::ask)
                 }
+                // The newest answer is at least a screen tall less its question, so the question can sit at the top while it unfolds.
+                val viewport = with(density) { viewportPx.toDp() }
                 turns.forEach { t ->
                     item(key = "q-${t.id}") { Bubble(t.question, Modifier.padding(horizontal = PbSpace.s4).then(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null))) }
                     item(key = "a-${t.id}") {
-                        Box(Modifier.padding(horizontal = PbSpace.s4).then(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null))) {
+                        Box(Modifier.padding(horizontal = PbSpace.s4).then(if (t === turns.last() && viewport > 0.dp) Modifier.heightIn(min = (viewport - 160.dp).coerceAtLeast(0.dp)) else Modifier).then(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null))) {
                             AnswerArea(t, acts, reduced, saveRoutine = { routineDraft = it }, again = { ask(t.question) },
                                 share = { body -> context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, body), "Share answer")) })
                         }

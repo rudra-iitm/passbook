@@ -90,6 +90,11 @@ class PresentTest {
         assertNull(Present.chart(f.answer(AskQuery(Intent.List, Measure.Spending, thisMonth)), l))
     }
 
+    @Test fun aMonthOnlyDaysOldGetsNoBuildUpLine() {
+        val early = Ledger(f.rows, f.accounts, LocalDate.of(2026, 11, 2), f.zone, f.tags)
+        assertNull(Present.chart(f.answer(spentThisMonth, early), early))
+    }
+
     @Test fun everyChartHasWordsForAScreenReader() {
         val a = f.answer(AskQuery(Intent.Trend, Measure.Spending, Period.LastMonths(3)))
         val alt = Present.alt(Present.chart(a, l)!!, a)

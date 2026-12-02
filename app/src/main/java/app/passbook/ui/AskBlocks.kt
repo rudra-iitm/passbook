@@ -166,7 +166,7 @@ private fun MonthBars(ch: AskChart.Months, alt: String, act: AskActions) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = PbSpace.s1), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ch.bars.forEach { b -> T(b.label, PbType.label, if (b.partial) c.accent else c.inkMuted, Modifier.weight(1f).padding(horizontal = 1.dp), maxLines = 1) }
+            ch.bars.forEach { b -> T(b.label, PbType.label.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), if (b.partial) c.accent else c.inkMuted, Modifier.weight(1f).padding(horizontal = 1.dp), maxLines = 1) }
         }
         if (ch.bars.any { it.partial }) T("The last month is not over yet", PbType.caption, c.inkFaint, Modifier.padding(top = PbSpace.s1))
     }
@@ -182,7 +182,7 @@ private fun VersusBars(ch: AskChart.Versus, alt: String, open: () -> Unit) {
             listOf(ch.a to c.accent, ch.b to c.ink.copy(alpha = 0.45f)).forEach { (s, fill) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                     Amount(s.minor, PbType.figure, showPaise = false)
-                    Box(Modifier.padding(top = PbSpace.s1).fillMaxWidth(0.62f).height(6.dp + 100.dp * (abs(s.minor) / peak)).clip(RoundedCornerShape(topStart = PbRadius.sm, topEnd = PbRadius.sm, bottomStart = 3.dp, bottomEnd = 3.dp)).background(fill))
+                    Box(Modifier.padding(top = PbSpace.s1).fillMaxWidth(0.46f).height(6.dp + 100.dp * (abs(s.minor) / peak)).clip(RoundedCornerShape(topStart = PbRadius.sm, topEnd = PbRadius.sm, bottomStart = 3.dp, bottomEnd = 3.dp)).background(fill))
                 }
             }
         }
@@ -204,7 +204,6 @@ private fun VersusBars(ch: AskChart.Versus, alt: String, open: () -> Unit) {
 @Composable
 private fun RankedBars(ch: AskChart.Ranked, act: AskActions) {
     val c = LocalPb.current
-    val hues = PbData.hues(c)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         ch.bars.forEachIndexed { i, b ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(PbRadius.md))
@@ -218,7 +217,7 @@ private fun RankedBars(ch: AskChart.Ranked, act: AskActions) {
                         Amount(b.minor, PbType.rowAmount, showPaise = b.minor % 100 != 0L, modifier = Modifier.padding(start = PbSpace.s2))
                     }
                     // The share bar, drawn as Home draws its category bar: a rounded fill on a faint track.
-                    val hue = if (b.logo) c.accent else hues[i % hues.size]
+                    val hue = if (b.logo) c.accent else PbData.hueFor(b.label, c)
                     Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(c.surfaceRaised)) {
                         Box(Modifier.fillMaxWidth(b.fraction.coerceIn(0.02f, 1f)).height(5.dp).clip(CircleShape).background(hue))
                     }
