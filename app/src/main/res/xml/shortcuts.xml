@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the launcher icon: "Ask Passbook" opens the app on Ask, over Home. Only the page is named; nothing is asked. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="ask" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_ask" android:shortcutLongLabel="@string/shortcut_ask">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.passbook" android:targetClass="app.passbook.MainActivity">
+            <extra android:name="open" android:value="ask" />
+        </intent>
+    </shortcut>
+</shortcuts>

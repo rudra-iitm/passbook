@@ -62,11 +62,15 @@ fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
     }
     val found = results?.second
 
-    Screen(c.toneTxn, "Search", root = false, onBack = onBack) {
-        item(key = "modes") { SearchAskModes { open(askRoute(text)) } }
-        item(key = "field") { SearchField(text, { text = it }) }
-        if (text.isBlank()) { item(key = "hint") { T("Search payees, amounts, categories, your notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
-        if (app.passbook.ask.AskEntry.looksLikeQuestion(text, app.passbook.data.MoneyTime.today())) item(key = "ask") { AskThisRow(text) { open(askRoute(text)) } }
+    // One field for both: typing searches as before, and once it reads like a question the first row offers to ask it. The keyboard's
+    // search key asks only what reads as a question; anything else stays a search.
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Screen(c.toneTxn, "Ask or search", root = false, onBack = onBack) {
+        item(key = "field") { SearchField(text, { text = it }, placeholder = "Ask a question or search", description = "Ask or search", focus = focus,
+            onSearch = { if (app.passbook.ask.AskEntry.looksLikeQuestion(text, app.passbook.data.MoneyTime.today())) open(askRoute(text)) }) }
+        if (text.isBlank()) { item(key = "hint") { T("Ask about your money in your own words, or search payees, amounts, categories, your notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
+        if (app.passbook.ask.AskEntry.offerAsk(text)) item(key = "ask") { AskThisRow(text) { open(askRoute(text)) } }
         if (found == null) return@Screen
         if (found.empty) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }
         if (found.tags.isNotEmpty()) {

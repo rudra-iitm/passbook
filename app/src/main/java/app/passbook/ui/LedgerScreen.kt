@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import androidx.compose.ui.focus.focusRequester
+
 import app.passbook.data.MoneyTime
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -209,17 +211,19 @@ private fun MonthHeaderSkeleton() {
 
 /** The search box: a pill with a magnifier, the text, and a clear button once there is something to clear. */
 @Composable
-internal fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search payee, category, amount",
+    description: String = "Search transactions", onSearch: (() -> Unit)? = null, focus: androidx.compose.ui.focus.FocusRequester? = null) {
     val c = LocalPb.current
     Row(modifier.height(PbSpace.s8).clip(androidx.compose.foundation.shape.CircleShape).background(c.surfaceRaised).padding(start = PbSpace.s4, end = PbSpace.s1),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         LineIcon(Glyph.Search, c.inkMuted, 20.dp)
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) T("Search payee, category, amount", PbType.body, c.inkFaint, maxLines = 1)
+            if (value.isEmpty()) T(placeholder, PbType.body, c.inkFaint, maxLines = 1)
             androidx.compose.foundation.text.BasicTextField(value, onChange, singleLine = true, textStyle = PbType.body.copy(color = c.ink),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search transactions" })
+                keyboardActions = if (onSearch != null) androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }) else androidx.compose.foundation.text.KeyboardActions.Default,
+                modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = description })
         }
         if (value.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onChange("") }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Clear search" }) { LineIcon(Glyph.Close, c.inkMuted, 18.dp) }
     }

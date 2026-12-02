@@ -61,6 +61,8 @@ data class SourceChip(val label: String, val kind: SourceKind, val route: String
 data class FollowUp(val label: String, val question: String, val query: AskQuery)
 
 object Present {
+    /** Fewer days than this into a month and its build-up is not drawn. */
+    const val MIN_DAYS = 5
     fun blocks(a: Answer, ledger: Ledger, known: Rules.Known = Rules.Known()): List<Block> {
         val out = mutableListOf<Block>()
         out += Block.Headline(a.figure, a.sentence, a.heroLabel)
@@ -125,6 +127,8 @@ object Present {
         val zone = ledger.zone
         fun day(r: TxnRow) = Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
         val lastDay = if (YearMonth.from(ledger.today) == month) ledger.today.dayOfMonth else month.lengthOfMonth()
+        // A line needs days to be a line: in a month's first days the figure and its callout say it all.
+        if (lastDay < MIN_DAYS) return null
         // Each day's figure is the month's rows posted by then; a row posted before the month counts from its first day, one
         // posted after it (a refund that came later) only at its end, so the last point is the month's own total.
         fun build(rows: List<TxnRow>, m: YearMonth, upTo: Int): List<Long> {

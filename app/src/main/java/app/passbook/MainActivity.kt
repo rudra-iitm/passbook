@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger", "ask") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
                 }
                 if (shut) app.passbook.ui.LockCover(unlock)
                 }
@@ -359,7 +359,7 @@ fun AppRoot(
         val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
         androidx.compose.animation.SharedTransitionLayout {
         androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this, app.passbook.ui.LocalProfileNav provides profileNav) {
-        NavHost(nav, startDestination = start,
+        NavHost(nav, startDestination = if (start == "ask") Tab.Home.route else start,
             enterTransition = {
                 if (targetState.destination.route in tabs && initialState.destination.route in tabs) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
                 else androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.slideInHorizontally(slide) { it / 8 }
@@ -462,6 +462,8 @@ fun AppRoot(
         }
         }
         }
+        // The launcher's "Ask Passbook" shortcut opens Ask over Home, so going back lands on Home rather than leaving the app.
+        LaunchedEffect(Unit) { if (start == "ask") nav.navigate("ask") }
         if (Tab.entries.any { it.route == route }) {
             app.passbook.ui.BarScrim(Modifier.align(Alignment.BottomCenter))
             app.passbook.ui.SyncPill(pillShown && route != Tab.Sources.route, dao, onSync,
@@ -476,6 +478,7 @@ fun AppRoot(
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                onAsk = { go("ask") },
             )
         }
     }

@@ -59,6 +59,20 @@ object AskPipeline {
         emit(AskEvent.Finished(outcome, source, blocks(outcome, ledger, known)))
     }
 
+    /**
+     * A question that is already a query (a tapped chip, a row, a choice): nothing to read, so the first stage says so, and the rest
+     * run as for a typed question.
+     */
+    fun chosen(q: AskQuery, ledger: Ledger, known: Rules.Known = Rules.Known.of(ledger)): Flow<AskEvent> = flow {
+        emit(AskEvent.Stage(Step(StepKind.Read, READ, "Picked by a tap · nothing to read", live = false)))
+        match(q, ledger)?.let { emit(AskEvent.Stage(Step(StepKind.Match, MATCH, it, live = false))) }
+        emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), null, live = true)))
+        val outcome = Executor.run(q, ledger)
+        emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), "With the same rules as every page", live = false)))
+        check((outcome as? Outcome.Answered)?.answer)?.let { emit(AskEvent.Stage(Step(StepKind.Check, CHECK, it, live = false))) }
+        emit(AskEvent.Finished(outcome, Source.Rules, blocks(outcome, ledger, known)))
+    }
+
     /** The blocks of an outcome: an answer's own; for advice, its facts' only. */
     fun blocks(o: Outcome, ledger: Ledger, known: Rules.Known): List<Block> = when (o) {
         is Outcome.Answered -> Present.blocks(o.answer, ledger, known)
