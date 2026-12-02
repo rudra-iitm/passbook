@@ -12,6 +12,9 @@ import java.time.ZoneId
 /** One holding as the Investments page values it: a statement line at its live or entered price, or a fund bought by email. */
 data class HoldingLine(val name: String, val valueMinor: Long?, val investedMinor: Long?)
 
+/** One read statement of the account [accountId]: the days it covers, both included. */
+data class StatementSpan(val accountId: Long, val from: LocalDate, val to: LocalDate)
+
 /** What the Sources page says about one account's statements. */
 data class AccountCoverage(val account: Account, val result: Coverage.Result)
 
@@ -32,6 +35,8 @@ class Ledger(
     val coverage: List<AccountCoverage>? = null,
     /** The owner's routines by name, each with the rows it filed ([app.passbook.data.Routines.filedIds]). Never sent anywhere. */
     val routines: Map<String, Set<Long>> = emptyMap(),
+    /** Each read bank or card statement: whose it is and which days it covers. Used only to say where an answer's rows are confirmed. */
+    val statements: List<StatementSpan> = emptyList(),
     /**
      * The owner's titles ("what it was for"), by transaction id: searched by a question's words, never sent anywhere. Taken from what is
      * kept on the phone when the screen building this does not pass them.
@@ -54,6 +59,8 @@ class Ledger(
     fun topCategory(r: TxnRow): String = categories.rootName(r.categoryId, r.categoryName) ?: "Uncategorised"
     /** Only the rows that count ([app.passbook.data.counted]); a "Not counted" row is never added up here. */
     val rows: List<TxnRow> = rows.filter { !it.excluded }
+    /** The rows the ledger keeps but does not count. Never added up; an answer only says how many of them it left out. */
+    val notCounted: List<TxnRow> = rows.filter { it.excluded }
     private val outOfSpend: Set<Pair<String, String>> = accounts.filter { !it.countInSpend }.map { it.name to it.masked }.toSet()
     /** The account is one whose money counts towards spending and cash flow (Home's `a.countInSpend = 1`). */
     fun counts(r: TxnRow): Boolean = (r.accountName to r.masked) !in outOfSpend

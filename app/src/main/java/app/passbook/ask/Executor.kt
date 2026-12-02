@@ -104,6 +104,18 @@ object Executor {
         }
     }
 
+    /**
+     * The rows of [extra] the query would pick (period, filters and measure), as it picks from the ledger. Used to say how many
+     * "Not counted" rows an answer left out; nothing here is added up. Empty when the query's names do not resolve.
+     */
+    fun matching(q0: AskQuery, ledger: Ledger, extra: List<TxnRow>): List<TxnRow> {
+        if (extra.isEmpty()) return emptyList()
+        val q = q0.copy(period = q0.period ?: Periods.default(q0))
+        val r = (Resolver.resolve(q, ledger) { emptyList() } as? Resolver.Ok)?.r ?: return emptyList()
+        val c = Ctx(q, ledger, r)
+        return Measures.rows(q.measure, c.inSpan(c.filtered(extra)), ledger)
+    }
+
     private class Ctx(val q: AskQuery, val ledger: Ledger, val r: Resolver.Resolved) {
         val span: Periods.Span? = q.period?.let { Periods.resolve(it, ledger.today) }
         fun day(t: TxnRow): LocalDate = Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalDate()

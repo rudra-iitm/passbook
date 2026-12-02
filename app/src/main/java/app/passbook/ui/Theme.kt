@@ -24,6 +24,8 @@ data class PbColors(
      * both are clear; on paper a white card on an off-white page needs a hairline, and the bar a soft shadow over the cards.
      */
     val edge: Color = Color.Transparent, val barShadow: Color = Color.Transparent,
+    /** Ask Passbook's own glow: a dusk rose no tab uses, so the conversation reads as a place of its own. */
+    val toneAsk: Color = Color(0xFF4C1F3F),
 )
 
 val InkColors = PbColors(
@@ -46,7 +48,7 @@ val PaperColors = PbColors(
     stale = Color(0xFF8A5A00), staleSoft = Color(0xFFF8ECD2), scrim = Color(0x6616171C),
     toneNeutral = Color(0xFFDFE0DC), toneHome = Color(0xFFD6D8F6), toneTxn = Color(0xFFCFDCF3),
     toneInvest = Color(0xFFE3D3EE), toneSources = Color(0xFFCDE6E8), toneWarn = Color(0xFFF3E3C0),
-    edge = Color(0x17000000), barShadow = Color(0x33000000),
+    edge = Color(0x17000000), barShadow = Color(0x33000000), toneAsk = Color(0xFFEBD3E1),
 )
 
 /**

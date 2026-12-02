@@ -1,6 +1,7 @@
 package app.passbook.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -132,23 +133,26 @@ fun tabUnder(routes: List<String?>): Tab = routes.asReversed().firstNotNullOfOrN
  * the others stay as icons. Widths and fills move on springs, so a quick change of mind mid-animation is followed, not queued.
  */
 @Composable
-fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier, onAsk: (() -> Unit)? = null) {
     val c = LocalPb.current
     // On a narrow screen, or with very large text, four icons and a name do not fit side by side; there the bar is icons only,
-    // each still announced by name.
+    // each still announced by name. With Ask beside the bar, the name needs a wider phone.
     val config = androidx.compose.ui.platform.LocalConfiguration.current
-    val named = config.screenWidthDp >= 340 + ((config.fontScale - 1f).coerceAtLeast(0f) * 160).toInt()
+    val extra = ((config.fontScale - 1f).coerceAtLeast(0f) * if (onAsk != null) 200 else 160).toInt()
+    val named = config.screenWidthDp >= (if (onAsk != null) 392 else 340) + extra
     // With names shown, the bar keeps one width on every tab: the tab you are on takes what the three icons leave, so the bar does
     // not grow and shrink as you move between "Home" and "Transactions".
-    val pill = 56.dp; val gap = 2.dp; val inset = 6.dp
-    val barWidth = minOf(348.dp, (config.screenWidthDp - 32).dp)
+    val pill = if (onAsk != null) 52.dp else 56.dp; val gap = 2.dp; val inset = 6.dp
+    // Ask is a round button as tall as the bar, beside it; the two are one floating composition, centred together.
+    val askSize = PbSpace.s8 + inset * 2; val askGap = PbSpace.s2
+    val barWidth = if (onAsk != null) minOf(420.dp, (config.screenWidthDp - 24).dp) - askSize - askGap else minOf(348.dp, (config.screenWidthDp - 32).dp)
     val wide = barWidth - inset * 2 - pill * (Tab.entries.size - 1) - gap * (Tab.entries.size - 1)
+    val floating = Modifier.then(if (c.barShadow.alpha > 0f) Modifier.shadow(16.dp, CircleShape, ambientColor = c.barShadow, spotColor = c.barShadow) else Modifier)
+        .clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(if (c.edge.alpha > 0f) c.edge else c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(askGap)) {
     Row(
-        (if (named) modifier.width(barWidth) else modifier)
-            .then(if (c.barShadow.alpha > 0f) Modifier.shadow(16.dp, CircleShape, ambientColor = c.barShadow, spotColor = c.barShadow) else Modifier)
-            .clip(CircleShape).background(c.bar).drawBehind { drawRoundRect(if (c.edge.alpha > 0f) c.edge else c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
-            .padding(6.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        (if (named) Modifier.width(barWidth) else Modifier).then(floating).padding(inset).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         Tab.entries.forEach { tab ->
             val on = tab.route == current
@@ -161,7 +165,7 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
                     .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab, onClick = { onSelect(tab) })
                     .semantics { contentDescription = tab.label }
                     .then(if (named) Modifier.width(w) else Modifier.animateContentSizeSpring().widthIn(min = pill))
-                    .padding(horizontal = if (on && named) 18.dp else 16.dp),
+                    .padding(horizontal = if (on && named) (if (onAsk != null) 14.dp else 18.dp) else (pill - 24.dp) / 2),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -169,6 +173,19 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
                 if (on && named) T(tab.label, PbType.control, ink, Modifier.padding(start = PbSpace.s2), maxLines = 1)
             }
         }
+    }
+    if (onAsk != null) {
+        // Drawn as the bar is, holding a filled disc in the accent, as the bar holds the tab you are on: a question is one tap from any tab.
+        val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Box(
+            Modifier.size(askSize).pressScale(source, 0.94f).then(floating)
+                .clickable(interactionSource = source, indication = androidx.compose.material3.ripple(), role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
+                .semantics { contentDescription = "Ask Passbook" }.padding(inset),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.fillMaxSize().clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) { LineIcon(Glyph.Ask, c.onAccent, 22.dp) }
+        }
+    }
     }
 }
 

@@ -1,7 +1,13 @@
 package app.passbook.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,10 +15,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -23,12 +32,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,39 +49,58 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
 import app.passbook.ask.AccountCoverage
+import app.passbook.ask.AnswerText
+import app.passbook.ask.AskEvent
 import app.passbook.ask.AskFlow
+import app.passbook.ask.AskPipeline
+import app.passbook.ask.AskPrivacy
 import app.passbook.ask.AskQuery
 import app.passbook.ask.AskSettings
-import app.passbook.ask.Bar
+import app.passbook.ask.Block
 import app.passbook.ask.CloudQueryModel
-import app.passbook.ask.Executor
-import app.passbook.ask.Figure
 import app.passbook.ask.HoldingLine
 import app.passbook.ask.Interpreter
 import app.passbook.ask.Ledger
 import app.passbook.ask.NanoQueryModel
 import app.passbook.ask.Outcome
+import app.passbook.ask.Pace
+import app.passbook.ask.QueryJson
+import app.passbook.ask.QueryWords
 import app.passbook.ask.Rules
-import app.passbook.ask.Source
+import app.passbook.ask.StatementSpan
+import app.passbook.ask.Step
+import app.passbook.ask.StepKind
 import app.passbook.ask.Suggest
 import app.passbook.ask.Turn
 import app.passbook.data.Account
@@ -80,16 +109,20 @@ import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
 import java.time.LocalDate
-import kotlin.math.abs
 
-/** The conversation, kept in memory while the app runs and never written anywhere. Clear empties it. */
+/** The conversation, kept in memory while the app runs and never written anywhere. New chat empties it. */
 private object AskMemory {
     val turns = mutableStateListOf<Turn>()
     var next = 0
+    /** Answers already revealed once: scrolled back into view, they are simply there, without counting up again. */
+    val revealed = HashSet<Int>()
 }
 
 /** Each holding as the Investments page values it: statement lines at their live or entered price, else funds bought by email. */
@@ -104,9 +137,19 @@ internal fun askHoldings(held: List<app.passbook.statements.Holding>, heldDoc: a
     return app.passbook.prices.Valuation.portfolio(buys, prices, today).holdings.map { HoldingLine(it.scheme, it.valueMinor, it.investedMinor) }
 }
 
+/** Each read statement of each account, as the days it covers: what an answer's statement chips are made from. */
+internal fun askStatements(accounts: List<Account>, docs: List<app.passbook.statements.StatementDoc>): List<StatementSpan> = accounts.flatMap { a ->
+    Proof.docsFor(a, docs).filter { it.accountKind != app.passbook.statements.Statements.HOLDINGS }.mapNotNull { d ->
+        val from = d.periodFrom?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
+        val to = d.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
+        StatementSpan(a.id, from, to)
+    }
+}
+
 /**
  * Ask Passbook: questions about the owner's own money, answered on the phone from the ledger with the same rules as every other page.
- * Each answer shows its figure, what was counted, and the rows behind it.
+ * A calm opening page of questions this ledger can answer; then a conversation where each question is a small bubble and each answer
+ * is set out on the page block by block, with the real stages it went through, where its figures come from, and what to ask next.
  */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -116,9 +159,10 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     val host = context.applicationContext as PassbookApp
     val today = remember { MoneyTime.today() }
     val reduced = reducedMotion()
+    val haptic = LocalHapticFeedback.current
 
     // The same sources the other pages read.
-    val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
+    val rows by remember(dao) { dao.everyTxn() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<Account>?>(null)
     val billsDao = remember(host) { host.db.billsDao() }
     val bills by remember(billsDao) { billsDao.bills() }.collectAsStateWithLifecycle<List<app.passbook.bills.Bill>?>(null)
@@ -131,25 +175,31 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle<List<app.passbook.data.FundBuy>?>(null)
     val prices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle<List<app.passbook.prices.FundPrice>?>(null)
     val entered by HeldValues.all.collectAsStateWithLifecycle()
-    val netWorth = rememberNetWorth(dao, accounts.orEmpty(), rows.orEmpty())
+    val counted = remember(rows) { rows?.filter { !it.excluded } }
+    val netWorth = rememberNetWorth(dao, accounts.orEmpty(), counted.orEmpty())
     // The owner's routines, so a question can name one; matched here on the phone and never sent anywhere.
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context) } }
     val book by app.passbook.data.RoutineBook.state.collectAsStateWithLifecycle()
     val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book) {
-        val r = rows; val a = accounts
-        if (r == null || a == null) null else Ledger(r, a, today,
+        val r = counted; val a = accounts
+        // Every row kept goes in: the ledger counts only those that count, and an answer says how many "Not counted" ones it left out.
+        if (r == null || a == null) null else Ledger(rows!!, a, today,
             tags = extras.mapValues { it.value.tags }.filterValues { it.isNotEmpty() },
             bills = if (bills != null && outgoing != null) app.passbook.bills.BillsUi.build(bills!!, outgoing!!, today, MoneyTime.zone) else null,
             netWorth = netWorth.takeIf { it.ready },
             holdings = if (held != null && buys != null && prices != null) askHoldings(held!!, heldDoc, buys!!, prices!!, entered, today) else null,
-            coverage = Coverage.perAccount(a, r, docs)?.map { (acc, res) -> AccountCoverage(acc, res) }, routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r))
+            coverage = Coverage.perAccount(a, r, docs)?.map { (acc, res) -> AccountCoverage(acc, res) }, routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r),
+            statements = docs?.let { askStatements(a, it) }.orEmpty())
     }
+    val known = remember(ledger) { ledger?.let { Rules.Known.of(it) } }
 
     // How questions are read: the rules here, then on-device Gemini, then (only when switched on) Gemini cloud.
     LaunchedEffect(Unit) { AskSettings.load(context) }
     val cloudOn by AskSettings.cloud.collectAsStateWithLifecycle()
     var hasKey by remember { mutableStateOf(false) }
+    var onDevice by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { hasKey = withContext(Dispatchers.IO) { runCatching { app.passbook.ai.Secrets(context).geminiKey != null }.getOrDefault(false) } }
+    LaunchedEffect(Unit) { onDevice = withContext(Dispatchers.IO) { runCatching { NanoQueryModel().unavailable() == null }.getOrDefault(false) } }
     val interpreter = remember {
         Interpreter(listOf(NanoQueryModel(), CloudQueryModel({ runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull() }, { app.passbook.ai.Secrets(context).model }, { AskSettings.cloud.value })))
     }
@@ -159,72 +209,123 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     var job by remember { mutableStateOf<Job?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
     var settings by remember { mutableStateOf(false) }
+    var confirmNew by remember { mutableStateOf(false) }
     var routineDraft by remember { mutableStateOf<app.passbook.data.Routines.Routine?>(null) }
+    var sheetRows by remember { mutableStateOf<List<TxnRow>?>(null) }
     val list = rememberLazyListState()
+    // The conversation's tallest visible height so far: with the keyboard down, so a question keeps its place when the keyboard goes.
+    var viewportPx by remember { mutableIntStateOf(0) }
 
-    fun replace(t: Turn) { val i = turns.indexOfFirst { it.id == t.id }; if (i >= 0) turns[i] = t }
-    fun ask(question: String) {
-        val l = ledger ?: return
-        val q = question.trim(); if (q.isEmpty()) return
-        job?.cancel(); turns.removeAll { it.thinking }
-        val previous = AskFlow.lastQuery(turns)
-        val turn = Turn(AskMemory.next++, q, null)
+    fun update(id: Int, f: (Turn) -> Turn) { val i = turns.indexOfFirst { it.id == id }; if (i >= 0) turns[i] = f(turns[i]) }
+
+    /** Plays a question's stages onto its turn as they come, with the page's one short, capped pause between them. */
+    fun play(turn: Turn, events: Flow<AskEvent>) {
+        job?.cancel()
+        turns.indexOfFirst { it.thinking }.takeIf { it >= 0 }?.let { i -> turns[i] = turns[i].copy(outcome = Outcome.CantAnswer("Stopped.", emptyList(), "A newer question was asked.")) }
         turns += turn
+        val pace = Pace(reduced)
         job = scope.launch {
-            val r = withContext(Dispatchers.Default) { interpreter.interpret(q, previous, today, Rules.Known.of(l)) }
-            val o = withContext(Dispatchers.Default) { AskFlow.outcome(r, l, previous) }
-            replace(turn.copy(outcome = o, source = (r as? Interpreter.Read)?.source ?: (r as? Interpreter.Unsupported)?.source))
+            events.flowOn(Dispatchers.Default).collect { e ->
+                val w = pace.wait(System.currentTimeMillis()); if (w > 0) delay(w)
+                when (e) {
+                    is AskEvent.Stage -> update(turn.id) { t -> t.copy(steps = t.steps.filter { it.kind != e.step.kind } + e.step) }
+                    is AskEvent.Finished -> {
+                        update(turn.id) { t -> t.copy(outcome = e.outcome, source = e.source, blocks = e.blocks) }
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    }
+                }
+            }
         }
     }
-    /** A chip that is already a query: run at once, no reading needed. */
-    fun run(label: String, q: AskQuery) {
-        val l = ledger ?: return
-        job?.cancel(); turns.removeAll { it.thinking }
-        turns += Turn(AskMemory.next++, label, Executor.run(q, l), Source.Rules)
+    fun ask(question: String) {
+        val l = ledger ?: return; val k = known ?: return
+        val q = question.trim(); if (q.isEmpty()) return
+        val previous = AskFlow.lastQuery(turns.filter { !it.thinking })
+        play(Turn(AskMemory.next++, q, null), AskPipeline.run(q, previous, today, l, interpreter, k))
     }
-    fun send() { val q = text; text = ""; ask(q) }
+    /** A chip that is already a query: run at once, nothing to read. */
+    fun run(label: String, q: AskQuery) {
+        val l = ledger ?: return; val k = known ?: return
+        play(Turn(AskMemory.next++, label, null), AskPipeline.chosen(q, l, k))
+    }
+    fun send() { val q = text; if (q.isBlank() || ledger == null) return; text = ""; ask(q) }
+    fun stop() {
+        job?.cancel()
+        turns.indexOfFirst { it.thinking }.takeIf { it >= 0 }?.let { i -> turns[i] = turns[i].copy(outcome = Outcome.CantAnswer("Stopped.", emptyList(), "Nothing was worked out.")) }
+    }
+    val thinking = turns.any { it.thinking }
+    val acts = remember(ledger) { AskActions(run = { l, q -> run(l, q) }, ask = { ask(it) }, open = open, rows = { sheetRows = it }) }
 
-    // A question handed over from Search is asked once for this page, not again when the page is rebuilt (a theme change, a rotation) or after Clear.
+    // A question handed over from Search is asked once for this page, not again when the page is rebuilt (a theme change, a rotation) or after New chat.
     var handedOver by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(ledger != null) { if (ledger != null && initial.isNotBlank() && !handedOver) { handedOver = true; ask(initial) } }
-    LaunchedEffect(turns.size, turns.lastOrNull()?.outcome) {
-        if (turns.isNotEmpty()) { val last = list.layoutInfo.totalItemsCount - 1; if (last >= 0) { if (reduced) list.scrollToItem(last) else list.animateScrollToItem(last) } }
+    // A new question scrolls up to the top of the page, so its answer unfolds below it.
+    LaunchedEffect(turns.size) {
+        val last = turns.lastOrNull() ?: return@LaunchedEffect
+        val index = 2 * (turns.size - 1)   // each turn is two items: its question, then its answer
+        if (!last.thinking) return@LaunchedEffect
+        snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > index + 1 }
+        if (reduced) list.scrollToItem(index) else list.animateScrollToItem(index)
+    }
+    // The keyboard coming up keeps the newest part of the conversation in view, as it was before.
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    LaunchedEffect(Unit) {
+        var atEnd = true; var lastIme = -1
+        snapshotFlow { ime.getBottom(density) to list.canScrollForward }.collect { (b, canMore) ->
+            // Only the keyboard rising brings the end back into view; an answer growing, or the owner scrolling, never does.
+            if (b != lastIme && lastIme >= 0) { if (b > lastIme && atEnd && canMore && turns.isNotEmpty()) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), 100_000) }
+            else atEnd = !canMore
+            lastIme = b
+        }
     }
 
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(c.bg).backdrop(c.toneHome, c)) {
+    Box(Modifier.fillMaxSize().background(c.bg).backdrop(c.toneAsk, c)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            // Where every other page puts its back button and title (Screen's own padding), so moving to and from Ask nothing jumps.
-            Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s4).heightIn(min = PbSpace.s8),
+            // Where every other page puts its back button and title, so moving to and from Ask nothing jumps.
+            Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).padding(start = PbSpace.s4, end = PbSpace.s2, top = PbSpace.s4).heightIn(min = PbSpace.s8),
                 verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Back" }) { LineIcon(Glyph.Back, c.accent) }
                 T("Ask Passbook", PbType.title, modifier = Modifier.weight(1f).semantics { heading() }, maxLines = 1)
-                if (turns.isNotEmpty()) QuietButton("Clear", { job?.cancel(); turns.clear() })
+                if (turns.isNotEmpty()) androidx.compose.material3.IconButton(onClick = {
+                    if (turns.count { it.outcome is Outcome.Answered } >= 3) confirmNew = true else { job?.cancel(); turns.clear(); AskMemory.revealed.clear() }
+                }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "New chat" }) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
                 androidx.compose.material3.IconButton(onClick = { settings = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "How questions are read" }) { LineIcon(Glyph.Gear, c.inkMuted, 22.dp) }
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally), state = list,
-                contentPadding = PaddingValues(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s4), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                if (turns.isEmpty()) {
-                    item(key = "intro") {
-                        Column(Modifier.padding(top = PbSpace.s3, bottom = PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                            T("Ask about your own money", PbType.section, modifier = Modifier.semantics { heading() })
-                            T("Answers are worked out on this phone from your records, the same way every page counts them, and show what was counted.", PbType.body, c.inkMuted)
-                        }
-                    }
-                    item(key = "starters") {
-                        val l = ledger
-                        if (l == null) Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) { repeat(3) { Bone(220.dp, 36.dp, Modifier.clip(CircleShape)) } }
-                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                            Suggest.starters(l).forEach { s -> Chip(s, onClick = { ask(s) }) }
-                        }
-                    }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).onSizeChanged { viewportPx = maxOf(viewportPx, it.height) }, state = list,
+                contentPadding = PaddingValues(top = PbSpace.s2, bottom = PbSpace.s5), verticalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
+                if (turns.isEmpty()) item(key = "opening") {
+                    Opening(ledger, ownerName(), AskPrivacy.line(cloudOn && hasKey, onDevice), ::ask)
                 }
-                items(turns, key = { it.id }) { t ->
-                    Box(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
-                        TurnCard(t, ask = ::ask, run = ::run, open = open, cancel = { job?.cancel(); turns.removeAll { it.id == t.id } }, saveRoutine = { routineDraft = it })
+                // The newest answer is at least a screen tall less its question, so the question can sit at the top while it unfolds.
+                val viewport = with(density) { viewportPx.toDp() }
+                turns.forEach { t ->
+                    item(key = "q-${t.id}") { Bubble(t.question, Modifier.padding(horizontal = PbSpace.s4).then(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null))) }
+                    item(key = "a-${t.id}") {
+                        Box(Modifier.padding(horizontal = PbSpace.s4).then(if (t === turns.last() && viewport > 0.dp) Modifier.heightIn(min = (viewport - 160.dp).coerceAtLeast(0.dp)) else Modifier).then(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null))) {
+                            AnswerArea(t, acts, reduced, saveRoutine = { routineDraft = it }, again = { ask(t.question) },
+                                share = { body -> context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, body), "Share answer")) })
+                        }
                     }
                 }
             }
-            AskInput(text, { text = it }, ::send, enabled = ledger != null)
+            AskInput(text, { text = it }, ::send, ::stop, ready = ledger != null, thinking = thinking)
+        }
+    }
+
+    if (confirmNew) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmNew = false }, containerColor = c.surface,
+        title = { androidx.compose.material3.Text("Start a new chat?", style = PbType.section) },
+        text = { androidx.compose.material3.Text("This conversation is only kept while the app is open; it is cleared now and not saved anywhere.", style = PbType.body, color = c.inkMuted) },
+        confirmButton = { QuietButton("New chat", { confirmNew = false; job?.cancel(); turns.clear(); AskMemory.revealed.clear() }) },
+        dismissButton = { QuietButton("Keep it", { confirmNew = false }) })
+
+    // The rows behind an answer, all of them, each opening its transaction.
+    sheetRows?.let { all ->
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheetRows = null }, containerColor = c.surface, contentColor = c.ink) {
+            T(if (all.size == 1) "1 transaction" else "${all.size} transactions", PbType.section, modifier = Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s2))
+            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = PbSpace.s6)) {
+                items(all, key = { it.id }) { r -> TxnLine(r) { sheetRows = null; open("txn/${r.id}") } }
+            }
         }
     }
 
@@ -232,7 +333,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     routineDraft?.let { draft ->
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { routineDraft = null }, containerColor = c.surface, contentColor = c.ink,
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s4).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s4).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 T("A routine from this question", PbType.section, modifier = Modifier.padding(start = PbSpace.s1))
                 T("It files every payment that fits, to anyone. Change what you like; nothing is filed until you apply.", PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1))
                 RoutineForm(dao, draft, onDone = { routineDraft = null })
@@ -252,6 +353,271 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     }
 }
 
+@Composable
+private fun ownerName(): String = Profile.name.collectAsStateWithLifecycle().value.trim().substringBefore(' ')
+
+/** The opening page: a greeting, what this is for, cards of questions this ledger can answer, and where it all happens. */
+@Composable
+private fun Opening(ledger: Ledger?, name: String, privacy: String, ask: (String) -> Unit) {
+    val c = LocalPb.current
+    val hello = greeting(java.time.LocalTime.now().hour)
+    Column(Modifier.fillMaxWidth().padding(top = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+        Column(Modifier.padding(horizontal = PbSpace.s5).semantics(mergeDescendants = true) { heading() }) {
+            T(if (name.isEmpty()) hello else "$hello, $name", PbType.titleRoot, c.ink)
+            T("Ask about your money", PbType.titleRoot, c.inkFaint)
+        }
+        Spacer(Modifier.height(PbSpace.s6))
+        if (ledger == null) Row(Modifier.padding(horizontal = PbSpace.s4), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) { repeat(2) { Bone(172.dp, 112.dp, Modifier.clip(RoundedCornerShape(PbRadius.lg))) } }
+        else {
+            val cards = remember(ledger) { Suggest.cards(ledger) }
+            // Two rows that scroll sideways together, so six questions take one glance and no more of the page.
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PbSpace.s4), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                cards.chunked(2).forEachIndexed { col, pair ->
+                    Column(Modifier.width(176.dp), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                        pair.forEachIndexed { row, card -> SuggestionCard(card, cardHue(col * 2 + row, c)) { ask(card.question) } }
+                    }
+                }
+            }
+        }
+        Row(Modifier.padding(horizontal = PbSpace.s5).padding(top = PbSpace.s5), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            LineIcon(Glyph.Lock, c.inkFaint, 16.dp, Modifier.padding(top = 1.dp))
+            T(privacy, PbType.caption, c.inkMuted)
+        }
+    }
+}
+
+@Composable
+private fun SuggestionCard(card: Suggest.Card, hue: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val glyph = when (card.kind) {
+        Suggest.Kind.Category -> Glyph.Target; Suggest.Kind.Tag -> Glyph.Tag; Suggest.Kind.Payment -> Glyph.Receipt; Suggest.Kind.NetWorth -> Glyph.Wallet; Suggest.Kind.Bill -> Glyph.Calendar
+        Suggest.Kind.Routine -> Glyph.Clock; Suggest.Kind.Compare -> Glyph.Chart; Suggest.Kind.Trend -> Glyph.History; Suggest.Kind.Month -> Glyph.List
+    }
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Column(Modifier.fillMaxWidth().heightIn(min = 112.dp).pressScale(source).clip(RoundedCornerShape(PbRadius.lg)).background(c.glass)
+        .then(if (c.edge.alpha > 0f) Modifier.drawBehind { drawRoundRect(c.edge, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(PbRadius.lg.toPx())) } else Modifier)
+        .clickable(interactionSource = source, indication = androidx.compose.material3.ripple(), role = Role.Button, onClickLabel = "Ask", onClick = onClick).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        Box(Modifier.size(30.dp).clip(CircleShape).background(hue.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, 17.dp) }
+        T(card.question, PbType.body, c.ink, maxLines = 4)
+    }
+}
+
+/** The question, as the owner typed it: a compact bubble at the trailing edge. */
+@Composable
+private fun Bubble(text: String, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    Row(modifier.fillMaxWidth().padding(top = PbSpace.s2), horizontalArrangement = Arrangement.End) {
+        Box(Modifier.padding(start = 48.dp).clip(RoundedCornerShape(topStart = PbRadius.lg, topEnd = PbRadius.lg, bottomStart = PbRadius.lg, bottomEnd = PbRadius.sm))
+            .background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = 10.dp)) {
+            T(text, PbType.body, c.ink)
+        }
+    }
+}
+
+/**
+ * What came of a question: its stages while it is worked out; then the answer, block by block, with "How I got this" folded under it,
+ * and the quiet actions.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: (app.passbook.data.Routines.Routine) -> Unit, again: () -> Unit, share: (String) -> Unit) {
+    val c = LocalPb.current
+    val outcome = t.outcome
+    val first = remember(t.id) { t.id !in AskMemory.revealed }
+    var shown by remember(t.id) { mutableIntStateOf(if (first && !reduced) 0 else Int.MAX_VALUE) }
+    val blocks = t.blocks.orEmpty()
+    // Block by block, the first time only: a short step each, so the eye follows the answer down rather than taking it in at once.
+    LaunchedEffect(t.id, outcome != null) {
+        if (outcome == null) return@LaunchedEffect
+        if (shown < Int.MAX_VALUE) { for (i in 0..blocks.size) { shown = i + 1; delay(45) }; shown = Int.MAX_VALUE }
+        AskMemory.revealed += t.id
+    }
+    var how by rememberSaveable(t.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
+        if (outcome == null) Stepper(t.steps, live = true)
+        else {
+            // The stages fold into one line once the answer is in; it opens to them, the plain words and the query itself.
+            HowIGotThis(t, how) { how = !how }
+            val rows = (outcome as? Outcome.Answered)?.answer?.rows ?: (outcome as? Outcome.Advice)?.facts?.rows.orEmpty()
+            when (outcome) {
+                is Outcome.Clarify -> Reveal(shown > 0, reduced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                        T(outcome.question, PbType.lead)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                            outcome.choices.forEach { ch -> IconChip(ch.label, Glyph.Chevron, outlined = false, trailingGlyph = true) { act.run(t.question.trimEnd('?') + " · " + ch.label, ch.query) } }
+                        }
+                    }
+                }
+                is Outcome.CantAnswer -> Reveal(shown > 0, reduced) { Calm(outcome.message, if (outcome.message != AskFlow.CANT) null else "No figure is given rather than a guessed one.", outcome.note, outcome.suggestions, act) }
+                is Outcome.Advice -> Reveal(shown > 0, reduced) { Calm(outcome.message, null, if (outcome.facts != null) "What your records show:" else null, emptyList(), act) }
+                is Outcome.Answered -> {}
+            }
+            blocks.forEachIndexed { i, b ->
+                Reveal(shown > i + (if (outcome is Outcome.Advice) 1 else 0), reduced) { AnswerBlock(b, rows, act, first) }
+            }
+            if (outcome is Outcome.Answered) app.passbook.ask.SaveAsRoutine.from(outcome.answer.query)?.let { r ->
+                Reveal(shown > blocks.size, reduced) { IconChip("Save as a routine", Glyph.Clock, outlined = true) { saveRoutine(r) } }
+            }
+            if (outcome !is Outcome.Clarify) Reveal(shown > blocks.size, reduced) {
+                val callouts = blocks.filterIsInstance<Block.Callout>().map { it.text }
+                ActionRow(t, copyText = AnswerText.of(t.question, outcome, t.source, callouts), again = again, share = share)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Reveal(visible: Boolean, reduced: Boolean, content: @Composable () -> Unit) {
+    if (reduced) { if (visible) content(); return }
+    AnimatedVisibility(visible, enter = fadeIn(PbMotion.effects()) + expandVertically(PbMotion.spatial(), expandFrom = Alignment.Top), exit = fadeOut(PbMotion.effects()) + shrinkVertically(PbMotion.spatial())) { content() }
+}
+
+/** A refusal or advice: said calmly, with what can be asked instead. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Calm(message: String, why: String?, note: String?, suggestions: List<String>, act: AskActions) {
+    val c = LocalPb.current
+    Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s3), verticalAlignment = Alignment.Top) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) { LineIcon(Glyph.Info, c.inkMuted, 16.dp) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+                T(message, PbType.lead)
+                why?.let { T(it, PbType.caption, c.inkMuted) }
+            }
+        }
+        if (suggestions.isNotEmpty()) {
+            T("You could ask", PbType.caption, c.inkMuted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                suggestions.forEach { s -> IconChip(s, Glyph.Chevron, outlined = false, trailingGlyph = true) { act.ask(s) } }
+            }
+        }
+        note?.let { T(it, PbType.caption, c.inkFaint) }
+    }
+}
+
+/** The stages, ticked as each ends. The one still going shows the app's turning coin, small; nothing else moves. */
+@Composable
+private fun Stepper(steps: List<Step>, live: Boolean) {
+    val c = LocalPb.current
+    val ordered = steps.sortedBy { it.kind.ordinal }
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { stateDescription = if (live) "Working it out" else "Done" }) {
+        ordered.forEachIndexed { i, s ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Column(Modifier.width(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // The glyph ticks as the stage ends: the turning coin gives way to a check, crossfaded (at once with animations off).
+                    val still = reducedMotion()
+                    androidx.compose.animation.Crossfade(s.live, Modifier.padding(top = 2.dp).size(20.dp), animationSpec = if (still) androidx.compose.animation.core.snap() else PbMotion.effects(), label = "step") { going ->
+                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                            if (going) Loader(18.dp, c.accent)
+                            else Box(Modifier.size(20.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(Glyph.Check, c.accent, 14.dp) }
+                        }
+                    }
+                    if (i < ordered.lastIndex) Box(Modifier.padding(vertical = 2.dp).width(1.5.dp).height(18.dp).background(c.hairline.copy(alpha = 0.5f).let { if (it.alpha < 0.2f) c.inkFaint.copy(alpha = 0.35f) else it }))
+                }
+                Column(Modifier.weight(1f).padding(bottom = PbSpace.s1)) {
+                    T(s.title, PbType.control, if (s.live) c.ink else c.inkMuted, maxLines = 2)
+                    s.detail?.let { T(it, PbType.caption, c.inkFaint, maxLines = 3) }
+                }
+            }
+        }
+        if (ordered.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s3), verticalAlignment = Alignment.CenterVertically) { Loader(18.dp, c.accent); T(AskPipeline.READ, PbType.control, c.ink) }
+    }
+}
+
+/** The folded stages: one line, "How I got this", that opens to the stages, the plain words of what was counted, and the query. */
+@Composable
+private fun HowIGotThis(t: Turn, open: Boolean, toggle: () -> Unit) {
+    val c = LocalPb.current
+    var json by rememberSaveable(t.id) { mutableStateOf(false) }
+    val answer = (t.outcome as? Outcome.Answered)?.answer ?: (t.outcome as? Outcome.Advice)?.facts
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.md)).then(if (open) Modifier.background(c.surfaceRaised) else Modifier)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = if (open) "Hide how" else "Show how", onClick = toggle).padding(horizontal = PbSpace.s2),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            Box(Modifier.size(20.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(Glyph.Check, c.accent, 14.dp) }
+            T("How I got this", PbType.control, c.inkMuted, maxLines = 1)
+            T(t.steps.size.let { "· $it step${if (it == 1) "" else "s"}" }, PbType.caption, c.inkFaint, Modifier.weight(1f), maxLines = 1)
+            LineIcon(Glyph.Chevron, c.inkFaint, 16.dp, Modifier.then(if (open) Modifier.graphicsRotate(90f) else Modifier.graphicsRotate(0f)))
+        }
+        Reveal(open, reducedMotion()) {
+            Column(Modifier.padding(start = PbSpace.s3, end = PbSpace.s3, bottom = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Stepper(t.steps, live = false)
+                answer?.let { a ->
+                    Rule()
+                    T("What was counted", PbType.label, c.inkFaint)
+                    T(a.restatement, PbType.body, c.ink)
+                    T("The question as Passbook ran it", PbType.label, c.inkFaint)
+                    if (json) T(QueryJson.encode(a.query).toString(2), PbType.source, c.inkMuted)
+                    else QueryWords.lines(a.query, MoneyTime.today()).forEach { (k, v) ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) { T(k, PbType.caption, c.inkMuted, Modifier.width(104.dp)); T(v, PbType.caption, c.ink, Modifier.weight(1f)) }
+                    }
+                    QuietButton(if (json) "Show in words" else "Show query", { json = !json })
+                }
+                t.source?.let { T(it.footer, PbType.caption, c.inkFaint) }
+            }
+        }
+    }
+}
+
+private fun Modifier.graphicsRotate(deg: Float): Modifier = this.graphicsLayer { rotationZ = deg }
+
+/** Copy, Share, Ask again: quiet icon buttons under an answer, with how it was read at the end of the line. */
+@Composable
+private fun ActionRow(t: Turn, copyText: String, again: () -> Unit, share: (String) -> Unit) {
+    val c = LocalPb.current
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copied by remember(t.id) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copyText)); copied = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = if (copied) "Copied" else "Copy answer" }) {
+            LineIcon(if (copied) Glyph.Check else Glyph.Copy, if (copied) c.gain else c.inkMuted, 20.dp)
+        }
+        androidx.compose.material3.IconButton(onClick = { share(copyText) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Share answer" }) { LineIcon(Glyph.Share, c.inkMuted, 20.dp) }
+        androidx.compose.material3.IconButton(onClick = again, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Ask again" }) { LineIcon(Glyph.History, c.inkMuted, 20.dp) }
+        Spacer(Modifier.weight(1f))
+        t.source?.let { T(it.footer.substringBefore(" —"), PbType.caption, c.inkFaint, Modifier.padding(end = PbSpace.s1), maxLines = 1) }
+    }
+}
+
+/**
+ * The pill the question is typed in, pinned above the keyboard: up to four lines, an inline clear, and send that turns into stop while
+ * a question is being worked out. No microphone of its own: one here could send speech off the phone; the keyboard's own stays.
+ * Enter on a hardware keyboard sends; Shift+Enter starts a new line.
+ */
+@Composable
+private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit, stop: () -> Unit, ready: Boolean, thinking: Boolean) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(start = PbSpace.s3, end = PbSpace.s3, top = PbSpace.s1, bottom = PbSpace.s3)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(28.dp)).background(c.bar)
+            .drawBehind { drawRoundRect(if (c.edge.alpha > 0f) c.edge else c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(28.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
+            .padding(start = PbSpace.s5, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(vertical = 13.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) T("Ask about your money", PbType.body, c.inkFaint, maxLines = 1)
+                BasicTextField(value, onChange, textStyle = PbType.body.copy(color = c.ink), cursorBrush = SolidColor(c.accent), maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, capitalization = KeyboardCapitalization.Sentences),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+                        if (e.key == Key.Enter && !e.isShiftPressed) { if (e.type == KeyEventType.KeyDown) send(); true } else false
+                    }.semantics { contentDescription = "Question" })
+            }
+            if (value.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onChange("") }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Clear question" }) { LineIcon(Glyph.Close, c.inkMuted, 18.dp) }
+            val canSend = ready && value.isNotBlank()
+            val (fill, ink) = when { thinking -> c.ink to c.bg; canSend -> c.accent to c.onAccent; else -> c.surfaceRaised to c.inkFaint }
+            Box(Modifier.size(PbSpace.s8).clip(CircleShape).background(fill)
+                .clickable(enabled = thinking || canSend, role = Role.Button, onClickLabel = if (thinking) "Stop" else "Ask") { if (thinking) stop() else send() }
+                .semantics { contentDescription = if (thinking) "Stop" else "Ask" }, contentAlignment = Alignment.Center) {
+                if (thinking) Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(ink))
+                else androidx.compose.foundation.Canvas(Modifier.size(20.dp).clearAndSetSemantics { }) {
+                    val w = size.width; val s = 2.dp.toPx()
+                    drawLine(ink, Offset(w / 2, w * 0.85f), Offset(w / 2, w * 0.15f), s, androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(ink, Offset(w * 0.2f, w * 0.45f), Offset(w / 2, w * 0.15f), s, androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(ink, Offset(w * 0.8f, w * 0.45f), Offset(w / 2, w * 0.15f), s, androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
+
 /**
  * The switch for letting Gemini cloud read questions, with exactly what is sent. A Settings page may place this row as it is.
  * It cannot be turned on without a saved Gemini key.
@@ -259,7 +625,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
 @Composable
 fun AskCloudRow(on: Boolean, hasKey: Boolean, onChange: (Boolean) -> Unit) {
     val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = hasKey || on, role = androidx.compose.ui.semantics.Role.Switch) { onChange(!on) }.padding(vertical = PbSpace.s2),
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = hasKey || on, role = Role.Switch) { onChange(!on) }.padding(vertical = PbSpace.s2),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
         Column(Modifier.weight(1f)) {
             // Drawn as Settings draws its other switches, so the row sits there as one of them.
@@ -273,149 +639,8 @@ fun AskCloudRow(on: Boolean, hasKey: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
-@Composable
-private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit, enabled: Boolean) {
-    val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-        Box(Modifier.weight(1f).heightIn(min = PbSpace.s8).clip(RoundedCornerShape(24.dp)).background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) T("Ask about your money", PbType.body, c.inkFaint, maxLines = 1)
-            // The Enter key of a hardware keyboard sends, as the keyboard's own Send does; a question is one line however it wraps.
-            BasicTextField(value, { v -> if ('\n' in v) { onChange(v.replace('\n', ' ').trimEnd()); if (enabled && v.isNotBlank()) send() } else onChange(v) }, textStyle = PbType.body.copy(color = c.ink), cursorBrush = SolidColor(c.accent), maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, capitalization = KeyboardCapitalization.Sentences),
-                keyboardActions = KeyboardActions(onSend = { send() }),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Question" })
-        }
-        val ready = enabled && value.isNotBlank()
-        Box(Modifier.size(PbSpace.s8).clip(CircleShape).background(if (ready) c.ink else c.surfaceRaised)
-            .clickable(enabled = ready, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask") { send() }
-            .semantics { contentDescription = "Ask" }, contentAlignment = Alignment.Center) {
-            val tint = if (ready) c.bg else c.inkFaint
-            androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
-                val w = size.width; val s = 2.dp.toPx()
-                drawLine(tint, Offset(w / 2, w * 0.85f), Offset(w / 2, w * 0.15f), s, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.2f, w * 0.45f), Offset(w / 2, w * 0.15f), s, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.8f, w * 0.45f), Offset(w / 2, w * 0.15f), s, StrokeCap.Round)
-            }
-        }
-    }
-}
-
-/** One question and its answer, as a card of the app's own: the question small, the figure as the hero, then what was counted. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TurnCard(t: Turn, ask: (String) -> Unit, run: (String, AskQuery) -> Unit, open: (String) -> Unit, cancel: () -> Unit,
-    saveRoutine: (app.passbook.data.Routines.Routine) -> Unit = {}) {
-    val c = LocalPb.current
-    var all by remember(t.id) { mutableStateOf(false) }
-    Card(padded = false) {
-        Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s4, bottom = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-            T(t.question, PbType.caption, c.inkMuted, maxLines = 3)
-            when (val o = t.outcome) {
-                null -> {
-                    // The app's own loading look: a quiet skeleton where the answer will be, never a spinner.
-                    Column(Modifier.clearAndSetSemantics { contentDescription = "Working it out" }, verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                        Bone(160.dp, 34.dp); Bone(240.dp, 12.dp); Bone(200.dp, 12.dp)
-                    }
-                    QuietButton("Cancel", cancel)
-                }
-                is Outcome.Answered -> AnswerHead(o.answer, all, run)
-                is Outcome.Clarify -> {
-                    T(o.question, PbType.heading, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                        o.choices.forEach { ch -> Chip(ch.label, onClick = { run(t.question.trimEnd('?') + " · " + ch.label, ch.query) }) }
-                    }
-                }
-                is Outcome.CantAnswer -> {
-                    T(o.message, PbType.heading, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    if (o.message != AskFlow.CANT) T("No figure is given rather than a guessed one.", PbType.caption, c.inkMuted)
-                    if (o.suggestions.isNotEmpty()) {
-                        T("You could ask", PbType.caption, c.inkMuted)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) { o.suggestions.forEach { s -> PromptChip(s, onClick = { ask(s) }) } }
-                    }
-                    o.note?.let { T(it, PbType.caption, c.inkFaint) }
-                }
-                is Outcome.Advice -> {
-                    T(o.message, PbType.body, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    o.facts?.let { f -> T("What your records show", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2)); AnswerHead(f, all, run) }
-                }
-            }
-        }
-        val answer = (t.outcome as? Outcome.Answered)?.answer ?: (t.outcome as? Outcome.Advice)?.facts
-        if (answer != null) {
-            // The rows behind the figure, each opening its transaction. "Not counted" rows never reach an answer.
-            AskFlow.shown(answer.rows, all).forEach { r -> TxnLine(r) { open("txn/${r.id}") } }
-            val more = maxOf(answer.rows.size, answer.items.size)
-            if (more > AskFlow.SHOWN && !all) QuietButton("Show all $more", { all = true }, Modifier.padding(horizontal = PbSpace.s2))
-            // A question that reads like a routine (times of day and an amount range) can become one.
-            if (t.outcome is Outcome.Answered) app.passbook.ask.SaveAsRoutine.from(answer.query)?.let { r ->
-                QuietButton("Save as a routine", { saveRoutine(r) }, Modifier.padding(horizontal = PbSpace.s2))
-            }
-        }
-        if (t.outcome != null && t.source != null && t.outcome is Outcome.Answered) {
-            Rule()
-            T(t.source.footer, PbType.caption, c.inkFaint, Modifier.padding(horizontal = PbSpace.s4, vertical = PbSpace.s2))
-        }
-    }
-}
-
-@Composable
-private fun AnswerHead(a: app.passbook.ask.Answer, all: Boolean, run: (String, AskQuery) -> Unit) {
-    val c = LocalPb.current
-    // The figure, what it is, and what was counted read as one sentence.
-    Column(Modifier.clearAndSetSemantics { contentDescription = a.sentence; liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-        a.heroLabel?.let { T(it, PbType.cardTitle, c.ink, maxLines = 2) }
-        when (val f = a.figure) {
-            is Figure.Money -> Amount(f.minor, PbType.amountLg, showSign = f.signed && f.minor > 0, showPaise = f.minor % 100 != 0L)
-            is Figure.Count -> Row(verticalAlignment = Alignment.Bottom) {
-                T(Money.groupIndian(f.n.toLong()), PbType.amountLg.copy(fontFeatureSettings = "tnum"))
-                T(" " + f.noun, PbType.body, c.inkMuted, Modifier.padding(bottom = 6.dp))
-            }
-            is Figure.Words -> T(f.text, PbType.title)
-        }
-        T(a.restatement, PbType.caption, c.inkMuted)
-    }
-    a.note?.let { T(it, PbType.caption, c.stale) }
-    if (a.bars.size >= 2) AskBars(a.bars)
-    (if (all) a.items else a.items.take(AskFlow.SHOWN)).forEach { item ->
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (item.ask != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { run(item.label, item.ask) } else Modifier).padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Column(Modifier.weight(1f)) {
-                T(item.label, PbType.bodyStrong, maxLines = 2)
-                item.detail?.let { d -> T(d, PbType.caption, c.inkMuted, maxLines = 3) }
-            }
-            item.minor?.let { m -> Amount(m, PbType.rowAmount, showPaise = m % 100 != 0L) }
-        }
-    }
-}
-
-/** A small bar chart for a trend or a comparison: one ink bar per period, the newest in the accent, labelled below. Spending is never coloured as gain or loss. */
-@Composable
-private fun AskBars(bars: List<Bar>) {
-    val c = LocalPb.current
-    val peak = bars.maxOf { abs(it.minor) }.coerceAtLeast(1L).toFloat()
-    Row(Modifier.fillMaxWidth().padding(vertical = PbSpace.s2).clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-        bars.forEachIndexed { i, b ->
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                T(Money.short(b.minor), PbType.label, c.inkMuted, maxLines = 1)
-                Box(Modifier.padding(vertical = 4.dp).width(22.dp).height(4.dp + 88.dp * (abs(b.minor) / peak)).clip(RoundedCornerShape(6.dp))
-                    .background(if (i == bars.lastIndex && bars.size > 2 || i == 0 && bars.size == 2) c.accent else c.ink.copy(alpha = if (b.minor < 0) 0.25f else 0.5f)))
-                T(b.label, PbType.label, c.inkMuted, maxLines = 1)
-            }
-        }
-    }
-}
-
 /** The route that opens Ask Passbook, asking [question] at once when it is not blank. */
 fun askRoute(question: String = ""): String = if (question.isBlank()) "ask" else "ask?q=" + android.net.Uri.encode(question.trim())
-
-/** Search's two modes. Ask opens Ask Passbook with whatever was typed. */
-@Composable
-internal fun SearchAskModes(onAsk: () -> Unit) {
-    Row(Modifier.fillMaxWidth().semantics { }, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-        ChoiceChip("Search", true, {})
-        ChoiceChip("Ask", false, onAsk)
-    }
-}
 
 /** The first result when a search reads like a question. */
 @Composable
@@ -423,6 +648,6 @@ internal fun AskThisRow(text: String, onClick: () -> Unit) {
     val c = LocalPb.current
     Card(padded = false) {
         ValueRow("Ask Passbook: ${text.trim()}", "Worked out on this phone from your records", onClick = onClick,
-            leading = { IconTile(Glyph.Search, c.accent) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+            leading = { IconTile(Glyph.Ask, c.accent) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
     }
 }

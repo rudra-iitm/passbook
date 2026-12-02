@@ -17,6 +17,7 @@ class NotCountedGuardTest {
         "ui/SearchScreen.kt" to "search finds them; its payee and tag totals use counted()",
         "ui/HealthScreen.kt" to "Ledger health says how many there are",
         "ui/TagScreens.kt" to "a tag's page says how many of its rows are not counted; every figure there comes through TagAnalysis.input, which leaves them out",
+        "ui/AskScreen.kt" to "an answer says how many matching rows it left out as Not counted; the Ask Ledger drops them from every figure",
         "backup/BackupRunner.kt" to "a backup's manifest counts every stored row",
     )
 

@@ -157,7 +157,8 @@ class Interpreter(private val models: List<QueryModel>) {
     /** Nothing could read it. [notes] says plainly why the models were not used or failed. */
     data class NotRead(val notes: List<String>) : Result
 
-    suspend fun interpret(text: String, previous: AskQuery?, today: LocalDate, known: Rules.Known = Rules.Known()): Result {
+    /** [onModel] is told, just before, each time a model is asked: the rules could not read the question and [Source] is reading it now. */
+    suspend fun interpret(text: String, previous: AskQuery?, today: LocalDate, known: Rules.Known = Rules.Known(), onModel: suspend (Source) -> Unit = {}): Result {
         val routines = known.routines
         val norm = Rules.normalise(text)
         Rules.adviceTopic(norm)?.let { return AdviceAsked(it) }
@@ -172,6 +173,7 @@ class Interpreter(private val models: List<QueryModel>) {
         for (m in models) {
             val why = m.unavailable()
             if (why != null) { notes += why; continue }
+            onModel(m.source)
             when (val r = ask(m, text, previous, today, routines, known.tags, known.titles, known.categories)) {
                 is Read, is Unsupported -> return r
                 is NotRead -> notes += r.notes

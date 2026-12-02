@@ -190,7 +190,7 @@ fun HomeScreen(
                 T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
                 T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
             }
-            Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)).clickable(role = Role.Button, onClickLabel = "Search transactions", onClick = { open("search") }).semantics { contentDescription = "Search" }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)).clickable(role = Role.Button, onClickLabel = "Ask or search", onClick = { open("search") }).semantics { contentDescription = "Ask or search" }, contentAlignment = Alignment.Center) {
                 LineIcon(Glyph.Search, c.ink, 22.dp)
             }
         }
