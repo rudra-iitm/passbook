@@ -242,11 +242,7 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
             Card {
                 Label("Category (optional)")
                 Gap(PbSpace.s2)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    Seed.categories.filter { if (outgoing) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
-                        ChoiceChip(cat.name, cat.id == categoryId, { categoryId = if (categoryId == cat.id) null else cat.id })
-                    }
-                }
+                CategoryPicker(categoryId, { id -> categoryId = if (categoryId == id) null else id }, allow = { if (outgoing) it.kind != "income" else it.kind != "expense" })
                 if (categoryId == null) { Gap(PbSpace.s3); T("Left empty, it waits in Review until you file it.", PbType.caption, c.inkMuted) }
             }
         }

@@ -80,7 +80,7 @@ object RoutineBook {
         // The owner's payee rules, carried to every spelling of the payee as the ledger build carries them.
         val owners = dao.rules().filter { it.origin == "you" && (it.key.startsWith("out|") || it.key.startsWith("in|")) && it.categoryId != null }
             .mapNotNull { r -> app.passbook.gmail.PayeeKey.of(r.key.substringAfter('|'))?.let { r.key.substringBefore('|') + "|" + it } }.toSet()
-        val kinds = Seed.categories.associate { it.id to it.kind }
+        val kinds = Categories.current.rows().associate { it.id to it.kind }
         var missing = 0
         val facts = rows.map { r ->
             var cat = r.categoryId; var src = r.categorySource
@@ -137,6 +137,17 @@ object RoutineBook {
         val saved = if (r.id == 0L) r.copy(id = (s.routines.maxOfOrNull { it.id } ?: 0) + 1, createdAt = if (r.createdAt == 0L) System.currentTimeMillis() else r.createdAt) else r
         write(context, s.routines.filter { it.id != saved.id } + saved, null)
         return saved to reapply(context, db)
+    }
+
+    /**
+     * After the owner deletes a category ([CategoryActions.delete]): routines that filed under a moved id file where its payments went,
+     * and what each filed before is rewritten the same way. The ledger rows themselves were moved with the delete.
+     */
+    fun moveCategories(context: Context, moves: Map<Long, Long>) {
+        if (moves.isEmpty()) return
+        val s = load(context)
+        val (routines, filed) = CategoryLedger.movedRoutines(s.routines, s.filed, moves)
+        if (routines != s.routines || filed != s.filed) write(context, routines, filed)
     }
 
     /** Deletes routine [id]; what it filed goes back to what the automatic categoriser had chosen. */

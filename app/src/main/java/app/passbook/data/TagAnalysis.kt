@@ -274,7 +274,8 @@ object TagAnalysis {
         if (list.size <= n) list to null else list.take(n) to list.drop(n).let { r -> Share("${r.size} other${if (r.size == 1) "" else "s"}", r.sumOf { it.minor }, r.sumOf { it.count }) }
 
     fun payeeOf(r: TxnRow): String = r.payee ?: r.payeeRaw ?: "Unknown payee"
-    fun categoryOf(r: TxnRow): String = r.categoryName ?: "Not categorised"
+    /** A row's category as the tag's figures count it: its top-level category, a subcategory counted inside its parent. */
+    fun categoryOf(r: TxnRow): String = Categories.current.rootName(r.categoryId, r.categoryName) ?: "Not categorised"
     fun accountOf(r: TxnRow): String = if (r.masked.isEmpty()) r.accountName else r.accountName + " " + app.passbook.ui.Masked.digits(r.masked)
     fun modeOf(r: TxnRow): String = when (r.mode.uppercase()) { "UPI" -> "UPI"; "CARD" -> "Card"; "ATM" -> "Cash machine"; "MANDATE" -> "Autopay"; "NEFT", "IMPS", "RTGS" -> "Bank transfer"; "CASH" -> "Cash"; "CHEQUE" -> "Cheque"; else -> "Other" }
 
@@ -299,7 +300,7 @@ object TagAnalysis {
         rows.sortedByDescending { it.postedAt }.map { r ->
             val t = Instant.ofEpochMilli(r.postedAt).atZone(zone)
             listOf(t.format(dateFmt), if (placeholderTime(r, zone)) "" else t.format(timeFmt), payeeOf(r), BigDecimal(r.amountMinor).movePointLeft(2).toPlainString(),
-                categoryOf(r), accountOf(r), r.mode, r.cashflowMonth)
+                Categories.current.let { b -> b.parentOf(r.categoryId)?.let { b.label(r.categoryId) } } ?: r.categoryName ?: "Not categorised", accountOf(r), r.mode, r.cashflowMonth)
         })
 
     // ---- the list of tags ----

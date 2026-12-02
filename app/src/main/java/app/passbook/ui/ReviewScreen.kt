@@ -44,6 +44,9 @@ object ReviewQueue {
         return rows.filter { it.id != t.id && !it.isOwnTransfer && it.payeeRaw != null && RuleKeys.payee(it.amountMinor < 0, it.payeeRaw) == key }
     }
 
+    /** How often each category is used for payments the way [t] went: the picker puts the most used first, so the likely answer is near the thumb. */
+    fun usage(rows: List<TxnRow>, t: TxnRow): Map<Long, Int> = rows.filter { (it.amountMinor < 0) == (t.amountMinor < 0) && it.categoryId != null }.groupingBy { it.categoryId!! }.eachCount()
+
     /** The categories that fit the direction of [t], the ones used most in the ledger first, so the likely answer is near the thumb. */
     fun choices(rows: List<TxnRow>, t: TxnRow, all: List<Category> = Seed.categories): List<Category> {
         val out = t.amountMinor < 0
@@ -125,17 +128,13 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
                     EntryField(name, { name = it.take(40) }, "Name for this payee (optional)")
                 }
                 Gap(PbSpace.s3)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    choices.forEach { cat ->
-                        ChoiceChip(cat.name, selected = cat.id == t.categoryId, onClick = {
-                            val all = t.payeeRaw != null && toSimilar
-                            val who = t.payee ?: name.trim().ifEmpty { if (t.amountMinor < 0) "Unknown payee" else "Unknown sender" }
-                            lastFiled = "$who under ${cat.name}" + if (all && similar.isNotEmpty()) ", with ${plural(similar.size, "other payment")} to the same payee that ${if (similar.size == 1) "was" else "were"} waiting" else ""
-                            filed += 1 + if (all) similar.size else 0
-                            onDecide(t, cat.id, all, name)
-                        })
-                    }
-                }
+                CategoryPicker(t.categoryId, { id ->
+                    val all = t.payeeRaw != null && toSimilar
+                    val who = t.payee ?: name.trim().ifEmpty { if (t.amountMinor < 0) "Unknown payee" else "Unknown sender" }
+                    lastFiled = "$who under ${app.passbook.data.Categories.current.label(id) ?: "it"}" + if (all && similar.isNotEmpty()) ", with ${plural(similar.size, "other payment")} to the same payee that ${if (similar.size == 1) "was" else "were"} waiting" else ""
+                    filed += 1 + if (all) similar.size else 0
+                    onDecide(t, id, all, name)
+                }, allow = { cat -> choices.any { it.id == cat.id } }, usage = remember(rows, t.id) { ReviewQueue.usage(rows, t) })
                 if (t.payeeRaw != null) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s1)
                     Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(toSimilar, role = Role.Switch, onValueChange = { toSimilar = it }), verticalAlignment = Alignment.CenterVertically) {

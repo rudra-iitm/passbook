@@ -41,6 +41,16 @@ object BudgetStore {
         TagStore.load(all)   // a tag's limit and Home's pinned tag are kept in the same file; never a category's limit
         limits.value = all.filterKeys { !TagStore.ours(it) }.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
     }
+    /** A category's limit follows it to its new name ([app.passbook.data.CategoryActions.rename]); one already set on the new name stands. */
+    fun rename(context: Context, old: String, new: String) {
+        if (old == new) return
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val was = p.all["limit.$old"]?.toString() ?: return
+        val e = p.edit().remove("limit.$old")
+        if (!p.contains("limit.$new")) e.putString("limit.$new", was)
+        e.commit(); load(context)
+    }
+
     /** A null or zero [minor] removes the limit. */
     fun set(context: Context, key: String, minor: Long?) {
         val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

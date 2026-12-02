@@ -91,14 +91,10 @@ fun PayeesScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
                 Gap(PbSpace.s1)
                 T("Your choice is used for every payment ${if (g.outgoing) "to" else "from"} this payee, including later ones.", PbType.caption, c.inkMuted)
                 Gap(PbSpace.s4)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    Seed.categories.filter { if (g.outgoing) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
-                        ChoiceChip(cat.name, selected = cat.id == g.categoryId && !g.toSort, onClick = {
-                            Payees.representatives(g).forEach { onDecide(it, cat.id, true, null) }
-                            open = null
-                        })
-                    }
-                }
+                CategoryPicker(g.categoryId.takeIf { !g.toSort }, { id ->
+                    Payees.representatives(g).forEach { onDecide(it, id, true, null) }
+                    open = null
+                }, allow = { if (g.outgoing) it.kind != "income" else it.kind != "expense" })
             }
         }
     }

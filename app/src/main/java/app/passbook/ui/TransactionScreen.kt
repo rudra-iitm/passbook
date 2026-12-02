@@ -298,11 +298,7 @@ private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, forAll: Bo
                 Gap(PbSpace.s2); Rule()
             }
             Gap(PbSpace.s4)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                Seed.categories.filter { if (out) it.kind != "income" else it.kind != "expense" }.forEach { cat ->
-                    ChoiceChip(cat.name, selected = cat.id == picked, onClick = { onPick(cat.id) })
-                }
-            }
+            CategoryPicker(picked, onPick, allow = { if (out) it.kind != "income" else it.kind != "expense" })
         }
     }
 }

@@ -427,7 +427,8 @@ fun AppRoot(
             }
             composable("category/{period}/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 val id = e.arguments?.getLong("id") ?: -1L
-                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") },
+                    openCategory = { go("category/${e.arguments?.getString("period") ?: "this"}/$it") })
             }
             composable("bills") { app.passbook.ui.BillsScreen(billsDao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }) }
             composable("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->

@@ -66,7 +66,7 @@ object Tags {
         val from: Long? get() = rows.minOfOrNull { it.postedAt }
         val to: Long? get() = rows.maxOfOrNull { it.postedAt }
         /** What was spent under each category, the largest first. */
-        val byCategory: List<Pair<String, Long>> get() = app.passbook.data.Spending.net(rows.filter { it.amountMinor < 0 || app.passbook.data.Spending.nets(it) }.map { Triple(null, it.categoryName ?: "Not categorised", -it.amountMinor) }).toList().sortedByDescending { it.second }
+        val byCategory: List<Pair<String, Long>> get() = app.passbook.data.Spending.net(rows.filter { it.amountMinor < 0 || app.passbook.data.Spending.nets(it) }.map { Triple(null, app.passbook.data.TagAnalysis.categoryOf(it), -it.amountMinor) }).toList().sortedByDescending { it.second }
     }
 
     /** Every tag in use with its transactions, newest first within a tag; the tag used most recently comes first. Bookmarks lead. */

@@ -1,7 +1,9 @@
 package app.passbook.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -75,6 +77,12 @@ data class CategoryBook(val own: List<OwnCategory> = emptyList(), val looks: Map
     }
 
     fun name(id: Long?): String? = id?.let { seedById[it]?.name ?: byId[it]?.name }
+
+    /**
+     * The name of the top-level category [id] counts in: a subcategory's parent's name; otherwise the row's own [fallback] name, exactly
+     * as it always was (the ledger's join gives it).
+     */
+    fun rootName(id: Long?, fallback: String? = null): String? = parentOf(id)?.let(::name) ?: fallback
 
     /** "Transport › Office travel" for a subcategory; a top-level category's name alone. */
     fun label(id: Long?): String? = name(id)?.let { n -> parentOf(id)?.let { "${name(it)} › $n" } ?: n }
@@ -291,4 +299,58 @@ object CategoryLedger {
     fun movedRoutines(routines: List<Routines.Routine>, filed: Map<Long, Routines.Prior>, moves: Map<Long, Long>): Pair<List<Routines.Routine>, Map<Long, Routines.Prior>> =
         routines.map { r -> moves[r.categoryId]?.let { r.copy(categoryId = it) } ?: r } to
             filed.mapValues { (_, p) -> p.categoryId?.let(moves::get)?.let { p.copy(categoryId = it) } ?: p }
+}
+
+/**
+ * The owner's changes to their categories, on this phone: each is saved, then the ledger is brought in line at once by the same light
+ * step a changed rule takes ([CategoryLedger]), never a Gmail sync. It waits for a sync that is running, then works in one database
+ * transaction. Returns the reason in words when a change is refused.
+ */
+object CategoryActions {
+    /** Loads the book and makes the Category table hold exactly it: cheap, and safe to run whenever a page that files payments opens. */
+    suspend fun ensure(context: Context, db: PassbookDb) {
+        val b = Categories.load(context)
+        app.passbook.sync.SyncState.lock.withLock { db.withTransaction { CategoryLedger.sync(db.dao(), b) } }
+    }
+
+    private suspend fun commit(context: Context, db: PassbookDb, e: CategoryBook.Edit): CategoryBook.Edit {
+        if (e !is CategoryBook.Edit.Done) return e
+        app.passbook.sync.SyncState.lock.withLock {
+            db.withTransaction { CategoryLedger.sync(db.dao(), e.book) }
+            Categories.save(context, e.book)
+        }
+        return e
+    }
+
+    suspend fun add(context: Context, db: PassbookDb, name: String, parentId: Long?, kind: String = "expense", glyph: String? = null, hue: Int? = null): CategoryBook.Edit =
+        commit(context, db, Categories.load(context).add(name, parentId, kind, glyph, hue))
+
+    /** A new name; a top-level category's monthly limit, kept by name, follows it. */
+    suspend fun rename(context: Context, db: PassbookDb, id: Long, name: String): CategoryBook.Edit {
+        val b = Categories.load(context)
+        val old = b.name(id); val top = b.parentOf(id) == null
+        val e = commit(context, db, b.rename(id, name))
+        if (e is CategoryBook.Edit.Done && top && old != null) app.passbook.ui.BudgetStore.rename(context, old, name.trim())
+        return e
+    }
+
+    suspend fun restyle(context: Context, db: PassbookDb, id: Long, glyph: String?, hue: Int?): CategoryBook.Edit =
+        commit(context, db, Categories.load(context).restyle(id, glyph, hue))
+
+    /**
+     * Deletes [id] ([CategoryBook.removal] says where everything goes). The owner's rules, one-off choices, typed-in transactions and
+     * routines that named it name the destination instead, and the ledger's rows move with them. A deleted top-level category's limit goes.
+     */
+    suspend fun delete(context: Context, db: PassbookDb, id: Long, destination: Long?): CategoryBook.Removal? {
+        val b = Categories.load(context)
+        val r = b.removal(id, destination) ?: return null
+        val name = b.name(id); val top = b.parentOf(id) == null
+        app.passbook.sync.SyncState.lock.withLock {
+            db.withTransaction { CategoryLedger.remove(db.dao(), r) }
+            Categories.save(context, r.book)
+            RoutineBook.moveCategories(context, r.moves)
+        }
+        if (top && name != null) app.passbook.ui.BudgetStore.set(context, name, null)
+        return r
+    }
 }

@@ -86,6 +86,14 @@ interface HomeDao {
 fun HomeDao.rolledUp(months: List<String>, book: Flow<CategoryBook> = Categories.book): Flow<List<Categories.Line>> =
     kotlinx.coroutines.flow.combine(cells(months), book) { c, b -> Categories.rollUp(c, b) }
 
+/** The period's spending, as the sum of [rolledUp]'s figures: what Home, the widget and the breakdown say was spent. */
+fun HomeDao.rolledSpend(months: List<String>, book: Flow<CategoryBook> = Categories.book): Flow<Long> =
+    kotlinx.coroutines.flow.combine(cells(months), book) { c, b -> Categories.total(Categories.rollUp(c, b)) }
+
+/** [rolledUp] as the breakdown's rows: one per top-level category, its subcategories counted inside it. */
+fun HomeDao.rolledBreakdown(months: List<String>, book: Flow<CategoryBook> = Categories.book): Flow<List<CategoryTotal>> =
+    kotlinx.coroutines.flow.combine(cells(months), book) { c, b -> Categories.rollUp(c, b).map { CategoryTotal(it.categoryId, it.name, it.totalMinor, it.count) } }
+
 /** One day that has at least one transaction: that day's net and the running total up to and including it. */
 data class FlowDay(val day: LocalDate, val netMinor: Long, val runningMinor: Long)
 
