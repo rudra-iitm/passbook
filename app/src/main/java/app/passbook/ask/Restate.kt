@@ -53,7 +53,9 @@ object Restate {
 
     /** The words that go after a figure in a sentence: " in Transport to Metro Card, by UPI". Empty for everything. */
     fun subject(q: AskQuery, r: Resolver.Resolved): String {
-        val parts = who(q, r) + qualifiers(q) + listOfNotNull(r.accountWords?.let { "on $it" })
+        // In a sentence an amount range needs its noun: "You spent ₹1,600 on payments of ₹150 to ₹300", not "₹1,600 ₹150 to ₹300".
+        val size = amounts(q.filters)
+        val parts = who(q, r) + qualifiers(q).map { if (it == size) "on payments " + if (it.startsWith("of ")) it else "of $it" else it } + listOfNotNull(r.accountWords?.let { "on $it" })
         return if (parts.isEmpty()) "" else " " + parts.joinToString(", ")
     }
 
