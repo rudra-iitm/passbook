@@ -256,7 +256,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         turns.indexOfFirst { it.thinking }.takeIf { it >= 0 }?.let { i -> turns[i] = turns[i].copy(outcome = Outcome.CantAnswer("Stopped.", emptyList(), "Nothing was worked out.")) }
     }
     val thinking = turns.any { it.thinking }
-    val acts = remember(ledger) { AskActions(run = { l, q -> run(l, q) }, ask = { ask(it) }, open = open, rows = { sheetRows = it }) }
+    val privacyNow by androidx.compose.runtime.rememberUpdatedState(AskPrivacy.line(cloudOn && hasKey, onDevice))
+    val acts = remember(ledger) { AskActions(run = { l, q -> run(l, q) }, ask = { ask(it) }, open = open, rows = { sheetRows = it }, privacy = { privacyNow }) }
 
     // A question handed over from Search is asked once for this page, not again when the page is rebuilt (a theme change, a rotation) or after New chat.
     var handedOver by rememberSaveable { mutableStateOf(false) }
@@ -457,6 +458,15 @@ private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: 
                 }
                 is Outcome.CantAnswer -> Reveal(shown > 0, reduced) { Calm(outcome.message, if (outcome.message != AskFlow.CANT) null else "No figure is given rather than a guessed one.", outcome.note, outcome.suggestions, act) }
                 is Outcome.Advice -> Reveal(shown > 0, reduced) { Calm(outcome.message, null, if (outcome.facts != null) "What your records show:" else null, emptyList(), act) }
+                is Outcome.Help -> Reveal(shown > 0, reduced) { HelpBlock(outcome, act) }
+                is Outcome.Said -> Reveal(shown > 0, reduced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                        T(outcome.text, PbType.lead)
+                        if (outcome.chips.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                            outcome.chips.forEach { s -> IconChip(s, Glyph.Chevron, outlined = false, trailingGlyph = true) { act.ask(s) } }
+                        }
+                    }
+                }
                 is Outcome.Answered -> {}
             }
             blocks.forEachIndexed { i, b ->
@@ -481,6 +491,27 @@ private fun Reveal(visible: Boolean, reduced: Boolean, content: @Composable () -
 
 /** A refusal or advice: said calmly, with what can be asked instead. */
 @OptIn(ExperimentalLayoutApi::class)
+/** "What can you do?": one line, small groups each with a heading and example questions to tap, then the limits and where it runs. */
+@Composable
+private fun HelpBlock(h: Outcome.Help, act: AskActions) {
+    val c = LocalPb.current
+    Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
+        T(h.lead, PbType.lead)
+        h.groups.forEach { g ->
+            Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                T(g.title, PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.inkMuted, Modifier.semantics { heading() })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    g.chips.forEach { s -> IconChip(s, Glyph.Chevron, outlined = false, trailingGlyph = true) { act.ask(s) } }
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+            T(h.limits, PbType.caption, c.inkMuted)
+            act.privacy().takeIf { it.isNotEmpty() }?.let { T(it, PbType.caption, c.inkFaint) }
+        }
+    }
+}
+
 @Composable
 private fun Calm(message: String, why: String?, note: String?, suggestions: List<String>, act: AskActions) {
     val c = LocalPb.current

@@ -26,7 +26,7 @@ class AskFlowTest {
     @Test fun whatCannotBeReadIsSaidWithQuestionsThatCan() {
         val o = AskFlow.outcome(Interpreter.NotRead(listOf("On-device model is not available on this phone.", "Gemini cloud for questions is off.")), l, null) as Outcome.CantAnswer
         assertEquals("I can't answer that yet.", o.message)
-        assertEquals(Suggest.general, o.suggestions)
+        assertEquals((listOf(Help.WHAT_CAN_YOU_DO) + Suggest.general).take(3), o.suggestions)
         assertEquals("On-device model is not available on this phone. Gemini cloud for questions is off.", o.note)
         val u = AskFlow.outcome(Interpreter.Unsupported("anything a model says", Source.Cloud), l, null) as Outcome.CantAnswer
         assertFalse("a model's own words are never shown", u.note!!.contains("anything a model says"))

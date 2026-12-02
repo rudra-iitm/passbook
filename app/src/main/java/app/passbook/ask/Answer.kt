@@ -107,6 +107,10 @@ sealed interface Outcome {
     data class Clarify(val question: String, val choices: List<Choice>) : Outcome
     /** Never a guessed number: why not, and questions close to it that can be answered. */
     data class CantAnswer(val message: String, val suggestions: List<String>, val note: String? = null) : Outcome
+    /** "What can you do?": what Ask answers, in groups of example questions from the owner's own ledger ([Help]). */
+    data class Help(val lead: String, val groups: List<app.passbook.ask.Help.Group>, val limits: String) : Outcome
+    /** Small talk ("hi", "thanks", "who are you?"): a line, and a few questions to start from. Never a figure. */
+    data class Said(val text: String, val chips: List<String>) : Outcome
     /** Asked for advice or a prediction. The facts that bear on it, when there are some. */
     data class Advice(val message: String, val facts: Answer? = null) : Outcome
 }

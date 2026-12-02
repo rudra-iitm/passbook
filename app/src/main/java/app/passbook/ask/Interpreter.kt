@@ -155,6 +155,8 @@ class Interpreter(private val models: List<QueryModel>) {
     sealed interface Result
     data class Read(val query: AskQuery, val source: Source) : Result
     data class AdviceAsked(val topic: Rules.AdviceTopic) : Result
+    /** A question about Ask itself, answered by fixed rules ([Help]). */
+    data class Talk(val kind: Help.Kind) : Result
     data class Unsupported(val reason: String, val source: Source) : Result
     /** Nothing could read it. [notes] says plainly why the models were not used or failed. */
     data class NotRead(val notes: List<String>) : Result
@@ -162,6 +164,8 @@ class Interpreter(private val models: List<QueryModel>) {
     /** [onModel] is told, just before, each time a model is asked: the rules could not read the question and [Source] is reading it now. */
     suspend fun interpret(text: String, previous: AskQuery?, today: LocalDate, known: Rules.Known = Rules.Known(), onModel: suspend (Source) -> Unit = {}): Result {
         val routines = known.routines
+        // About Ask itself: answered here, before anything else, and never by a model.
+        Help.kind(text)?.let { return Talk(it) }
         val norm = Rules.normalise(text)
         Rules.adviceTopic(norm)?.let { return AdviceAsked(it) }
         if (previous != null) Rules.followUp(text, previous, today, known)?.let { return Read(it, Source.Rules) }
@@ -181,7 +185,7 @@ class Interpreter(private val models: List<QueryModel>) {
             when (val r = ask(m, text, previous, today, routines, known.tags, known.titles, known.categories, known)) {
                 is Read, is Unsupported -> return r
                 is NotRead -> notes += r.notes
-                is AdviceAsked -> return r
+                is AdviceAsked, is Talk -> return r
             }
         }
         return NotRead(notes)

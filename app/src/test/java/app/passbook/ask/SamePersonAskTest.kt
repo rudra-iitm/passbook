@@ -170,7 +170,7 @@ class SamePersonAskTest {
         val nano = FakeModel(Source.Nano, mutableListOf("""{"v":1,"intent":"total","measure":"spending","period":{"named":"last_month"}}"""))
         val prev = AskQuery(Intent.Total, Measure.Exchange, Period.Named(NamedPeriod.LastMonth), filters = Filters(payees = listOf("ravi")))
         for (t in listOf("All are same", "ok", "that one", "yes"))
-            assertTrue(t, Interpreter(listOf(nano)).interpret(t, prev, today) is Interpreter.NotRead)
+            assertTrue(t, Interpreter(listOf(nano)).interpret(t, prev, today) !is Interpreter.Read)
         assertEquals(0, nano.prompts.size)
     }
 

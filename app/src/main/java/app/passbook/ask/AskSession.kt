@@ -29,8 +29,14 @@ object AskFlow {
             Rules.AdviceTopic.Tax -> Outcome.Advice(NO_TAX_ADVICE)
             Rules.AdviceTopic.Other -> Outcome.Advice(NO_ADVICE)
         }
-        is Interpreter.Unsupported -> Outcome.CantAnswer(CANT, Suggest.near(previous).take(3), "${if (r.source == Source.Nano) "On-device Gemini" else "Gemini cloud"} read it as something your records do not hold.")
-        is Interpreter.NotRead -> Outcome.CantAnswer(CANT, (if (previous != null) Suggest.near(previous) else Suggest.general).take(3), r.notes.distinct().joinToString(" ").ifEmpty { null })
+        is Interpreter.Talk -> when (r.kind) {
+            Help.Kind.Help -> Outcome.Help(Help.LEAD, Help.groups(ledger, Rules.Known.of(ledger)) { Rules.parse(it, ledger.today, Rules.Known.of(ledger)) is Rules.Understood }, Help.LIMITS)
+            Help.Kind.Greeting -> Outcome.Said(Help.HELLO, Help.starters)
+            Help.Kind.Thanks -> Outcome.Said(Help.WELCOME, emptyList())
+            Help.Kind.Identity -> Outcome.Said(Help.WHO, listOf(Help.WHAT_CAN_YOU_DO))
+        }
+        is Interpreter.Unsupported -> Outcome.CantAnswer(CANT, (listOf(Help.WHAT_CAN_YOU_DO) + Suggest.near(previous)).take(3), "${if (r.source == Source.Nano) "On-device Gemini" else "Gemini cloud"} read it as something your records do not hold.")
+        is Interpreter.NotRead -> Outcome.CantAnswer(CANT, (listOf(Help.WHAT_CAN_YOU_DO) + if (previous != null) Suggest.near(previous) else Suggest.general).take(3), r.notes.distinct().joinToString(" ").ifEmpty { null })
     }
 
     /** The query the next question may follow on from: the newest answered one. */

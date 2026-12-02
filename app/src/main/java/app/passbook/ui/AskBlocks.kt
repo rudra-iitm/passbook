@@ -69,6 +69,8 @@ internal class AskActions(
     val ask: (String) -> Unit,
     val open: (String) -> Unit,
     val rows: (List<TxnRow>) -> Unit,
+    /** The page's one line on where questions are read, true to the switches as they are now. */
+    val privacy: () -> String = { "" },
 )
 
 /** One block of an answer, set directly on the page. [first]: this is the answer's first showing, so the figure counts up. */
