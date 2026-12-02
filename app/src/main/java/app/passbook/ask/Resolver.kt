@@ -1,0 +1,140 @@
+package app.passbook.ask
+
+import app.passbook.data.Account
+import app.passbook.data.TxnRow
+import app.passbook.gmail.PayeeKey
+import app.passbook.ui.Masked
+
+/**
+ * Turns the words a question used for a payee, a tag or an account into the ledger's own payees, tags and accounts, on the phone.
+ * A model never sees the ledger, so it can only pass on what the owner typed; matching it is done here. Payees are matched by their
+ * key ([PayeeKey]), the way the Payees page groups them. Words that fit more than one are asked back, never picked.
+ */
+object Resolver {
+    /** One payee as the Payees page knows it: its key, the name it is shown under, and how many payments it has. */
+    data class Payee(val key: String, val name: String, val count: Int)
+
+    data class Resolved(val payeeKeys: Set<String>? = null, val payeeNames: List<String> = emptyList(), val tags: Set<String>? = null, val tagNames: List<String> = emptyList(),
+        val accounts: List<Account>? = null, val accountWords: String? = null)
+
+    sealed interface Result
+    data class Ok(val r: Resolved) : Result
+    data class Ask(val outcome: Outcome.Clarify) : Result
+    data class Missing(val outcome: Outcome.CantAnswer) : Result
+
+    fun payeeKey(r: TxnRow): String? = PayeeKey.of(r.payeeRaw ?: r.payee)
+
+    /** Every payee in [rows], by key, with the name used most often for it. */
+    fun payees(rows: List<TxnRow>): List<Payee> = rows.filter { (it.payeeRaw ?: it.payee) != null }.groupBy { payeeKey(it) }.mapNotNull { (k, list) ->
+        if (k == null) null else Payee(k, list.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, list.size)
+    }.sortedByDescending { it.count }
+
+    private fun words(s: String): List<String> = s.lowercase().replace("'", "").replace("’", "").split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+
+    /** Payees the words fit: each word begins a word of the payee's key or name ("swig" fits "Swiggy Instamart"). */
+    fun matchPayees(text: String, all: List<Payee>): List<Payee> {
+        val q = PayeeKey.of(text)?.split(' ')?.filter { it.isNotEmpty() } ?: words(text)
+        if (q.isEmpty()) return emptyList()
+        val whole = q.joinToString(" ")
+        return all.filter { p ->
+            val hay = (p.key.split(' ') + words(p.name) + words(app.passbook.ui.brandAlias(p.name).orEmpty())).toSet()
+            p.key == whole || q.all { w -> hay.any { it.startsWith(w) } }
+        }
+    }
+
+    fun matchTags(text: String, all: Collection<String>): List<String> {
+        val q = words(text)
+        if (q.isEmpty()) return emptyList()
+        all.firstOrNull { it.equals(text.trim(), ignoreCase = true) }?.let { return listOf(it) }
+        return all.filter { t -> val w = words(t); q.all { x -> w.any { it.startsWith(x) } } }
+    }
+
+    fun label(a: Account): String = if (a.masked.isEmpty()) a.name else "${a.name} ${Masked.digits(a.masked)}"
+
+    fun matchAccounts(text: String, accounts: List<Account>): List<Account> {
+        val t = text.trim().lowercase()
+        when (t) {
+            "card", "cards", "credit card", "credit cards" -> return accounts.filter { it.kind == "card" }
+            "bank", "banks", "bank account", "bank accounts", "savings" -> return accounts.filter { it.kind == "bank" }
+        }
+        accounts.filter { label(it).equals(text.trim(), ignoreCase = true) }.takeIf { it.isNotEmpty() }?.let { return it }
+        val digits = t.filter { it.isDigit() }
+        val rest = words(t.filter { !it.isDigit() }).filter { it !in setOf("account", "acct", "ac", "my", "the", "a") }
+        return accounts.filter { a ->
+            (digits.isEmpty() || Masked.digits(a.masked).endsWith(digits) || a.masked.endsWith(digits)) &&
+                (rest.isEmpty() || rest.all { w -> words(a.name).any { it.startsWith(w) } })
+        }.takeIf { digits.isNotEmpty() || rest.isNotEmpty() }.orEmpty()
+    }
+
+    fun resolve(q: AskQuery, ledger: Ledger, suggest: () -> List<String>): Result {
+        val f = q.filters
+        var r = Resolved()
+        if (f.payees.isNotEmpty()) {
+            val all = payees(ledger.rows)
+            if (f.payeeExact) {
+                val found = all.filter { it.key in f.payees.toSet() }
+                if (found.isEmpty()) return Missing(Outcome.CantAnswer("I can't find ${quote(f.payees.joinToString(" or "))} among your payees any more.", suggest()))
+                r = r.copy(payeeKeys = found.map { it.key }.toSet(), payeeNames = found.map { it.name })
+            } else {
+                val keys = mutableSetOf<String>(); val names = mutableListOf<String>()
+                var tagInstead: List<String>? = null
+                for (text in f.payees) {
+                    val m = matchPayees(text, all)
+                    when {
+                        m.size == 1 -> { keys += m[0].key; names += m[0].name }
+                        m.size > 1 -> {
+                            val shown = m.take(4)
+                            val choices = shown.map { p -> Choice(p.name, q.copy(filters = f.copy(payees = listOf(p.key), payeeExact = true))) } +
+                                Choice(if (m.size == 2) "Both" else "All ${m.size}", q.copy(filters = f.copy(payees = m.map { it.key }, payeeExact = true)))
+                            return Ask(Outcome.Clarify("Did you mean " + orList(shown.map { it.name }, m.size) + "?", choices))
+                        }
+                        else -> {
+                            // Not a payee: the owner may have used a tag's name ("spent on hill trip").
+                            val t = matchTags(text, ledger.tags.values.flatten().distinctBy { it.lowercase() })
+                            if (t.size == 1 && f.payees.size == 1 && f.tags.isEmpty()) tagInstead = t
+                            else return Missing(Outcome.CantAnswer("I can't find a payee or tag matching ${quote(text)}.", suggest()))
+                        }
+                    }
+                }
+                if (tagInstead != null) return resolve(q.copy(filters = f.copy(payees = emptyList(), payeeExact = false, tags = tagInstead, tagExact = true)), ledger, suggest)
+                r = r.copy(payeeKeys = keys, payeeNames = names)
+            }
+        }
+        if (f.tags.isNotEmpty()) {
+            val all = ledger.tags.values.flatten().distinctBy { it.lowercase() }
+            val chosen = mutableListOf<String>()
+            for (text in f.tags) {
+                val m = if (f.tagExact) all.filter { it.equals(text, ignoreCase = true) } else matchTags(text, all)
+                when {
+                    m.size == 1 -> chosen += m[0]
+                    m.size > 1 -> return Ask(Outcome.Clarify("Which tag: " + orList(m.take(4), m.size) + "?",
+                        m.take(4).map { Choice(it, q.copy(filters = f.copy(tags = listOf(it), tagExact = true))) } + Choice(if (m.size == 2) "Both" else "All ${m.size}", q.copy(filters = f.copy(tags = m, tagExact = true)))))
+                    else -> return Missing(Outcome.CantAnswer("I can't find a tag called ${quote(text)}.", suggest()))
+                }
+            }
+            r = r.copy(tags = chosen.map { it.lowercase() }.toSet(), tagNames = chosen)
+        }
+        if (f.account != null) {
+            val m = matchAccounts(f.account, ledger.accounts)
+            val kind = f.account.trim().lowercase().let { it.startsWith("card") || it.startsWith("credit card") || it.startsWith("bank") || it == "savings" }
+            when {
+                m.isEmpty() -> return Missing(Outcome.CantAnswer("I can't find an account matching ${quote(f.account)}.", suggest()))
+                m.size > 1 && !kind -> return Ask(Outcome.Clarify("Which account: " + orList(m.map(::label), m.size) + "?",
+                    m.map { Choice(label(it), q.copy(filters = f.copy(account = label(it)))) }))
+                else -> r = r.copy(accounts = m, accountWords = when {
+                    kind && m.all { it.kind == "card" } -> "cards only"
+                    kind && m.all { it.kind == "bank" } -> "bank accounts only"
+                    else -> m.joinToString(" and ") { label(it) }
+                })
+            }
+        }
+        return Ok(r)
+    }
+
+    private fun quote(s: String) = "“$s”"
+    private fun orList(names: List<String>, total: Int): String = when {
+        names.size == 1 -> names[0]
+        total > names.size -> names.joinToString(", ") + " or another"
+        else -> names.dropLast(1).joinToString(", ") + " or " + names.last()
+    }
+}

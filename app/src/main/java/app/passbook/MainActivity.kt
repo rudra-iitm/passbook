@@ -393,6 +393,7 @@ fun AppRoot(
             composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("search") { app.passbook.ui.SearchScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
+            composable("ask?q={q}", arguments = listOf(navArgument("q") { defaultValue = "" })) { e -> app.passbook.ui.AskScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }, initial = e.arguments?.getString("q").orEmpty()) }
             composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }) }
             composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
             composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }

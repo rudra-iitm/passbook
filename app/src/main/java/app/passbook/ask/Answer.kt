@@ -1,0 +1,79 @@
+package app.passbook.ask
+
+import app.passbook.bills.BillsUi
+import app.passbook.data.Account
+import app.passbook.data.MoneyTime
+import app.passbook.data.TxnRow
+import app.passbook.ui.Coverage
+import app.passbook.ui.NetWorth
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** One holding as the Investments page values it: a statement line at its live or entered price, or a fund bought by email. */
+data class HoldingLine(val name: String, val valueMinor: Long?, val investedMinor: Long?)
+
+/** What the Sources page says about one account's statements. */
+data class AccountCoverage(val account: Account, val result: Coverage.Result)
+
+/**
+ * Everything a question can be answered from, as plain lists. Built by the screen from the same sources the other pages use; the
+ * executor never reads the database. [rows] may include rows the ledger does not count: they are dropped here, once, as everywhere.
+ */
+class Ledger(
+    rows: List<TxnRow>,
+    val accounts: List<Account>,
+    val today: LocalDate,
+    val zone: ZoneId = MoneyTime.zone,
+    /** The owner's tags, by transaction id. */
+    val tags: Map<Long, List<String>> = emptyMap(),
+    val bills: BillsUi? = null,
+    val netWorth: NetWorth? = null,
+    val holdings: List<HoldingLine>? = null,
+    val coverage: List<AccountCoverage>? = null,
+) {
+    /** Only the rows that count ([app.passbook.data.counted]); a "Not counted" row is never added up here. */
+    val rows: List<TxnRow> = rows.filter { !it.excluded }
+    private val outOfSpend: Set<Pair<String, String>> = accounts.filter { !it.countInSpend }.map { it.name to it.masked }.toSet()
+    /** The account is one whose money counts towards spending and cash flow (Home's `a.countInSpend = 1`). */
+    fun counts(r: TxnRow): Boolean = (r.accountName to r.masked) !in outOfSpend
+    val firstDay: LocalDate? by lazy { this.rows.minOfOrNull { it.postedAt }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } }
+}
+
+sealed interface Figure {
+    data class Money(val minor: Long, val signed: Boolean = false) : Figure
+    data class Count(val n: Int, val noun: String) : Figure
+    data class Words(val text: String) : Figure
+}
+
+/** A line under an answer: a payee, a category, a month, a bill, an account. [ask] is the question tapping it asks; [txnId] opens a transaction. */
+data class Item(val label: String, val minor: Long?, val detail: String? = null, val ask: AskQuery? = null, val txnId: Long? = null)
+
+data class Bar(val label: String, val minor: Long)
+
+/**
+ * An answer, made only from the ledger by fixed rules. [sentence] is written by a template, never by a model, and says the figure,
+ * so a screen reader reads the whole answer as one sentence. [restatement] says in plain words what was counted.
+ */
+data class Answer(
+    val query: AskQuery,
+    val figure: Figure,
+    val sentence: String,
+    val restatement: String,
+    val heroLabel: String? = null,
+    val rows: List<TxnRow> = emptyList(),
+    val items: List<Item> = emptyList(),
+    val bars: List<Bar> = emptyList(),
+    val note: String? = null,
+)
+
+data class Choice(val label: String, val query: AskQuery)
+
+sealed interface Outcome {
+    data class Answered(val answer: Answer) : Outcome
+    /** Something in the question fits more than one thing in the ledger; each choice is the question asked about one of them. */
+    data class Clarify(val question: String, val choices: List<Choice>) : Outcome
+    /** Never a guessed number: why not, and questions close to it that can be answered. */
+    data class CantAnswer(val message: String, val suggestions: List<String>, val note: String? = null) : Outcome
+    /** Asked for advice or a prediction. The facts that bear on it, when there are some. */
+    data class Advice(val message: String, val facts: Answer? = null) : Outcome
+}
