@@ -410,6 +410,9 @@ object Rules {
         x.drop("\\b(biggest|largest|most expensive|costliest|maximum|max|smallest|lowest|cheapest|minimum|single|one|ones)\\b")
         x.drop("\\b(how many|number of|count|show|list|see|display)\\b")
 
+        // The owner's own tags before category words, longest first, so "office travel" is the tag and not the Travel category with
+        // "office" left over. A tag spelled exactly like a category is left to the category, as before.
+        for (t in x.known.tags.filter { Vocab.category(it) == null }.sortedByDescending { it.length }) x.take("\\b${Regex.escape(t.lowercase())}\\b") { x.tags += t; true }
         categories(x); bareNames(x)
         // Measure words, then anything left must be filler.
         x.drop("\\b(earn|earned|earnings|income|received|receive|credited|came in|come in|money in|inflow|got paid|get paid|getting paid|invest|invested|investing|sips?|investments?|refunds?|refunded|saved|save|savings|net|cash_flow|surplus|bought|buy|cost|outflow|money out|debits?|credits?)\\b")

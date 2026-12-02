@@ -51,6 +51,7 @@ Query fields (version 1):
 "compare_to": a second period, only for compare
 "filters": {"category": [names], "payee": "as the user wrote it", "tag": "as written", "account": "bank" or "card" or words naming one, "mode": ["UPI"], "direction": "in|out", "min": rupees, "max": rupees, "text": "words", "statement": "in|not_in", "time": ["HH:MM-HH:MM"], "weekdays": ["mon".."sun"], "routine": "ROUTINE_1"}
 A routine is one of the user's own named rules; the question names one only as a placeholder such as ROUTINE_1, which goes in "routine" exactly as written.
+A tag is the user's own label for payments; the question names one only as a placeholder such as TAG_1, which goes in "tag" exactly as written.
 top: "by": payees|categories|tags, "rank": total|count, "n": 1-50. list: "sort": newest|oldest|largest|smallest, "limit": 1-500. average: "per": day|week|month. largest, smallest: "n".
 when: "which": first|last, and needs a payee, tag, category or text. balance: "balance": all|net_worth|card_owed|account (account needs filters.account). bills: "bills": next|paid|overdue (filters.payee may name a bill). holdings: "holdings": value|by_fund|gain. recurring: "flow": out|in.
 Categories: ${Vocab.categories.joinToString(", ")}.
@@ -93,16 +94,20 @@ A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
         return scrubbed to map
     }
 
-    /** [routines]: the names of the owner's routines, each replaced by a placeholder wherever the question says it. */
-    fun build(question: String, today: LocalDate, previous: AskQuery?, routines: List<String> = emptyList()): Built {
+    /**
+     * [routines] and [tags]: the names of the owner's routines and tags, each replaced by a placeholder wherever the question says it,
+     * so neither ever reaches a model. A routine wins over a tag of the same name, as the resolver has it.
+     */
+    fun build(question: String, today: LocalDate, previous: AskQuery?, routines: List<String> = emptyList(), tags: List<String> = emptyList()): Built {
         var q = question.trim().take(300)
         val (prev, scrubbed) = previous?.let { scrub(it) } ?: (null to emptyMap())
         val map = LinkedHashMap(scrubbed)
-        for (name in routines.map { it.trim() }.filter { it.isNotEmpty() }.sortedByDescending { it.length }) {
-            val re = Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(name) + "(?![\\p{L}\\p{N}])")
+        val names = routines.map { "ROUTINE" to it.trim() } + tags.map { "TAG" to it.trim() }.filter { (_, t) -> routines.none { it.trim().equals(t, ignoreCase = true) } }
+        for ((kind, name) in names.filter { it.second.isNotEmpty() }.sortedByDescending { it.second.length }) {
+            val re = Regex("(?i)(?<![\\p{L}\\p{N}_])" + Regex.escape(name) + "(?![\\p{L}\\p{N}_])")
             if (!re.containsMatchIn(q)) continue
-            val ph = map.entries.firstOrNull { it.key.startsWith("ROUTINE_") && it.value.equals(name, ignoreCase = true) }?.key
-                ?: "ROUTINE_${map.keys.count { it.startsWith("ROUTINE_") } + 1}".also { map[it] = name }
+            val ph = map.entries.firstOrNull { it.key.startsWith("${kind}_") && it.value.equals(name, ignoreCase = true) }?.key
+                ?: "${kind}_${map.keys.count { it.startsWith("${kind}_") } + 1}".also { map[it] = name }
             q = re.replace(q, ph)
         }
         val text = buildString {
@@ -160,7 +165,7 @@ class Interpreter(private val models: List<QueryModel>) {
         for (m in models) {
             val why = m.unavailable()
             if (why != null) { notes += why; continue }
-            when (val r = ask(m, text, previous, today, routines)) {
+            when (val r = ask(m, text, previous, today, routines, known.tags)) {
                 is Read, is Unsupported -> return r
                 is NotRead -> notes += r.notes
                 is AdviceAsked -> return r
@@ -176,8 +181,8 @@ class Interpreter(private val models: List<QueryModel>) {
         if (out == null) null to "${name(m.source)} took too long to answer." else out to null
     } catch (e: CancellationException) { throw e } catch (e: ModelFailed) { null to e.message } catch (e: Exception) { null to "${name(m.source)} could not be reached." }
 
-    private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>): Result {
-        val built = Prompt.build(text, today, previous, routines)
+    private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>, tags: List<String> = emptyList()): Result {
+        val built = Prompt.build(text, today, previous, routines, tags)
         val (first, fail) = call(m, built.text)
         if (first == null) return NotRead(listOfNotNull(fail))
         when (val d = check(first, built)) {
@@ -203,9 +208,10 @@ class Interpreter(private val models: List<QueryModel>) {
         val f0 = d.query.filters
         fun back(v: String) = b.placeholders[v] ?: v
         fun routineHolder(v: String) = v.startsWith("ROUTINE_") && v in b.placeholders
-        // A routine's placeholder put under payee or tag is still the routine.
+        fun tagHolder(v: String) = v.startsWith("TAG_") && v in b.placeholders
+        // A routine's placeholder put under payee or tag is still the routine; a tag's put under payee is still the tag.
         val misplaced = (f0.payees + f0.tags).firstOrNull(::routineHolder)
-        val f = f0.copy(payees = f0.payees.filterNot(::routineHolder), tags = f0.tags.filterNot(::routineHolder), routine = f0.routine ?: misplaced)
+        val f = f0.copy(payees = f0.payees.filterNot { routineHolder(it) || tagHolder(it) }, tags = (f0.tags + f0.payees.filter(::tagHolder)).filterNot(::routineHolder).distinct(), routine = f0.routine ?: misplaced)
         val payees = f.payees.map(::back); val tags = f.tags.map(::back)
         val restored = f.copy(payees = payees, payeeExact = f.payeeExact && f.payees.all { it in b.placeholders }, tags = tags,
             tagExact = f.tagExact && f.tags.all { it in b.placeholders }, account = f.account?.let(::back), text = f.text?.let(::back),

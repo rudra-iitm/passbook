@@ -238,6 +238,19 @@ object Executor {
         val today = c.ledger.today
         val first = c.ledger.firstDay ?: today
         val span = ctx.span!!
+        // A tag over all time, a month at a time: the tag page's own average, over the whole months since the first tagged payment,
+        // a month with nothing counting as nothing and the month still going left out (app.passbook.data.TagAnalysis.averages).
+        if (c.r.tags != null && span.all && (c.q.per ?: Per.Day) == Per.Month && m == Measure.Spending) {
+            val a = app.passbook.data.TagAnalysis.averages(ctx.chosen, today)
+            if (a.perMonth != null && a.since != null) {
+                val whole = ctx.chosen.filter { it.cashflowMonth < YearMonth.from(today).toString() }
+                val sum = Measures.total(m, whole)
+                val over = "${a.months} whole month${if (a.months == 1) "" else "s"} since ${Periods.monthLong(a.since)}"
+                return Outcome.Answered(Answer(ctx.q, Figure.Money(a.perMonth), "${rs(a.perMonth)} a month on average, ${rs(sum)} over the $over; this month so far is left out.",
+                    ctx.restate("${Measures.title(m)} per month") + " · ${rs(sum)} over $over", rows = ctx.chosen,
+                    note = if (a.activeMonths < a.months) "Months with nothing tagged count as nothing. Over only the ${a.activeMonths} month${if (a.activeMonths == 1) "" else "s"} with spending it is ${rs(a.perActiveMonth ?: 0)} a month." else null))
+            }
+        }
         // Days before the ledger begins, and after today, hold nothing because nothing was read for them, not because nothing was spent.
         val from = maxOf(span.from ?: first, first); val to = minOf(span.to ?: today, today)
         val days = (ChronoUnit.DAYS.between(from, to) + 1).coerceAtLeast(1)
