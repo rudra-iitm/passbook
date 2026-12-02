@@ -32,6 +32,11 @@ class Ledger(
     val coverage: List<AccountCoverage>? = null,
     /** The owner's routines by name, each with the rows it filed ([app.passbook.data.Routines.filedIds]). Never sent anywhere. */
     val routines: Map<String, Set<Long>> = emptyMap(),
+    /**
+     * The owner's titles ("what it was for"), by transaction id: searched by a question's words, never sent anywhere. Taken from what is
+     * kept on the phone when the screen building this does not pass them.
+     */
+    val titles: Map<Long, String> = app.passbook.ui.TxnExtras.all.value.filterValues { it.title.isNotEmpty() }.mapValues { it.value.title },
 ) {
     /** Only the rows that count ([app.passbook.data.counted]); a "Not counted" row is never added up here. */
     val rows: List<TxnRow> = rows.filter { !it.excluded }

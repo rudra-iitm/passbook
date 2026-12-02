@@ -135,6 +135,8 @@ fun TxnRowItem(
     tags: List<String> = emptyList(),
     /** Null when the list is not choosing rows; otherwise whether this row is chosen, drawn as a tick in place of its logo. */
     selected: Boolean? = null, onLongClick: (() -> Unit)? = null,
+    /** By purpose: named by what it was for ([RowLabel]), with the purpose's mark in place of the payee's logo. */
+    purpose: Boolean = false, ownTitle: String? = null,
 ) {
     val c = LocalPb.current
     val out = row.amountMinor < 0
@@ -153,17 +155,38 @@ fun TxnRowItem(
     // A row the ledger does not count says so where the category would be, and its amount is drawn faint: it is in no total.
     val label = row.countLabel
     val shownTags = tags.filter { it != TxnExtras.BOOKMARK }
+    val named = if (purpose && !transfer) RowLabel.of(title, ownTitle, tags, account, if (app.passbook.data.TagAnalysis.placeholderTime(row)) null else Dates.time(row.postedAt)) else null
+    val marks = if (named?.source == RowLabel.Source.Tag) shownTags.drop(1) else shownTags
     ValueRow(
-        title, if (row.excluded) label + " · " + account else (what ?: "Add category") + " · " + account + (label?.let { " · $it" } ?: ""),
+        named?.title ?: title,
+        if (named != null) (if (row.excluded) "$label · " else "") + named.second + (if (named.source == RowLabel.Source.Payee && what != null) " · $what" else "")
+        else if (row.excluded) label + " · " + account else (what ?: "Add category") + " · " + account + (label?.let { " · $it" } ?: ""),
         modifier = if (selected == null) Modifier else Modifier.background(if (selected) c.accentSoft else Color.Transparent)
             .semantics { this.selected = selected; stateDescription = if (selected) "Selected" else "Not selected" },
         onClick = { if (selected == null) TxnPeek.row = row; onClick() },
-        subtitleColor = if (row.excluded) c.stale else if (what == null) c.accent else null,
-        leading = { if (selected != null) SelectMark(selected) else if (transfer) TransferTile() else MerchantTile(row) },
+        subtitleColor = if (row.excluded) c.stale else if (what == null && named == null) c.accent else null,
+        leading = { if (selected != null) SelectMark(selected) else if (transfer) TransferTile() else if (named != null) PurposeTile(row, named) else MerchantTile(row) },
         onLongClick = onLongClick,
-        below = if (shownTags.isEmpty()) null else ({ TagMarks(shownTags) }),
+        below = if (marks.isEmpty()) null else ({ TagMarks(marks) }),
         trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (row.excluded) c.inkFaint else if (!out && !transfer) c.gain else null) },
     )
+}
+
+/**
+ * By purpose, the row's mark says what it was for: its tag's own mark and colour when a tag names it, else its category's mark on the
+ * category's colour, in a circle. The paying account's bank stays as the small badge.
+ */
+@Composable
+private fun PurposeTile(row: TxnRow, named: RowLabel.Label, size: Dp = 40.dp, badge: Dp = 18.dp) {
+    val c = LocalPb.current
+    val hue = if (named.tag != null) tagHue(named.tag) else if (row.categoryName == null) c.inkFaint else PbData.hueFor(row.categoryName, c)
+    val glyph = if (named.tag != null) tagGlyph(named.tag) else CategoryLook.glyph(row.categoryName)
+    Box(Modifier.size(size + 6.dp)) {
+        Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, size * 0.55f) }
+        Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
+            Logo(Brands.bank(row.accountName), fallback = row.accountName, size = badge)
+        }
+    }
 }
 
 /** A row's place in a selection: a filled tick when chosen, an empty ring when not. The size of a logo tile, so nothing moves. */

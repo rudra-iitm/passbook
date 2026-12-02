@@ -123,7 +123,7 @@ object Executor {
                     (f.direction == null || (if (f.direction == Direction.Out) t.amountMinor < 0 else t.amountMinor > 0)) &&
                     (f.minMinor == null || kotlin.math.abs(t.amountMinor) >= f.minMinor) &&
                     (f.maxMinor == null || kotlin.math.abs(t.amountMinor) <= f.maxMinor) &&
-                    (text == null || text.matches(t)) &&
+                    (text == null || text.matches(t, ledger.titles[t.id].orEmpty())) &&
                     (f.inStatement == null || t.inStatement == f.inStatement) &&
                     (f.times.isEmpty() || Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalTime().let { tm -> f.times.any { it.holds(tm) } }) &&
                     (f.weekdays.isEmpty() || day(t).dayOfWeek in f.weekdays)

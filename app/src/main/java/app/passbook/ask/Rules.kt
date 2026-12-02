@@ -21,7 +21,7 @@ object Rules {
     enum class AdviceTopic { Investing, Tax, Other }
 
     /** Names on the phone the patterns may recognise without a preposition: account names and digits, tag names, routines. Never sent anywhere. */
-    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet(), val routines: List<String> = emptyList()) {
+    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet(), val routines: List<String> = emptyList(), val titles: List<String> = emptyList()) {
         companion object {
             private val generic = setOf("bank", "card", "cards", "savings", "salary", "account", "credit", "debit", "current", "wallet", "the", "and")
             /** The names on this phone the parser may know without a preposition. Used on the phone only. */
@@ -34,6 +34,7 @@ object Rules {
                     payeeWords = Resolver.payees(ledger.rows).flatMap { it.key.split(' ') }
                         .filter { it.length >= 4 && it.all(Char::isLetter) && it !in filler && it !in stops && it !in generic && it !in categoryish && months.none { m -> it.startsWith(m) } }.toSet(),
                     routines = ledger.routines.keys.toList(),
+                    titles = ledger.titles.values.distinctBy { it.lowercase() },
                 )
             }
         }
@@ -92,6 +93,8 @@ object Rules {
         val payees = mutableListOf<String>()
         val tags = mutableListOf<String>()
         var routine: String? = null
+        /** One of the owner's titles the question names: matched as search words, so "hair oil" finds the payments titled so. */
+        var text: String? = null
         var bad = false
 
         /** Finds [re], hands each match to [f], and blanks what was used so it is not read twice. */
@@ -291,9 +294,11 @@ object Rules {
             val phrase = kept.joinToString(" ")
             val cat = categoryOf(phrase)
             val tag = x.known.tags.firstOrNull { it.equals(phrase.replace('_', ' '), ignoreCase = true) }
+            val title = x.known.titles.firstOrNull { it.equals(phrase.replace('_', ' '), ignoreCase = true) }
             when {
                 cat != null -> x.categories += cat
                 tag != null -> x.tags += tag
+                title != null && x.text == null -> x.text = title
                 Regex("^\\d+(\\.\\d+)?$").matches(phrase) -> return@take false
                 else -> x.payees += phrase.replace('_', ' ')
             }
@@ -413,6 +418,9 @@ object Rules {
         // The owner's own tags before category words, longest first, so "office travel" is the tag and not the Travel category with
         // "office" left over. A tag spelled exactly like a category is left to the category, as before.
         for (t in x.known.tags.filter { Vocab.category(it) == null }.sortedByDescending { it.length }) x.take("\\b${Regex.escape(t.lowercase())}\\b") { x.tags += t; true }
+        // Then the owner's titles, which are neither: the first one named narrows by its words.
+        for (t in x.known.titles.filter { t -> Vocab.category(t) == null && x.known.tags.none { it.equals(t, true) } }.sortedByDescending { it.length })
+            x.take("\\b${Regex.escape(t.lowercase())}\\b") { if (x.text == null) { x.text = t; true } else false }
         categories(x); bareNames(x)
         // Measure words, then anything left must be filler.
         x.drop("\\b(earn|earned|earnings|income|received|receive|credited|came in|come in|money in|inflow|got paid|get paid|getting paid|invest|invested|investing|sips?|investments?|refunds?|refunded|saved|save|savings|net|cash_flow|surplus|bought|buy|cost|outflow|money out|debits?|credits?)\\b")
@@ -432,7 +440,7 @@ object Rules {
             else -> Measure.Spending
         }
         val filters = Filters(categories = x.categories.distinct(), payees = x.payees.distinct(), tags = x.tags.distinct(), tagExact = x.tags.isNotEmpty(),
-            account = x.account, modes = x.modes.distinct(), minMinor = x.min, maxMinor = x.max, inStatement = x.inStatement, times = x.times.distinct(), weekdays = x.weekdays.toSet(),
+            account = x.account, modes = x.modes.distinct(), minMinor = x.min, maxMinor = x.max, text = x.text, inStatement = x.inStatement, times = x.times.distinct(), weekdays = x.weekdays.toSet(),
             routine = x.routine)
         val i: Intent = intent
         val q = when (i) {

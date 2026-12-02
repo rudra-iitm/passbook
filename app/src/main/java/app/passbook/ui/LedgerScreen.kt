@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -90,6 +91,10 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     // Rows chosen by a long press, to tag many at once. Choosing ends with Back, the close button, or once an action is done.
     var chosen by remember { mutableStateOf(emptySet<Long>()) }
     var tagSheet by remember { mutableStateOf<Boolean?>(null) }      // true: add a tag, false: take one off
+    var titleSheet by remember { mutableStateOf(false) }
+    // By purpose or by payee: the owner's choice, kept; until there is one, by purpose once anything has a title or a tag.
+    val viewContext = androidx.compose.ui.platform.LocalContext.current
+    var purposeSaved by remember { mutableStateOf(LedgerView.read(viewContext)) }
     val selecting = chosen.isNotEmpty()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     androidx.activity.compose.BackHandler(enabled = selecting) { chosen = emptySet() }
@@ -102,7 +107,8 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
 
     val pairs = remember(rows) { Transfers.counterparts(rows.orEmpty().counted()) }
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
-    val found = remember(rows, query, extras) { rows.orEmpty().filter { r -> val x = extras[r.id]; query.matches(r, x?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty(), x?.tags.orEmpty()) } }
+    val purpose = purposeSaved ?: RowLabel.purposeByDefault(extras)
+    val found = remember(rows, query, extras) { rows.orEmpty().filter { r -> val x = extras[r.id]; query.matches(r, x?.let { it.title + " " + it.note + " " + it.tags.joinToString(" ") }.orEmpty(), x?.tags.orEmpty()) } }
     val tagNames = remember(rows, extras) { Tags.suggestions(rows.orEmpty(), extras) }
     // What is found can be saved as a spreadsheet, for a claim or an accountant.
     val exportContext = androidx.compose.ui.platform.LocalContext.current
@@ -124,6 +130,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
         onDismiss = { sheet = false },
     )
     tagSheet?.let { adding -> TagManySheet(adding, chosen, extras, tagNames, onDone = { done -> tagSheet = null; if (done) chosen = emptySet() }) }
+    if (titleSheet) TitleManySheet(chosen, extras, rows.orEmpty(), onDone = { done -> titleSheet = false; if (done) chosen = emptySet() })
 
     // Each set of filters is its own list with its own scroll position; typing in the search box does not reset it.
     Box(Modifier.fillMaxSize()) {
@@ -141,6 +148,12 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                             LineIcon(Glyph.Filter, if (query.active > 0) c.bg else c.ink, 22.dp)
                         }
                     }
+                }
+            }
+            item(key = "view") {
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+                    ChoiceChip("By purpose", purpose, { purposeSaved = true; LedgerView.save(viewContext, true) })
+                    ChoiceChip("By payee", !purpose, { purposeSaved = false; LedgerView.save(viewContext, false) })
                 }
             }
             if (query.narrowed && rows != null) item(key = "summary") {
@@ -177,15 +190,19 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                 // months, so the key carries both. Without the month, two items shared a key and the list crashed.
                 days.forEach { (day, rows) ->
                     item(key = "d-$month-$day") {
-                        val age = java.time.temporal.ChronoUnit.DAYS.between(day, java.time.LocalDate.now(zone))
-                        T(when (age) { 0L -> "Today"; 1L -> "Yesterday"; else -> Dates.longDate(rows.first().postedAt).substringBeforeLast(" ") }, PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1, top = PbSpace.s1))
+                        // The day's name and what it came to, as cash flow counts it: counted rows, no transfers between your own accounts.
+                        val net = remember(rows) { DayHeader.net(rows) }
+                        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+                            T(DayHeader.label(day, java.time.LocalDate.now(zone)), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                            if (rows.any { !it.excluded }) Amount(net, PbType.caption.copy(fontFeatureSettings = "tnum"), showSign = true, showPaise = false, tint = c.inkMuted)
+                        }
                     }
                     item(key = "dc-$month-$day") {
                         Card(padded = false) {
                             rows.forEachIndexed { i, r ->
                                 if (i > 0) Rule()
                                 TxnRowItem(r, onClick = { if (selecting) chosen = if (r.id in chosen) chosen - r.id else chosen + r.id else openTxn(r.id) }, counterpart = pairs[r.id],
-                                    tags = extras[r.id]?.tags.orEmpty(), selected = if (selecting) r.id in chosen else null,
+                                    tags = extras[r.id]?.tags.orEmpty(), selected = if (selecting) r.id in chosen else null, purpose = purpose, ownTitle = extras[r.id]?.title,
                                     onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); chosen = if (r.id in chosen) chosen - r.id else chosen + r.id })
                             }
                         }
@@ -194,7 +211,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
             }
         }
     }
-    if (selecting) SelectionBar(chosen, rows.orEmpty(), extras, Modifier.align(Alignment.BottomCenter), onTag = { tagSheet = true }, onUntag = { tagSheet = false }, onClose = { chosen = emptySet() })
+    if (selecting) SelectionBar(chosen, rows.orEmpty(), extras, Modifier.align(Alignment.BottomCenter), onTag = { tagSheet = true }, onUntag = { tagSheet = false }, onTitle = { titleSheet = true }, onClose = { chosen = emptySet() })
     }
 }
 
@@ -358,7 +375,7 @@ private fun FilterSheet(
  * and is read out as one group. Rows the ledger does not count are in the count but not in the money.
  */
 @Composable
-private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, modifier: Modifier, onTag: () -> Unit, onUntag: () -> Unit, onClose: () -> Unit) {
+private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, modifier: Modifier, onTag: () -> Unit, onUntag: () -> Unit, onTitle: () -> Unit, onClose: () -> Unit) {
     val c = LocalPb.current
     val picked = remember(chosen, rows) { rows.filter { it.id in chosen } }
     val out = picked.filter { !it.excluded && it.amountMinor < 0 }.sumOf { -it.amountMinor }
@@ -376,7 +393,8 @@ private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long
             T("${chosen.size} chosen", PbType.bodyStrong, maxLines = 1)
             T(listOfNotNull(if (out > 0) Money.plain(out) + " out" else null, if (inn > 0) Money.plain(inn) + " in" else null).joinToString(" · ").ifEmpty { "Nothing counted" }, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
         }
-        if (anyTagged) QuietButton("Remove tag", onUntag)
+        QuietButton("Title", onTitle)
+        if (anyTagged) QuietButton("Untag", onUntag)
         androidx.compose.material3.Button(onClick = onTag, shape = androidx.compose.foundation.shape.CircleShape,
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg)) { androidx.compose.material3.Text("Tag", style = PbType.control) }
     }
@@ -417,6 +435,46 @@ private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, T
                     carried.forEach { (t, n) -> Chip("$t · $n", onClick = { apply(t) }) }
                 }
             }
+        }
+    }
+}
+
+/** Whether the Transactions list is by purpose or by payee, as the owner last chose; null until they choose. A view setting, on this phone only. */
+object LedgerView {
+    private const val PREFS = "passbook-ledger-view"
+    fun read(context: android.content.Context): Boolean? = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).let { if (it.contains("purpose")) it.getBoolean("purpose", false) else null }
+    fun save(context: android.content.Context, purpose: Boolean) { context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putBoolean("purpose", purpose).apply() }
+}
+
+/** Gives every chosen row one title, typed or picked from those used before (the most used first). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TitleManySheet(chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>, rows: List<TxnRow>, onDone: (Boolean) -> Unit) {
+    val c = LocalPb.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var draft by remember { mutableStateOf("") }
+    val payees = remember(rows) { rows.associate { it.id to it.payee } }
+    // The payee of the chosen rows, when they share one, is asked about first: its earlier titles lead.
+    val shared = remember(chosen, payees) { chosen.map { payees[it] }.distinct().singleOrNull() }
+    val offered = remember(extras, draft, shared) { TxnExtras.titleSuggestions(extras, shared, payees::get, draft).take(12) }
+    fun apply(t: String) {
+        val n = TxnExtras.setTitle(context, chosen, t)
+        android.widget.Toast.makeText(context, "Titled $n transaction${if (n == 1) "" else "s"} ${TxnExtras.title(t)}.", android.widget.Toast.LENGTH_SHORT).show()
+        onDone(true)
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            T("Title ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}", PbType.section)
+            T("What they were for, in your words: Cab, Flat, Hair oil. The list shows it in place of the payee's name.", PbType.caption, c.inkMuted)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                EntryField(draft, { draft = it.take(32) }, "Title", Modifier.weight(1f).keepInViewWhileTyping())
+                QuietButton("Set", { apply(draft) }, enabled = TxnExtras.title(draft).isNotEmpty())
+            }
+            if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                offered.forEach { t -> Chip(t, onClick = { apply(t) }) }
+            }
+            if (chosen.any { extras[it]?.title?.isNotEmpty() == true }) QuietButton("Clear their titles", { val n = TxnExtras.setTitle(context, chosen, ""); android.widget.Toast.makeText(context, "Cleared $n title${if (n == 1) "" else "s"}.", android.widget.Toast.LENGTH_SHORT).show(); onDone(true) }, danger = true)
         }
     }
 }
