@@ -4,7 +4,7 @@ Single source of truth for the transformation work. Read this first in a new ses
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
 The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
 
-Last updated: 1 Dec 2026 (late): Canara Bank support added and installed on a second phone; see "Later the same day".
+Last updated: 2 Dec 2026, afternoon. See "2 December" below for the day's work.
 
 ## Current phase
 
@@ -157,6 +157,29 @@ The owner then asked that nothing from that phone be saved here: no ledger files
 
 **Known gaps:** the proof page pairs rows by amount within 3 days and can differ from the ledger for late-posted payments; Canara alerts with no payee stay without one until a statement names it; loan accounts are not tracked; the Net worth page still shows ₹0 when no balance is known (only Home was changed).
 
+## 2 December
+
+All merged into `overnight/polish`; 809 tests, 2 skipped, 0 failures in the lead's own run at `fb7c19d`; debug and shrunk builds succeed. Checked on the emulator with sample data only; none of it has run on a real phone yet (the Pixel has the build from 1:43 am on 2 Dec, the second phone the one from late 1 Dec).
+
+- **Sources tab redesigned**: a state hero ("Up to date" / "Syncing" / "Not connected" / "Needs you"), three tiles, per-account statement **coverage** timelines with gaps named, senders, settings last.
+- **One progress animation** (`ui/ProgressArc.kt`, rules in `ui/SyncCoins.kt`) everywhere the old coin arc was: lit coins follow real progress, banks on coins, a finish into the tiles, compact when idle, pull to sync, an amber coin where a run stopped. Debug-and-sample-only `--es pretend uptodate|run|failed|approval` plays a run.
+- **Profile and Settings are two pages** (`ui/Places.kt`, `ui/SettingsScreen.kt`); the avatar is on every tab (tap Profile, long-press Settings).
+- **Ask Passbook** (`ask/*`, `ui/AskScreen.kt`, `ui/AskBlocks.kt`): a question becomes a strict structured query (rules parser first, then on-device Gemini, then cloud only if the owner switches it on); the app runs it locally with the screens' own definitions and writes the answer from templates. A model never sees the ledger or does arithmetic; payee, tag, title, routine and custom-category names reach it only as placeholders (tested). Redesigned the same day: an Ask button beside the nav bar on every tab, "Ask or search", a launcher shortcut, answers as blocks (callouts, a chart by intent, source chips, follow-ups), real pipeline steps folding into "How I got this".
+- **Routines** (`data/Routines.kt`): owner rules by amount range, time windows and weekdays, with a preview before anything is filed. The owner then chose tags over routines; routines stay available, none is set up.
+- **Tags for analysis** (`data/TagAnalysis.kt`, `ui/TagScreens.kt`): period figure, 12-month bars, averages, weekday × time grid, breakdowns, spent/received/net, CSV share, limits with history on Budget, multi-select tagging, "find more like these" suggestions (never automatic), one tag pinned to Home.
+- **Purpose-first rows**: a title per payment; rows named title → subcategory → tag → payee with the category/tag mark; day headers with the day's net; a By purpose / By payee switch.
+- **The owner's own categories and subcategories** (`data/Categories.kt`): kept in settings with ids from 10,000, inserted beside the fixed list at each rebuild, rolled up to the parent by one rule; never assigned automatically; names never sent to a model. A ledger with none is unchanged (tested). No schema change.
+- **Honest "confirmed to"**: Home's proof line counts gaps ("· 4 gaps") using the shared coverage function.
+
+**Open after 2 December**
+- **Slow start**: cold start of the debug build with sample data took 7–12 s on the emulator and once hit a startup ANR under host load. Not investigated; the unmerged startup branch (`worktree-agent-a7cf3e39994d5cfee`) is the place to begin.
+- Tags, titles and limits made in sample mode are stored beside real ones (routines and custom categories use separate sample files; tags and titles do not).
+- Budget limits cannot be set on a subcategory (limits are stored by category name). The bill detector does not see into subcategories of Rent or Subscriptions.
+- Ask: with the keyboard open a long answer's lower part can be hidden; ranked category rows share one glyph; the month's cumulative line was not seen on screen.
+- A routine's total counts payments on accounts left out of spending; Ask's spending figure does not.
+- Not seen on screen: "· N gaps" on Home, the "Not counted" filter (sample data has neither), the finish of a real sync, haptics, TalkBack.
+- Twice during shared-emulator testing a stray tap opened a Google sign-in screen in another app on the emulator; both were backed out of without signing in. Real phones were never touched.
+
 ## QA pass (emulator, sample data only)
 
 Covered every tab and page, number consistency between Home and each detail page, add/edit/undo/delete flows, back, rotation, 1.5× text, light theme, process death, airplane mode. No crash or ANR in the log. Fixed afterwards: yearly "regular money" figures (were amount × 365 ÷ gap; now a named cadence × count, irregular gaps not annualised); sample data now follows the refund rule; a page left under the Home tab after jumping to another tab; fields and Save hidden by the keyboard; Undo of a category change now restores the earlier state exactly and cannot race the change; card label, month header at large text, Accounts total; Home no longer shows net worth before investments are read. App lock could not be exercised (the emulator has no screen lock).
@@ -201,3 +224,4 @@ Covered every tab and page, number consistency between Home and each detail page
 | 1 Dec | After Canara alerts, statements and matching | 531 tests, 2 skipped, 0 failures; debug and shrunk builds succeed; shrunk build installed on a second real phone, opens and syncs with no crash (figures not read) |
 | 1 Dec | After the pass-sheet fixes found on real statements | 534 tests, 2 skipped, 0 failures; builds succeed; on the second phone 19 of 19 statements add up |
 | 1 Dec | After the not-counted rule | 546 tests, 2 skipped, 0 failures; builds succeed; on the second phone 19 of 19 statements add up, 5 alerts not counted, none of them with a statement row |
+| 2 Dec | All of 2 December's work merged | 809 tests, 2 skipped, 0 failures (lead's run); debug and shrunk builds succeed; emulator only, sample data |
