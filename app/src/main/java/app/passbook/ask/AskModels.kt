@@ -17,7 +17,7 @@ object AskSettings {
     private const val PREFS = "passbook-ask"
     private const val CLOUD = "cloudQuestions"
     const val TITLE = "Use Gemini cloud for questions"
-    const val CONSENT = "Only the words of your question and today's date are sent to Google. Your transactions, balances and payee names are not."
+    const val CONSENT = "Only the words of your question and today's date are sent to Google. Your transactions, balances, payee names and routines are not."
     val cloud = MutableStateFlow(false)
     @Volatile private var loaded = false
 

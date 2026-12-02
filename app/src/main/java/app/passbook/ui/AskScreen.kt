@@ -193,7 +193,9 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
 
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(c.bg).backdrop(c.toneHome, c)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).padding(horizontal = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+            // Where every other page puts its back button and title (Screen's own padding), so moving to and from Ask nothing jumps.
+            Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s4).heightIn(min = PbSpace.s8),
+                verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Back" }) { LineIcon(Glyph.Back, c.accent) }
                 T("Ask Passbook", PbType.title, modifier = Modifier.weight(1f).semantics { heading() }, maxLines = 1)
                 if (turns.isNotEmpty()) QuietButton("Clear", { job?.cancel(); turns.clear() })
@@ -260,12 +262,14 @@ fun AskCloudRow(on: Boolean, hasKey: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = hasKey || on, role = androidx.compose.ui.semantics.Role.Switch) { onChange(!on) }.padding(vertical = PbSpace.s2),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
         Column(Modifier.weight(1f)) {
-            T(AskSettings.TITLE, PbType.bodyStrong)
+            // Drawn as Settings draws its other switches, so the row sits there as one of them.
+            T(AskSettings.TITLE, PbType.body, maxLines = 2)
             T(AskSettings.CONSENT, PbType.caption, c.inkMuted)
             if (!hasKey && !on) T("Save your Gemini key under Reader first.", PbType.caption, c.stale)
         }
         androidx.compose.material3.Switch(checked = on, onCheckedChange = if (hasKey || on) onChange else null, enabled = hasKey || on,
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised,
+                uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
     }
 }
 
@@ -275,7 +279,8 @@ private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit
     Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         Box(Modifier.weight(1f).heightIn(min = PbSpace.s8).clip(RoundedCornerShape(24.dp)).background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) T("Ask about your money", PbType.body, c.inkFaint, maxLines = 1)
-            BasicTextField(value, onChange, textStyle = PbType.body.copy(color = c.ink), cursorBrush = SolidColor(c.accent), maxLines = 4,
+            // The Enter key of a hardware keyboard sends, as the keyboard's own Send does; a question is one line however it wraps.
+            BasicTextField(value, { v -> if ('\n' in v) { onChange(v.replace('\n', ' ').trimEnd()); if (enabled && v.isNotBlank()) send() } else onChange(v) }, textStyle = PbType.body.copy(color = c.ink), cursorBrush = SolidColor(c.accent), maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, capitalization = KeyboardCapitalization.Sentences),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Question" })
