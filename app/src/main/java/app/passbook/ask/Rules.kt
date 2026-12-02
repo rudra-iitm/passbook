@@ -21,7 +21,9 @@ object Rules {
     enum class AdviceTopic { Investing, Tax, Other }
 
     /** Names on the phone the patterns may recognise without a preposition: account names and digits, tag names, routines. Never sent anywhere. */
-    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet(), val routines: List<String> = emptyList(), val titles: List<String> = emptyList()) {
+    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet(), val routines: List<String> = emptyList(), val titles: List<String> = emptyList(),
+        /** The owner's own category and subcategory names ([app.passbook.data.Categories]): read here, on the phone, and never sent to a model. */
+        val categories: List<String> = emptyList()) {
         companion object {
             private val generic = setOf("bank", "card", "cards", "savings", "salary", "account", "credit", "debit", "current", "wallet", "the", "and")
             /** The names on this phone the parser may know without a preposition. Used on the phone only. */
@@ -35,6 +37,7 @@ object Rules {
                         .filter { it.length >= 4 && it.all(Char::isLetter) && it !in filler && it !in stops && it !in generic && it !in categoryish && months.none { m -> it.startsWith(m) } }.toSet(),
                     routines = ledger.routines.keys.toList(),
                     titles = ledger.titles.values.distinctBy { it.lowercase() },
+                    categories = ledger.categories.own.map { it.name }.distinctBy { it.lowercase() },
                 )
             }
         }
@@ -279,7 +282,7 @@ object Rules {
     /** Words that end a payee's name in "on X", "to X". */
     private val stops = filler - setOf("pay", "paid", "money") + setOf("only", "just", "via", "using", "during", "since", "between", "more", "less", "over", "under", "above",
         "below", "per", "average", "compare", "compared", "vs", "versus", "trend", "most", "top", "biggest", "largest", "smallest", "this", "last",
-        "month", "months", "week", "weeks", "year", "years", "day", "days", "daily", "weekly", "monthly", "category", "categories", "payee", "payees", "number", "count", "amount")
+        "month", "months", "week", "weeks", "year", "years", "day", "days", "daily", "weekly", "monthly", "category", "categories", "subcategory", "subcategories", "payee", "payees", "number", "count", "amount")
 
     /** Stands where a payee's name was taken out of the question. */
     private const val MARK = "¤"
@@ -321,6 +324,18 @@ object Rules {
         }
     }
 
+    /**
+     * The owner's own categories and subcategories named in the question ("office travel", "home office"), read right after routines and
+     * before the built-in category words, so "office travel" is the subcategory and not Travel with "office" left over. Longest first.
+     */
+    private fun ownCategories(x: Scan) {
+        for (name in x.known.categories.sortedByDescending { it.length }) {
+            val n = normalise(name).trim()
+            if (n.isEmpty()) continue
+            x.take("\\b(?:(?:on|for|in|under|towards) )?(?:(?:my|the|our) )?${Regex.escape(n)}(?: (?:sub)?categor(?:y|ies))?\\b") { if (x.categories.none { it.equals(name, true) }) x.categories += name; true }
+        }
+    }
+
     private fun categories(x: Scan) {
         for ((re, cat) in categoryWords) x.take("\\b(?:$re)\\b") { if (cat !in x.categories) x.categories += cat; true }
     }
@@ -356,7 +371,7 @@ object Rules {
 
     private fun build(x: Scan): AskQuery? {
         // The filters first, on the whole question, so a word that also names a kind of question ("by", "with", "max") is read in place.
-        routines(x); periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x)
+        routines(x); ownCategories(x); periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x)
         // Then what kind of question it is.
         val s0 = x.s
         fun has(re: String) = Regex(re).containsMatchIn(s0)
@@ -384,6 +399,8 @@ object Rules {
             has("\\b(average|avg|on average|daily|per day|a day|per week|weekly|a week|per month|a month)\\b") && !has("\\b(trend|by month|month by month|each month|every month|monthly)\\b") -> {
                 intent = Intent.Average; per = if (has("\\b(week|weekly)\\b")) Per.Week else if (has("\\b(month|monthly)\\b")) Per.Month else Per.Day }
             has("\\b(trend|month by month|by month|each month|every month|monthly|month-wise|month wise|over time|over the months)\\b") -> intent = Intent.Trend
+            // "Transport by subcategory", "split Transport into its subcategories": each subcategory of the category named, and its own payments.
+            has("\\b(?:by |into |per |each )?(?:its )?sub-?categor(?:y|ies)\\b") -> { intent = Intent.Top; by = GroupBy.Subcategory; rank = Rank.Total }
             has("\\b(top|most|highest (?:category|payee)|where (?:do|did) i spend|who (?:do|did) i pay)\\b") && !has("\\b(most expensive|biggest (?:single )?(?:payment|expense|purchase|transaction))") -> {
                 intent = Intent.Top
                 by = if (has("\\b(categor|where)")) GroupBy.Category else if (has("\\btags?\\b")) GroupBy.Tag else GroupBy.Payee
@@ -414,6 +431,7 @@ object Rules {
         x.drop("\\b(top|most often|most times|how often|frequently|most frequent|most|highest|by number|by count|by amount|by total|categories|category-wise|category|payees|payee|merchants|shops|tags|tag|whom|where)\\b")
         x.drop("\\b(biggest|largest|most expensive|costliest|maximum|max|smallest|lowest|cheapest|minimum|single|one|ones)\\b")
         x.drop("\\b(how many|number of|count|show|list|see|display)\\b")
+        if (by == GroupBy.Subcategory) x.drop("\\b(?:split|broken down|break down|within|by|into|per|each|its|sub-?categor(?:y|ies))\\b")
 
         // The owner's own tags before category words, longest first, so "office travel" is the tag and not the Travel category with
         // "office" left over. A tag spelled exactly like a category is left to the category, as before.
@@ -466,7 +484,7 @@ object Rules {
         if (q.intent == Intent.Compare && (filters.payees.size > 1 || filters.categories.size > 1 || filters.tags.size > 1)) return null
         if (x.n != null && q.intent !in setOf(Intent.Top, Intent.Largest, Intent.Smallest)) return null
         // A query the codec would refuse is not understood either.
-        return (QueryJson.decode(QueryJson.encode(q)) as? QueryJson.Ok)?.query
+        return (QueryJson.decode(QueryJson.encode(q), x.known.categories) as? QueryJson.Ok)?.query
     }
 
     /** The period before [p] of the same length: last month for this month, last year for this year. */
@@ -505,7 +523,7 @@ object Rules {
         if (!marked && words.size > 5) return null
         if (previous.intent !in QueryJson.rowIntents && previous.intent != Intent.Balance) return null
         val x = Scan(norm, today, known)
-        routines(x); periods(x); times(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x); categories(x); bareNames(x)
+        routines(x); ownCategories(x); periods(x); times(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x); categories(x); bareNames(x)
         // Bare words left over may be a payee named without a preposition: "and Swiggy?"
         val left = x.words.filter { it !in filler }
         if (left.isNotEmpty()) { if (left.size <= 3 && marked && x.payees.isEmpty() && x.words.size == left.size) x.payees += left.joinToString(" ") else return null }
@@ -531,6 +549,6 @@ object Rules {
         )
         val q = if (previous.intent == Intent.Compare && period != null) previous.copy(period = period, compareTo = previousOf(period, today) ?: previous.compareTo, filters = nf)
             else previous.copy(period = period ?: previous.period, filters = nf)
-        return (QueryJson.decode(QueryJson.encode(q)) as? QueryJson.Ok)?.query
+        return (QueryJson.decode(QueryJson.encode(q), x.known.categories) as? QueryJson.Ok)?.query
     }
 }

@@ -70,4 +70,15 @@ class PromptPrivacyTest {
         cloud.prompts.forEach { p -> listOf("hair oil", "hill trip").forEach { w -> assertTrue("\"$w\" in prompt", !p.contains(w, ignoreCase = true)) } }
         assertTrue(cloud.prompts.first().contains("TITLE_1") && cloud.prompts.first().contains("TAG_1"))
     }
+
+    @Test fun theOwnersOwnCategoryNamesReachAModelOnlyAsPlaceholders() = runTest {
+        val known = Rules.Known(tags = listOf("Hill trip"), categories = listOf("Office travel", "Pet care"))
+        val cloud = FakeModel(Source.Cloud, mutableListOf("""{"v":1,"unsupported":"test"}"""))
+        val previous = AskQuery(Intent.Total, Measure.Spending, filters = Filters(categories = listOf("Pet care", "Groceries")))
+        Interpreter(listOf(cloud)).interpret("was office travel for the hill trip dearer than pet care, honestly speaking", previous, f.today, known)
+        assertTrue(cloud.prompts.isNotEmpty())
+        cloud.prompts.forEach { p -> listOf("office travel", "pet care").forEach { w -> assertTrue("\"$w\" in prompt", !p.contains(w, ignoreCase = true)) } }
+        // The built-in names are the schema's own words and stay; the owner's are CATEGORY_n.
+        assertTrue(cloud.prompts.first().contains("CATEGORY_1") && cloud.prompts.first().contains("Groceries"))
+    }
 }

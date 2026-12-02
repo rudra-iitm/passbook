@@ -24,7 +24,8 @@ enum class Measure(val key: String) {
     companion object { fun of(key: String): Measure? = entries.firstOrNull { it.key == key } }
 }
 
-enum class GroupBy(val key: String) { Payee("payees"), Category("categories"), Tag("tags"); companion object { fun of(k: String) = entries.firstOrNull { it.key == k } } }
+/** [Subcategory]: the subcategories of the category the filters name, and that category's own payments, as its page splits it. */
+enum class GroupBy(val key: String) { Payee("payees"), Category("categories"), Tag("tags"), Subcategory("subcategories"); companion object { fun of(k: String) = entries.firstOrNull { it.key == k } } }
 enum class Rank(val key: String) { Total("total"), Count("count"); companion object { fun of(k: String) = entries.firstOrNull { it.key == k } } }
 enum class Per(val key: String) { Day("day"), Week("week"), Month("month"); companion object { fun of(k: String) = entries.firstOrNull { it.key == k } } }
 enum class Sort(val key: String) { Newest("newest"), Oldest("oldest"), Largest("largest"), Smallest("smallest"); companion object { fun of(k: String) = entries.firstOrNull { it.key == k } } }

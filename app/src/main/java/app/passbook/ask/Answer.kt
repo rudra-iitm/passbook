@@ -37,7 +37,21 @@ class Ledger(
      * kept on the phone when the screen building this does not pass them.
      */
     val titles: Map<Long, String> = app.passbook.ui.TxnExtras.all.value.filterValues { it.title.isNotEmpty() }.mapValues { it.value.title },
+    /**
+     * The owner's own categories and how they nest ([app.passbook.data.Categories]): a question naming a category counts its subcategories
+     * too, and "by category" lists top-level categories. Their names are matched here, on the phone, and never sent anywhere.
+     */
+    val categories: app.passbook.data.CategoryBook = app.passbook.data.Categories.current,
 ) {
+    /**
+     * Whether [r] is in the category called [name]: filed under it, or under one of its subcategories. A subcategory's name matches only
+     * its own rows. "Uncategorised" matches rows with none.
+     */
+    fun inCategory(r: TxnRow, name: String): Boolean =
+        if (name == "Uncategorised") r.categoryName == null
+        else r.categoryName.equals(name, ignoreCase = true) || categories.rootName(r.categoryId).equals(name, ignoreCase = true) && categories.parentOf(r.categoryId) != null
+    /** The top-level category [r] counts in, by name, as "by category" lists it. */
+    fun topCategory(r: TxnRow): String = categories.rootName(r.categoryId, r.categoryName) ?: "Uncategorised"
     /** Only the rows that count ([app.passbook.data.counted]); a "Not counted" row is never added up here. */
     val rows: List<TxnRow> = rows.filter { !it.excluded }
     private val outOfSpend: Set<Pair<String, String>> = accounts.filter { !it.countInSpend }.map { it.name to it.masked }.toSet()
