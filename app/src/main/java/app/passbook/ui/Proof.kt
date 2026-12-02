@@ -41,8 +41,11 @@ object Proof {
     sealed interface Line {
         /** Nothing has been checked against a statement yet. */
         data object NotChecked : Line
-        /** [covered] of [of] accounts have a statement that adds up, reaching [to] for all of them. */
-        data class AddsUp(val covered: Int, val of: Int, val to: LocalDate) : Line
+        /**
+         * [covered] of [of] accounts have a statement that adds up, the newest reaching [to] for all of them; [gaps] stretches before
+         * that no statement speaks for ([Coverage.reach]), so "to [to]" is never said as if cover were unbroken.
+         */
+        data class AddsUp(val covered: Int, val of: Int, val to: LocalDate, val gaps: Int = 0) : Line
         /** A statement was read and does not add up. */
         data class Off(val bank: String, val month: String, val gapMinor: Long?) : Line
         /** Statements that cannot be opened until the owner gives their password. */
@@ -52,17 +55,25 @@ object Proof {
     private val shortMonth = java.time.format.DateTimeFormatter.ofPattern("MMM", java.util.Locale.ENGLISH)
 
     /**
-     * The line, from the accounts' own confirmed dates ([Account.reconciledTo]) and the statements read. Something wrong wins over
-     * something fine: a statement that is off, then one that is locked, then how far the ones that add up reach.
+     * The line, from the statements read and the coverage the Sources page draws ([Coverage.perAccount]). Something wrong wins over
+     * something fine: a statement that is off, then one that is locked, then how far the ones that add up reach, and with how many gaps.
      */
-    fun line(accounts: List<Account>, docs: List<StatementDoc>, rowTotals: Map<String, Long>, zone: ZoneId = app.passbook.data.MoneyTime.zone): Line {
+    fun line(accounts: List<Account>, docs: List<StatementDoc>, rowTotals: Map<String, Long>, coverage: Map<Account, Coverage.Result>?): Line {
         val off = docs.filter { it.status == StatementDoc.READ && it.balanced == false && it.accountKind != Statements.HOLDINGS }.maxByOrNull { it.periodTo ?: "" }
         if (off != null) return Line.Off(bankName(off, accounts), off.periodTo?.let { runCatching { LocalDate.parse(it).format(shortMonth) }.getOrNull() } ?: "a statement", gapMinor(off, rowTotals[off.id])?.let(Math::abs))
         val locked = shut(docs)
         if (locked.isNotEmpty()) return Line.Locked(locked.size)
         val counted = accounts.filter { it.kind == "bank" || it.kind == "card" }
-        val dates = counted.mapNotNull { it.reconciledTo }
-        if (dates.isEmpty()) return Line.NotChecked
-        return Line.AddsUp(dates.size, counted.size, java.time.Instant.ofEpochMilli(dates.min()).atZone(zone).toLocalDate())
+        val reaches = counted.mapNotNull { a -> coverage?.get(a)?.let(Coverage::reach) }
+        if (reaches.isEmpty()) return Line.NotChecked
+        return Line.AddsUp(reaches.size, counted.size, reaches.minOf { it.to }, reaches.sumOf { it.gaps })
     }
+
+    private fun gaps(n: Int) = when (n) { 0 -> ""; 1 -> " · 1 gap"; else -> " · $n gaps" }
+
+    /** "Adds up to your bank statements · to 30 Nov", "2 of 3 accounts add up · to 31 Oct · 4 gaps". */
+    fun words(l: Line.AddsUp): String = (if (l.covered == l.of) "Adds up to your bank statements" else "${l.covered} of ${l.of} accounts add up") + " · to ${l.to.short()}" + gaps(l.gaps)
+
+    /** The account page's word for how far its statements that add up reach: "Confirmed to 30 Nov · 2 gaps", or null. */
+    fun confirmed(r: Coverage.Reach?): String? = r?.let { "Confirmed to ${it.to.short()}" + gaps(it.gaps) }
 }

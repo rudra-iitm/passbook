@@ -189,7 +189,7 @@ fun SourcesScreen(
     var accountsSheet by remember { mutableStateOf(false) }
 
     val docs = statementDocs.orEmpty()
-    val coverage = remember(accounts, txns, statementDocs) { coverageOf(accounts, txns, statementDocs) }
+    val coverage = remember(accounts, txns, statementDocs) { Coverage.perAccount(accounts, txns, statementDocs) }
     val hero = SourcesHero.of(connected, busy, step, status, reader, phase, needsApproval, outcome, Proof.shut(docs).size, lastSync, now)
     val onAction: () -> Unit = {
         when (hero.action) {
@@ -530,21 +530,6 @@ private fun CountStat(label: String, value: () -> String?, tint: androidx.compos
 
 // ---- Coverage ----
 
-private fun day(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(MoneyTime.zone).toLocalDate()
-
-/**
- * One card per bank account and card: a month-by-month line of which days its statements vouch for, and the same said in words.
- * Every line shares one span, the ledger's (widened to any statement past it), so the months line up from card to card.
- */
-private fun coverageOf(accounts: List<Account>?, txns: List<TxnRow>?, docs: List<StatementDoc>?): Map<Account, Coverage.Result>? {
-    if (accounts == null || txns == null || docs == null) return null
-    val counted = accounts.filter { it.kind == "bank" || it.kind == "card" }
-    val perAccount = counted.associateWith { Coverage.stmts(Proof.docsFor(it, docs).filter { d -> d.accountKind != Statements.HOLDINGS }) }
-    val allStmts = perAccount.values.flatten()
-    val axisFrom = listOfNotNull(txns.minOfOrNull { it.postedAt }?.let(::day), allStmts.minOfOrNull { it.from }).minOrNull()
-    val axisTo = listOfNotNull(txns.maxOfOrNull { it.postedAt }?.let(::day), allStmts.maxOfOrNull { it.to }).maxOrNull()
-    return counted.associateWith { Coverage.of(perAccount.getValue(it), axisFrom, axisTo) }
-}
 
 /** [results] is null until the accounts, transactions and statements have been read. */
 private fun androidx.compose.foundation.lazy.LazyListScope.coverage(results: Map<Account, Coverage.Result>?, openProof: (Long) -> Unit, openStatements: () -> Unit) {

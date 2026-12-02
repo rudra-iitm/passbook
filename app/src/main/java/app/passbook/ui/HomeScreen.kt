@@ -166,10 +166,13 @@ fun HomeScreen(
     val syncing = syncStep != app.passbook.sync.SyncStep.Idle
 
     // What the statements prove, for the line under net worth.
-    val statementDocs by remember(sdao) { sdao.docs() }.collectAsStateWithLifecycle(emptyList())
+    val statementDocs by remember(sdao) { sdao.docs() }.collectAsStateWithLifecycle<List<app.passbook.statements.StatementDoc>?>(null)
     val statementRows by remember(sdao) { sdao.rows() }.collectAsStateWithLifecycle(emptyList())
-    val proofLine = remember(accounts, statementDocs, statementRows) {
-        Proof.line(accounts, statementDocs, statementRows.groupBy { it.docId }.mapValues { (_, r) -> r.sumOf { it.amountMinor } })
+    // The same coverage the Sources page draws, so "to <date>" is how far it reaches and its gaps are said.
+    // Null until the statements are read, so the line never flashes "Not checked" on the way in.
+    val proofLine = remember(accounts, statementDocs, statementRows, allRows) {
+        val statementDocs = statementDocs ?: return@remember null
+        Proof.line(accounts, statementDocs, statementRows.groupBy { it.docId }.mapValues { (_, r) -> r.sumOf { it.amountMinor } }, Coverage.perAccount(accounts, allRows, statementDocs))
     }
     val ownerName by Profile.name.collectAsStateWithLifecycle()
     Screen(c.toneHome, "Home", root = true, header = {
@@ -216,7 +219,7 @@ fun HomeScreen(
         if (accounts.isEmpty() && !accountsRead) item(key = "networth") { Box(Modifier.fillMaxWidth().height(340.dp)) }
         if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             val n = rememberNetWorth(dao, accounts, allRows)
-            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") },
+            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") }, openCoverage = openSources,
                 enterBalance = { n.firstUnknownAccount?.let { BalanceAsk.ask(it); openAccount(it) } ?: openNetWorth() })
         } }
         if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
@@ -370,7 +373,7 @@ fun HomeScreen(
  * is nothing to prove yet). The bank-only change that used to sit here is gone: under net worth it read as a change in net worth.
  */
 @Composable
-private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, openProof: () -> Unit, openStatements: () -> Unit, enterBalance: () -> Unit = openNetWorth) {
+private fun HomeHero(n: NetWorth, line: Proof.Line?, openNetWorth: () -> Unit, openProof: () -> Unit, openStatements: () -> Unit, enterBalance: () -> Unit = openNetWorth, openCoverage: () -> Unit = openProof) {
     val c = LocalPb.current
     Column(Modifier.fillMaxWidth().padding(top = PbSpace.s4, bottom = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
         // No account has a known balance: a net worth of ₹0 would be false. Say so, why, and open the sheet where the balance is entered.
@@ -392,15 +395,16 @@ private fun HomeHero(n: NetWorth, line: Proof.Line, openNetWorth: () -> Unit, op
             if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         }
         Gap(PbSpace.s1)
+        if (line == null) { Box(Modifier.heightIn(min = PbSpace.s8)); return@Column }
         val (tone, text, open) = when (line) {
-            is Proof.Line.AddsUp -> Triple(ProofTone.Ok,
-                (if (line.covered == line.of) "Adds up to your bank statements" else "${line.covered} of ${line.of} accounts add up") + " · to ${line.to.short()}", openProof)
+            // With gaps, the tap goes where they are drawn: the coverage on Sources.
+            is Proof.Line.AddsUp -> Triple(ProofTone.Ok, Proof.words(line), if (line.gaps > 0) openCoverage else openProof)
             is Proof.Line.Off -> Triple(ProofTone.Off, "${line.bank}, ${line.month} is off" + (line.gapMinor?.takeIf { it != 0L }?.let { " by ${Money.plain(it, paise = it % 100 != 0L)}" } ?: ""), openProof)
             is Proof.Line.Locked -> Triple(ProofTone.Off, if (line.count == 1) "1 statement needs its password" else "${line.count} statements need their password", openStatements)
             Proof.Line.NotChecked -> Triple(ProofTone.Unknown, "Not checked against a statement yet", openStatements)
         }
         Row(
-            Modifier.heightIn(min = PbSpace.s8).clip(CircleShape).clickable(role = Role.Button, onClickLabel = if (open === openProof) "See how it adds up" else "Open Statements", onClick = open)
+            Modifier.heightIn(min = PbSpace.s8).clip(CircleShape).clickable(role = Role.Button, onClickLabel = when { open === openProof -> "See how it adds up"; open === openCoverage -> "See the coverage"; else -> "Open Statements" }, onClick = open)
                 .padding(horizontal = PbSpace.s3),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2),
         ) {

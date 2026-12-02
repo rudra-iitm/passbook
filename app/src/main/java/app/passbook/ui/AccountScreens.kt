@@ -100,6 +100,10 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
     val mineDocs = remember(a, docs) { if (a == null) emptyList() else Proof.docsFor(a, docs) }
     val provedTo = remember(a, docs) { a?.let { Proof.addsUpTo(it, docs) } }
+    // How far its statements that add up reach and the gaps before, from the coverage the Sources page draws for it.
+    val everyAccount by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<app.passbook.data.Account>?>(null)
+    val everyRow by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
+    val confirmed = remember(a, everyAccount, everyRow, docs) { a?.let { acc -> Coverage.perAccount(everyAccount, everyRow, docs)?.entries?.firstOrNull { it.key.id == acc.id }?.value?.let(Coverage::reach) } }
 
     val missing = rememberMissing(a != null)
     var correcting by remember { mutableStateOf(BalanceAsk.take(id)) }
@@ -162,7 +166,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 line("Bank", bankOf(a), copy = bankOf(a))
                 line("Type", if (card) "Credit card" else "Bank account")
                 line(if (card) "Owed from" else "Balance from", (a.balanceSource ?: "not known yet").replaceFirstChar { it.uppercase() })
-                line("Statement to", provedTo?.short() ?: "None read")
+                line("Statements", Proof.confirmed(confirmed) ?: if (provedTo != null) "Confirmed to ${provedTo.short()}" else "None that add up")
                 // When the figure here and the bank's own app disagree, the owner can say what the bank shows.
                 QuietButton(if (card) "Correct what is owed" else "Correct this balance", { correcting = true }, Modifier.offset(x = (-12).dp))
             }
@@ -186,7 +190,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 ValueRow("Statements", when {
                     mineDocs.isEmpty() -> "None read for this account yet"
                     mineDocs.any { it.balanced == false } -> "${mineDocs.size} read · ${mineDocs.count { it.balanced == false }} not adding up"
-                    provedTo != null -> "${mineDocs.size} read · adds up to ${provedTo.short()}"
+                    provedTo != null -> "${mineDocs.size} read · " + (Proof.confirmed(confirmed) ?: "Confirmed to ${provedTo.short()}").replaceFirstChar { it.lowercase() }
                     else -> "${mineDocs.size} read · no totals to check"
                 }, subtitleColor = if (mineDocs.any { it.balanced == false }) c.stale else null, onClick = { openProof(a.id) },
                     leading = { ProofMark(when { mineDocs.any { it.balanced == false } -> ProofTone.Off; provedTo != null -> ProofTone.Ok; else -> ProofTone.Unknown }) },

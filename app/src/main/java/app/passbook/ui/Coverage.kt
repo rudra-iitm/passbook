@@ -86,6 +86,35 @@ object Coverage {
         }
     }
 
+    /**
+     * How far an account's statements that add up reach: [to] is the end of the newest stretch that adds up, however much before it
+     * no statement speaks for; [gaps] counts those stretches before it, as the Sources page lists them under "Missing". After [to]
+     * the next statement is usually not due yet, so that stretch is not a gap.
+     */
+    data class Reach(val to: LocalDate, val gaps: Int)
+
+    /** Null when no statement of the account adds up. */
+    fun reach(r: Result): Reach? {
+        val to = r.segments.lastOrNull { it.kind == Kind.AddsUp }?.to ?: return null
+        return Reach(to, r.segments.count { it.kind == Kind.Uncovered && it.to < to })
+    }
+
+    /**
+     * Each bank account's and card's coverage, as the Sources page draws it, Home's proof line counts it and Ask answers about it:
+     * every account on one span, the ledger's, widened to any statement past it, so the months line up from card to card. Null until
+     * the accounts, transactions and statements have all been read.
+     */
+    fun perAccount(accounts: List<app.passbook.data.Account>?, txns: List<app.passbook.data.TxnRow>?, docs: List<StatementDoc>?): Map<app.passbook.data.Account, Result>? {
+        if (accounts == null || txns == null || docs == null) return null
+        fun day(ms: Long): LocalDate = java.time.Instant.ofEpochMilli(ms).atZone(app.passbook.data.MoneyTime.zone).toLocalDate()
+        val counted = accounts.filter { it.kind == "bank" || it.kind == "card" }
+        val per = counted.associateWith { stmts(Proof.docsFor(it, docs).filter { d -> d.accountKind != app.passbook.statements.Statements.HOLDINGS }) }
+        val all = per.values.flatten()
+        val from = listOfNotNull(txns.minOfOrNull { it.postedAt }?.let(::day), all.minOfOrNull { it.from }).minOrNull()
+        val to = listOfNotNull(txns.maxOfOrNull { it.postedAt }?.let(::day), all.maxOfOrNull { it.to }).maxOrNull()
+        return counted.associateWith { of(per.getValue(it), from, to) }
+    }
+
     /** Up to three named; past that, the first two and how many more. */
     internal fun list(items: List<String>): String = if (items.size <= 3) items.joinToString(", ") else items.take(2).joinToString(", ") + " and ${items.size - 2} more"
 

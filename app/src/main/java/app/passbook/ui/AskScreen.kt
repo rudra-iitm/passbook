@@ -92,18 +92,6 @@ private object AskMemory {
     var next = 0
 }
 
-/** Statement coverage per account, as the Sources page works it out (its own function is private there). */
-internal fun askCoverage(accounts: List<Account>, txns: List<TxnRow>, docs: List<app.passbook.statements.StatementDoc>?): List<AccountCoverage>? {
-    if (docs == null) return null
-    fun day(ms: Long) = Instant.ofEpochMilli(ms).atZone(MoneyTime.zone).toLocalDate()
-    val counted = accounts.filter { it.kind == "bank" || it.kind == "card" }
-    val per = counted.associateWith { Coverage.stmts(Proof.docsFor(it, docs).filter { d -> d.accountKind != app.passbook.statements.Statements.HOLDINGS }) }
-    val all = per.values.flatten()
-    val from = listOfNotNull(txns.minOfOrNull { it.postedAt }?.let(::day), all.minOfOrNull { it.from }).minOrNull()
-    val to = listOfNotNull(txns.maxOfOrNull { it.postedAt }?.let(::day), all.maxOfOrNull { it.to }).maxOrNull()
-    return counted.map { AccountCoverage(it, Coverage.of(per.getValue(it), from, to)) }
-}
-
 /** Each holding as the Investments page values it: statement lines at their live or entered price, else funds bought by email. */
 internal fun askHoldings(held: List<app.passbook.statements.Holding>, heldDoc: app.passbook.statements.StatementDoc?, buys: List<app.passbook.data.FundBuy>,
     prices: List<app.passbook.prices.FundPrice>, entered: Map<String, HeldValues.Entered>, today: LocalDate): List<HoldingLine> {
@@ -154,7 +142,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
             bills = if (bills != null && outgoing != null) app.passbook.bills.BillsUi.build(bills!!, outgoing!!, today, MoneyTime.zone) else null,
             netWorth = netWorth.takeIf { it.ready },
             holdings = if (held != null && buys != null && prices != null) askHoldings(held!!, heldDoc, buys!!, prices!!, entered, today) else null,
-            coverage = askCoverage(a, r, docs), routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r))
+            coverage = Coverage.perAccount(a, r, docs)?.map { (acc, res) -> AccountCoverage(acc, res) }, routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r))
     }
 
     // How questions are read: the rules here, then on-device Gemini, then (only when switched on) Gemini cloud.
