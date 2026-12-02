@@ -32,7 +32,7 @@ object Finder {
         val counted = rows.counted()
         return Found(
             Payees.groups(counted).filter { has(it.name + " " + it.key, w) }.take(6),
-            rows.filter { r -> q.matches(r, extras[r.id]?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty()) }.take(30),
+            rows.filter { r -> q.matches(r, extras[r.id]?.let { it.title + " " + it.note + " " + it.tags.joinToString(" ") }.orEmpty()) }.take(30),
             bills.filter { has(it.name, w) }.take(6),
             documents.filter { has(it.title + " " + it.kind + " " + (it.note ?: ""), w) }.take(6),
             Tags.groups(counted, extras).filter { has(it.name, w) }.take(6),
@@ -69,7 +69,7 @@ fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
     Screen(c.toneTxn, "Ask or search", root = false, onBack = onBack) {
         item(key = "field") { SearchField(text, { text = it }, placeholder = "Ask a question or search", description = "Ask or search", focus = focus,
             onSearch = { if (app.passbook.ask.AskEntry.looksLikeQuestion(text, app.passbook.data.MoneyTime.today())) open(askRoute(text)) }) }
-        if (text.isBlank()) { item(key = "hint") { T("Ask about your money in your own words, or search payees, amounts, categories, your notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
+        if (text.isBlank()) { item(key = "hint") { T("Ask about your money in your own words, or search payees, amounts, categories, your titles, notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
         if (app.passbook.ask.AskEntry.offerAsk(text)) item(key = "ask") { AskThisRow(text) { open(askRoute(text)) } }
         if (found == null) return@Screen
         if (found.empty) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }

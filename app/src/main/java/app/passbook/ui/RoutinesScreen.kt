@@ -91,7 +91,7 @@ fun RoutinesScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit
 
 private fun blank() = Routine(0, "", 13L, 10_000, 15_000, emptyList())
 
-private fun categoryName(id: Long) = Seed.categories.firstOrNull { it.id == id }?.name ?: "?"
+private fun categoryName(id: Long) = app.passbook.data.Categories.current.label(id) ?: "?"
 
 /** One routine on the list: its mark, name and rule; then this month, last month and how many payments, in Home's card rhythm. */
 @Composable
@@ -186,11 +186,7 @@ fun RoutineForm(dao: PassbookDao, initial: Routine, onDone: () -> Unit) {
                 Chip(categoryName(categoryId))
                 LineIcon(Glyph.Chevron, c.inkFaint, 20.dp, Modifier.padding(start = PbSpace.s1))
             }
-            if (choosingCategory) FlowRow(Modifier.selectableGroup().padding(top = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                Seed.categories.filter { if (initial.outgoing) it.kind == "expense" else it.kind == "income" }.forEach { cat ->
-                    ChoiceChip(cat.name, selected = cat.id == categoryId, onClick = { categoryId = cat.id; choosingCategory = false })
-                }
-            }
+            if (choosingCategory) CategoryPicker(categoryId, { id -> categoryId = id; choosingCategory = false }, allow = { if (initial.outgoing) it.kind == "expense" else it.kind == "income" }, modifier = Modifier.padding(top = PbSpace.s2))
         }
         Card {
             Label("Amount, each payment")

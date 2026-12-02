@@ -12,7 +12,9 @@ import kotlin.math.abs
  * One payment that counts as spending. [amountMinor] is positive paise; a refund matched to its payment is negative, filed under
  * that payment's category and cash-flow [month] (yyyy-MM). Sum through [app.passbook.data.Spending], never row by row.
  */
-data class Spend(val postedAt: Long, val amountMinor: Long, val payee: String?, val category: String?, val month: String? = null)
+data class Spend(val postedAt: Long, val amountMinor: Long, val payee: String?, val category: String?, val month: String? = null,
+    /** The category's id, so a subcategory's payment is counted inside its parent ([app.passbook.data.Spending.byCategory]). */
+    val categoryId: Long? = null)
 
 /**
  * The figures the Home summary may mention, worked out from the ledger and nothing else. The summary is only ever a way of
@@ -107,7 +109,9 @@ object Brief {
             BriefFacts.Trend.Same -> append("- That is about the same as by the same day in ${f.beforeMonth}\n")
             null -> {}
         }
-        if (f.topCategory != null && f.topCategoryMinor > 0) append("- Largest category: ${f.topCategory}, ${rupees(f.topCategoryMinor)}\n")
+        // One of the owner's own category names is their words, and never reaches a model: the line is left out of the prompt (the exact
+        // summary on screen still says it).
+        if (f.topCategory != null && f.topCategoryMinor > 0 && app.passbook.data.Seed.categories.any { it.name == f.topCategory }) append("- Largest category: ${f.topCategory}, ${rupees(f.topCategoryMinor)}\n")
         if (f.biggestMinor > 0 && f.count > 1) append("- Biggest single payment: ${rupees(f.biggestMinor)}" + (f.biggestPayee?.let { " to $it" } ?: "") + "\n")
         append("\n## Summary\n")
     }

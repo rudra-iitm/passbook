@@ -126,7 +126,7 @@ object Executor {
             val f = q.filters
             val accountKeys = r.accounts?.map { it.name to it.masked }?.toSet()
             return rows.filter { t ->
-                (f.categories.isEmpty() || (t.categoryName ?: "Uncategorised") in f.categories) &&
+                (f.categories.isEmpty() || f.categories.any { ledger.inCategory(t, it) }) &&
                     (r.payeeKeys == null || Resolver.payeeKey(t) in r.payeeKeys) &&
                     (r.routineIds == null || t.id in r.routineIds) &&
                     (r.tags == null || ledger.tags[t.id].orEmpty().any { it.lowercase() in r.tags }) &&
@@ -135,7 +135,7 @@ object Executor {
                     (f.direction == null || (if (f.direction == Direction.Out) t.amountMinor < 0 else t.amountMinor > 0)) &&
                     (f.minMinor == null || kotlin.math.abs(t.amountMinor) >= f.minMinor) &&
                     (f.maxMinor == null || kotlin.math.abs(t.amountMinor) <= f.maxMinor) &&
-                    (text == null || text.matches(t)) &&
+                    (text == null || text.matches(t, ledger.titles[t.id].orEmpty())) &&
                     (f.inStatement == null || t.inStatement == f.inStatement) &&
                     (f.times.isEmpty() || Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalTime().let { tm -> f.times.any { it.holds(tm) } }) &&
                     (f.weekdays.isEmpty() || day(t).dayOfWeek in f.weekdays)
@@ -200,7 +200,16 @@ object Executor {
         val by = c.q.by ?: GroupBy.Category
         val ask = { f: Filters -> AskQuery(Intent.Total, m, c.q.period, filters = f) }
         val groups: List<Group> = when (by) {
-            GroupBy.Category -> ctx.chosen.groupBy { it.categoryName ?: "Uncategorised" }.map { (k, v) -> Group(k, v, ask(c.q.filters.copy(categories = listOf(k)))) }
+            GroupBy.Category -> ctx.chosen.groupBy { c.ledger.topCategory(it) }.map { (k, v) -> Group(k, v, ask(c.q.filters.copy(categories = listOf(k)))) }
+            // Within the category the question named: each subcategory, and the category's own payments as "Other <category>" (which no
+            // filter can name on its own, so it has no follow-up question).
+            GroupBy.Subcategory -> {
+                val b = c.ledger.categories
+                ctx.chosen.groupBy { it.categoryId }.map { (id, v) ->
+                    if (b.parentOf(id) != null) Group(b.name(id)!!, v, ask(c.q.filters.copy(categories = listOf(b.name(id)!!))))
+                    else Group(if (id != null && b.hasChildren(id)) "Other ${b.name(id) ?: v.first().categoryName}" else v.first().categoryName ?: "Uncategorised", v, null)
+                }
+            }
             GroupBy.Payee -> ctx.chosen.groupBy { Resolver.payeeKey(it) }.mapNotNull { (k, v) -> if (k == null) null else Group(v.groupingBy { it.payee ?: it.payeeRaw!! }.eachCount().maxBy { it.value }.key, v, ask(c.q.filters.copy(payees = listOf(k), payeeExact = true))) }
             GroupBy.Tag -> ctx.chosen.flatMap { t -> c.ledger.tags[t.id].orEmpty().map { it to t } }.groupBy({ it.first.lowercase() }, { it.second })
                 .map { (k, v) -> val name = c.ledger.tags.values.flatten().first { it.lowercase() == k }; Group(name, v.distinct(), ask(c.q.filters.copy(tags = listOf(name), tagExact = true))) }
@@ -210,7 +219,7 @@ object Executor {
             .filter { if (rank == Rank.Total) it.second > 0 else it.third > 0 }
             .sortedWith(if (rank == Rank.Total) compareByDescending<Triple<Group, Long, Int>> { it.second }.thenByDescending { it.third } else compareByDescending<Triple<Group, Long, Int>> { it.third }.thenByDescending { it.second })
             .take(c.q.n ?: 5)
-        val what = when (by) { GroupBy.Category -> "categories"; GroupBy.Payee -> "payees"; GroupBy.Tag -> "tags" }
+        val what = when (by) { GroupBy.Category -> "categories"; GroupBy.Subcategory -> "subcategories"; GroupBy.Payee -> "payees"; GroupBy.Tag -> "tags" }
         val items = ranked.map { (g, v, n) -> Item(g.label, v, "$n ${Measures.noun(m, n)}", g.ask) }
         val head = "Top ${if (ranked.size == 1) what.dropLast(if (what.endsWith("ies")) 3 else 1) + if (what.endsWith("ies")) "y" else "" else "${ranked.size} $what"} by ${if (rank == Rank.Total) Measures.title(m).lowercase() else "number of ${Measures.noun(m, 2)}"}"
         val first = ranked.firstOrNull()
@@ -250,6 +259,19 @@ object Executor {
         val today = c.ledger.today
         val first = c.ledger.firstDay ?: today
         val span = ctx.span!!
+        // A tag over all time, a month at a time: the tag page's own average, over the whole months since the first tagged payment,
+        // a month with nothing counting as nothing and the month still going left out (app.passbook.data.TagAnalysis.averages).
+        if (c.r.tags != null && span.all && (c.q.per ?: Per.Day) == Per.Month && m == Measure.Spending) {
+            val a = app.passbook.data.TagAnalysis.averages(ctx.chosen, today)
+            if (a.perMonth != null && a.since != null) {
+                val whole = ctx.chosen.filter { it.cashflowMonth < YearMonth.from(today).toString() }
+                val sum = Measures.total(m, whole)
+                val over = "${a.months} whole month${if (a.months == 1) "" else "s"} since ${Periods.monthLong(a.since)}"
+                return Outcome.Answered(Answer(ctx.q, Figure.Money(a.perMonth), "${rs(a.perMonth)} a month on average, ${rs(sum)} over the $over; this month so far is left out.",
+                    ctx.restate("${Measures.title(m)} per month") + " · ${rs(sum)} over $over", rows = ctx.chosen,
+                    note = if (a.activeMonths < a.months) "Months with nothing tagged count as nothing. Over only the ${a.activeMonths} month${if (a.activeMonths == 1) "" else "s"} with spending it is ${rs(a.perActiveMonth ?: 0)} a month." else null))
+            }
+        }
         // Days before the ledger begins, and after today, hold nothing because nothing was read for them, not because nothing was spent.
         val from = maxOf(span.from ?: first, first); val to = minOf(span.to ?: today, today)
         val days = (ChronoUnit.DAYS.between(from, to) + 1).coerceAtLeast(1)

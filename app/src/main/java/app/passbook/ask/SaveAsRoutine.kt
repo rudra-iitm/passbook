@@ -20,7 +20,9 @@ object SaveAsRoutine {
         if (q.intent !in QueryJson.rowIntents || f.times.isEmpty() || f.minMinor == null || f.maxMinor == null || f.maxMinor < f.minMinor) return null
         if (q.measure !in setOf(null, Measure.Spending) || f.direction == Direction.In) return null
         if (f.routine != null || f.payees.isNotEmpty() || f.tags.isNotEmpty()) return null
-        val category = f.categories.singleOrNull()?.let { name -> Seed.categories.firstOrNull { it.name == name && it.kind == "expense" && it.id != Seed.PEOPLE }?.id } ?: TRANSPORT
+        // One of the owner's own spending categories or subcategories named in the question is a routine's category too.
+        val category = f.categories.singleOrNull()?.let { name -> Seed.categories.firstOrNull { it.name == name && it.kind == "expense" && it.id != Seed.PEOPLE }?.id
+            ?: app.passbook.data.Categories.current.let { b -> b.own.firstOrNull { it.name.equals(name, ignoreCase = true) && b.kindOf(it.id) == "expense" }?.id } } ?: TRANSPORT
         return Routine(
             id = 0, name = "", categoryId = category, minMinor = f.minMinor, maxMinor = f.maxMinor,
             windows = f.times.map { Routines.Window(it.from.hour * 60 + it.from.minute, it.to.hour * 60 + it.to.minute) }.distinct(),

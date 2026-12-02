@@ -151,11 +151,11 @@ object TaxYear {
             Line("Tax-saving funds (ELSS)", "Fund purchases whose scheme name says ELSS or tax saver.", saver.sumOf { it.amountMinor }, saver.size),
             out("Insurance premiums", "Payments to a payee whose name is an insurer's.") { insurer.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
             out("Pension (NPS)", "Payments to the National Pension System.") { nps.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
-            out("Rent paid", "Payments you have filed under Rent.") { it.categoryName == "Rent" },
-            out("Health costs", "Payments filed under Health.") { it.categoryName == "Health" && !insurer.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
+            out("Rent paid", "Payments you have filed under Rent.") { Categories.current.rootName(it.categoryId, it.categoryName) == "Rent" },
+            out("Health costs", "Payments filed under Health.") { Categories.current.rootName(it.categoryId, it.categoryName) == "Health" && !insurer.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
             inn("Interest received", "Money in whose description says interest.") { interest.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
             inn("Dividends received", "Money in whose description says dividend.") { dividend.containsMatchIn(it.payeeRaw ?: it.payee ?: "") },
-            inn("Salary", "Money in filed under Salary.") { it.categoryName == "Salary" },
+            inn("Salary", "Money in filed under Salary.") { Categories.current.rootName(it.categoryId, it.categoryName) == "Salary" },
         )
     }
 }

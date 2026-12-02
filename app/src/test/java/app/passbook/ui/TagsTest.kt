@@ -58,4 +58,36 @@ class TagsTest {
         assertEquals(TxnExtras.Extra("A note", listOf("Goa trip", "Work"), "Asha", 40_000, false), TxnExtras.decode(old))
         assertTrue('\t' in TxnExtras.encode(TxnExtras.Extra("A note")))
     }
+
+    @Test fun manyTransactionsAreTaggedAtOnceAndOnlyThoseThatChangeAreWritten() {
+        val full = TxnExtras.Extra(tags = (1..8).map { "t$it" })
+        val current = mapOf(1L to tagged("office travel"), 2L to TxnExtras.Extra(note = "kept"), 4L to full)
+        val on = TxnExtras.tagged(current, listOf(1L, 2L, 3L, 3L, 4L), "Office travel", add = true)
+        assertEquals(setOf(2L, 3L), on.keys)                      // 1 has it already, in its own spelling; 4 has eight tags
+        assertEquals(TxnExtras.Extra(note = "kept", tags = listOf("Office travel")), on[2L])
+        val off = TxnExtras.tagged(current + on, listOf(1L, 2L, 3L), "OFFICE TRAVEL", add = false)
+        assertEquals(setOf(1L, 2L, 3L), off.keys); assertTrue(off[3L]!!.empty); assertEquals("kept", off[2L]!!.note)
+        assertTrue(TxnExtras.tagged(current, listOf(1L), "  # ", add = true).isEmpty())
+    }
+
+    @Test fun aRenameOntoATagInUseIsAMergeAndRemovingLeavesTheRestAlone() {
+        val current = mapOf(1L to tagged("Cab", "Work"), 2L to tagged("cab", "Office travel"), 3L to tagged("Goa trip"))
+        val merged = TxnExtras.renamed(current, "CAB", "office travel")
+        assertEquals(setOf(1L, 2L), merged.keys)
+        assertEquals(listOf("Work", "office travel"), merged[1L]!!.tags)
+        assertEquals(listOf("Office travel"), merged[2L]!!.tags)       // carried both: one is kept, in the spelling it already had
+        assertEquals(listOf("Work"), TxnExtras.renamed(current, "cab", "")[1L]!!.tags)
+    }
+
+    @Test fun aTagsLimitAndPinLiveBesideTheBudgetAndFollowARename() {
+        val prefs = mapOf("limit." to "500000", "limit.Groceries" to "800000", "taglimit.office travel" to "550000", "taglimit.goa trip" to "0", "tagpin" to "Office travel")
+        val s = TagStore.read(prefs)
+        assertEquals(mapOf("office travel" to 550_000L), s.limits); assertEquals("Office travel", s.pinned)
+        assertEquals(listOf("limit.", "limit.Groceries"), prefs.keys.filterNot(TagStore::ours))
+        assertEquals(mapOf("taglimit.office travel" to null, "taglimit.commute" to "550000", "tagpin" to "Commute"), TagStore.moved(s, "Office Travel", "Commute"))
+        // Merged into a tag with its own limit: that limit stands.
+        assertEquals(mapOf("taglimit.office travel" to null, "tagpin" to "Goa"), TagStore.moved(TagStore.State(mapOf("office travel" to 1L, "goa" to 2L), "office travel"), "office travel", "Goa"))
+        assertEquals(mapOf("taglimit.office travel" to null, "tagpin" to null), TagStore.moved(s, "office travel", ""))
+        assertTrue(TagStore.moved(s, "Chai", "Tea").isEmpty())
+    }
 }

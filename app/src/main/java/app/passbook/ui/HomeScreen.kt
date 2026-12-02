@@ -29,6 +29,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import app.passbook.data.CashFlow
 import app.passbook.data.HomeDao
+import app.passbook.data.rolledBreakdown
+import app.passbook.data.rolledSpend
+import app.passbook.data.rolledUp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -115,6 +118,8 @@ fun HomeScreen(
     val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
     val now = remember { Dates.currentMonth() }
     val allRows by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(lastHomeRows)
+    val pinnedTag by TagStore.pinned.collectAsStateWithLifecycle()
+    val tagExtras by TxnExtras.all.collectAsStateWithLifecycle()
     lastHomeRows = allRows
     // A month with nothing in it yet (the 1st, before any payment) would fill Home with large zeros, so Home then opens on last
     // month. Once the owner picks a period, their choice stands.
@@ -125,7 +130,7 @@ fun HomeScreen(
     val months = remember(period, now) { period.monthKeys(now) }
     val name = period.title(now)
 
-    val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle<Long?>(null)
+    val spend by remember(months) { homeDao.rolledSpend(months) }.collectAsStateWithLifecycle<Long?>(null)
     val flowRows by remember(months) { homeDao.flowRows(months) }.collectAsStateWithLifecycle(null)
     val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it) } ?: CashFlow.Empty }
     val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
@@ -161,7 +166,8 @@ fun HomeScreen(
         val zone = MoneyTime.zone   // months are Indian, whatever zone the phone is set to
         spendRows?.let { app.passbook.ai.BriefFacts.of(it, LocalDate.now(zone), zone, earliest?.let { e -> Instant.ofEpochMilli(e).atZone(zone).toLocalDate() }) }
     }
-    val breakdown by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(emptyList())
+    val breakdown by remember(months) { homeDao.rolledBreakdown(months) }.collectAsStateWithLifecycle(emptyList())
+    val looks by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
     val syncStep by app.passbook.sync.SyncState.step.collectAsStateWithLifecycle()
     val syncing = syncStep != app.passbook.sync.SyncStep.Idle
 
@@ -321,13 +327,13 @@ fun HomeScreen(
                     val top = breakdown.take(3)
                     val rest = total - top.sumOf { it.totalMinor }
                     Row(Modifier.fillMaxWidth().padding(top = PbSpace.s4).height(14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(if (r.name == null) c.inkFaint else shades[i])) }
+                        top.forEachIndexed { i, r -> Box(Modifier.weight((r.totalMinor.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(if (r.name == null) c.inkFaint else CategoryColour.of(c, looks, r.categoryId, shades[i]))) }
                         if (rest > 0) Box(Modifier.weight((rest.toFloat() / total).coerceAtLeast(0.02f)).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)).background(c.surfaceRaised))
                     }
                     Column(Modifier.padding(top = PbSpace.s4), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         top.forEachIndexed { i, r ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(if (r.name == null) c.inkFaint else shades[i]))
+                                Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(if (r.name == null) c.inkFaint else CategoryColour.of(c, looks, r.categoryId, shades[i])))
                                 T(r.name ?: "Uncategorised", PbType.body, if (r.name == null) c.inkMuted else c.ink, Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
                                 T("${Math.round(r.totalMinor * 100f / total)}%", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, Modifier.padding(end = PbSpace.s3), maxLines = 1)
                                 Amount(r.totalMinor, PbType.figure, showPaise = false)
@@ -337,6 +343,10 @@ fun HomeScreen(
                 } else T(period.span(now), PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
             }
         } }
+        // One tag the owner pinned from its page, under the month's spending: a line, not another chart.
+        pinnedTag?.let { tag -> if (accounts.isNotEmpty()) item(key = "pinned-tag") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            PinnedTag(tag, allRows, accounts, tagExtras) { open("tag/" + android.net.Uri.encode(tag)) }
+        } } }
         if (attention > 0) item(key = "rows") {
             Card(padded = false) {
                 ListRow("To review", caption = "Transactions with no category or no payee", onClick = openLedger, trailing = { T(attention.toString(), PbType.bodyStrong, c.inkMuted) })
@@ -485,13 +495,17 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
     val period = Period.of(periodKey)
     val months = remember(period, now) { period.monthKeys(now) }
     val name = period.title(now)
-    val spend by remember(months) { homeDao.spend(months) }.collectAsStateWithLifecycle(0L)
-    val loadedRows by remember(months) { homeDao.breakdown(months) }.collectAsStateWithLifecycle(null)
+    // One figure per top-level category, each subcategory counted inside its parent ([app.passbook.data.Categories.rollUp]); the
+    // figure above is their sum, the same as Home's.
+    val loadedRows by remember(months) { homeDao.rolledUp(months) }.collectAsStateWithLifecycle(null)
     val rows = loadedRows.orEmpty()
+    val spend = rows.sumOf { it.totalMinor }
+    val book by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
     val earliest by androidx.compose.runtime.remember(homeDao) { homeDao.earliestTxnAt() }.collectAsStateWithLifecycle(null)
     val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
     val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
     val note = historyNote(earliest, period, now)
+    var chosenSlice by rememberSaveable(periodKey) { mutableStateOf<Int?>(null) }
 
     Screen(c.toneHome, "$name spend", root = false, onBack = onBack) {
         if (loadedRows == null) { pageSkeleton(); return@Screen }
@@ -506,13 +520,23 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
                 if (note != null) T(note, PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
             }) { Amount(spend, PbType.amountDisplay, showPaise = false) }
         }
+        // Each category's colour: the one the owner chose, else its rank's, as on Home's bar.
+        fun hue(i: Int, r: app.passbook.data.Categories.Line) = if (r.name == null) c.inkFaint else CategoryColour.of(c, book, r.categoryId, PbData.hues(c).let { it[i % it.size] })
+        if (rows.size > 1) item(key = "donut") {
+            // The shares as a ring, coloured as the rows below are; tapping a slice shows only its row.
+            Box(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2), contentAlignment = Alignment.Center) {
+                Donut(rows.mapIndexed { i, r -> Slice(r.name ?: "Uncategorised", r.totalMinor, hue(i, r)) }, chosenSlice, { chosenSlice = it }, centreLabel = "Spent in $name")
+            }
+        }
         item(key = "rows") {
             Card(padded = false) {
                 if (rows.isEmpty()) T("No spending recorded in this period.", PbType.body, c.inkMuted, Modifier.padding(PbSpace.s4))
                 rows.forEachIndexed { i, r ->
-                    if (i > 0) Rule()
+                    if (chosenSlice != null && chosenSlice != i) return@forEachIndexed
+                    if (i > 0 && chosenSlice == null) Rule()
                     val share = if (spend > 0) r.totalMinor.toFloat() / spend else 0f
-                    val hue = if (r.name == null) c.inkFaint else PbData.hues(c).let { it[i % it.size] }   // by rank, as on Home's bar
+                    val hue = hue(i, r)
+                    val subs = r.parts.filter { !it.own }
                     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show transactions") { openCategory(r.categoryId) }.padding(horizontal = PbSpace.s4, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.padding(end = PbSpace.s2).size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(hue))
@@ -523,7 +547,8 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
                             Box(Modifier.fillMaxWidth(share.coerceIn(0.01f, 1f)).fillMaxHeight().clip(CircleShape).background(hue))
                         }
                         Row {
-                            T(plural(r.count, "transaction"), PbType.caption, c.inkMuted, Modifier.weight(1f))
+                            T(plural(r.count, "transaction") + if (subs.isEmpty()) "" else " · with " + subs.joinToString(", ") { app.passbook.data.Categories.partName(it, book) },
+                                PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 2)
                             T("${Math.round(share * 100)}%", PbType.caption, c.inkMuted)
                         }
                     }
@@ -531,10 +556,11 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
             }
         }
         item(key = "closing") {
-            // Proof that the rows add up to the figure above; if they ever do not, say so rather than hide it.
+            // Proof that the rows add up to the figure above.
             val sum = rows.sumOf { it.totalMinor }
-            val text = if (sum == spend) "${rows.size} ${if (rows.size == 1) "category" else "categories"} · rows add up to ${Money.plain(sum, paise = true)}, the figure above"
-            else "Rows add up to ${Money.plain(sum, paise = true)}; the figure above is ${Money.plain(spend, paise = true)}"
+            val text = "${rows.size} ${if (rows.size == 1) "category" else "categories"} · rows add up to ${Money.plain(sum, paise = true)}, the figure above" +
+                (if (rows.any { it.parts.isNotEmpty() }) ". Subcategories are counted inside their category; tap one to see its split." else "")
+            if (chosenSlice != null) QuietButton("Show every category", { chosenSlice = null })
             T(text, PbType.caption, c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
         }
     }
@@ -542,26 +568,40 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
 
 // ---- Category transactions ----
 
+/**
+ * One category's spending in a period. A category with subcategories lists its own payments and theirs, every row once, with the split as
+ * a ring and a line per part: a subcategory opens its own page, "Other <category>" shows only the category's own payments here.
+ */
 @Composable
-fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, categoryId: Long?, onBack: () -> Unit, openTxn: (Long) -> Unit) {
+fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, categoryId: Long?, onBack: () -> Unit, openTxn: (Long) -> Unit, openCategory: (Long) -> Unit = {}) {
     val c = LocalPb.current
     val now = remember { Dates.currentMonth() }
     val period = Period.of(periodKey)
     val months = remember(period, now) { period.monthKeys(now) }
-    val rows by remember(months, categoryId) { homeDao.spendTxns(months, categoryId) }.collectAsStateWithLifecycle(emptyList())
+    val book by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
+    val ids = remember(book, categoryId) { categoryId?.let { id -> listOf(id) + (if (book.parentOf(id) == null) book.children(id).map { it.id } else emptyList()) } }
+    val rows by remember(months, ids) { if (ids == null) homeDao.spendTxns(months, null) else homeDao.spendTxnsIn(months, ids) }.collectAsStateWithLifecycle(emptyList())
+    val lines by remember(months) { homeDao.rolledUp(months) }.collectAsStateWithLifecycle(emptyList())
+    val line = lines.firstOrNull { it.categoryId == categoryId }
     val categories by androidx.compose.runtime.remember(dao) { dao.categories() }.collectAsStateWithLifecycle(emptyList())
     val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
-    val name = if (categoryId == null) "Uncategorised" else rows.firstOrNull()?.categoryName ?: categories.firstOrNull { it.id == categoryId }?.name ?: ""
+    val name = if (categoryId == null) "Uncategorised" else book.name(categoryId) ?: rows.firstOrNull()?.categoryName ?: categories.firstOrNull { it.id == categoryId }?.name ?: ""
+    val parentName = book.parentOf(categoryId)?.let(book::name)
+    var chosen by rememberSaveable(categoryId, periodKey) { mutableStateOf<Int?>(null) }
+    val parts = line?.parts.orEmpty()
+    val shown = chosen?.let { i -> parts.getOrNull(i) }?.let { p -> rows.filter { it.categoryId == p.categoryId } } ?: rows
 
     Screen(c.toneHome, name, root = false, onBack = onBack) {
         item(key = "chips") {
             Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 Chip(period.title(now), selected = true); Chip("$counted accounts", selected = true)
+                if (parentName != null) Chip("In $parentName", selected = true)
             }
         }
         item(key = "summary") {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (categoryId != null) { CategoryMark(categoryId, name, 40.dp); GapW(PbSpace.s3) }
                     Column(Modifier.weight(1f)) {
                         T(plural(rows.size, "transaction"), PbType.bodyStrong)
                         T("${period.span(now)} · $counted accounts", PbType.caption, c.inkMuted)
@@ -569,9 +609,59 @@ fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, catego
                     Amount(rows.sumOf { it.amountMinor }, PbType.amountLg, showPaise = false)
                 }
                 Gap(PbSpace.s2)
-                T("The rows below add up to this amount.", PbType.caption, c.inkMuted)
+                T(if (parts.isNotEmpty()) "The rows below, its own and its subcategories', add up to this amount." else "The rows below add up to this amount.", PbType.caption, c.inkMuted)
             }
         }
-        items(rows, key = { "t-${it.id}" }) { r -> TxnCard(r, onClick = { openTxn(r.id) }) }
+        if (parts.isNotEmpty() && line != null) {
+            section("Split")
+            item(key = "split") {
+                val hues = PbData.hues(c)
+                fun hue(i: Int, p: app.passbook.data.Categories.Part) = CategoryColour.of(c, book, p.categoryId, hues[i % hues.size])
+                Card {
+                    if (parts.size > 1) Box(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), contentAlignment = Alignment.Center) {
+                        Donut(parts.mapIndexed { i, p -> Slice(app.passbook.data.Categories.partName(p, book), p.totalMinor, hue(i, p)) }, chosen, { chosen = it }, centreLabel = name)
+                    }
+                    parts.forEachIndexed { i, p ->
+                        if (chosen != null && chosen != i) return@forEachIndexed
+                        if (i > 0 && chosen == null) Rule()
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (p.own) "Show only these" else "Open") { if (p.own) chosen = if (chosen == i) null else i else p.categoryId?.let(openCategory) }
+                            .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.padding(end = PbSpace.s2).size(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(hue(i, p)))
+                            Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
+                                T(app.passbook.data.Categories.partName(p, book), PbType.bodyStrong, maxLines = 2)
+                                T(plural(p.count, "payment"), PbType.caption, c.inkMuted)
+                            }
+                            Amount(p.totalMinor, PbType.bodyStrong, showPaise = false)
+                            if (!p.own) LineIcon(Glyph.Chevron, c.inkFaint, 20.dp, Modifier.padding(start = PbSpace.s1))
+                        }
+                    }
+                    if (chosen != null) QuietButton("Show the whole of $name", { chosen = null })
+                    if (!app.passbook.data.Categories.splitAddsUp(line)) T("A refund larger than what was spent on one part in a month is taken off $name as a whole, so the parts add up to more than ${Money.plain(line.totalMinor)}.", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2))
+                }
+            }
+        }
+        items(shown, key = { "t-${it.id}" }) { r -> TxnCard(r, onClick = { openTxn(r.id) }) }
+    }
+}
+
+/** Home's line for the tag pinned from its page: what it came to this month and in how many payments, as the tag's page counts them. */
+@Composable
+private fun PinnedTag(tag: String, rows: List<TxnRow>, accounts: List<Account>, extras: Map<Long, TxnExtras.Extra>, onClick: () -> Unit) {
+    val c = LocalPb.current
+    val today = remember { MoneyTime.today() }
+    val f = remember(tag, rows, accounts, extras) {
+        val i = app.passbook.data.TagAnalysis.input(rows, Tags.byId(extras), tag, Tags.outOfSpend(accounts))
+        app.passbook.data.TagAnalysis.figures(i.rows, app.passbook.data.TagAnalysis.range(app.passbook.data.TagAnalysis.Period.ThisMonth, today))
+    }
+    Card(onClick = onClick, padded = false) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            TagBadge(tag, 32.dp)
+            Column(Modifier.weight(1f)) {
+                T(tag, PbType.bodyStrong, maxLines = 1)
+                T("This month · ${f.payments} payment${if (f.payments == 1) "" else "s"}", PbType.caption, c.inkMuted, maxLines = 2)
+            }
+            Amount(f.spentMinor, PbType.rowAmount, showPaise = false)
+            LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
+        }
     }
 }

@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import app.passbook.data.Categories
+import app.passbook.data.rolledSpend
 import android.app.PendingIntent
 import app.passbook.data.MoneyTime
 import android.appwidget.AppWidgetManager
@@ -67,7 +69,8 @@ class PassbookWidget : AppWidgetProvider() {
             // Decided before the ledger is read, so a failure reading it can never leave figures on a locked phone's home screen.
             if (Profile.lock.value) { show(context, manager, ids, WidgetText.locked); return }
             val month = Dates.monthKey(Dates.currentMonth())
-            val spent = app.db.homeDao().spend(listOf(month)).first()
+            // Spending as Home sums it, each subcategory inside its parent ([app.passbook.data.Categories.rollUp]).
+            val spent = app.db.homeDao().rolledSpend(listOf(month), kotlinx.coroutines.flow.flowOf(Categories.load(context))).first()
             val banks = app.db.dao().accounts().first().filter { it.kind == "bank" }.mapNotNull { it.balanceMinor }
             show(context, manager, ids, WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.sum(), MoneyTime.today()))
         }

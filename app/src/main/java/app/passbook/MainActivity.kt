@@ -391,14 +391,17 @@ fun AppRoot(
                 openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); toTab(Tab.Ledger, restore = false) }) }
             composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
             composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
-            composable("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
+            composable("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, open = { go(it) }) }
+            composable("tagmore/{name}?from={from}", arguments = listOf(navArgument("from") { type = NavType.LongType; defaultValue = 0L })) { e ->
+                app.passbook.ui.TagSuggestScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), e.arguments?.getLong("from")?.takeIf { it != 0L }, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            }
             composable("search") { app.passbook.ui.SearchScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("ask?q={q}", arguments = listOf(navArgument("q") { defaultValue = "" })) { e -> app.passbook.ui.AskScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }, initial = e.arguments?.getString("q").orEmpty()) }
             composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }) }
             composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
             composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }
             composable("owed") { app.passbook.ui.OwedScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
-            composable("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { nav.popBackStack() }) }
+            composable("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { nav.popBackStack() }, dao = dao, open = { go(it) }) }
             composable("routines") { app.passbook.ui.RoutinesScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("payees") { app.passbook.ui.PayeesScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide) }
             composable("documents") { app.passbook.ui.DocumentsScreen(onBack = { nav.popBackStack() }) }
@@ -424,7 +427,8 @@ fun AppRoot(
             }
             composable("category/{period}/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 val id = e.arguments?.getLong("id") ?: -1L
-                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") },
+                    openCategory = { go("category/${e.arguments?.getString("period") ?: "this"}/$it") })
             }
             composable("bills") { app.passbook.ui.BillsScreen(billsDao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }) }
             composable("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -440,7 +444,7 @@ fun AppRoot(
             composable("add-bill") { app.passbook.ui.ManualBillScreen(billsDao, onDone = { nav.popBackStack() }) }
             composable("txn/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) {
-                    TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") })
+                    TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") }, open = { go(it) })
                 }
             }
             composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }

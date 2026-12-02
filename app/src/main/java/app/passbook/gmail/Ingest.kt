@@ -93,7 +93,12 @@ object Ingest {
         /** Balances the owner has typed in from their bank's own app, by account ("name|masked"). */
         stated: Map<String, Reconcile.Stated> = emptyMap(),
         /** The owner's routines ([app.passbook.data.Routines]), applied last; null leaves routines out. */
-        routines: app.passbook.data.RoutineBook.Run? = null): Result? {
+        routines: app.passbook.data.RoutineBook.Run? = null,
+        /**
+         * The owner's own categories ([app.passbook.data.Categories]): put in the Category table beside the built-in list, so the owner's
+         * rules and choices that file payments under them hold. Nothing automatic ever files a payment under one of them.
+         */
+        categories: app.passbook.data.CategoryBook = app.passbook.data.CategoryBook()): Result? {
         val emails = dao.allEmails()
         val byId = emails.associateBy { it.id }
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
@@ -300,8 +305,10 @@ object Ingest {
         val settledBy = setOf("transfer", "match", "rule")
         val rules = dao.rules()
         // The owner's choice for a payee is stored against the exact text it was made on; here it is carried to every spelling of that payee.
+        // A choice of one of the owner's own categories goes to the categoriser as a token no built-in name can be ([OwnToken]), so it is
+        // carried to every spelling of the payee like any other choice of theirs, and no name of the owner's reaches the payee judge.
         val yours = rules.filter { it.origin == "you" && (it.key.startsWith("out|") || it.key.startsWith("in|")) && it.categoryId != null }.mapNotNull { rule ->
-            val name = Seed.categories.firstOrNull { it.id == rule.categoryId }?.name ?: return@mapNotNull null
+            val name = Seed.categories.firstOrNull { it.id == rule.categoryId }?.name ?: rule.categoryId?.takeIf { categories.own(it) != null }?.let(OwnToken::of) ?: return@mapNotNull null
             PayeeKey.of(rule.key.substringAfter('|'))?.let { rule.key.substringBefore('|') + "|" + it to name }
         }.toMap()
         val judged = rules.filter { it.key.startsWith(app.passbook.ai.PayeeJudge.PREFIX) }
@@ -312,7 +319,7 @@ object Ingest {
         pending.forEachIndexed { i, p ->
             val d = decisions[i]
             p.display = d.payee
-            if (!(p.categoryId != null && p.source in settledBy)) { p.categoryId = Seed.categories.firstOrNull { it.name == d.category }?.id; if (d.source != null) p.source = d.source }
+            if (!(p.categoryId != null && p.source in settledBy)) { p.categoryId = Seed.categories.firstOrNull { it.name == d.category }?.id ?: OwnToken.id(d.category)?.takeIf { categories.own(it) != null }; if (d.source != null) p.source = d.source }
         }
         // A reader's vote for a card payment or an investment that nothing in the money bore out (no card credit, statement total,
         // fund allotment or fund house) is not used: such a category takes the payment out of spending. Nor is it dropped silently:
@@ -376,7 +383,12 @@ object Ingest {
             .groupBy { decisions[it].key }.entries
             // The owner's own choices lead: they are the best statement of how this ledger is sorted. Then the most-paid payees.
             .sortedWith(compareByDescending<Map.Entry<String?, List<Int>>> { decisions[it.value.first()].source == "you" }.thenByDescending { it.value.size })
-            .map { (_, at) -> app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, decisions[at.first()].category!!, pending[at.first()].reading.amountMinor < 0) }
+            // An example filed under one of the owner's categories is given as the built-in category it counts in, or left out: the
+            // owner's own names never reach a model.
+            .mapNotNull { (_, at) ->
+                val said = decisions[at.first()].category!!
+                val cat = when (val own = OwnToken.id(said)) { null -> said; else -> categories.rootOf(own)?.takeIf { !categories.isOwn(it) }?.let(categories::name) ?: return@mapNotNull null }
+                app.passbook.ai.PayeeJudge.Example(decisions[at.first()].payee!!, cat, pending[at.first()].reading.amountMinor < 0) }
 
         val alertAt = HashMap<Long, Long>()   // when the newest balance an alert email stated was given, per account
         val alertDay = HashMap<Long, LocalDate>()   // and the day that balance is as of
@@ -452,7 +464,7 @@ object Ingest {
         // millisecond cannot be told apart here and inherit nothing.
         val keptIds = dao.emailTxnIds().groupBy { "${it.origin}|${it.receivedAt}" }.filterValues { it.size == 1 }.mapValues { it.value.single().txnId }
         dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys()
-        dao.insertCategories(Seed.categories)
+        dao.insertCategories(categories.rows())   // the built-in list exactly as before, then the owner's own
         dao.insertAccounts(accounts.values.toList())
         // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
         // else has turned up, and an open page, a note or a decision stays with its transaction.
@@ -495,6 +507,9 @@ object Ingest {
         // A matched refund takes the category and cash-flow month its payment has now, after every rule and choice above, so it is
         // taken off that spending (app.passbook.data.Spending). A refund the owner has filed themselves is left as they filed it.
         for ((back, paid) in refundOf) dao.settleRefund(idOf.getValue(back), idOf.getValue(paid), REFUND)
+        // A choice kept for a category that is no longer there (a backup restored without the owner's categories) files nothing: such a
+        // row waits for a category in Review rather than pointing at none. With every category present this changes no row.
+        dao.dropMissingCategories()
         // The banks' own balances, set against the payments read between them.
         val drifts = read.mapNotNull { (e, r) -> (r as? Readers.Balance)?.let { b -> (accountIds["${b.institution}|${b.last4}"] ?: return@mapNotNull null) to Reconcile.Stated(e.receivedAt, b.balanceMinor) } }
             .groupBy({ it.first }, { it.second }).mapNotNull { (accountId, stated) ->
@@ -503,6 +518,15 @@ object Ingest {
             }.toMap() + corrections
         return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled, drifts)
     }
+}
+
+/**
+ * How a choice of one of the owner's own categories travels through the categoriser, which works with names: as "#<id>", which no
+ * built-in name can be. Only the owner's choices are ever written so; nothing automatic produces one.
+ */
+object OwnToken {
+    fun of(id: Long): String = "#$id"
+    fun id(name: String?): Long? = name?.takeIf { it.startsWith("#") }?.drop(1)?.toLongOrNull()
 }
 
 /** The safety net for a change in how the ledger is built. Pure, so the decision is tested on its own. */

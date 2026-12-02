@@ -4,6 +4,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,7 +129,15 @@ fun TxnCard(row: TxnRow, onClick: () -> Unit, modifier: Modifier = Modifier, cou
  * Money coming in is tinted; everything else is plain ink. A missing category reads as a quiet prompt, in place.
  */
 @Composable
-fun TxnRowItem(row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null) {
+fun TxnRowItem(
+    row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null,
+    /** The owner's tags on it, shown as small chips under the row. */
+    tags: List<String> = emptyList(),
+    /** Null when the list is not choosing rows; otherwise whether this row is chosen, drawn as a tick in place of its logo. */
+    selected: Boolean? = null, onLongClick: (() -> Unit)? = null,
+    /** By purpose: named by what it was for ([RowLabel]), with the purpose's mark in place of the payee's logo. */
+    purpose: Boolean = false, ownTitle: String? = null,
+) {
     val c = LocalPb.current
     val out = row.amountMinor < 0
     val transfer = row.isOwnTransfer
@@ -140,12 +154,66 @@ fun TxnRowItem(row: TxnRow, onClick: () -> Unit, counterpart: TxnRow? = null) {
     val what = when { transfer -> "Own transfer"; row.isRefund -> "Refund"; else -> row.categoryName }
     // A row the ledger does not count says so where the category would be, and its amount is drawn faint: it is in no total.
     val label = row.countLabel
+    val shownTags = tags.filter { it != TxnExtras.BOOKMARK }
+    val named = if (purpose && !transfer) RowLabel.of(title, ownTitle, tags, account, if (app.passbook.data.TagAnalysis.placeholderTime(row)) null else Dates.time(row.postedAt)) else null
+    val marks = if (named?.source == RowLabel.Source.Tag) shownTags.drop(1) else shownTags
     ValueRow(
-        title, if (row.excluded) label + " · " + account else (what ?: "Add category") + " · " + account + (label?.let { " · $it" } ?: ""), onClick = { TxnPeek.row = row; onClick() },
-        subtitleColor = if (row.excluded) c.stale else if (what == null) c.accent else null,
-        leading = { if (transfer) TransferTile() else MerchantTile(row) },
+        named?.title ?: title,
+        if (named != null) (if (row.excluded) "$label · " else "") + named.second + (if (named.source == RowLabel.Source.Payee && what != null) " · $what" else "")
+        else if (row.excluded) label + " · " + account else (what ?: "Add category") + " · " + account + (label?.let { " · $it" } ?: ""),
+        modifier = if (selected == null) Modifier else Modifier.background(if (selected) c.accentSoft else Color.Transparent)
+            .semantics { this.selected = selected; stateDescription = if (selected) "Selected" else "Not selected" },
+        onClick = { if (selected == null) TxnPeek.row = row; onClick() },
+        subtitleColor = if (row.excluded) c.stale else if (what == null && named == null) c.accent else null,
+        leading = { if (selected != null) SelectMark(selected) else if (transfer) TransferTile() else if (named != null) PurposeTile(row, named) else MerchantTile(row) },
+        onLongClick = onLongClick,
+        below = if (marks.isEmpty()) null else ({ TagMarks(marks) }),
         trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (row.excluded) c.inkFaint else if (!out && !transfer) c.gain else null) },
     )
+}
+
+/**
+ * By purpose, the row's mark says what it was for: its tag's own mark and colour when a tag names it, else its category's mark on the
+ * category's colour, in a circle. The paying account's bank stays as the small badge.
+ */
+@Composable
+private fun PurposeTile(row: TxnRow, named: RowLabel.Label, size: Dp = 40.dp, badge: Dp = 18.dp) {
+    val c = LocalPb.current
+    val hue = if (named.tag != null) tagHue(named.tag) else if (row.categoryName == null) c.inkFaint else PbData.hueFor(row.categoryName, c)
+    val glyph = if (named.tag != null) tagGlyph(named.tag) else CategoryLook.glyph(row.categoryName)
+    Box(Modifier.size(size + 6.dp)) {
+        Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, size * 0.55f) }
+        Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
+            Logo(Brands.bank(row.accountName), fallback = row.accountName, size = badge)
+        }
+    }
+}
+
+/** A row's place in a selection: a filled tick when chosen, an empty ring when not. The size of a logo tile, so nothing moves. */
+@Composable
+private fun SelectMark(on: Boolean) {
+    val c = LocalPb.current
+    Box(Modifier.size(46.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(if (on) c.accent else Color.Transparent)
+            .then(if (on) Modifier else Modifier.border(2.dp, c.borderControl, CircleShape)), contentAlignment = Alignment.Center) {
+            if (on) LineIcon(Glyph.Check, c.onAccent, 18.dp)
+        }
+    }
+}
+
+/** A row's tags, small, each with its own colour: at most two named, then how many more. A long name gives way with an ellipsis. */
+@Composable
+internal fun TagMarks(tags: List<String>) {
+    val c = LocalPb.current
+    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        tags.take(2).forEach { t ->
+            Row(Modifier.widthIn(max = 150.dp).clip(CircleShape).background(c.surfaceRaised).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                LineIcon(tagGlyph(t), tagHue(t), 12.dp)
+                T(t, PbType.caption, c.inkMuted, Modifier.padding(start = 5.dp), maxLines = 1)
+            }
+        }
+        if (tags.size > 2) T("+${tags.size - 2}", PbType.caption, c.inkMuted, maxLines = 1)
+    }
 }
 
 /**

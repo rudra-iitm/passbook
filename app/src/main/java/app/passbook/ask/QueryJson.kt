@@ -86,12 +86,16 @@ object QueryJson {
     // ---- decode ----
 
     /** Decodes text that should be one JSON object; anything else is [Invalid]. */
-    fun decode(text: String): Decoded {
+    /**
+     * [own]: category names allowed beside the built-in ones: the owner's own, when the rules parser read them on the phone, or the
+     * CATEGORY_n placeholders a model was given for them. A model is never told the owner's names, so it can only ever return a placeholder.
+     */
+    fun decode(text: String, own: Collection<String> = emptyList()): Decoded {
         val o = try { JSONObject(text) } catch (e: Exception) { return Invalid(listOf("not a JSON object")) }
-        return decode(o)
+        return decode(o, own)
     }
 
-    fun decode(o: JSONObject): Decoded {
+    fun decode(o: JSONObject, own: Collection<String> = emptyList()): Decoded {
         val e = mutableListOf<String>()
         for (k in o.keys()) if (k !in topKeys) e += "unknown field \"$k\""
         when {
@@ -142,7 +146,7 @@ object QueryJson {
         if (o.has("compare_to") && intent != Intent.Compare) e += "compare_to: only used with intent compare"
         if (intent == Intent.Top && by == null && !o.has("by")) e += "by: needed for top (payees, categories or tags)"
 
-        val filters = if (o.has("filters") && !o.isNull("filters")) parseFilters(o.opt("filters"), e) else Filters()
+        val filters = if (o.has("filters") && !o.isNull("filters")) parseFilters(o.opt("filters"), e, own) else Filters()
         if (!filters.empty && intent !in rowIntents && !(intent == Intent.Balance && filters.copy(account = null).empty) &&
             !(intent == Intent.Bills && filters.copy(payees = emptyList(), payeeExact = false).empty)) e += "filters: not used with intent ${intent.key}"
         if (intent == Intent.When && filters.payees.isEmpty() && filters.tags.isEmpty() && filters.categories.isEmpty() && filters.text == null && filters.routine == null) e += "filters: when needs a payee, tag, category, routine or text"
@@ -196,7 +200,7 @@ object QueryJson {
         else -> null
     }
 
-    private fun parseFilters(v: Any?, e: MutableList<String>): Filters {
+    private fun parseFilters(v: Any?, e: MutableList<String>, own: Collection<String> = emptyList()): Filters {
         val o = v as? JSONObject ?: run { e += "filters: must be an object"; return Filters() }
         for (k in o.keys()) if (k !in filterKeys) e += "filters: unknown field \"$k\""
         fun list(key: String): List<String> {
@@ -216,7 +220,7 @@ object QueryJson {
             return d.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong()
         }
 
-        val categories = list("category").mapNotNull { c -> Vocab.category(c) ?: run { e += "filters.category: \"$c\" is not one of ${Vocab.categories.joinToString()}"; null } }
+        val categories = list("category").mapNotNull { c -> Vocab.category(c) ?: own.firstOrNull { it.equals(c.trim(), ignoreCase = true) } ?: run { e += "filters.category: \"$c\" is not one of ${Vocab.categories.joinToString()}"; null } }
         val modes = list("mode").mapNotNull { m -> Vocab.mode(m) ?: run { e += "filters.mode: \"$m\" is not one of ${Vocab.modes.joinToString()}"; null } }
         val direction = if (o.has("direction") && !o.isNull("direction")) Direction.of(o.optString("direction")) ?: run { e += "filters.direction: must be in or out"; null } else null
         val min = amount("min"); val max = amount("max")

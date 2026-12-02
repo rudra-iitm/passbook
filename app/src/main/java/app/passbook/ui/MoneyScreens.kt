@@ -49,16 +49,42 @@ private val dayMonthYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM
  */
 object TxnExtras {
     private const val PREFS = "passbook-extras"
-    data class Extra(val note: String = "", val tags: List<String> = emptyList(), val owedBy: String = "", val owedMinor: Long = 0, val settled: Boolean = false) {
+    /** [title]: what the payment was for, in the owner's words ("Cab", "Hair oil"); shown as the row's name when the list is by purpose. */
+    data class Extra(val note: String = "", val tags: List<String> = emptyList(), val owedBy: String = "", val owedMinor: Long = 0, val settled: Boolean = false, val title: String = "") {
         val owing: Boolean get() = owedMinor > 0 && !settled
-        val empty: Boolean get() = note.isEmpty() && tags.isEmpty() && owedMinor <= 0 && owedBy.isEmpty()   // a name typed before its amount is kept
+        val empty: Boolean get() = note.isEmpty() && tags.isEmpty() && owedMinor <= 0 && owedBy.isEmpty() && title.isEmpty()   // a name typed before its amount is kept
     }
     val all = MutableStateFlow<Map<Long, Extra>>(emptyMap())
 
     // Fields are separated by a tab, which every XML reader accepts. Entries written earlier used the unit-separator character,
     // which is not strictly legal in the settings file's format; those are still read.
-    internal fun encode(e: Extra): String = listOf(e.note, e.tags.joinToString(","), e.owedBy, e.owedMinor.toString(), if (e.settled) "1" else "0").joinToString("\t") { it.replace("\t", " ").replace("\u001F", " ") }
-    internal fun decode(text: String): Extra? = text.split(if ('\u001F' in text) "\u001F" else "\t").takeIf { it.size == 5 }?.let { p -> Extra(p[0], p[1].split(",").filter { it.isNotBlank() }, p[2], p[3].toLongOrNull() ?: 0, p[4] == "1") }
+    // A title is a sixth field, written only when there is one, so an entry without a title reads exactly as before and an older
+    // copy of the app still reads every entry that has none.
+    internal fun encode(e: Extra): String = (listOf(e.note, e.tags.joinToString(","), e.owedBy, e.owedMinor.toString(), if (e.settled) "1" else "0") + listOfNotNull(e.title.takeIf { it.isNotEmpty() }))
+        .joinToString("\t") { it.replace("\t", " ").replace("\u001F", " ") }
+    internal fun decode(text: String): Extra? = text.split(if ('\u001F' in text) "\u001F" else "\t").takeIf { it.size == 5 || it.size == 6 }?.let { p -> Extra(p[0], p[1].split(",").filter { it.isNotBlank() }, p[2], p[3].toLongOrNull() ?: 0, p[4] == "1", p.getOrNull(5).orEmpty()) }
+    /** A title as it is kept: spaces tidied, at most 32 letters. */
+    fun title(text: String): String = text.trim().replace(Regex("\\s+"), " ").take(32)
+
+    /** What changes when [ids] are all given [title] (an empty one clears it). Only the entries that change. Pure. */
+    internal fun titled(current: Map<Long, Extra>, ids: Collection<Long>, title: String): Map<Long, Extra> {
+        val t = title(title)
+        return ids.distinct().mapNotNull { id -> val x = current[id] ?: Extra(); if (x.title == t) null else id to x.copy(title = t) }.toMap()
+    }
+    fun setTitle(context: Context, ids: Collection<Long>, title: String): Int = titled(all.value, ids, title).also { write(context, it) }.size
+
+    /**
+     * Titles to offer for a transaction: first the ones its own payee has had (newest first), then every title used, the most used first.
+     * [payeeOf] gives a transaction id's payee. Pure.
+     */
+    fun titleSuggestions(current: Map<Long, Extra>, payee: String?, payeeOf: (Long) -> String?, typed: String = ""): List<String> {
+        val used = current.filter { it.value.title.isNotEmpty() }
+        val mine = if (payee == null) emptyList() else used.filter { (id, _) -> payeeOf(id)?.equals(payee, true) == true }.entries.sortedByDescending { it.key }.map { it.value.title }
+        val byUse = used.values.groupingBy { it.title.lowercase() }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { e -> used.values.first { it.title.lowercase() == e.key }.title }
+        val q = typed.trim().lowercase()
+        return (mine + byUse).distinctBy { it.lowercase() }.filter { q.isEmpty() || (it.lowercase().contains(q) && !it.equals(typed.trim(), true)) }
+    }
     /** One tag as it is kept: a leading # dropped, spaces tidied, at most 24 letters. A tag may be several words ("Goa trip"). */
     fun tag(text: String): String = text.trim().removePrefix("#").replace(Regex("\\s+"), " ").replace(",", " ").trim().take(24)
     /** Tags as typed in one line, separated by commas. The same tag in another case is the same tag; the first spelling is kept. */
@@ -72,12 +98,47 @@ object TxnExtras {
         val x = all.value[id] ?: Extra()
         set(context, id, x.copy(tags = if (x.tags.any { it.equals(t, true) }) x.tags.filterNot { it.equals(t, true) } else (x.tags + t).take(8)))
     }
-    /** Gives every transaction tagged [old] the tag [new] instead; an empty [new] removes the tag everywhere. */
-    fun rename(context: Context, old: String, new: String) {
+
+    /**
+     * What changes when [name] is put on ([add]) or taken off every one of [ids]: only the entries that change. A transaction that has it
+     * already keeps its spelling; one with eight tags already is left as it is. Pure, so it is tested.
+     */
+    internal fun tagged(current: Map<Long, Extra>, ids: Collection<Long>, name: String, add: Boolean): Map<Long, Extra> {
+        val t = tag(name); if (t.isEmpty()) return emptyMap()
+        return ids.distinct().mapNotNull { id ->
+            val x = current[id] ?: Extra()
+            val has = x.tags.any { it.equals(t, true) }
+            when {
+                add && !has && x.tags.size < 8 -> id to x.copy(tags = x.tags + t)
+                !add && has -> id to x.copy(tags = x.tags.filterNot { it.equals(t, true) })
+                else -> null
+            }
+        }.toMap()
+    }
+
+    /** Puts [name] on, or takes it off, many transactions at once, in one write. Returns how many changed. */
+    fun tagAll(context: Context, ids: Collection<Long>, name: String, add: Boolean): Int = tagged(all.value, ids, name, add).also { write(context, it) }.size
+
+    /**
+     * Every transaction tagged [old] given [new] instead; an empty [new] takes the tag off. When [new] is a tag already in use this is a
+     * merge: a transaction carrying both keeps one. Only the entries that change. Pure.
+     */
+    internal fun renamed(current: Map<Long, Extra>, old: String, new: String): Map<Long, Extra> {
         val to = tag(new)
-        all.value.filter { (_, x) -> x.tags.any { it.equals(old, true) } }.forEach { (id, x) ->
-            set(context, id, x.copy(tags = (x.tags.filterNot { it.equals(old, true) } + listOfNotNull(to.takeIf { it.isNotEmpty() })).distinctBy { it.lowercase() }))
+        return current.filter { (_, x) -> x.tags.any { it.equals(old, true) } }.mapValues { (_, x) ->
+            val rest = x.tags.filterNot { it.equals(old, true) }
+            x.copy(tags = if (to.isEmpty()) rest else (rest + to).distinctBy { it.lowercase() })
         }
+    }
+
+    /** Gives every transaction tagged [old] the tag [new] instead; an empty [new] removes the tag everywhere. One write, however many. */
+    fun rename(context: Context, old: String, new: String) = write(context, renamed(all.value, old, new))
+
+    private fun write(context: Context, changes: Map<Long, Extra>) {
+        if (changes.isEmpty()) return
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        changes.forEach { (id, x) -> if (x.empty) e.remove(id.toString()) else e.putString(id.toString(), encode(x)) }
+        e.apply(); all.value = all.value.toMutableMap().apply { changes.forEach { (id, x) -> if (x.empty) remove(id) else put(id, x) } }
     }
 
     fun load(context: Context) {

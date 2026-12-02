@@ -87,6 +87,8 @@ object Dates {
     private fun at(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone)
     fun shortDateTime(ms: Long): String = at(ms).format(dateTime).replace("AM", "am").replace("PM", "pm")
     fun longDate(ms: Long): String = at(ms).format(longDate)
+    /** "9:10 am" */
+    fun time(ms: Long): String = at(ms).format(DateTimeFormatter.ofPattern("h:mm a", en)).replace("AM", "am").replace("PM", "pm")
     fun dayMonth(ms: Long): String = at(ms).format(dayMonth)
     fun daysOld(ms: Long): Long = java.time.temporal.ChronoUnit.DAYS.between(at(ms).toLocalDate(), LocalDate.now(zone))
 
