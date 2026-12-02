@@ -37,7 +37,7 @@ val TxnRow.isRefund: Boolean get() = categoryName == "Refund" || (categorySource
  * No category, kept for the owner to check, or nobody named on anything but an own transfer. A row the owner has already decided on
  * is settled, named or not; a row the ledger does not count has nothing to file. The same rule as `PassbookDao.attentionCount`.
  */
-val TxnRow.needsAttention: Boolean get() = !excluded && (categoryId == null || categorySource == "check" || (payee == null && !isOwnTransfer && categorySource != "you"))
+val TxnRow.needsAttention: Boolean get() = !excluded && (categoryId == null || categorySource == "check" || (payee == null && !isOwnTransfer && categorySource != "you" && categorySource != "routine"))
 /** What a row says about whether it is counted: "Not counted", "Counted by you", or nothing for an ordinary row. */
 val TxnRow.countLabel: String? get() = when { excluded -> "Not counted"; countedByYou -> "Counted by you"; else -> null }
 /** "Axis Bank ··1234" */
