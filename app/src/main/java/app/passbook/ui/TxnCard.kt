@@ -196,6 +196,21 @@ private fun PurposeTile(row: TxnRow, named: RowLabel.Label, size: Dp = 40.dp, ba
     }
 }
 
+/**
+ * A transaction's mark outside the Transactions list (an Ask answer): the same rule as the list by purpose ([RowLabel.avatar]): the
+ * owner's purpose glyph when a title, subcategory or tag of theirs names it, else the payee's logo or monogram; the bank's badge either way.
+ */
+@Composable
+internal fun RowAvatar(row: TxnRow) {
+    if (row.isOwnTransfer) { TransferTile(); return }
+    val extras by TxnExtras.all.collectAsStateWithLifecycle()
+    val book by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
+    val x = extras[row.id]
+    val sub = book.parentOf(row.categoryId)?.let { book.name(row.categoryId) }
+    val named = RowLabel.of(row.payee ?: "", x?.title, x?.tags.orEmpty(), row.accountShort, null, subcategory = sub)
+    if (RowLabel.avatar(named) == RowLabel.Avatar.Purpose) PurposeTile(row, named) else MerchantTile(row)
+}
+
 /** A row's place in a selection: a filled tick when chosen, an empty ring when not. The size of a logo tile, so nothing moves. */
 @Composable
 private fun SelectMark(on: Boolean) {

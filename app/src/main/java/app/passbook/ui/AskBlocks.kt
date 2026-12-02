@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.ask.AskChart
 import app.passbook.ask.AskQuery
 import app.passbook.ask.Block
@@ -227,7 +228,7 @@ private fun RankedBars(ch: AskChart.Ranked, act: AskActions) {
                 .then(if (b.ask != null) Modifier.clickable(role = Role.Button) { act.run(b.label, b.ask) } else Modifier).padding(vertical = 6.dp, horizontal = PbSpace.s1),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 T("${i + 1}", PbType.figure, c.inkFaint, Modifier.width(18.dp), maxLines = 1)
-                if (b.logo) Logo(Brands.merchant(b.label), fallback = b.label, size = 36.dp) else IconTile(Glyph.Tag, PbData.hueFor(b.label, c), 36.dp)
+                if (b.mark != app.passbook.ask.RowMark.None) RowMarkTile(b.mark) else IconTile(Glyph.Tag, PbData.hueFor(b.label, c), 36.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         T(b.label, PbType.bodyStrong, c.ink, Modifier.weight(1f), maxLines = 1)
@@ -324,7 +325,7 @@ private fun TableBlock(rows: List<TableRow>, act: AskActions) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (r.ask != null) Modifier.clickable(role = Role.Button) { act.run(r.label, r.ask) } else Modifier)
                 .padding(horizontal = PbSpace.s4, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 r.rank?.let { T("$it", PbType.figure, c.inkFaint, Modifier.width(18.dp), maxLines = 1) }
-                if (r.logo) Logo(Brands.merchant(r.label), fallback = r.label, size = 36.dp)
+                if (r.mark != app.passbook.ask.RowMark.None) RowMarkTile(r.mark)
                 Column(Modifier.weight(1f)) {
                     T(r.label, PbType.bodyStrong, maxLines = 2)
                     r.detail?.let { T(it, PbType.caption, c.inkMuted, maxLines = 3) }
@@ -340,7 +341,8 @@ private fun TableBlock(rows: List<TableRow>, act: AskActions) {
 @Composable
 private fun TxnsBlock(b: Block.Txns, allRows: List<TxnRow>, act: AskActions) {
     Card(padded = false) {
-        b.rows.forEachIndexed { i, r -> if (i > 0) Rule(Modifier.padding(start = 68.dp)); TxnLine(r) { act.open("txn/${r.id}") } }
+        // Each row's mark as the Transactions list draws it: the payee's logo with the bank's badge, or the owner's purpose when one names it.
+        b.rows.forEachIndexed { i, r -> if (i > 0) Rule(Modifier.padding(start = 68.dp)); TxnLine(r, leading = { RowAvatar(r) }) { act.open("txn/${r.id}") } }
         if (b.total > b.rows.size) QuietButton("Show all ${b.total}", { act.rows(allRows) }, Modifier.padding(horizontal = PbSpace.s2))
     }
 }
@@ -356,7 +358,9 @@ private fun SourcesBlock(chips: List<SourceChip>, allRows: List<TxnRow>, act: As
         FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
             chips.forEach { s ->
                 val glyph = when (s.kind) { SourceKind.Rows -> Glyph.List; SourceKind.Statement -> Glyph.Doc; SourceKind.Account -> if (s.route?.startsWith("card/") == true) Glyph.CardIcon else Glyph.Bank; SourceKind.Email -> Glyph.Mail }
-                IconChip(s.label, glyph, outlined = true) { if (s.kind == SourceKind.Rows) act.rows(allRows) else s.route?.let(act.open) }
+                val onClick = { if (s.kind == SourceKind.Rows) act.rows(allRows) else s.route?.let(act.open) ?: Unit }
+                if (s.bank != null) BankChip(s.label, s.bank, document = s.kind == SourceKind.Statement, onClick = onClick)
+                else IconChip(s.label, glyph, outlined = true, onClick = onClick)
             }
         }
     }
@@ -380,6 +384,41 @@ internal fun IconChip(text: String, glyph: Glyph, outlined: Boolean, trailingGly
         if (!trailingGlyph) LineIcon(glyph, c.inkMuted, 16.dp)
         T(text, PbType.control, c.ink, maxLines = 1)
         if (trailingGlyph) LineIcon(glyph, c.inkFaint, 14.dp)
+    }
+}
+
+/** A source chip for an account or a statement: the bank's logo (or monogram), a small document mark for a statement. As compact as a chip. */
+@Composable
+private fun BankChip(text: String, bank: String, document: Boolean, onClick: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.heightIn(min = 40.dp).clip(CircleShape)
+        .drawWithCache { val s = Stroke(1.dp.toPx()); onDrawBehind { drawRoundRect(c.hairline.copy(alpha = 0.9f).let { h -> if (h.alpha < 0.1f) c.borderControl.copy(alpha = 0.35f) else h }, style = s, cornerRadius = CornerRadius(size.height / 2)) } }
+        .clickable(role = Role.Button, onClick = onClick).padding(start = 8.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(24.dp)) {
+            Logo(Brands.bank(bank), fallback = bank, size = 20.dp, modifier = Modifier.align(Alignment.Center))
+            if (document) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).clip(CircleShape).background(c.surface), contentAlignment = Alignment.Center) { LineIcon(Glyph.Doc, c.inkMuted, 10.dp) }
+        }
+        T(text, PbType.control, c.ink, maxLines = 1)
+    }
+}
+
+/** The mark at the start of an answer's row ([app.passbook.ask.RowMark]): a logo or its monogram, a category's or tag's glyph on its colour, or a neutral glyph. */
+@Composable
+internal fun RowMarkTile(m: app.passbook.ask.RowMark, size: androidx.compose.ui.unit.Dp = 36.dp) {
+    val c = LocalPb.current
+    when (m) {
+        is app.passbook.ask.RowMark.Payee -> Logo(Brands.merchant(m.name), fallback = m.name, size = size)
+        is app.passbook.ask.RowMark.Fund -> Logo(Brands.fund(m.name) ?: Brands.merchant(m.name), fallback = m.name, size = size)
+        is app.passbook.ask.RowMark.Bank -> Logo(Brands.bank(m.account), fallback = m.account, size = size)
+        is app.passbook.ask.RowMark.Category -> {
+            val book = app.passbook.data.Categories.book.collectAsStateWithLifecycle().value
+            val id = book.own.firstOrNull { it.name.equals(m.name, true) }?.id ?: app.passbook.data.Seed.categories.firstOrNull { it.name.equals(m.name, true) }?.id
+            CategoryMark(id, m.name, size)
+        }
+        is app.passbook.ask.RowMark.Tag -> { val hue = tagHue(m.name); Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(tagGlyph(m.name), hue, size * 0.56f) } }
+        is app.passbook.ask.RowMark.Neutral -> IconTile(if (m.key == "since") Glyph.Plus else Glyph.Info, c.inkMuted, size)
+        app.passbook.ask.RowMark.None -> {}
     }
 }
 

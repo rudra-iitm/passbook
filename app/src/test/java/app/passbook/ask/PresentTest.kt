@@ -79,7 +79,7 @@ class PresentTest {
         assertEquals("${Executor.rs(kotlin.math.abs(d))} ${if (d > 0) "more" else "less"}", versus.difference)
         assertEquals(money(AskQuery(Intent.Total, Measure.Spending, thisMonth)), versus.a.minor)
         val ranked = Present.chart(f.answer(AskQuery(Intent.Top, Measure.Spending, thisMonth, by = GroupBy.Payee)), l) as AskChart.Ranked
-        assertEquals(1f, ranked.bars.first().fraction); assertTrue(ranked.bars.first().logo)
+        assertEquals(1f, ranked.bars.first().fraction); assertTrue(ranked.bars.first().logo); assertEquals(RowMark.Payee(ranked.bars.first().label), ranked.bars.first().mark)
         val cum = Present.chart(f.answer(spentThisMonth), l) as AskChart.Cumulative
         assertEquals(20, cum.now.size); assertEquals(30, cum.days)
         assertEquals("the line ends at the answer's own figure", money(spentThisMonth), cum.now.last())

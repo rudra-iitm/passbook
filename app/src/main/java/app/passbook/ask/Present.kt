@@ -34,7 +34,26 @@ sealed interface Block {
 
 enum class CalloutKind { VsLast, Large, Share, NotCounted, Statements }
 
-data class TableRow(val rank: Int?, val label: String, val detail: String?, val minor: Long?, val ask: AskQuery?, val logo: Boolean)
+data class TableRow(val rank: Int?, val label: String, val detail: String?, val minor: Long?, val ask: AskQuery?, val mark: RowMark = RowMark.None) {
+    /** Drawn with a payee's, fund's or bank's logo (or its monogram while there is none). */
+    val logo: Boolean get() = mark is RowMark.Payee || mark is RowMark.Fund || mark is RowMark.Bank
+}
+
+/**
+ * The mark at the start of a row of an answer, chosen here so it is tested: a payee's logo, a fund house's, a bank's (each its coloured
+ * monogram when there is no logo or logos are off), a category's own glyph on its colour, a tag's, or a neutral glyph. Never blank.
+ */
+sealed interface RowMark {
+    data class Payee(val name: String) : RowMark
+    data class Fund(val name: String) : RowMark
+    /** [account] is the account's name as the ledger has it ("Kaveri Bank Savings"). */
+    data class Bank(val account: String) : RowMark
+    data class Category(val name: String) : RowMark
+    data class Tag(val name: String) : RowMark
+    /** A neutral mark: "since" for money bought after the last statement. */
+    data class Neutral(val key: String) : RowMark
+    data object None : RowMark
+}
 
 /** The chart an answer gets, chosen by what was asked ([Present.chart]). Values are the executor's, in paise. */
 sealed interface AskChart {
@@ -49,7 +68,9 @@ sealed interface AskChart {
      * spending), so their shares are also drawn as the app's ring.
      */
     data class Ranked(val bars: List<RankBar>, val donut: Boolean = false) : AskChart
-    data class RankBar(val label: String, val detail: String?, val minor: Long, val fraction: Float, val ask: AskQuery?, val logo: Boolean)
+    data class RankBar(val label: String, val detail: String?, val minor: Long, val fraction: Float, val ask: AskQuery?, val mark: RowMark = RowMark.None) {
+        val logo: Boolean get() = mark is RowMark.Payee
+    }
     /** A month's total as it built up day by day, against the month before ([before]) over the same days of the month. */
     data class Cumulative(val now: List<Long>, val before: List<Long>?, val days: Int, val nowLabel: String, val beforeLabel: String?) : AskChart
     /** Net worth as its parts, each opening the page that explains it. */
@@ -60,7 +81,9 @@ sealed interface AskChart {
 enum class SourceKind { Rows, Statement, Account, Email }
 
 /** Where an answer's figures come from. [route] opens the page that holds it; a [SourceKind.Rows] chip opens the rows themselves. */
-data class SourceChip(val label: String, val kind: SourceKind, val route: String?)
+data class SourceChip(val label: String, val kind: SourceKind, val route: String?,
+    /** The account's name, for its bank's logo on an account or statement chip. */
+    val bank: String? = null)
 
 /** A next question. [query] is what the rules parser makes of [question] after the answer it follows; tapping runs exactly it. */
 data class FollowUp(val label: String, val question: String, val query: AskQuery)
@@ -79,7 +102,7 @@ object Present {
         // A ranked chart already lists its things with their figures; a trend's or a comparison's items are its bars.
         if (chart == null || chart is AskChart.Cumulative || chart is AskChart.Split && a.items.size > 3) {
             if (a.items.isNotEmpty() && chart !is AskChart.Split) out += Block.Table(a.items.mapIndexed { i, it ->
-                TableRow(if (a.query.intent == Intent.Top) i + 1 else null, it.label, it.detail, it.minor, it.ask, logo = a.query.by == GroupBy.Payee)
+                TableRow(if (a.query.intent == Intent.Top) i + 1 else null, it.label, it.detail, it.minor, it.ask, mark = markOf(a, it, ledger))
             })
         }
         val shown = rowsShown(a)
@@ -89,6 +112,27 @@ object Present {
         val next = FollowUps.of(a.query, ledger.today, known, a.rows.size)
         if (next.isNotEmpty()) out += Block.FollowUps(next)
         return out
+    }
+
+    /** The label "Bought since the statement" gives the funds bought after the last holdings statement. */
+    const val SINCE = "Bought since the statement"
+
+    /** The mark a row of [a] carries: see [RowMark]. */
+    fun markOf(a: Answer, item: Item, ledger: Ledger): RowMark {
+        val q = a.query
+        fun bank(label: String) = ledger.accounts.firstOrNull { Resolver.label(it) == label }?.let { RowMark.Bank(it.name) }
+        return when (q.intent) {
+            Intent.Top -> when (q.by) {
+                GroupBy.Payee -> RowMark.Payee(item.label)
+                GroupBy.Tag -> RowMark.Tag(item.label)
+                GroupBy.Category, GroupBy.Subcategory, null -> RowMark.Category(item.label.removePrefix("Other "))
+            }
+            Intent.Holdings -> if (item.label == SINCE) RowMark.Neutral("since") else RowMark.Fund(item.label)
+            Intent.Balance -> bank(item.label) ?: RowMark.None
+            Intent.Coverage -> bank(item.label) ?: RowMark.None
+            Intent.Bills, Intent.Recurring -> RowMark.Payee(item.label)
+            else -> RowMark.None
+        }
     }
 
     /** "Counting 4 spellings as one person", when the answer counted one person under several spellings. */
@@ -128,7 +172,7 @@ object Present {
                 // A ring only when the things listed are the whole: every category of the period's spending, none left out of the top N.
                 val parts = q.by == GroupBy.Category && (q.measure == null || q.measure == Measure.Spending) && a.items.size >= 2 && a.items.all { (it.minor ?: 0) > 0 } &&
                     ((Executor.run(AskQuery(Intent.Total, Measure.Spending, q.period, filters = q.filters), ledger) as? Outcome.Answered)?.answer?.figure as? Figure.Money)?.minor == a.items.sumOf { it.minor ?: 0 }
-                AskChart.Ranked(a.items.map { AskChart.RankBar(it.label, it.detail, it.minor ?: 0, abs(it.minor ?: 0).toFloat() / peak, it.ask, logo = q.by == GroupBy.Payee) }, donut = parts)
+                AskChart.Ranked(a.items.map { AskChart.RankBar(it.label, it.detail, it.minor ?: 0, abs(it.minor ?: 0).toFloat() / peak, it.ask, mark = markOf(a, it, ledger)) }, donut = parts)
             }
             Intent.Total -> cumulative(a, ledger)
             Intent.Balance -> if (q.balance == BalanceOf.NetWorth) ledger.netWorth?.let { n ->
@@ -283,10 +327,10 @@ object Sources {
         held.take(MAX_EACH).forEach { (k, n) ->
             val (s, acc) = k
             val mon = s.to.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-            out += SourceChip((if (many) short(acc) + " · " else "") + "$mon statement · $n ${if (n == 1) "row" else "rows"}", SourceKind.Statement, "proof/${acc.id}")
+            out += SourceChip((if (many) short(acc) + " · " else "") + "$mon statement · $n ${if (n == 1) "row" else "rows"}", SourceKind.Statement, "proof/${acc.id}", bank = acc.name)
         }
         rows.map { it.accountName to it.masked }.distinct().mapNotNull { byKey[it] }.take(MAX_EACH).forEach { acc ->
-            out += SourceChip(short(acc), SourceKind.Account, if (acc.kind == "card") "card/${acc.id}" else "account/${acc.id}")
+            out += SourceChip(short(acc), SourceKind.Account, if (acc.kind == "card") "card/${acc.id}" else "account/${acc.id}", bank = acc.name)
         }
         rows.singleOrNull()?.let { out += SourceChip("Open the email it came from", SourceKind.Email, "txn/${it.id}") }
         return out

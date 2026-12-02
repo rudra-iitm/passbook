@@ -155,10 +155,10 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
 
 /** One transaction as a plain row, for lists outside the Transactions page. */
 @Composable
-internal fun TxnLine(t: TxnRow, onClick: () -> Unit) {
+internal fun TxnLine(t: TxnRow, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val c = LocalPb.current
     ValueRow(t.payee?.let { brandAlias(it) ?: it } ?: if (t.amountMinor < 0) "Unknown payee" else "Unknown sender", listOfNotNull(t.countLabel, t.accountShort, Dates.shortDateTime(t.postedAt)).joinToString(" · "), onClick = onClick,
         subtitleColor = if (t.excluded) c.stale else null,
-        leading = { Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?") },
+        leading = leading ?: { Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?") },
         trailing = { Amount(t.amountMinor, PbType.rowAmount, showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (t.excluded) c.inkFaint else if (t.amountMinor > 0) c.gain else null) })
 }

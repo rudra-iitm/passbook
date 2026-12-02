@@ -127,12 +127,14 @@ private object AskMemory {
 
 /** Each holding as the Investments page values it: statement lines at their live or entered price, else funds bought by email. */
 internal fun askHoldings(held: List<app.passbook.statements.Holding>, heldDoc: app.passbook.statements.StatementDoc?, buys: List<app.passbook.data.FundBuy>,
-    prices: List<app.passbook.prices.FundPrice>, entered: Map<String, HeldValues.Entered>, today: LocalDate): List<HoldingLine> {
+    prices: List<app.passbook.prices.FundPrice>, entered: Map<String, HeldValues.Entered>, today: LocalDate,
+    names: Map<String, String> = app.passbook.statements.HoldingNames.names.value): List<HoldingLine> {
     if (held.isNotEmpty()) {
         val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val since = BoughtSince.of(buys, asOn, prices, today, held)
-        return held.map { HoldingLine(it.name, HoldingValue(it, asOn, entered[it.isin]).valueMinor, null) } +
-            (if (since.buys.isNotEmpty()) listOf(HoldingLine("Bought since the statement", since.valueMinor, since.paidMinor)) else emptyList())
+        // Named as the Investments tab names them: the readable name where one is known, the statement's own words made tidy otherwise.
+        return held.map { HoldingLine(app.passbook.statements.HoldingNames.of(it, names), HoldingValue(it, asOn, entered[it.isin]).valueMinor, null) } +
+            (if (since.buys.isNotEmpty()) listOf(HoldingLine(app.passbook.ask.Present.SINCE, since.valueMinor, since.paidMinor)) else emptyList())
     }
     return app.passbook.prices.Valuation.portfolio(buys, prices, today).holdings.map { HoldingLine(it.scheme, it.valueMinor, it.investedMinor) }
 }
@@ -175,19 +177,20 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle<List<app.passbook.data.FundBuy>?>(null)
     val prices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle<List<app.passbook.prices.FundPrice>?>(null)
     val entered by HeldValues.all.collectAsStateWithLifecycle()
+    val holdingNames by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
     val counted = remember(rows) { rows?.filter { !it.excluded } }
     val netWorth = rememberNetWorth(dao, accounts.orEmpty(), counted.orEmpty())
     // The owner's routines, so a question can name one; matched here on the phone and never sent anywhere.
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context); app.passbook.ask.PayeeAliases.load(context) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context); app.passbook.ask.PayeeAliases.load(context); app.passbook.statements.HoldingNames.load(context) } }
     val book by app.passbook.data.RoutineBook.state.collectAsStateWithLifecycle()
-    val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book) {
+    val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book, holdingNames) {
         val r = counted; val a = accounts
         // Every row kept goes in: the ledger counts only those that count, and an answer says how many "Not counted" ones it left out.
         if (r == null || a == null) null else Ledger(rows!!, a, today,
             tags = extras.mapValues { it.value.tags }.filterValues { it.isNotEmpty() },
             bills = if (bills != null && outgoing != null) app.passbook.bills.BillsUi.build(bills!!, outgoing!!, today, MoneyTime.zone) else null,
             netWorth = netWorth.takeIf { it.ready },
-            holdings = if (held != null && buys != null && prices != null) askHoldings(held!!, heldDoc, buys!!, prices!!, entered, today) else null,
+            holdings = if (held != null && buys != null && prices != null) askHoldings(held!!, heldDoc, buys!!, prices!!, entered, today, holdingNames) else null,
             coverage = Coverage.perAccount(a, r, docs)?.map { (acc, res) -> AccountCoverage(acc, res) }, routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r),
             statements = docs?.let { askStatements(a, it) }.orEmpty())
     }
