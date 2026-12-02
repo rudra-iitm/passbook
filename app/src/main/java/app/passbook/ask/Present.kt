@@ -26,6 +26,8 @@ sealed interface Block {
     /** The transactions behind the figure, newest first; [total] is how many there are in all. */
     data class Txns(val rows: List<TxnRow>, val total: Int) : Block
     data class Note(val text: String) : Block
+    /** One person counted under several spellings: said under the answer, with a way to split them ([split] asks again, apart). */
+    data class SamePerson(val text: String, val keys: Set<String>, val split: AskQuery) : Block
     data class Sources(val chips: List<SourceChip>) : Block
     data class FollowUps(val chips: List<FollowUp>) : Block
 }
@@ -71,6 +73,7 @@ object Present {
         out += Block.Headline(a.figure, a.sentence, a.heroLabel)
         Callouts.of(a, ledger).forEach { out += it }
         a.note?.let { out += Block.Note(it) }
+        samePerson(a, ledger)?.let { out += it }
         val chart = chart(a, ledger)
         chart?.let { out += Block.Chart(it, alt(it, a)) }
         // A ranked chart already lists its things with their figures; a trend's or a comparison's items are its bars.
@@ -86,6 +89,17 @@ object Present {
         val next = FollowUps.of(a.query, ledger.today, known, a.rows.size)
         if (next.isNotEmpty()) out += Block.FollowUps(next)
         return out
+    }
+
+    /** "Counting 4 spellings as one person", when the answer counted one person under several spellings. */
+    fun samePerson(a: Answer, ledger: Ledger): Block.SamePerson? {
+        val f = a.query.filters
+        if (f.payees.size < 2 && !(f.payees.size == 1 && !f.payeeExact)) return null
+        val r = (Resolver.resolve(a.query, ledger) { emptyList() } as? Resolver.Ok)?.r ?: return null
+        if (r.spellings < 2 || r.payeeKeys == null) return null
+        val first = Spellings.words(r.person ?: return null).firstOrNull() ?: return null
+        return Block.SamePerson("Counting ${r.spellings} spellings as one person: " + r.payeeNames.joinToString(", "), r.payeeKeys,
+            a.query.copy(filters = f.copy(payees = listOf(first), payeeExact = false)))
     }
 
     /** The rows listed under an answer: none for a comparison (they mix two periods) or a trend (its bars open each month). */

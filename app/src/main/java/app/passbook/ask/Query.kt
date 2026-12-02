@@ -20,7 +20,9 @@ enum class Intent(val key: String) {
 
 /** What is added up. Each has exactly one definition, shared with the screens ([Measures]). */
 enum class Measure(val key: String) {
-    Spending("spending"), Income("income"), Invested("invested"), Refunds("refunds"), Net("net");
+    Spending("spending"), Income("income"), Invested("invested"), Refunds("refunds"), Net("net"),
+    /** Money both ways with one payee: what went to them and what came from them, and the difference. Needs a payee. */
+    Exchange("exchange");
     companion object { fun of(key: String): Measure? = entries.firstOrNull { it.key == key } }
 }
 

@@ -78,6 +78,13 @@ internal fun AnswerBlock(b: Block, allRows: List<TxnRow>, act: AskActions, first
         is Block.Headline -> Headline(b, first)
         is Block.Callout -> Callout(b)
         is Block.Note -> T(b.text, PbType.caption, LocalPb.current.stale)
+        is Block.SamePerson -> {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(PbSpace.s2)) {
+                T(b.text, PbType.caption, LocalPb.current.inkMuted, Modifier.weight(1f))
+                IconChip("Split", Glyph.Person, outlined = true) { app.passbook.ask.PayeeAliases.split(ctx, b.keys); act.run("Split them apart", b.split) }
+            }
+        }
         is Block.Chart -> ChartBlock(b, allRows, act)
         is Block.Table -> TableBlock(b.rows, act)
         is Block.Txns -> TxnsBlock(b, allRows, act)

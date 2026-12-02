@@ -15,7 +15,9 @@ object Resolver {
     data class Payee(val key: String, val name: String, val count: Int)
 
     data class Resolved(val payeeKeys: Set<String>? = null, val payeeNames: List<String> = emptyList(), val tags: Set<String>? = null, val tagNames: List<String> = emptyList(),
-        val accounts: List<Account>? = null, val accountWords: String? = null, val routineName: String? = null, val routineIds: Set<Long>? = null)
+        val accounts: List<Account>? = null, val accountWords: String? = null, val routineName: String? = null, val routineIds: Set<Long>? = null,
+        /** One person under several spellings: the name they are said by and how many spellings were counted ([Spellings]). */
+        val person: String? = null, val spellings: Int = 1)
 
     sealed interface Result
     data class Ok(val r: Resolved) : Result
@@ -93,19 +95,31 @@ object Resolver {
             if (f.payeeExact) {
                 val found = all.filter { it.key in f.payees.toSet() }
                 if (found.isEmpty()) return Missing(Outcome.CantAnswer("I can't find ${quote(f.payees.joinToString(" or "))} among your payees any more.", suggest()))
-                r = r.copy(payeeKeys = found.map { it.key }.toSet(), payeeNames = found.map { it.name })
+                val one = found.size > 1 && Spellings.group(found, ledger.aliases(), ledger.apart()).size == 1
+                r = r.copy(payeeKeys = found.map { it.key }.toSet(), payeeNames = found.map { it.name },
+                    person = if (one) Spellings.nameOf(found) else null, spellings = if (one) found.size else 1)
             } else {
                 val keys = mutableSetOf<String>(); val names = mutableListOf<String>()
+                var person: String? = null; var spellings = 1
                 var tagInstead: List<String>? = null
                 for (text in f.payees) {
                     val m = matchPayees(text, all)
                     when {
                         m.size == 1 -> { keys += m[0].key; names += m[0].name }
                         m.size > 1 -> {
-                            val shown = m.take(4)
-                            val choices = shown.map { p -> Choice(p.name, q.copy(filters = f.copy(payees = listOf(p.key), payeeExact = true))) } +
-                                Choice(if (m.size == 2) "Both" else "All ${m.size}", q.copy(filters = f.copy(payees = m.map { it.key }, payeeExact = true)))
-                            return Ask(Outcome.Clarify("Did you mean " + orList(shown.map { it.name }, m.size) + "?", choices))
+                            // The same person under several spellings is one person, asked about no more.
+                            val groups = Spellings.group(m, ledger.aliases(), ledger.apart())
+                            if (groups.size == 1) {
+                                keys += m.map { it.key }; names += m.map { it.name }
+                                if (f.payees.size == 1) { person = Spellings.nameOf(m); spellings = m.size }
+                            } else {
+                                val shown = groups.take(4)
+                                fun label(g: List<Payee>) = Spellings.nameOf(g) + if (g.size > 1) " (${g.size} spellings)" else ""
+                                val all = m.map { it.key }
+                                val choices = listOf(Choice("All ${m.size} · same person", q.copy(filters = f.copy(payees = all, payeeExact = true)), samePerson = all.toSet())) +
+                                    shown.map { g -> Choice(label(g), q.copy(filters = f.copy(payees = g.map { it.key }, payeeExact = true)), samePerson = g.map { it.key }.toSet().takeIf { it.size > 1 }) }
+                                return Ask(Outcome.Clarify("Did you mean " + orList(shown.map(::label), groups.size) + "?", choices))
+                            }
                         }
                         else -> {
                             // Not a payee: the owner may have used a tag's name ("spent on hill trip").
@@ -116,7 +130,7 @@ object Resolver {
                     }
                 }
                 if (tagInstead != null) return resolve(q.copy(filters = f.copy(payees = emptyList(), payeeExact = false, tags = tagInstead, tagExact = true)), ledger, suggest)
-                r = r.copy(payeeKeys = keys, payeeNames = names)
+                r = r.copy(payeeKeys = keys, payeeNames = names, person = person, spellings = spellings)
             }
         }
         if (f.tags.isNotEmpty()) {

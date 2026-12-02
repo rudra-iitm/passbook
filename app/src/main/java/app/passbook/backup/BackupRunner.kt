@@ -27,7 +27,7 @@ object BackupRunner {
     private const val PROFILE_PREFS = "passbook-profile"
     private const val NAMES_PREFS = "passbook-holding-names"
     /** What the owner has added on top of the ledger: tags, notes and shares; goals; budget limits; routines; their own categories. Each travels as its own file. */
-    internal val OWNER_PREFS = listOf("extras.properties" to "passbook-extras", "goals.properties" to "passbook-goals", "budget.properties" to "passbook-budget", "held.properties" to "passbook-held", "stated.properties" to "passbook-stated", "routines.properties" to app.passbook.data.RoutineBook.PREFS, "categories.properties" to app.passbook.data.Categories.PREFS)
+    internal val OWNER_PREFS = listOf("extras.properties" to "passbook-extras", "goals.properties" to "passbook-goals", "budget.properties" to "passbook-budget", "held.properties" to "passbook-held", "stated.properties" to "passbook-stated", "routines.properties" to app.passbook.data.RoutineBook.PREFS, "categories.properties" to app.passbook.data.Categories.PREFS, "payee-aliases.properties" to app.passbook.ask.PayeeAliases.PREFS)
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     /** A backup bound for Google Drive is never sent unlocked. Not an IOException: trying again cannot help until a password is set. */

@@ -151,6 +151,7 @@ object QueryJson {
             !(intent == Intent.Bills && filters.copy(payees = emptyList(), payeeExact = false).empty)) e += "filters: not used with intent ${intent.key}"
         if (intent == Intent.When && filters.payees.isEmpty() && filters.tags.isEmpty() && filters.categories.isEmpty() && filters.text == null && filters.routine == null) e += "filters: when needs a payee, tag, category, routine or text"
         if (balance == BalanceOf.Account && filters.account == null) e += "filters.account: needed for balance of an account"
+        if (measure == Measure.Exchange && (filters.payees.isEmpty() || intent !in setOf(Intent.Total, Intent.List))) e += "measure exchange: only with intent total or list, and needs filters.payee"
 
         if (e.isNotEmpty()) return Invalid(e)
         return Ok(AskQuery(intent, measure, period, compareTo, filters, by, rank, n, sort, limit, per, which, balance, bills, holdings, flow))

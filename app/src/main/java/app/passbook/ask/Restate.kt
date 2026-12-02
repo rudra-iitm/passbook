@@ -44,9 +44,17 @@ object Restate {
         )
     }
 
+    /** Whose money: one person under several spellings is said once, with how many spellings were counted. */
+    fun person(r: Resolver.Resolved): String = r.person?.let { if (r.spellings > 1) "$it (${r.spellings} spellings)" else it } ?: r.payeeNames.joinToString(" or ")
+
+    /**
+     * Who the money went to or came from, always said, so an answer about everyone can never pass for an answer about one person:
+     * "to Asha Verma Rao (3 spellings)", "to and from …" for money both ways, "across all payees" when no payee, tag or routine narrows it.
+     */
     private fun who(q: AskQuery, r: Resolver.Resolved): List<String> = listOfNotNull(
         if (q.filters.categories.isNotEmpty()) "in " + q.filters.categories.joinToString(" or ") else null,
-        if (r.payeeNames.isNotEmpty()) (if (q.measure == Measure.Income || q.filters.direction == Direction.In) "from " else "to ") + r.payeeNames.joinToString(" or ") else null,
+        if (r.payeeNames.isNotEmpty()) (if (q.measure == Measure.Exchange && q.filters.direction == null) "to and from " else if (q.measure == Measure.Income || q.filters.direction == Direction.In) "from " else "to ") + person(r)
+        else if (q.intent in QueryJson.rowIntents && q.intent != Intent.Review && !(q.intent == Intent.Top && q.by == GroupBy.Payee) && r.tagNames.isEmpty() && r.routineName == null) "across all payees" else null,
         if (r.tagNames.isNotEmpty()) "tagged " + r.tagNames.joinToString(" or ") else null,
         r.routineName?.let { "by your routine $it" },
     )

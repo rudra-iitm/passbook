@@ -178,7 +178,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     val counted = remember(rows) { rows?.filter { !it.excluded } }
     val netWorth = rememberNetWorth(dao, accounts.orEmpty(), counted.orEmpty())
     // The owner's routines, so a question can name one; matched here on the phone and never sent anywhere.
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context); app.passbook.ask.PayeeAliases.load(context) } }
     val book by app.passbook.data.RoutineBook.state.collectAsStateWithLifecycle()
     val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book) {
         val r = counted; val a = accounts
@@ -241,7 +241,9 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         val l = ledger ?: return; val k = known ?: return
         val q = question.trim(); if (q.isEmpty()) return
         val previous = AskFlow.lastQuery(turns.filter { !it.thinking })
-        play(Turn(AskMemory.next++, q, null), AskPipeline.run(q, previous, today, l, interpreter, k))
+        // A clarifying question still open owns the next reply.
+        val pending = turns.lastOrNull { !it.thinking }?.outcome as? Outcome.Clarify
+        play(Turn(AskMemory.next++, q, null), AskPipeline.run(q, previous, today, l, interpreter, k, pending) { app.passbook.ask.PayeeAliases.add(context, it) })
     }
     /** A chip that is already a query: run at once, nothing to read. */
     fun run(label: String, q: AskQuery) {
@@ -445,7 +447,11 @@ private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: 
                     Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                         T(outcome.question, PbType.lead)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                            outcome.choices.forEach { ch -> IconChip(ch.label, Glyph.Chevron, outlined = false, trailingGlyph = true) { act.run(t.question.trimEnd('?') + " · " + ch.label, ch.query) } }
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            outcome.choices.forEach { ch -> IconChip(ch.label, Glyph.Chevron, outlined = false, trailingGlyph = true) {
+                                ch.samePerson?.let { app.passbook.ask.PayeeAliases.add(ctx, it) }
+                                act.run(t.question.trimEnd('?') + " · " + ch.label, ch.query)
+                            } }
                         }
                     }
                 }

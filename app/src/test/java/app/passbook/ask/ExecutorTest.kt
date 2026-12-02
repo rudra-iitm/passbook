@@ -34,8 +34,8 @@ class ExecutorTest {
         // Not counted, an account kept out of spending, transfers, the card bill and investments are never in it.
         listOf(f.notCounted, f.sideSpend, f.ownOut, f.cardBill, f.novFund).forEach { assertFalse(it.payee, it in a.rows) }
         assertTrue("the refund netted off is shown with the payments", f.matchedBack in a.rows)
-        assertEquals("Spending, 1–20 Nov 2026, all accounts · 11 payments", a.restatement)
-        assertEquals("You spent ₹28,099.25, 1–20 Nov 2026.", a.sentence)
+        assertEquals("Spending across all payees, 1–20 Nov 2026, all accounts · 11 payments", a.restatement)
+        assertEquals("You spent ₹28,099.25 across all payees, 1–20 Nov 2026.", a.sentence)
     }
 
     @Test fun aRefundIsNettedInThePaymentsMonthAndNeverBelowNothing() {
@@ -63,7 +63,7 @@ class ExecutorTest {
         assertEquals(500_00L, money(a))
         assertEquals(setOf(f.ride1, f.ride2, f.ride3, f.ride4), a.rows.toSet())   // lunch at 1 pm is not a ride
         assertTrue(a.restatement, a.restatement.contains("₹100 to ₹150, paid 10:30 am to 11:30 am or 7 pm to 8 pm"))
-        assertTrue(a.sentence, a.sentence.startsWith("You spent ₹500 on payments of ₹100 to ₹150, paid 10:30 am"))
+        assertTrue(a.sentence, a.sentence.startsWith("You spent ₹500 across all payees, on payments of ₹100 to ₹150, paid 10:30 am"))
         val weekdays = answer(spend(filters = rides.copy(weekdays = DayOfWeek.entries.take(5).toSet())))
         assertEquals(370_00L, money(weekdays))
         assertTrue(weekdays.restatement.contains("on weekdays"))
@@ -92,7 +92,7 @@ class ExecutorTest {
 
     @Test fun nothingMatchingIsSaidPlainly() {
         val a = answer(spend(Period.Month(YearMonth.of(2026, 1))))
-        assertEquals(0L, money(a)); assertEquals("You spent nothing, 1–31 Jan 2026.", a.sentence); assertNotNull(a.note)
+        assertEquals(0L, money(a)); assertEquals("You spent nothing across all payees, 1–31 Jan 2026.", a.sentence); assertNotNull(a.note)
         val l = answer(AskQuery(Intent.List, Measure.Spending, Period.Named(NamedPeriod.Today)))
         assertEquals(0, count(l)); assertTrue(l.rows.isEmpty())
         assertEquals(Figure.Words("Nothing to rank"), answer(AskQuery(Intent.Top, Measure.Spending, Period.Named(NamedPeriod.Today), by = GroupBy.Payee)).figure)
@@ -250,10 +250,11 @@ class ExecutorTest {
         val o = Executor.run(spend(Period.Named(NamedPeriod.All), Filters(payees = listOf("tamarind"))), ledger())
         o as Outcome.Clarify
         assertEquals("Did you mean Tamarind Kitchen or Tamarind Kitchen Express?", o.question)
-        assertEquals(listOf("Tamarind Kitchen", "Tamarind Kitchen Express", "Both"), o.choices.map { it.label })
-        assertEquals(1_460_25L - 200_00L, money(answer(o.choices[0].query)))   // ₹640 + ₹820.25 − ₹200
-        assertEquals(410_50L, money(answer(o.choices[1].query)))
-        assertEquals(1_670_75L, money(answer(o.choices[2].query)))
+        // A whole word more is as likely another place: asked, with "same person" first.
+        assertEquals(listOf("All 2 · same person", "Tamarind Kitchen", "Tamarind Kitchen Express"), o.choices.map { it.label })
+        assertEquals(1_460_25L - 200_00L, money(answer(o.choices[1].query)))   // ₹640 + ₹820.25 − ₹200
+        assertEquals(410_50L, money(answer(o.choices[2].query)))
+        assertEquals(1_670_75L, money(answer(o.choices[0].query)))
         // An exact, single match is not asked about.
         assertEquals(999_00L + 3_000_00 + 4_000_00, money(answer(spend(Period.Named(NamedPeriod.All), Filters(payees = listOf("Lotus Pharmacy"))))))
     }

@@ -96,6 +96,8 @@ object Rules {
         val payees = mutableListOf<String>()
         val tags = mutableListOf<String>()
         var routine: String? = null
+        /** Money both ways with the payee named ("between me and Ravi", "exchanged with Ravi", "Ravi ke saath"). */
+        var exchange = false
         /** One of the owner's titles the question names: matched as search words, so "hair oil" finds the payments titled so. */
         var text: String? = null
         var bad = false
@@ -313,6 +315,27 @@ object Rules {
     }
 
     /**
+     * Money both ways with someone: "between me and Ravi", "exchanged with Ravi", "transactions with Ravi", "Ravi ke saath". The name is
+     * taken as a payee and the question becomes money sent and received with them.
+     */
+    private fun exchange(x: Scan) {
+        val name = "([a-z][a-z0-9.&'_-]*(?: [a-z][a-z0-9.&'_-]*){0,3})"
+        fun named(raw: String): String? = raw.split(' ').takeWhile { it !in stops }.joinToString(" ").takeIf { it.isNotEmpty() && categoryOf(it) == null }
+        fun hit(m: MatchResult, phrase: String): Boolean {
+            x.exchange = true; x.payees += phrase.replace('_', ' ')
+            return true
+        }
+        val ways = "(?:(?:money )?(?:exchanges?|exchanged|transactions?|dealings?|lena dena|len den|lenden|transfers?)(?: of money)? )?(?:(?:took|take|takes|taking) place |happened |happen |went |go |moved |was there |were there |have i had |did i have |do i have )?"
+        x.take("\\b(?:how much )?(?:money )?$ways(?:between|b/w|btw) (?:me|us|myself) and $name") { m -> val p = named(m.groupValues[1]) ?: return@take false
+            x.s = x.s.replaceRange(m.range.first, m.range.first + m.value.indexOf(m.groupValues[1]) + p.length, " ".repeat(m.value.indexOf(m.groupValues[1]) + p.length)); hit(m, p); false }
+        x.take("\\b(?:money )?(?:exchanges?|exchanged|transactions?|dealings?|lena dena|len den|lenden) (?:i (?:had |have |did )?)?with $name") { m -> val p = named(m.groupValues[1]) ?: return@take false
+            x.s = x.s.replaceRange(m.range.first, m.range.first + m.value.indexOf(m.groupValues[1]) + p.length, " ".repeat(m.value.indexOf(m.groupValues[1]) + p.length)); hit(m, p); false }
+        x.take("\\b$name saath\\b") { m -> val p = m.groupValues[1].split(' ').dropWhile { it in filler || it in stops }.joinToString(" ").takeIf { it.isNotEmpty() } ?: return@take false
+            val at = m.range.first + m.value.lastIndexOf(p)
+            x.s = x.s.substring(0, at) + " ".repeat(m.range.last + 1 - at) + x.s.substring(m.range.last + 1); hit(m, p); false }
+    }
+
+    /**
      * One of the owner's routines named in the question ("office travel", "my tea routine"). Read before anything else, because its
      * words are the owner's own: "office travel" is the routine, not the category Travel. The longest name wins; one routine a question.
      */
@@ -371,7 +394,7 @@ object Rules {
 
     private fun build(x: Scan): AskQuery? {
         // The filters first, on the whole question, so a word that also names a kind of question ("by", "with", "max") is read in place.
-        routines(x); ownCategories(x); periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x)
+        routines(x); ownCategories(x); periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); exchange(x); capturePayees(x)
         // Then what kind of question it is.
         val s0 = x.s
         fun has(re: String) = Regex(re).containsMatchIn(s0)
@@ -413,6 +436,9 @@ object Rules {
             // A routine named with a period and nothing else ("office travel last month") asks what it came to.
             x.routine != null -> intent = Intent.Total
         }
+        // "With Ravi", asked about no particular way, is money both ways with Ravi.
+        if (!x.exchange && x.payees.size == 1 && has("\\bwith $MARK") && !spendWord && !income && !invested && !refunds && !net && intent in setOf(null, Intent.Total, Intent.List)) x.exchange = true
+        if (x.exchange && intent == null) intent = Intent.Total
         if (intent == null) return null
 
         // Remove the words that said what kind of question it was.
@@ -450,6 +476,7 @@ object Rules {
         if (second != null && intent != Intent.Compare) return null
         val measure = when {
             intent !in QueryJson.measured -> null
+            x.exchange -> Measure.Exchange
             refunds -> Measure.Refunds
             invested -> Measure.Invested
             income && (!spendWord || gotPaid) -> Measure.Income

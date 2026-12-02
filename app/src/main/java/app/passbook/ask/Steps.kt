@@ -38,7 +38,28 @@ object AskPipeline {
         Source.Cloud -> "Cloud model · only the words are sent"
     }
 
-    fun run(text: String, previous: AskQuery?, today: LocalDate, ledger: Ledger, interpreter: Interpreter, known: Rules.Known = Rules.Known.of(ledger)): Flow<AskEvent> = flow {
+    fun run(text: String, previous: AskQuery?, today: LocalDate, ledger: Ledger, interpreter: Interpreter, known: Rules.Known = Rules.Known.of(ledger),
+        /** The clarifying question still open, if the last turn asked one: a typed reply belongs to it first. */
+        pending: Outcome.Clarify? = null,
+        /** Told the payee keys a reply said are one person, to remember ([PayeeAliases]). */
+        samePerson: (Set<String>) -> Unit = { PayeeAliases.add(null, it) }): Flow<AskEvent> = flow {
+        if (pending != null) {
+            // Matched here, against the question's own choices; never sent to a model as a fresh question.
+            when (val reply = ClarifyReply.of(text, pending) { Rules.parse(it, today, known) is Rules.Understood }) {
+                is ClarifyReply.Picked -> {
+                    reply.choice.samePerson?.let(samePerson)
+                    emit(AskEvent.Stage(Step(StepKind.Read, READ, "On this phone · your reply picked “${reply.choice.label}”", live = false)))
+                    answer(reply.choice.query, ledger, known)
+                    return@flow
+                }
+                ClarifyReply.Unclear -> {
+                    emit(AskEvent.Stage(Step(StepKind.Read, READ, "On this phone · a reply to the question above", live = false)))
+                    emit(AskEvent.Finished(Outcome.Clarify(ClarifyReply.AGAIN, pending.choices), Source.Rules, emptyList()))
+                    return@flow
+                }
+                ClarifyReply.NewQuestion -> {}
+            }
+        }
         emit(AskEvent.Stage(Step(StepKind.Read, READ, reader(Source.Rules), live = true)))
         val r = interpreter.interpret(text, previous, today, known) { s -> emit(AskEvent.Stage(Step(StepKind.Read, READ, reader(s), live = true))) }
         val source = (r as? Interpreter.Read)?.source ?: (r as? Interpreter.Unsupported)?.source
@@ -65,6 +86,11 @@ object AskPipeline {
      */
     fun chosen(q: AskQuery, ledger: Ledger, known: Rules.Known = Rules.Known.of(ledger)): Flow<AskEvent> = flow {
         emit(AskEvent.Stage(Step(StepKind.Read, READ, "Picked by a tap · nothing to read", live = false)))
+        answer(q, ledger, known)
+    }
+
+    /** A query already settled, run to its answer: matched, run and checked, as for a typed question. */
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<AskEvent>.answer(q: AskQuery, ledger: Ledger, known: Rules.Known) {
         match(q, ledger)?.let { emit(AskEvent.Stage(Step(StepKind.Match, MATCH, it, live = false))) }
         emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), null, live = true)))
         val outcome = Executor.run(q, ledger)

@@ -46,7 +46,7 @@ Today is $today (${today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH
 Query fields (version 1):
 "v": 1 (always)
 "intent": total | list | count | top | compare | average | largest | smallest | trend | balance | bills | holdings | review | coverage | when | recurring
-"measure": spending | income | invested | refunds | net (only for total, list, count, top, compare, average, largest, smallest, trend, when)
+"measure": spending | income | invested | refunds | net | exchange (only for total, list, count, top, compare, average, largest, smallest, trend, when; exchange is money both ways with one payee, for total or list, and needs filters.payee)
 "period": {"named": "today|yesterday|this_week|last_week|this_month|last_month|this_year|last_year|this_fy|last_fy|all"} or {"last_days": N} or {"last_months": N} or {"month": "YYYY-MM"} or {"fy": "2025-26"} or {"year": YYYY} or {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}
 "compare_to": a second period, only for compare
 "filters": {"category": [names], "payee": "as the user wrote it", "tag": "as written", "account": "bank" or "card" or words naming one, "mode": ["UPI"], "direction": "in|out", "min": rupees, "max": rupees, "text": "words", "statement": "in|not_in", "time": ["HH:MM-HH:MM"], "weekdays": ["mon".."sun"], "routine": "ROUTINE_1"}
@@ -71,6 +71,8 @@ Q: kitna kharcha hua groceries pe pichle mahine
 A: {"v":1,"intent":"total","measure":"spending","period":{"named":"last_month"},"filters":{"category":["Groceries"]}}
 Q: did my money in go up compared with the year before
 A: {"v":1,"intent":"compare","measure":"income","period":{"named":"this_year"},"compare_to":{"named":"last_year"}}
+Q: how much money went between me and Ravi Kumar last month
+A: {"v":1,"intent":"total","measure":"exchange","period":{"named":"last_month"},"filters":{"payee":"Ravi Kumar"}}
 Q: what is the price of gold tomorrow
 A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
 """.trim()
@@ -169,12 +171,14 @@ class Interpreter(private val models: List<QueryModel>) {
             Rules.NotUnderstood -> {}
         }
         if (text.isBlank()) return NotRead(emptyList())
+        // "All are same", "ok", "that one" with no question open: nothing to count, and nothing for a model to guess at.
+        if (Guard.contentless(text)) return NotRead(listOf(Guard.NOTHING_ASKED))
         val notes = mutableListOf<String>()
         for (m in models) {
             val why = m.unavailable()
             if (why != null) { notes += why; continue }
             onModel(m.source)
-            when (val r = ask(m, text, previous, today, routines, known.tags, known.titles, known.categories)) {
+            when (val r = ask(m, text, previous, today, routines, known.tags, known.titles, known.categories, known)) {
                 is Read, is Unsupported -> return r
                 is NotRead -> notes += r.notes
                 is AdviceAsked -> return r
@@ -190,24 +194,37 @@ class Interpreter(private val models: List<QueryModel>) {
         if (out == null) null to "${name(m.source)} took too long to answer." else out to null
     } catch (e: CancellationException) { throw e } catch (e: ModelFailed) { null to e.message } catch (e: Exception) { null to "${name(m.source)} could not be reached." }
 
-    private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>, tags: List<String> = emptyList(), titles: List<String> = emptyList(), categories: List<String> = emptyList()): Result {
+    private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>, tags: List<String> = emptyList(), titles: List<String> = emptyList(), categories: List<String> = emptyList(), known: Rules.Known = Rules.Known()): Result {
         val built = Prompt.build(text, today, previous, routines, tags, titles, categories)
         val (first, fail) = call(m, built.text)
         if (first == null) return NotRead(listOfNotNull(fail))
-        when (val d = check(first, built)) {
+        when (val d = guarded(check(first, built), text, previous, known)) {
             is QueryJson.Ok -> return Read(d.query, m.source)
             is QueryJson.Unsupported -> return Unsupported(d.reason, m.source)
             is QueryJson.Invalid -> {
                 val (second, fail2) = call(m, Prompt.repair(built, first, d.errors))
                 if (second == null) return NotRead(listOfNotNull(fail2))
-                return when (val d2 = check(second, built)) {
+                return when (val d2 = guarded(check(second, built), text, previous, known)) {
                     is QueryJson.Ok -> Read(d2.query, m.source)
                     is QueryJson.Unsupported -> Unsupported(d2.reason, m.source)
-                    is QueryJson.Invalid -> NotRead(listOf("${name(m.source)} could not turn it into a question Passbook can run."))
+                    is QueryJson.Invalid -> NotRead(listOf(if (d2.errors.any { it.startsWith(Guard.NAMES) }) COULD_NOT else "${name(m.source)} could not turn it into a question Passbook can run."))
                 }
             }
         }
     }
+
+    /**
+     * A model's reading made safe to run: on a follow-up, applied as a change to the previous query so nothing the owner asked about
+     * is silently dropped ([Guard.amend]); then refused if it leaves out a name the question says ([Guard.uncovered]).
+     */
+    private fun guarded(d: QueryJson.Decoded, text: String, previous: AskQuery?, known: Rules.Known): QueryJson.Decoded {
+        if (d !is QueryJson.Ok) return d
+        val q = previous?.let { Guard.amend(it, d.query, text, known.categories) } ?: d.query
+        val missing = Guard.uncovered(text, q, known)
+        return if (missing.isEmpty()) QueryJson.Ok(q) else QueryJson.Invalid(missing)
+    }
+
+    companion object { const val COULD_NOT = "I couldn't work that out without leaving out something you asked about." }
 
     /** Decodes, puts the owner's names back for placeholders, and refuses any name that is not in the question or the earlier query. */
     fun check(answer: String, b: Prompt.Built): QueryJson.Decoded {

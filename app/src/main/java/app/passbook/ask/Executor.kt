@@ -31,6 +31,8 @@ object Measures {
         Measure.Invested -> rows.filter { it.amountMinor < 0 && it.categoryName == "Investment" }
         Measure.Refunds -> rows.filter { ledger.counts(it) && Spending.isRefund(it) }
         Measure.Net -> rows.filter { flows(it, ledger) }
+        // Both ways with someone: every counted payment to or from them, never a move between the owner's own accounts.
+        Measure.Exchange -> rows.filter { ledger.counts(it) && it.categoryKind != "transfer" && it.categorySource != "transfer" && it.categoryName != "Own transfer" }
     }
 
     /** Cash flow's rule: on a counted account and not a transfer (Home's IS_FLOW). */
@@ -45,7 +47,7 @@ object Measures {
         Measure.Invested -> chosen.sumOf { -it.amountMinor }
         Measure.Refunds -> chosen.sumOf { it.amountMinor }
         Measure.Net -> CashFlow.of(chosen.map(::flowRow)).netMinor
-        null -> chosen.sumOf { it.amountMinor }
+        Measure.Exchange, null -> chosen.sumOf { it.amountMinor }
     }
 
     /** The rows counted one by one: payments, not the refunds netted off them. */
@@ -60,13 +62,13 @@ object Measures {
             Measure.Income -> "payment in" to "payments in"
             Measure.Invested -> "investment" to "investments"
             Measure.Refunds -> "refund" to "refunds"
-            Measure.Net, null -> "transaction" to "transactions"
+            Measure.Net, Measure.Exchange, null -> "transaction" to "transactions"
         }
         return if (n == 1) one else many
     }
 
     fun title(m: Measure?): String = when (m) {
-        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; null -> "Transactions"
+        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; Measure.Exchange -> "Money both ways"; null -> "Transactions"
     }
 }
 
@@ -151,7 +153,31 @@ object Executor {
 
     private fun Ctx.empty(): String? = if (chosen.isEmpty()) "Nothing in your records matches this." else null
 
+    /**
+     * Money both ways with one person or shop: sent (out to them) and received (in from them), each with its rows, and the net. The
+     * headline is the net, always with the two parts said, never one unlabelled total.
+     */
+    private fun exchange(c: Ctx): Outcome {
+        val rows = c.chosen.sortedBy { it.postedAt }
+        val out = rows.filter { it.amountMinor < 0 }; val inn = rows.filter { it.amountMinor > 0 }
+        val sent = out.sumOf { -it.amountMinor }; val received = inn.sumOf { it.amountMinor }
+        val net = received - sent
+        val who = Restate.person(c.r)
+        val period = c.span?.label ?: "all time"
+        val netWords = when { net == 0L -> "even"; net < 0 -> "net ${rs(-net)} sent"; else -> "net ${rs(net)} received" }
+        val sentence = if (rows.isEmpty()) "No money went to or came from $who, $period."
+            else "With $who, $period: you sent ${rs(sent)} and received ${rs(received)}: $netWords."
+        fun list(d: Direction) = c.q.copy(intent = Intent.List, measure = Measure.Exchange, sort = Sort.Oldest, filters = c.q.filters.copy(direction = d))
+        val items = listOf(
+            Item("Sent to $who", -sent, "${out.size} ${if (out.size == 1) "payment" else "payments"}", list(Direction.Out)),
+            Item("Received from $who", received, "${inn.size} ${if (inn.size == 1) "payment" else "payments"}", list(Direction.In)),
+        )
+        return Outcome.Answered(Answer(c.q, Figure.Money(net, signed = true), sentence, c.restate() + " · ${rows.size} ${Measures.noun(Measure.Exchange, rows.size)}",
+            heroLabel = if (net < 0) "Net sent" else if (net > 0) "Net received" else "Even", rows = rows, items = items, note = c.empty()))
+    }
+
     private fun total(c: Ctx): Outcome {
+        if (c.q.measure == Measure.Exchange) return exchange(c)
         val m = c.q.measure ?: Measure.Spending
         val cq = c.q.copy(measure = m)
         val ctx = Ctx(cq, c.ledger, c.r)
@@ -165,6 +191,7 @@ object Executor {
             Measure.Invested -> "You invested ${rs(total)}$where, $period."
             Measure.Refunds -> "${rs(total)} came back as refunds$where, $period."
             Measure.Net -> "Your net cash flow$where was ${if (total < 0) "−" else ""}${rs(kotlin.math.abs(total))}, $period."
+            Measure.Exchange -> error("exchange is answered by exchange()")
         }
         return Outcome.Answered(Answer(cq, Figure.Money(total, signed = m == Measure.Net), sentence, ctx.restate() + " · $n ${Measures.noun(m, n)}", rows = ctx.chosen, note = ctx.empty()))
     }

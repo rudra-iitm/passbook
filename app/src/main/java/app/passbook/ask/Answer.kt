@@ -35,6 +35,10 @@ class Ledger(
     val coverage: List<AccountCoverage>? = null,
     /** The owner's routines by name, each with the rows it filed ([app.passbook.data.Routines.filedIds]). Never sent anywhere. */
     val routines: Map<String, Set<Long>> = emptyMap(),
+    /** Payee keys the owner has said are one person ([PayeeAliases]). Read when a question is resolved, so a choice just made counts. */
+    val aliases: () -> List<Set<String>> = { PayeeAliases.all.value },
+    /** Payee keys the owner split apart: never grouped by spelling. */
+    val apart: () -> List<Set<String>> = { PayeeAliases.apart.value },
     /** Each read bank or card statement: whose it is and which days it covers. Used only to say where an answer's rows are confirmed. */
     val statements: List<StatementSpan> = emptyList(),
     /**
@@ -94,7 +98,8 @@ data class Answer(
     val note: String? = null,
 )
 
-data class Choice(val label: String, val query: AskQuery)
+/** [samePerson]: picking it says these payee keys are one person, which Ask remembers ([PayeeAliases]). */
+data class Choice(val label: String, val query: AskQuery, val samePerson: Set<String>? = null)
 
 sealed interface Outcome {
     data class Answered(val answer: Answer) : Outcome
