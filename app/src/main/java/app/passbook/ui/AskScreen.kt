@@ -505,9 +505,13 @@ private fun Stepper(steps: List<Step>, live: Boolean) {
         ordered.forEachIndexed { i, s ->
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 Column(Modifier.width(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.padding(top = 2.dp).size(20.dp), contentAlignment = Alignment.Center) {
-                        if (s.live) Loader(18.dp, c.accent)
-                        else Box(Modifier.size(20.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(Glyph.Check, c.accent, 14.dp) }
+                    // The glyph ticks as the stage ends: the turning coin gives way to a check, crossfaded (at once with animations off).
+                    val still = reducedMotion()
+                    androidx.compose.animation.Crossfade(s.live, Modifier.padding(top = 2.dp).size(20.dp), animationSpec = if (still) androidx.compose.animation.core.snap() else PbMotion.effects(), label = "step") { going ->
+                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                            if (going) Loader(18.dp, c.accent)
+                            else Box(Modifier.size(20.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(Glyph.Check, c.accent, 14.dp) }
+                        }
                     }
                     if (i < ordered.lastIndex) Box(Modifier.padding(vertical = 2.dp).width(1.5.dp).height(18.dp).background(c.hairline.copy(alpha = 0.5f).let { if (it.alpha < 0.2f) c.inkFaint.copy(alpha = 0.35f) else it }))
                 }
