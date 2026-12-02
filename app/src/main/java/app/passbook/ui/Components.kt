@@ -333,13 +333,14 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Contrast -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 3.5f); l(12f, 20.5f); m(12f, 8f); l(19.2f, 8f); m(12f, 12f); l(20f, 12f); m(12f, 16f); l(19.2f, 16f) }
             // An arrow leaving a tray: what goes out from the phone.
             // A speech bubble with its tail at the lower left: a question asked.
-            Glyph.Ask -> { m(4f, 5f); l(20f, 5f); l(20f, 16f); l(11f, 16f); l(6.5f, 20f); l(6.5f, 16f); l(4f, 16f); p.close(); m(8f, 9.5f); l(16f, 9.5f); m(8f, 12.5f); l(13f, 12.5f) }
+            // A rounded speech bubble holding a row of three dots: the envelope's soft footprint and the list's bullets, so it reads as one of the tabs.
+            Glyph.Ask -> { m(4f, 5f); l(20f, 5f); l(20f, 16.5f); l(12f, 16.5f); l(7.5f, 20f); l(8f, 16.5f); l(4f, 16.5f); p.close(); m(8.4f, 10.75f); l(8.6f, 10.75f); m(11.9f, 10.75f); l(12.1f, 10.75f); m(15.4f, 10.75f); l(15.6f, 10.75f) }
             Glyph.Share -> { m(4.5f, 13f); l(4.5f, 20f); l(19.5f, 20f); l(19.5f, 13f); m(12f, 15f); l(12f, 4f); m(7.5f, 8.5f); l(12f, 4f); l(16.5f, 8.5f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }
         }
         // Glyphs made of straight segments get their corners rounded off, so the house, the envelope and the chart line read as soft shapes.
         val soft = glyph in setOf(Glyph.Home, Glyph.Mail, Glyph.Chart, Glyph.Chevron, Glyph.Back, Glyph.Copy, Glyph.Hourglass, Glyph.Bank, Glyph.CardIcon, Glyph.Doc,
-            Glyph.Lock, Glyph.Receipt, Glyph.Calendar, Glyph.Tag, Glyph.Wallet, Glyph.Archive, Glyph.Trash, Glyph.Image, Glyph.Store, Glyph.Share)
+            Glyph.Lock, Glyph.Receipt, Glyph.Calendar, Glyph.Tag, Glyph.Wallet, Glyph.Archive, Glyph.Trash, Glyph.Image, Glyph.Store, Glyph.Share, Glyph.Ask)
         drawPath(p, color, style = Stroke(width = 1.75f * u, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (soft) PathEffect.cornerPathEffect(2.6f * u) else null))
     }
 }

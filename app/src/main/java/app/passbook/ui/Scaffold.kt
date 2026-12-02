@@ -175,16 +175,14 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
         }
     }
     if (onAsk != null) {
-        // Drawn as the bar is, holding a filled disc in the accent, as the bar holds the tab you are on: a question is one tap from any tab.
-        val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        // A sibling of the bar: the same fill, edge and shadow, as tall as it and round, holding a line mark drawn as the tabs' unselected
+        // icons are, in the same ink. It presses as a tab does; nothing in it is filled, so the tab you are on stays the one bright thing.
         Box(
-            Modifier.size(askSize).pressScale(source, 0.94f).then(floating)
-                .clickable(interactionSource = source, indication = androidx.compose.material3.ripple(), role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
-                .semantics { contentDescription = "Ask Passbook" }.padding(inset),
+            Modifier.size(askSize).then(floating)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
+                .semantics { contentDescription = "Ask Passbook" },
             contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.fillMaxSize().clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) { LineIcon(Glyph.Ask, c.onAccent, 22.dp) }
-        }
+        ) { LineIcon(Glyph.Ask, c.inkMuted) }
     }
     }
 }
