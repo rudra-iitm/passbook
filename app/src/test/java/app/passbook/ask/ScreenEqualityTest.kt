@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -67,6 +68,48 @@ class ScreenEqualityTest {
         // The review count on Home.
         val review = (Executor.run(AskQuery(Intent.Review), l) as Outcome.Answered).answer.figure as Figure.Count
         assertEquals(db.dao().attentionCount().first(), review.n)
+    }
+
+    /**
+     * A row taken out of the figures ("Not counted") is out of Ask's figures too, and a routine that refiles payments moves them
+     * between categories on Home and in Ask alike while the month's spending stays what it was.
+     */
+    @Test fun notCountedRowsAndARoutineLeaveAskAgreeingWithHome() = runBlocking {
+        FakeData.seedIfEmpty(db.dao(), today)
+        val months = listOf("2026-12"); val p = Period.Month(YearMonth.of(2026, 12))
+        suspend fun l(routines: Map<String, Set<Long>> = emptyMap()) = Ledger(db.dao().everyTxn().first(), db.dao().accounts().first(), today, routines = routines)
+        fun total(l: Ledger, f: Filters = Filters()) = money(Executor.run(AskQuery(Intent.Total, Measure.Spending, p, filters = f), l))
+        val before = db.homeDao().spend(months).first()
+        assertEquals(before, total(l()))
+
+        // Not counted: one December UPI payment, of a size the routine below would otherwise take.
+        val out = db.dao().everyTxn().first().first { it.cashflowMonth == "2026-12" && it.amountMinor in -500_00..-100_00 && it.mode == "UPI" && it.categoryKind == "expense" }
+        db.openHelper.writableDatabase.execSQL("UPDATE Txn SET excluded = 1 WHERE id = ${out.id}")
+        val home = db.homeDao().spend(months).first()
+        assertEquals(before + out.amountMinor, home)
+        assertEquals(home, total(l()))
+        val listed = (Executor.run(AskQuery(Intent.List, Measure.Spending, p), l()) as Outcome.Answered).answer.rows
+        assertFalse(listed.any { it.id == out.id })
+
+        // A routine files every UPI payment of ₹100 to ₹500 under Travel, which the sample has none of.
+        val travel = app.passbook.data.Routines.Routine(1, "Little things", 13L, 100_00, 500_00, emptyList(), java.time.DayOfWeek.entries.toSet(), mode = "UPI", peopleOnly = false)
+        val breakdown = db.homeDao().breakdown(months).first()
+        assertFalse(breakdown.any { it.name == "Travel" })
+        val applied = app.passbook.data.RoutineBook.apply(db.dao(), listOf(travel), emptyMap())
+        assertTrue(applied.changed > 0)
+        assertFalse("a row not counted is never filed", out.id in applied.filed)
+        assertEquals("the month's spending is unchanged", home, db.homeDao().spend(months).first())
+        val after = db.homeDao().breakdown(months).first()
+        val rows = db.dao().everyTxn().first()
+        val ledger = l(app.passbook.data.Routines.filedIds(listOf(travel), applied.filed, rows))
+        assertEquals(home, total(ledger))
+        for (c in after) assertEquals(c.name, c.totalMinor, total(ledger, Filters(categories = listOf(c.name ?: "Uncategorised"))))
+        val travelTotal = after.single { it.name == "Travel" }.totalMinor
+        val routine = app.passbook.data.Routines.totalFor("Little things", listOf(travel), applied.filed, rows, YearMonth.of(2026, 12))
+        assertEquals(travelTotal, routine.minor)
+        assertEquals(travelTotal, total(ledger, Filters(routine = "little things")))
+        // What the routine took came out of the categories it was in before, to the paisa.
+        assertEquals(breakdown.sumOf { it.totalMinor }, after.sumOf { it.totalMinor })
     }
 
     @Test fun netWorthIsNetWorthsOwnTotal() = runBlocking {
