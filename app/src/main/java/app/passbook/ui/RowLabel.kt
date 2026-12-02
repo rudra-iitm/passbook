@@ -32,6 +32,15 @@ object RowLabel {
         return Label(first, second, source, tag.takeIf { source == Source.Tag })
     }
 
+    /** What a row's leading mark is: the purpose's glyph on its colour, or the payee's own mark (logo, else initials) as "By payee" draws it. */
+    enum class Avatar { Purpose, Payee }
+
+    /**
+     * The purpose glyph only when a purpose the owner set (a title, a subcategory, a tag) names the row. A row that falls back to its payee
+     * looks exactly as it does by payee, logo and all; so does every row in a list that is not by purpose ([label] null).
+     */
+    fun avatar(label: Label?): Avatar = if (label != null && label.source != Source.Payee) Avatar.Purpose else Avatar.Payee
+
     /** "Yes" once the owner has given anything a title or a tag: only then does the list open by purpose, so a new owner sees no change. */
     fun purposeByDefault(extras: Map<Long, TxnExtras.Extra>): Boolean = extras.values.any { x -> x.title.isNotEmpty() || x.tags.any { it != TxnExtras.BOOKMARK } }
 }

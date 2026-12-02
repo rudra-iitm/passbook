@@ -44,6 +44,17 @@ class PurposeRowsTest {
         assertEquals("Teal", RowLabel.of("Lakeview Homes", "lakeview homes", emptyList(), "Teal", null).second)
     }
 
+    @Test fun theAvatarIsThePurposeGlyphOnlyWhenTheOwnersPurposeNamesTheRow() {
+        assertEquals(RowLabel.Avatar.Purpose, RowLabel.avatar(RowLabel.of("Swiggy Instamart", "Party snacks", emptyList(), "Teal", null)))
+        assertEquals(RowLabel.Avatar.Purpose, RowLabel.avatar(RowLabel.of("Swiggy Instamart", null, emptyList(), "Teal", null, subcategory = "Office cabs")))
+        assertEquals(RowLabel.Avatar.Purpose, RowLabel.avatar(RowLabel.of("Swiggy Instamart", null, listOf("Goa trip"), "Teal", null)))
+        // Nothing set by the owner (a bookmark is not a purpose): the row keeps its payee's logo or initials, as by payee.
+        assertEquals(RowLabel.Avatar.Payee, RowLabel.avatar(RowLabel.of("Swiggy Instamart", " ", listOf(TxnExtras.BOOKMARK), "Teal", null)))
+        assertEquals(RowLabel.Avatar.Payee, RowLabel.avatar(RowLabel.of("R. Venkat", null, emptyList(), "Teal", null)))
+        // Not by purpose at all: the payee's mark.
+        assertEquals(RowLabel.Avatar.Payee, RowLabel.avatar(null))
+    }
+
     @Test fun theListOpensByPurposeOnlyOnceTheOwnerHasNamedSomething() {
         assertFalse(RowLabel.purposeByDefault(emptyMap()))
         assertFalse(RowLabel.purposeByDefault(mapOf(1L to TxnExtras.Extra(note = "x", tags = listOf(TxnExtras.BOOKMARK)))))

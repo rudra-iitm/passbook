@@ -137,7 +137,7 @@ fun TxnRowItem(
     tags: List<String> = emptyList(),
     /** Null when the list is not choosing rows; otherwise whether this row is chosen, drawn as a tick in place of its logo. */
     selected: Boolean? = null, onLongClick: (() -> Unit)? = null,
-    /** By purpose: named by what it was for ([RowLabel]), with the purpose's mark in place of the payee's logo. */
+    /** By purpose: named by what it was for ([RowLabel]); the purpose's mark replaces the payee's logo only when the owner's purpose names it. */
     purpose: Boolean = false, ownTitle: String? = null,
 ) {
     val c = LocalPb.current
@@ -170,7 +170,7 @@ fun TxnRowItem(
             .semantics { this.selected = selected; stateDescription = if (selected) "Selected" else "Not selected" },
         onClick = { if (selected == null) TxnPeek.row = row; onClick() },
         subtitleColor = if (row.excluded) c.stale else if (what == null && named == null) c.accent else null,
-        leading = { if (selected != null) SelectMark(selected) else if (transfer) TransferTile() else if (named != null) PurposeTile(row, named) else MerchantTile(row) },
+        leading = { if (selected != null) SelectMark(selected) else if (transfer) TransferTile() else if (named != null && RowLabel.avatar(named) == RowLabel.Avatar.Purpose) PurposeTile(row, named) else MerchantTile(row) },
         onLongClick = onLongClick,
         below = if (marks.isEmpty()) null else ({ TagMarks(marks) }),
         trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (row.excluded) c.inkFaint else if (!out && !transfer) c.gain else null) },
