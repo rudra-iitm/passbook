@@ -670,7 +670,7 @@ fun TagSuggestScreen(dao: PassbookDao, name: String, fromId: Long?, onBack: () -
         }
         if (found.fits.isEmpty() && found.timeUnknown.isEmpty()) { item(key = "none") { Card { T("Nothing untagged fits this pattern. Every payment like these already carries the tag.", PbType.body, c.inkMuted) } }; return@Screen }
         item(key = "go") {
-            PrimaryButton(if (ticked.isEmpty()) "Tick payments to tag them" else "Tag ${plural(ticked.size, "payment")} $name", {
+            PrimaryButton(if (ticked.isEmpty()) "Tick payments to tag them" else "Tag ${ticked.size} selected", {
                 val n = TxnExtras.tagAll(context, ticked, name, add = true)
                 android.widget.Toast.makeText(context, "Tagged ${plural(n, "payment")} $name.", android.widget.Toast.LENGTH_SHORT).show()
                 onBack()

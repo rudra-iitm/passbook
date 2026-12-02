@@ -207,6 +207,18 @@ class TagSuggestTest {
         assertEquals("Payments of ₹60 to ₹180 by UPI, to people rather than shops, on Mon, Tue, Wed, between 8:40 and 10:35 am or 6 and 7:50 pm.", d.words)
     }
 
+    @Test fun timesThatFollowOneAnotherThroughTheDayAreNotChainedIntoOneLongWindow() {
+        // Every 80 minutes from 8:00 to 14:40: each is within 90 minutes of the last, but a window may span two hours at most.
+        val day = listOf("08:00", "09:20", "10:40", "12:00", "13:20", "14:40").map { f("2026-11-02", it, 100) }
+        val w = TagSuggest.derive(day, zone)!!.routine.windows
+        assertTrue(w.toString(), w.all { it.to - it.from <= 120 + 60 + 5 })
+        assertEquals(listOf(Routines.Window(450, 590), Routines.Window(610, 750), Routines.Window(770, 910)), w)
+        val overlap = listOf("08:00", "08:05", "09:20", "10:10", "11:00").map { f("2026-11-03", it, 100) }
+        assertEquals(listOf(Routines.Window(450, 690)), TagSuggest.derive(overlap, zone)!!.routine.windows)
+        val card = f("2026-11-09", "09:20", 120, mode = "CARD")
+        assertEquals("₹120 · Mon 9 Nov, 9:20 am · Card, not a known shop", TagSuggest.reason(card, zone))
+    }
+
     @Test fun fewerThanFiveTaggedPaymentsSuggestNothing() {
         assertNull(TagSuggest.derive(tagged.take(4), zone))
     }

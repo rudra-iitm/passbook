@@ -342,6 +342,7 @@ object TagSuggest {
     /** How many similar payments make the quiet prompt after tagging one by hand worth showing. */
     const val PROMPT_MIN = 3
     private const val CLUSTER_GAP = 90      // minutes between two tagged times that start a new window
+    private const val CLUSTER_SPAN = 120    // minutes from a window's first tagged time to its last, at most
     private const val MARGIN = 30           // minutes either side of a window's earliest and latest payment
     private val en = Locale.ENGLISH
 
@@ -353,7 +354,7 @@ object TagSuggest {
     /**
      * The pattern of [tagged] (the tag's rows as the routines see them), or null with fewer than [MIN_TAGGED] payments out.
      * Amount: the smallest to the largest payment, widened by 15% each way and rounded out to whole ₹10. Time of day: the known times,
-     * sorted and split wherever two are more than 90 minutes apart; each group of two or more becomes a window from 30 minutes before its
+     * sorted and split wherever two are more than 90 minutes apart or a group would span more than two hours; each group of two or more becomes a window from 30 minutes before its
      * first to 30 after its last, out to five minutes; with no such group, any time. Days: the weekdays seen. Mode: the one mode every
      * payment shares, else any. People only: when none of them went to a known shop. Any account.
      */
@@ -365,8 +366,11 @@ object TagSuggest {
         val hi = (amounts.max() * 115 + 99_999) / 100_000 * 1000
         val minutes = pay.filter { it.timeKnown }.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).let { t -> t.hour * 60 + t.minute } }.sorted()
         val clusters = ArrayList<MutableList<Int>>()
-        minutes.forEach { m -> if (clusters.isEmpty() || m - clusters.last().last() > CLUSTER_GAP) clusters += mutableListOf(m) else clusters.last() += m }
+        // A group never spans more than two hours, so times that merely follow one another through the day are not chained into one long window.
+        minutes.forEach { m -> if (clusters.isEmpty() || m - clusters.last().last() > CLUSTER_GAP || m - clusters.last().first() > CLUSTER_SPAN) clusters += mutableListOf(m) else clusters.last() += m }
+        // Windows that overlap once widened are one window.
         val windows = clusters.filter { it.size >= 2 }.map { c -> Routines.Window(maxOf(0, (c.first() - MARGIN) / 5 * 5), minOf(1439, (c.last() + MARGIN + 4) / 5 * 5)) }
+            .fold(mutableListOf<Routines.Window>()) { acc, w -> val last = acc.lastOrNull(); if (last != null && w.from <= last.to) acc[acc.lastIndex] = Routines.Window(last.from, maxOf(last.to, w.to)) else acc += w; acc }
         val days = pay.map { Instant.ofEpochMilli(it.postedAt).atZone(zone).dayOfWeek }.toSet()
         val mode = pay.map { it.mode.uppercase() }.distinct().singleOrNull()?.takeIf { it.isNotBlank() && it != "OTHER" }
         val people = pay.none { it.shop || it.ownerRule }
@@ -416,7 +420,12 @@ object TagSuggest {
         val t = Instant.ofEpochMilli(f.postedAt).atZone(zone)
         val day = t.format(DateTimeFormatter.ofPattern("EEE d MMM", en))
         val time = if (f.timeKnown) ", " + t.format(DateTimeFormatter.ofPattern("h:mm a", en)).replace("AM", "am").replace("PM", "pm") else ", time not known"
-        val how = (if (f.mode.isBlank() || f.mode.equals("OTHER", true)) "Paid" else f.mode.uppercase()) + if (f.shop) " to a shop" else " to a person"
+        // A card is paid at a till: such a payment is to a business the merchant list does not know, not to a person.
+        val how = when {
+            f.mode.equals("CARD", true) -> if (f.shop) "Card at a shop" else "Card, not a known shop"
+            f.mode.isBlank() || f.mode.equals("OTHER", true) -> if (f.shop) "Paid to a shop" else "Paid to a person"
+            else -> f.mode.uppercase() + if (f.shop) " to a shop" else " to a person"
+        }
         return "${app.passbook.ui.Money.plain(abs(f.amountMinor), abs(f.amountMinor) % 100 != 0L)} · $day$time · $how"
     }
 
