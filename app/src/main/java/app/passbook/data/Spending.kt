@@ -32,14 +32,22 @@ object Spending {
         return out
     }
 
-    /** [Spend] rows (a refund's amount is negative), netted per category. */
-    fun byCategory(rows: List<Spend>): Map<String?, Long> = net(rows.map { Triple(it.month, it.category, it.amountMinor) })
-    fun total(rows: List<Spend>): Long = byCategory(rows).values.sum()
+    /**
+     * [Spend] rows (a refund's amount is negative), netted per category. A subcategory's rows count in their parent, under the parent's
+     * name ([Categories.rollUp] is the same rule): a row that carries its category's id is keyed by its top-level category.
+     */
+    fun byCategory(rows: List<Spend>, book: CategoryBook = Categories.current): Map<String?, Long> =
+        net(rows.map { Triple(it.month, it.categoryId?.let { id -> book.rootOf(id).takeIf { r -> r != id }?.let(book::name) } ?: it.category, it.amountMinor) })
+    fun total(rows: List<Spend>, book: CategoryBook = Categories.current): Long = byCategory(rows, book).values.sum()
 
     /** A ledger row that is spending: money out that is not a transfer, an investment, cash moved, or income. */
     fun isSpend(r: TxnRow): Boolean = r.amountMinor < 0 && r.categoryKind != "transfer" && r.categoryKind != "income" && r.categorySource != "transfer" && r.categoryName != "Own transfer"
 
-    /** Ledger rows, netted per month and category; a category is its id, or its name where rows carry no id. */
-    fun ofRows(rows: List<TxnRow>): Long =
-        net(rows.filter { isSpend(it) || nets(it) }.map { Triple(it.cashflowMonth, it.categoryId to it.categoryName, -it.amountMinor) }).values.sum()
+    /**
+     * Ledger rows, netted per month and category; a category is its id, or its name where rows carry no id. A subcategory's rows are
+     * netted inside their parent ([Categories.rollUp]), so a total never depends on how payments are split between a parent and its
+     * subcategories; with no subcategories the key is the row's own category, as it always was.
+     */
+    fun ofRows(rows: List<TxnRow>, book: CategoryBook = Categories.current): Long =
+        net(rows.filter { isSpend(it) || nets(it) }.map { Triple(it.cashflowMonth, (it.categoryId?.let(book::rootOf)) to (if (it.categoryId == null) it.categoryName else null), -it.amountMinor) }).values.sum()
 }

@@ -46,6 +46,17 @@ interface HomeDao {
         GROUP BY categoryId HAVING SUM(net) > 0 ORDER BY totalMinor DESC""")
     fun breakdown(months: List<String>): Flow<List<CategoryTotal>>
 
+    /**
+     * Spending per cash-flow month and category, netted but not yet floored at nothing: what [Categories.rollUp] turns into the figures
+     * Home, the breakdown and the category pages show, with each subcategory counted inside its parent.
+     */
+    @Query("SELECT t.cashflowMonth AS month, t.categoryId AS categoryId, SUM(-t.amountMinor) AS netMinor, SUM(CASE WHEN t.amountMinor < 0 THEN 1 ELSE 0 END) AS count $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED GROUP BY t.cashflowMonth, t.categoryId")
+    fun cells(months: List<String>): Flow<List<Categories.Cell>>
+
+    /** The payments of several categories (a parent and its subcategories) and the refunds taken off them. */
+    @Query("$TXN_ROW $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED AND t.categoryId IN (:ids) ORDER BY t.postedAt DESC")
+    fun spendTxnsIn(months: List<String>, ids: List<Long>): Flow<List<TxnRow>>
+
     /** The payments of one category and the refunds taken off them. */
     @Query("$TXN_ROW $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED AND ((:categoryId IS NULL AND t.categoryId IS NULL) OR t.categoryId = :categoryId) ORDER BY t.postedAt DESC")
     fun spendTxns(months: List<String>, categoryId: Long?): Flow<List<TxnRow>>
@@ -56,7 +67,7 @@ interface HomeDao {
     @Query("SELECT MIN(postedAt) FROM Txn") fun earliestTxnAt(): Flow<Long?>
 
     /** Every payment that counts as spending in the months given, for the Home summary and the budget. Payments are positive, matched refunds negative. */
-    @Query("SELECT t.postedAt AS postedAt, -t.amountMinor AS amountMinor, t.payee AS payee, c.name AS category, t.cashflowMonth AS month $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED ORDER BY t.postedAt")
+    @Query("SELECT t.postedAt AS postedAt, -t.amountMinor AS amountMinor, t.payee AS payee, c.name AS category, t.cashflowMonth AS month, t.categoryId AS categoryId $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_NETTED ORDER BY t.postedAt")
     fun spendRows(months: List<String>): Flow<List<app.passbook.ai.Spend>>
 
     /** Money moved into investments in the period: outgoing rows categorised as Investment. */
@@ -67,6 +78,13 @@ interface HomeDao {
     @Query("$TXN_ROW $JOINED WHERE t.cashflowMonth IN (:months) AND $IS_FLOW ORDER BY ABS(t.amountMinor) DESC LIMIT 40")
     fun flowTxns(months: List<String>): Flow<List<TxnRow>>
 }
+
+/**
+ * Home's category figures with each subcategory counted inside its parent ([Categories.rollUp]), following the owner's categories as
+ * they change. Their sum is the period's spending, the same figure as [HomeDao.spend] when there are no subcategories.
+ */
+fun HomeDao.rolledUp(months: List<String>, book: Flow<CategoryBook> = Categories.book): Flow<List<Categories.Line>> =
+    kotlinx.coroutines.flow.combine(cells(months), book) { c, b -> Categories.rollUp(c, b) }
 
 /** One day that has at least one transaction: that day's net and the running total up to and including it. */
 data class FlowDay(val day: LocalDate, val netMinor: Long, val runningMinor: Long)

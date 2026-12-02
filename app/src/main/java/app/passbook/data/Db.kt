@@ -403,6 +403,21 @@ interface PassbookDao {
 
     @Query("DELETE FROM PayeeRule WHERE `key` = :key") suspend fun deleteRule(key: String)
 
+    /** A row filed under a category the table does not hold is left with none, to be filed again: no row ever points at a missing category. */
+    @Query("UPDATE Txn SET categoryId = NULL, categorySource = NULL WHERE categoryId IS NOT NULL AND categoryId NOT IN (SELECT id FROM Category)")
+    suspend fun dropMissingCategories(): Int
+    /** Any stored row, counted or not, filed under a category the table does not hold. Never true after a rebuild or a category change. */
+    @Query("SELECT EXISTS (SELECT 1 FROM Txn WHERE categoryId IS NOT NULL AND categoryId NOT IN (SELECT id FROM Category))") suspend fun anyMissingCategory(): Boolean
+
+    // ---- the owner's own categories ([Categories]) ----
+    @Query("DELETE FROM Category WHERE id >= ${CategoryBook.FIRST_ID}") suspend fun clearOwnCategories()
+    @Query("SELECT * FROM Category ORDER BY id") suspend fun categoriesNow(): List<Category>
+    /** Everything the owner said about [from] now says [to]: payee rules, one-off choices and the judge's stored answers. */
+    @Query("UPDATE PayeeRule SET categoryId = :to WHERE categoryId = :from") suspend fun moveRules(from: Long, to: Long)
+    /** Rows filed under [from], whatever filed them (a rule, a one-off, a routine, a refund following its payment), now under [to]. */
+    @Query("UPDATE Txn SET categoryId = :to WHERE categoryId = :from") suspend fun moveTxns(from: Long, to: Long)
+    @Query("UPDATE ManualTxn SET categoryId = :to WHERE categoryId = :from") suspend fun moveManual(from: Long, to: Long)
+
     /** The owner's choice to count a row the ledger found not in the statement ([RuleKeys.countAnyway]), laid back after every rebuild. */
     @Query("UPDATE Txn SET excluded = 0 WHERE excluded = 1 AND EXISTS (SELECT 1 FROM PayeeRule p WHERE p.`key` = 'txnid|' || Txn.id || '|count')")
     suspend fun applyCountChoices()
@@ -420,7 +435,7 @@ interface PassbookDao {
     @Query("SELECT COUNT(*) FROM Email WHERE id NOT IN (SELECT emailId FROM EmailReading)") fun unreadCount(): Flow<Int>
 
     @Insert suspend fun insertAccounts(items: List<Account>)
-    @Insert suspend fun insertCategories(items: List<Category>)
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun insertCategories(items: List<Category>)
     @Insert suspend fun insertTxn(item: Txn): Long
     @Insert suspend fun insertRecords(items: List<RawRecord>)
 }
