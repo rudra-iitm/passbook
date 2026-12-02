@@ -47,6 +47,8 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
         app.passbook.sync.Notices.setEnabled(context, granted); noticesOn = granted
     }
     val logosOn by Profile.webLogos.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(Unit) { app.passbook.ask.AskSettings.load(context) }
+    val askCloudOn by app.passbook.ask.AskSettings.cloud.collectAsStateWithLifecycle()
     val connected = emails > 0
     val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
     val version = remember {
@@ -86,6 +88,14 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             }
                         }
                         Place.Leaves -> SettingRow(p, "", { sheet = "data" }, last)
+                        // The same row as on Ask's own sheet, with this page's icon beside it.
+                        Place.AskCloud -> {
+                            Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+                                LineIcon(p.glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
+                                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { AskCloudRow(askCloudOn, hasKey) { app.passbook.ask.AskSettings.set(context, it) } }
+                            }
+                            if (!last) Rule(Modifier.padding(start = 52.dp))
+                        }
                         Place.Notices -> SwitchRow(p, if (noticesOn) "Large payments, budgets, bills due, a failing sync" else "Off", noticesOn, last) { on ->
                             if (!on) { app.passbook.sync.Notices.setEnabled(context, false); noticesOn = false }
                             else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
@@ -135,7 +145,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                     // Worked out from the settings as they are now, so the list names exactly what is switched on.
                     val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
                     val drive = app.passbook.backup.DriveBackup.auto(context) || app.passbook.backup.DriveBackup.lastAt(context) != null
-                    Privacy.destinations(gemini = hasKey, statements = sendStatements, drive = drive, logos = logosOn).forEach { T("• $it", PbType.body, c.inkMuted) }
+                    Privacy.destinations(gemini = hasKey, statements = sendStatements, drive = drive, logos = logosOn, askCloud = askCloudOn).forEach { T("• $it", PbType.body, c.inkMuted) }
                 }
             }
         }

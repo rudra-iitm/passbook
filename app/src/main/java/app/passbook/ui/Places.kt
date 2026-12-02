@@ -4,17 +4,18 @@ package app.passbook.ui
  * Every row on the Profile and Settings pages. Profile is "your money, organised": the places your money is kept and read.
  * Settings is "how the app behaves". Each has one glyph of its own, so no page shows the same icon twice.
  */
-enum class Place(val title: String, val glyph: Glyph) {
+enum class Place(val title: String, val glyph: Glyph, val route: String? = null) {
     // Profile
     Accounts("Accounts", Glyph.Bank), Cards("Cards", Glyph.CardIcon), Investments("Investments", Glyph.Chart), Bills("Bills", Glyph.Receipt),
     Budget("Budget", Glyph.Wallet), Goals("Goals", Glyph.Target),
     Recurring("Regular money", Glyph.History), Owed("Owed to you", Glyph.Hourglass), Tax("Tax year", Glyph.Calendar), Tags("Tags", Glyph.Tag),
-    Payees("Payees", Glyph.Store),
+    Payees("Payees", Glyph.Store), Ask("Ask Passbook", Glyph.Ask, "ask"), Routines("Routines", Glyph.Clock, "routines"),
     Health("Ledger health", Glyph.Check), Statements("Statements", Glyph.Doc), Log("Activity log", Glyph.List), Documents("Documents", Glyph.Copy),
     Settings("Settings", Glyph.Gear),
     // Settings
     Appearance("Appearance", Glyph.Contrast), Logos("Merchant logos", Glyph.Image),
     Lock("App lock", Glyph.Lock), Leaves("What leaves this phone", Glyph.Share), Notices("Notifications", Glyph.Bell),
+    AskCloud(app.passbook.ask.AskSettings.TITLE, Glyph.Ask),
     Gmail("Gmail", Glyph.Mail), Reader("Email reader", Glyph.Scan),
     Backup("Backup", Glyph.Archive), Wipe("Delete all my data", Glyph.Trash),
     Version("Version", Glyph.Info), Stages("Sync stages (developer preview)", Glyph.Clock),
@@ -27,7 +28,7 @@ data class PlaceGroup(val title: String, val places: List<Place>)
 object Places {
     fun profile(): List<PlaceGroup> = listOf(
         PlaceGroup("Money", listOf(Place.Accounts, Place.Cards, Place.Investments, Place.Bills, Place.Budget, Place.Goals)),
-        PlaceGroup("Understand it", listOf(Place.Recurring, Place.Owed, Place.Tax, Place.Tags, Place.Payees)),
+        PlaceGroup("Understand it", listOf(Place.Ask, Place.Recurring, Place.Routines, Place.Owed, Place.Tax, Place.Tags, Place.Payees)),
         PlaceGroup("Trust it", listOf(Place.Health, Place.Statements, Place.Log, Place.Documents)),
         PlaceGroup("", listOf(Place.Settings)),
     )
@@ -38,7 +39,8 @@ object Places {
      */
     fun settings(debuggable: Boolean, demo: Boolean): List<PlaceGroup> = listOf(
         PlaceGroup("Look", listOf(Place.Appearance, Place.Logos)),
-        PlaceGroup("Privacy and security", listOf(Place.Lock, Place.Leaves, Place.Notices)),
+        // The switch that lets Gemini cloud read questions sits with the other choices about what leaves the phone; Ask has it too.
+        PlaceGroup("Privacy and security", listOf(Place.Lock, Place.Leaves, Place.AskCloud, Place.Notices)),
         PlaceGroup("Reading mail", listOf(Place.Gmail, Place.Reader)),
         PlaceGroup("Your data", listOfNotNull(Place.Backup, Place.Wipe.takeIf { !demo })),
         PlaceGroup("About", listOfNotNull(Place.Version, Place.Stages.takeIf { debuggable })),

@@ -177,7 +177,9 @@ fun ProfileScreen(
                         Place.Bills -> SettingRow(p, bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last)
                         Place.Budget -> SettingRow(p, "", { open("budget") }, last)
                         Place.Goals -> SettingRow(p, "", { open("goals") }, last)
+                        Place.Ask -> SettingRow(p, "Ask about your own money", { open(askRoute()) }, last)
                         Place.Recurring -> SettingRow(p, "", { open("recurring") }, last)
+                        Place.Routines -> SettingRow(p, routinesSummary(rows), { open("routines") }, last)
                         Place.Owed -> SettingRow(p, "", { open("owed") }, last)
                         Place.Tax -> SettingRow(p, "$taxYear–${(taxYear + 1) % 100}", { open("tax") }, last)
                         Place.Tags -> SettingRow(p, "", { open("tags") }, last)
@@ -209,10 +211,12 @@ fun ProfileScreen(
 
 /** Every place anything goes from this phone, as the "What leaves this phone" sheet lists it. Plain Kotlin, so the list is tested. */
 object Privacy {
-    fun destinations(gemini: Boolean, statements: Boolean, drive: Boolean, logos: Boolean): List<String> = buildList {
+    /** [askCloud]: the owner let Gemini cloud read questions Ask cannot read on the phone ([app.passbook.ask.AskSettings]); it needs the key too. */
+    fun destinations(gemini: Boolean, statements: Boolean, drive: Boolean, logos: Boolean, askCloud: Boolean = false): List<String> = buildList {
         add("Gmail: Passbook asks Google for your bank emails and statement attachments, with read-only access you approved.")
         if (gemini) add("Google's Gemini service: the text of your bank alert emails, to be read, on every sync including those in the background." +
             if (statements) " Also statement text: the whole of each statement, with account numbers and every row, and the names of what you hold." else " Statements are not sent; that is switched off.")
+        if (gemini && askCloud) add("Google's Gemini service: the words of your questions to Ask Passbook that it cannot read on the phone, with today's date. Not your transactions, balances, payees or routines.")
         if (drive) add("Google Drive: your backup file, locked with your backup password, when you back up there.")
         add("AMFI (amfiindia.com): the day's mutual fund prices are downloaded. Nothing about you is sent.")
         add("Your bank's own website: when a statement email has a link instead of a PDF, that link is opened there to download the statement.")

@@ -274,7 +274,7 @@ fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifi
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
 
 enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan, Check, Alert,
-    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image, Store, Contrast, Share }
+    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image, Store, Contrast, Share, Ask }
 
 @Composable
 fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -331,6 +331,8 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             // A circle half shaded: light or dark.
             Glyph.Contrast -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 3.5f); l(12f, 20.5f); m(12f, 8f); l(19.2f, 8f); m(12f, 12f); l(20f, 12f); m(12f, 16f); l(19.2f, 16f) }
             // An arrow leaving a tray: what goes out from the phone.
+            // A speech bubble with its tail at the lower left: a question asked.
+            Glyph.Ask -> { m(4f, 5f); l(20f, 5f); l(20f, 16f); l(11f, 16f); l(6.5f, 20f); l(6.5f, 16f); l(4f, 16f); p.close(); m(8f, 9.5f); l(16f, 9.5f); m(8f, 12.5f); l(13f, 12.5f) }
             Glyph.Share -> { m(4.5f, 13f); l(4.5f, 20f); l(19.5f, 20f); l(19.5f, 13f); m(12f, 15f); l(12f, 4f); m(7.5f, 8.5f); l(12f, 4f); l(16.5f, 8.5f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }
         }

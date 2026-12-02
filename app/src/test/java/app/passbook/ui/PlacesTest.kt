@@ -20,8 +20,8 @@ class PlacesTest {
     @Test fun everyOldRowAppearsExactlyOnceAcrossTheTwoPages() {
         val all = titles(debuggable = true, demo = false)
         old.forEach { assertEquals("$it once", 1, all.count { t -> t == it }) }
-        // What is new: the way to Settings, and the version that used to be a footer.
-        assertEquals(setOf("Settings", "Version"), all.toSet() - old.toSet())
+        // What is new: the way to Settings, the version that used to be a footer, Routines, Ask Passbook and its cloud switch.
+        assertEquals(setOf("Settings", "Version", "Routines", "Ask Passbook", "Use Gemini cloud for questions"), all.toSet() - old.toSet())
     }
 
     @Test fun theDeveloperRowOnlyInADebuggableBuild() {
@@ -49,6 +49,24 @@ class PlacesTest {
         assertEquals(profile.size, profile.toSet().size)
         val settings = Places.settings(debuggable = true, demo = false).flatMap { it.places }.map { it.glyph } + Glyph.Back
         assertEquals(settings.size, settings.toSet().size)
+    }
+
+    @Test fun askLeadsUnderstandItAndRoutinesIsInIt() {
+        val understand = Places.profile().single { it.title == "Understand it" }.places
+        assertEquals(Place.Ask, understand.first())
+        assertTrue(Place.Routines in understand)
+        assertEquals(Glyph.Clock, Place.Routines.glyph)
+        assertEquals("ask", Place.Ask.route); assertEquals("routines", Place.Routines.route)
+        assertFalse(Place.Ask in Places.settings(true, false).flatMap { it.places })
+    }
+
+    @Test fun theCloudSwitchForQuestionsSitsWithThePrivacyChoices() {
+        listOf(true, false).forEach { demo ->
+            val privacy = Places.settings(debuggable = false, demo = demo).single { it.title == "Privacy and security" }.places
+            assertTrue(Place.AskCloud in privacy)
+        }
+        assertEquals(app.passbook.ask.AskSettings.TITLE, Place.AskCloud.title)
+        assertFalse(Place.AskCloud in Places.profile().flatMap { it.places })
     }
 
     @Test fun thePageGoesBackToTheTabItWasOpenedFrom() {
