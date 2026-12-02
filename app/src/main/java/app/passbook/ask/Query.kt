@@ -80,6 +80,12 @@ data class Filters(
     val inStatement: Boolean? = null,
     val times: List<TimeWindow> = emptyList(),
     val weekdays: Set<DayOfWeek> = emptySet(),
+    /**
+     * One of the owner's routines ([app.passbook.data.Routines]), by the name they gave it: only the rows it filed. Matched on the
+     * phone; [routineExact] means it was picked from a clarifying chip and is not to be asked about again. A model only ever sees a
+     * placeholder for it ([Prompt]).
+     */
+    val routine: String? = null, val routineExact: Boolean = false,
 ) {
     val empty: Boolean get() = this == Filters()
 }

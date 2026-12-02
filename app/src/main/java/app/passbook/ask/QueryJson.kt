@@ -23,7 +23,7 @@ object QueryJson {
     data class Invalid(val errors: List<String>) : Decoded
 
     private val topKeys = setOf("v", "intent", "measure", "period", "compare_to", "filters", "by", "rank", "n", "sort", "limit", "per", "which", "balance", "bills", "holdings", "flow", "unsupported")
-    private val filterKeys = setOf("category", "payee", "payee_exact", "tag", "tag_exact", "account", "mode", "direction", "min", "max", "text", "statement", "time", "weekdays")
+    private val filterKeys = setOf("category", "payee", "payee_exact", "tag", "tag_exact", "account", "mode", "direction", "min", "max", "text", "statement", "time", "weekdays", "routine", "routine_exact")
     private val periodKeys = setOf("named", "last_days", "last_months", "month", "fy", "year", "from", "to")
     private val days = mapOf("mon" to DayOfWeek.MONDAY, "tue" to DayOfWeek.TUESDAY, "wed" to DayOfWeek.WEDNESDAY, "thu" to DayOfWeek.THURSDAY, "fri" to DayOfWeek.FRIDAY, "sat" to DayOfWeek.SATURDAY, "sun" to DayOfWeek.SUNDAY)
     private fun dayKey(d: DayOfWeek) = days.entries.first { it.value == d }.key
@@ -75,6 +75,8 @@ object QueryJson {
         f.inStatement?.let { o.put("statement", if (it) "in" else "not_in") }
         if (f.times.isNotEmpty()) o.put("time", JSONArray(f.times.map { it.key }))
         if (f.weekdays.isNotEmpty()) o.put("weekdays", JSONArray(DayOfWeek.entries.filter { it in f.weekdays }.map(::dayKey)))
+        f.routine?.let { o.put("routine", it) }
+        if (f.routineExact) o.put("routine_exact", true)
         return o
     }
 
@@ -143,7 +145,7 @@ object QueryJson {
         val filters = if (o.has("filters") && !o.isNull("filters")) parseFilters(o.opt("filters"), e) else Filters()
         if (!filters.empty && intent !in rowIntents && !(intent == Intent.Balance && filters.copy(account = null).empty) &&
             !(intent == Intent.Bills && filters.copy(payees = emptyList(), payeeExact = false).empty)) e += "filters: not used with intent ${intent.key}"
-        if (intent == Intent.When && filters.payees.isEmpty() && filters.tags.isEmpty() && filters.categories.isEmpty() && filters.text == null) e += "filters: when needs a payee, tag, category or text"
+        if (intent == Intent.When && filters.payees.isEmpty() && filters.tags.isEmpty() && filters.categories.isEmpty() && filters.text == null && filters.routine == null) e += "filters: when needs a payee, tag, category, routine or text"
         if (balance == BalanceOf.Account && filters.account == null) e += "filters.account: needed for balance of an account"
 
         if (e.isNotEmpty()) return Invalid(e)
@@ -222,6 +224,8 @@ object QueryJson {
         val text = if (o.has("text") && !o.isNull("text")) o.optString("text").trim().takeIf { it.isNotEmpty() }?.also { if (it.length > 60) e += "filters.text: too long" } else null
         val account = if (o.has("account") && !o.isNull("account")) o.optString("account").trim().takeIf { it.isNotEmpty() }?.also { if (it.length > 40) e += "filters.account: too long" } else null
         val statement = if (o.has("statement") && !o.isNull("statement")) when (o.optString("statement")) { "in" -> true; "not_in" -> false; else -> { e += "filters.statement: must be in or not_in"; null } } else null
+        val routine = if (o.has("routine") && !o.isNull("routine")) (o.opt("routine") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.also { if (it.length > 60) e += "filters.routine: too long" }
+            ?: run { e += "filters.routine: must be one routine's name as text"; null } else null
         val times = list("time").mapNotNull { t -> window(t) ?: run { e += "filters.time: \"$t\" must be HH:MM-HH:MM"; null } }
         val weekdays = list("weekdays").flatMap { d ->
             when (val k = d.lowercase().take(3)) {
@@ -229,7 +233,8 @@ object QueryJson {
                 else -> days[k]?.let { listOf(it) } ?: run { e += "filters.weekdays: \"$d\" is not a day (mon to sun)"; emptyList() }
             }
         }.toSet()
-        return Filters(categories.distinct(), list("payee"), bool("payee_exact"), list("tag"), bool("tag_exact"), account, modes.distinct(), direction, min, max, text, statement, times, weekdays)
+        return Filters(categories.distinct(), list("payee"), bool("payee_exact"), list("tag"), bool("tag_exact"), account, modes.distinct(), direction, min, max, text, statement, times, weekdays,
+            routine, bool("routine_exact"))
     }
 
     private val hhmm = Regex("^(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})$")

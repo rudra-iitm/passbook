@@ -30,6 +30,8 @@ class Ledger(
     val netWorth: NetWorth? = null,
     val holdings: List<HoldingLine>? = null,
     val coverage: List<AccountCoverage>? = null,
+    /** The owner's routines by name, each with the rows it filed ([app.passbook.data.Routines.filedIds]). Never sent anywhere. */
+    val routines: Map<String, Set<Long>> = emptyMap(),
 ) {
     /** Only the rows that count ([app.passbook.data.counted]); a "Not counted" row is never added up here. */
     val rows: List<TxnRow> = rows.filter { !it.excluded }

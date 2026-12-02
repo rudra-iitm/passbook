@@ -116,6 +116,7 @@ object Executor {
             return rows.filter { t ->
                 (f.categories.isEmpty() || (t.categoryName ?: "Uncategorised") in f.categories) &&
                     (r.payeeKeys == null || Resolver.payeeKey(t) in r.payeeKeys) &&
+                    (r.routineIds == null || t.id in r.routineIds) &&
                     (r.tags == null || ledger.tags[t.id].orEmpty().any { it.lowercase() in r.tags }) &&
                     (accountKeys == null || (t.accountName to t.masked) in accountKeys) &&
                     (f.modes.isEmpty() || t.mode.uppercase() in f.modes) &&

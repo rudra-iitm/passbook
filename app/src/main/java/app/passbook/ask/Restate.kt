@@ -48,6 +48,7 @@ object Restate {
         if (q.filters.categories.isNotEmpty()) "in " + q.filters.categories.joinToString(" or ") else null,
         if (r.payeeNames.isNotEmpty()) (if (q.measure == Measure.Income || q.filters.direction == Direction.In) "from " else "to ") + r.payeeNames.joinToString(" or ") else null,
         if (r.tagNames.isNotEmpty()) "tagged " + r.tagNames.joinToString(" or ") else null,
+        r.routineName?.let { "by your routine $it" },
     )
 
     /** The words that go after a figure in a sentence: " in Transport to Metro Card, by UPI". Empty for everything. */

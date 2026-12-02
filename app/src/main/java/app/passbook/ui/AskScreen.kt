@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -143,14 +144,17 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     val prices by remember(host) { host.db.priceDao().prices() }.collectAsStateWithLifecycle<List<app.passbook.prices.FundPrice>?>(null)
     val entered by HeldValues.all.collectAsStateWithLifecycle()
     val netWorth = rememberNetWorth(dao, accounts.orEmpty(), rows.orEmpty())
-    val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth) {
+    // The owner's routines, so a question can name one; matched here on the phone and never sent anywhere.
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context) } }
+    val book by app.passbook.data.RoutineBook.state.collectAsStateWithLifecycle()
+    val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book) {
         val r = rows; val a = accounts
         if (r == null || a == null) null else Ledger(r, a, today,
             tags = extras.mapValues { it.value.tags }.filterValues { it.isNotEmpty() },
             bills = if (bills != null && outgoing != null) app.passbook.bills.BillsUi.build(bills!!, outgoing!!, today, MoneyTime.zone) else null,
             netWorth = netWorth.takeIf { it.ready },
             holdings = if (held != null && buys != null && prices != null) askHoldings(held!!, heldDoc, buys!!, prices!!, entered, today) else null,
-            coverage = askCoverage(a, r, docs))
+            coverage = askCoverage(a, r, docs), routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r))
     }
 
     // How questions are read: the rules here, then on-device Gemini, then (only when switched on) Gemini cloud.
@@ -167,6 +171,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     var job by remember { mutableStateOf<Job?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
     var settings by remember { mutableStateOf(false) }
+    var routineDraft by remember { mutableStateOf<app.passbook.data.Routines.Routine?>(null) }
     val list = rememberLazyListState()
 
     fun replace(t: Turn) { val i = turns.indexOfFirst { it.id == t.id }; if (i >= 0) turns[i] = t }
@@ -225,11 +230,23 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
                 }
                 items(turns, key = { it.id }) { t ->
                     Box(if (reduced) Modifier else Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
-                        TurnCard(t, ask = ::ask, run = ::run, open = open, cancel = { job?.cancel(); turns.removeAll { it.id == t.id } })
+                        TurnCard(t, ask = ::ask, run = ::run, open = open, cancel = { job?.cancel(); turns.removeAll { it.id == t.id } }, saveRoutine = { routineDraft = it })
                     }
                 }
             }
             AskInput(text, { text = it }, ::send, enabled = ledger != null)
+        }
+    }
+
+    // "Save as a routine": the routine editor, filled in from the question; nothing is filed until Apply.
+    routineDraft?.let { draft ->
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { routineDraft = null }, containerColor = c.surface, contentColor = c.ink,
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s4).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                T("A routine from this question", PbType.section, modifier = Modifier.padding(start = PbSpace.s1))
+                T("It files every payment that fits, to anyone. Change what you like; nothing is filed until you apply.", PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1))
+                RoutineForm(dao, draft, onDone = { routineDraft = null })
+            }
         }
     }
 
@@ -293,7 +310,8 @@ private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit
 /** One question and its answer, as a card of the app's own: the question small, the figure as the hero, then what was counted. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TurnCard(t: Turn, ask: (String) -> Unit, run: (String, AskQuery) -> Unit, open: (String) -> Unit, cancel: () -> Unit) {
+private fun TurnCard(t: Turn, ask: (String) -> Unit, run: (String, AskQuery) -> Unit, open: (String) -> Unit, cancel: () -> Unit,
+    saveRoutine: (app.passbook.data.Routines.Routine) -> Unit = {}) {
     val c = LocalPb.current
     var all by remember(t.id) { mutableStateOf(false) }
     Card(padded = false) {
@@ -335,6 +353,10 @@ private fun TurnCard(t: Turn, ask: (String) -> Unit, run: (String, AskQuery) -> 
             AskFlow.shown(answer.rows, all).forEach { r -> TxnLine(r) { open("txn/${r.id}") } }
             val more = maxOf(answer.rows.size, answer.items.size)
             if (more > AskFlow.SHOWN && !all) QuietButton("Show all $more", { all = true }, Modifier.padding(horizontal = PbSpace.s2))
+            // A question that reads like a routine (times of day and an amount range) can become one.
+            if (t.outcome is Outcome.Answered) app.passbook.ask.SaveAsRoutine.from(answer.query)?.let { r ->
+                QuietButton("Save as a routine", { saveRoutine(r) }, Modifier.padding(horizontal = PbSpace.s2))
+            }
         }
         if (t.outcome != null && t.source != null && t.outcome is Outcome.Answered) {
             Rule()

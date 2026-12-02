@@ -159,6 +159,19 @@ object Routines {
         return Total(abs(mine.sumOf { it.amountMinor }), mine.size)
     }
 
+    /**
+     * The rows each routine filed that still say so, by the routine's name as the owner wrote it (two routines of the same name, in any
+     * case, are one): what a question naming a routine counts, the same rows [totalFor] adds up.
+     */
+    fun filedIds(routines: List<Routine>, filed: Map<Long, Prior>, rows: List<TxnRow>): Map<String, Set<Long>> {
+        val names = LinkedHashMap<String, String>()
+        routines.forEach { r -> names.getOrPut(r.name.trim().lowercase()) { r.name.trim() } }
+        val nameOf = routines.associate { it.id to names.getValue(it.name.trim().lowercase()) }
+        val out = names.values.associateWith { mutableSetOf<Long>() }
+        rows.forEach { t -> if (!t.excluded && t.categorySource == SOURCE) filed[t.id]?.routineId?.let(nameOf::get)?.let { out.getValue(it) += t.id } }
+        return out.filterKeys { it.isNotEmpty() }
+    }
+
     // ---- making one ----
 
     /**

@@ -20,8 +20,8 @@ object Rules {
 
     enum class AdviceTopic { Investing, Tax, Other }
 
-    /** Names on the phone the patterns may recognise without a preposition: account names and digits, tag names. Never sent anywhere. */
-    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet()) {
+    /** Names on the phone the patterns may recognise without a preposition: account names and digits, tag names, routines. Never sent anywhere. */
+    data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet(), val routines: List<String> = emptyList()) {
         companion object {
             private val generic = setOf("bank", "card", "cards", "savings", "salary", "account", "credit", "debit", "current", "wallet", "the", "and")
             /** The names on this phone the parser may know without a preposition. Used on the phone only. */
@@ -33,6 +33,7 @@ object Rules {
                     tags = ledger.tags.values.flatten().distinctBy { it.lowercase() },
                     payeeWords = Resolver.payees(ledger.rows).flatMap { it.key.split(' ') }
                         .filter { it.length >= 4 && it.all(Char::isLetter) && it !in filler && it !in stops && it !in generic && it !in categoryish && months.none { m -> it.startsWith(m) } }.toSet(),
+                    routines = ledger.routines.keys.toList(),
                 )
             }
         }
@@ -90,6 +91,7 @@ object Rules {
         val categories = mutableListOf<String>()
         val payees = mutableListOf<String>()
         val tags = mutableListOf<String>()
+        var routine: String? = null
         var bad = false
 
         /** Finds [re], hands each match to [f], and blanks what was used so it is not read twice. */
@@ -302,6 +304,18 @@ object Rules {
         }
     }
 
+    /**
+     * One of the owner's routines named in the question ("office travel", "my tea routine"). Read before anything else, because its
+     * words are the owner's own: "office travel" is the routine, not the category Travel. The longest name wins; one routine a question.
+     */
+    private fun routines(x: Scan) {
+        for (name in x.known.routines.sortedByDescending { it.length }) {
+            val n = normalise(name).trim()
+            if (n.isEmpty() || x.routine != null) continue
+            x.take("\\b(?:(?:on|for|to|in|by|under|with) )?(?:(?:my|the|our) )?(?:routine (?:called |named )?)?${Regex.escape(n)}(?: routines?)?\\b") { x.routine = name; true }
+        }
+    }
+
     private fun categories(x: Scan) {
         for ((re, cat) in categoryWords) x.take("\\b(?:$re)\\b") { if (cat !in x.categories) x.categories += cat; true }
     }
@@ -337,7 +351,7 @@ object Rules {
 
     private fun build(x: Scan): AskQuery? {
         // The filters first, on the whole question, so a word that also names a kind of question ("by", "with", "max") is read in place.
-        periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x)
+        routines(x); periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x)
         // Then what kind of question it is.
         val s0 = x.s
         fun has(re: String) = Regex(re).containsMatchIn(s0)
@@ -374,6 +388,8 @@ object Rules {
             has("\\b(how many|number of|count)\\b") -> intent = Intent.Count
             has("\\b(show|list|see|display|which (?:payments|transactions)|what (?:payments|transactions|did i buy)|all (?:my )?(?:payments|transactions))\\b") -> intent = Intent.List
             has("\\b(how much|total|sum|amount)\\b") || spendWord || income || invested || refunds || net -> intent = Intent.Total
+            // A routine named with a period and nothing else ("office travel last month") asks what it came to.
+            x.routine != null -> intent = Intent.Total
         }
         if (intent == null) return null
 
@@ -413,7 +429,8 @@ object Rules {
             else -> Measure.Spending
         }
         val filters = Filters(categories = x.categories.distinct(), payees = x.payees.distinct(), tags = x.tags.distinct(), tagExact = x.tags.isNotEmpty(),
-            account = x.account, modes = x.modes.distinct(), minMinor = x.min, maxMinor = x.max, inStatement = x.inStatement, times = x.times.distinct(), weekdays = x.weekdays.toSet())
+            account = x.account, modes = x.modes.distinct(), minMinor = x.min, maxMinor = x.max, inStatement = x.inStatement, times = x.times.distinct(), weekdays = x.weekdays.toSet(),
+            routine = x.routine)
         val i: Intent = intent
         val q = when (i) {
             // "What do I owe on my cards" names cards twice; it is the cards' debt either way.
@@ -430,7 +447,7 @@ object Rules {
             Intent.Average -> AskQuery(i, measure, period, filters = filters, per = per)
             Intent.Largest, Intent.Smallest -> AskQuery(i, measure, period, filters = filters, n = x.n)
             Intent.List -> AskQuery(i, measure, period, filters = filters, sort = x.sort, limit = x.limit)
-            Intent.When -> AskQuery(i, measure, null, filters = filters, which = which).takeIf { filters.payees.isNotEmpty() || filters.tags.isNotEmpty() || filters.categories.isNotEmpty() }
+            Intent.When -> AskQuery(i, measure, null, filters = filters, which = which).takeIf { filters.payees.isNotEmpty() || filters.tags.isNotEmpty() || filters.categories.isNotEmpty() || filters.routine != null }
             else -> AskQuery(i, measure, period, filters = filters, limit = null)
         } ?: return null
         if (x.limit != null && q.intent != Intent.List) return null
@@ -477,7 +494,7 @@ object Rules {
         if (!marked && words.size > 5) return null
         if (previous.intent !in QueryJson.rowIntents && previous.intent != Intent.Balance) return null
         val x = Scan(norm, today, known)
-        periods(x); times(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x); categories(x); bareNames(x)
+        routines(x); periods(x); times(x); amounts(x); days(x); statement(x); modes(x); accounts(x); capturePayees(x); categories(x); bareNames(x)
         // Bare words left over may be a payee named without a preposition: "and Swiggy?"
         val left = x.words.filter { it !in filler }
         if (left.isNotEmpty()) { if (left.size <= 3 && marked && x.payees.isEmpty() && x.words.size == left.size) x.payees += left.joinToString(" ") else return null }
@@ -485,14 +502,17 @@ object Rules {
         val period = x.periods.getOrNull(0)?.second
         if (x.periods.size > 1) return null
         val changed = period != null || x.times.isNotEmpty() || x.min != null || x.max != null || x.weekdays.isNotEmpty() || x.inStatement != null || x.modes.isNotEmpty() ||
-            x.account != null || x.categories.isNotEmpty() || x.payees.isNotEmpty() || x.tags.isNotEmpty()
+            x.account != null || x.categories.isNotEmpty() || x.payees.isNotEmpty() || x.tags.isNotEmpty() || x.routine != null
         if (!changed) return null
         if (previous.intent == Intent.Balance) return x.account?.let { previous.copy(balance = BalanceOf.Account, filters = Filters(account = it)) }
+        // A new who (category, payee, tag or routine) replaces the old one; a new when or how narrows what was asked.
+        val who = x.categories.isNotEmpty() || x.payees.isNotEmpty() || x.tags.isNotEmpty() || x.routine != null
         val nf = f.copy(
-            categories = if (x.categories.isNotEmpty()) x.categories else if (x.payees.isNotEmpty() || x.tags.isNotEmpty()) emptyList() else f.categories,
-            payees = if (x.payees.isNotEmpty()) x.payees else if (x.categories.isNotEmpty() || x.tags.isNotEmpty()) emptyList() else f.payees,
-            payeeExact = if (x.payees.isNotEmpty() || x.categories.isNotEmpty() || x.tags.isNotEmpty()) false else f.payeeExact,
-            tags = if (x.tags.isNotEmpty()) x.tags else if (x.payees.isNotEmpty() || x.categories.isNotEmpty()) emptyList() else f.tags,
+            categories = if (x.categories.isNotEmpty()) x.categories else if (who) emptyList() else f.categories,
+            payees = if (x.payees.isNotEmpty()) x.payees else if (who) emptyList() else f.payees,
+            payeeExact = if (who) false else f.payeeExact,
+            tags = if (x.tags.isNotEmpty()) x.tags else if (who) emptyList() else f.tags,
+            routine = x.routine ?: if (who) null else f.routine, routineExact = if (who) false else f.routineExact,
             tagExact = if (x.tags.isNotEmpty()) true else f.tagExact,
             account = x.account ?: f.account, modes = x.modes.ifEmpty { f.modes },
             minMinor = x.min ?: f.minMinor, maxMinor = x.max ?: f.maxMinor, inStatement = x.inStatement ?: f.inStatement,

@@ -15,7 +15,7 @@ object Resolver {
     data class Payee(val key: String, val name: String, val count: Int)
 
     data class Resolved(val payeeKeys: Set<String>? = null, val payeeNames: List<String> = emptyList(), val tags: Set<String>? = null, val tagNames: List<String> = emptyList(),
-        val accounts: List<Account>? = null, val accountWords: String? = null)
+        val accounts: List<Account>? = null, val accountWords: String? = null, val routineName: String? = null, val routineIds: Set<Long>? = null)
 
     sealed interface Result
     data class Ok(val r: Resolved) : Result
@@ -69,6 +69,25 @@ object Resolver {
     fun resolve(q: AskQuery, ledger: Ledger, suggest: () -> List<String>): Result {
         val f = q.filters
         var r = Resolved()
+        // A routine first: its name is the owner's own, so it wins over a payee or tag that only resembles it. One of the same name is asked about.
+        if (f.routine != null) {
+            val name = ledger.routines.keys.firstOrNull { it.equals(f.routine.trim(), ignoreCase = true) }
+                ?: return Missing(Outcome.CantAnswer("I can't find a routine called ${quote(f.routine)}.", suggest()))
+            if (!f.routineExact) {
+                val key = PayeeKey.of(name)
+                val payees = payees(ledger.rows).filter { (key != null && it.key == key) || it.name.equals(name, ignoreCase = true) }.take(3)
+                val tags = ledger.tags.values.flatten().distinctBy { it.lowercase() }.filter { it.equals(name, ignoreCase = true) }
+                if (payees.isNotEmpty() || tags.isNotEmpty()) {
+                    val plain = f.copy(routine = null, routineExact = false)
+                    val choices = listOf(Choice("Your routine $name", q.copy(filters = f.copy(routine = name, routineExact = true)))) +
+                        payees.map { Choice("Payee ${it.name}", q.copy(filters = plain.copy(payees = listOf(it.key), payeeExact = true))) } +
+                        tags.map { Choice("Tag $it", q.copy(filters = plain.copy(tags = listOf(it), tagExact = true))) }
+                    val other = if (payees.isNotEmpty()) "a payee" else "a tag"
+                    return Ask(Outcome.Clarify("Your routine and $other are both called ${quote(name)}. Which did you mean?", choices))
+                }
+            }
+            r = r.copy(routineName = name, routineIds = ledger.routines.getValue(name))
+        }
         if (f.payees.isNotEmpty()) {
             val all = payees(ledger.rows)
             if (f.payeeExact) {

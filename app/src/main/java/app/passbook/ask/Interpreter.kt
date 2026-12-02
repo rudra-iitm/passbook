@@ -49,7 +49,8 @@ Query fields (version 1):
 "measure": spending | income | invested | refunds | net (only for total, list, count, top, compare, average, largest, smallest, trend, when)
 "period": {"named": "today|yesterday|this_week|last_week|this_month|last_month|this_year|last_year|this_fy|last_fy|all"} or {"last_days": N} or {"last_months": N} or {"month": "YYYY-MM"} or {"fy": "2025-26"} or {"year": YYYY} or {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}
 "compare_to": a second period, only for compare
-"filters": {"category": [names], "payee": "as the user wrote it", "tag": "as written", "account": "bank" or "card" or words naming one, "mode": ["UPI"], "direction": "in|out", "min": rupees, "max": rupees, "text": "words", "statement": "in|not_in", "time": ["HH:MM-HH:MM"], "weekdays": ["mon".."sun"]}
+"filters": {"category": [names], "payee": "as the user wrote it", "tag": "as written", "account": "bank" or "card" or words naming one, "mode": ["UPI"], "direction": "in|out", "min": rupees, "max": rupees, "text": "words", "statement": "in|not_in", "time": ["HH:MM-HH:MM"], "weekdays": ["mon".."sun"], "routine": "ROUTINE_1"}
+A routine is one of the user's own named rules; the question names one only as a placeholder such as ROUTINE_1, which goes in "routine" exactly as written.
 top: "by": payees|categories|tags, "rank": total|count, "n": 1-50. list: "sort": newest|oldest|largest|smallest, "limit": 1-500. average: "per": day|week|month. largest, smallest: "n".
 when: "which": first|last, and needs a payee, tag, category or text. balance: "balance": all|net_worth|card_owed|account (account needs filters.account). bills: "bills": next|paid|overdue (filters.payee may name a bill). holdings: "holdings": value|by_fund|gain. recurring: "flow": out|in.
 Categories: ${Vocab.categories.joinToString(", ")}.
@@ -87,13 +88,23 @@ A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
         val scrubbed = q.copy(filters = f.copy(
             payees = f.payees.map { hold("PAYEE", it) }, tags = f.tags.map { hold("TAG", it) },
             account = f.account?.let { if (it == "bank" || it == "card") it else hold("ACCOUNT", it) }, text = f.text?.let { hold("TEXT", it) },
+            routine = f.routine?.let { hold("ROUTINE", it) },
         ))
         return scrubbed to map
     }
 
-    fun build(question: String, today: LocalDate, previous: AskQuery?): Built {
-        val q = question.trim().take(300)
-        val (prev, map) = previous?.let { scrub(it) } ?: (null to emptyMap())
+    /** [routines]: the names of the owner's routines, each replaced by a placeholder wherever the question says it. */
+    fun build(question: String, today: LocalDate, previous: AskQuery?, routines: List<String> = emptyList()): Built {
+        var q = question.trim().take(300)
+        val (prev, scrubbed) = previous?.let { scrub(it) } ?: (null to emptyMap())
+        val map = LinkedHashMap(scrubbed)
+        for (name in routines.map { it.trim() }.filter { it.isNotEmpty() }.sortedByDescending { it.length }) {
+            val re = Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(name) + "(?![\\p{L}\\p{N}])")
+            if (!re.containsMatchIn(q)) continue
+            val ph = map.entries.firstOrNull { it.key.startsWith("ROUTINE_") && it.value.equals(name, ignoreCase = true) }?.key
+                ?: "ROUTINE_${map.keys.count { it.startsWith("ROUTINE_") } + 1}".also { map[it] = name }
+            q = re.replace(q, ph)
+        }
         val text = buildString {
             append(schema(today)).append("\n\n")
             if (prev != null) append("The question may follow on from this earlier query; keep what it does not change (placeholders stand for names, keep them as they are):\n").append(QueryJson.encode(prev)).append("\n")
@@ -135,6 +146,7 @@ class Interpreter(private val models: List<QueryModel>) {
     data class NotRead(val notes: List<String>) : Result
 
     suspend fun interpret(text: String, previous: AskQuery?, today: LocalDate, known: Rules.Known = Rules.Known()): Result {
+        val routines = known.routines
         val norm = Rules.normalise(text)
         Rules.adviceTopic(norm)?.let { return AdviceAsked(it) }
         if (previous != null) Rules.followUp(text, previous, today, known)?.let { return Read(it, Source.Rules) }
@@ -148,7 +160,7 @@ class Interpreter(private val models: List<QueryModel>) {
         for (m in models) {
             val why = m.unavailable()
             if (why != null) { notes += why; continue }
-            when (val r = ask(m, text, previous, today)) {
+            when (val r = ask(m, text, previous, today, routines)) {
                 is Read, is Unsupported -> return r
                 is NotRead -> notes += r.notes
                 is AdviceAsked -> return r
@@ -164,8 +176,8 @@ class Interpreter(private val models: List<QueryModel>) {
         if (out == null) null to "${name(m.source)} took too long to answer." else out to null
     } catch (e: CancellationException) { throw e } catch (e: ModelFailed) { null to e.message } catch (e: Exception) { null to "${name(m.source)} could not be reached." }
 
-    private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate): Result {
-        val built = Prompt.build(text, today, previous)
+    private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>): Result {
+        val built = Prompt.build(text, today, previous, routines)
         val (first, fail) = call(m, built.text)
         if (first == null) return NotRead(listOfNotNull(fail))
         when (val d = check(first, built)) {
@@ -188,13 +200,20 @@ class Interpreter(private val models: List<QueryModel>) {
         val json = JsonText.extract(answer) ?: return QueryJson.Invalid(listOf("no JSON object found"))
         val d = QueryJson.decode(json)
         if (d !is QueryJson.Ok) return d
-        val f = d.query.filters
+        val f0 = d.query.filters
         fun back(v: String) = b.placeholders[v] ?: v
+        fun routineHolder(v: String) = v.startsWith("ROUTINE_") && v in b.placeholders
+        // A routine's placeholder put under payee or tag is still the routine.
+        val misplaced = (f0.payees + f0.tags).firstOrNull(::routineHolder)
+        val f = f0.copy(payees = f0.payees.filterNot(::routineHolder), tags = f0.tags.filterNot(::routineHolder), routine = f0.routine ?: misplaced)
         val payees = f.payees.map(::back); val tags = f.tags.map(::back)
         val restored = f.copy(payees = payees, payeeExact = f.payeeExact && f.payees.all { it in b.placeholders }, tags = tags,
-            tagExact = f.tagExact && f.tags.all { it in b.placeholders }, account = f.account?.let(::back), text = f.text?.let(::back))
+            tagExact = f.tagExact && f.tags.all { it in b.placeholders }, account = f.account?.let(::back), text = f.text?.let(::back),
+            routine = f.routine?.let(::back), routineExact = f.routineExact && f.routine?.let(::routineHolder) == true)
         val question = Rules.normalise(b.question)
         val errors = mutableListOf<String>()
+        // A routine is known to a model only by its placeholder; a name it wrote itself is not believed.
+        f.routine?.let { if (!routineHolder(it)) errors += "routine \"$it\" must be a ROUTINE_n placeholder from the question" }
         fun said(v: String) = v in b.placeholders.values || Rules.normalise(v).trim().split(' ').filter { it.isNotEmpty() }.all { w -> question.contains(w) }
         (f.payees.zip(payees) + f.tags.zip(tags)).forEach { (raw, v) -> if (raw !in b.placeholders && !said(v)) errors += "\"$v\" is not a name in the question" }
         restored.account?.let { if (it != "bank" && it != "card" && !said(it)) errors += "account \"$it\" is not in the question" }
