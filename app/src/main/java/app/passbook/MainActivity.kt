@@ -310,6 +310,11 @@ fun AppRoot(
     priceDao: app.passbook.prices.PriceDao, onRefreshPrices: () -> Unit, start: String = Tab.Home.route,
 ) {
     val nav = rememberNavController()
+    // The owner's own categories ([app.passbook.data.Categories]) are read before the first page is drawn, so no figure is ever shown
+    // with a subcategory outside its parent; then the ledger's Category table is checked to hold exactly them.
+    val rootContext = androidx.compose.ui.platform.LocalContext.current
+    remember { app.passbook.data.Categories.load(rootContext) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.passbook.data.CategoryActions.ensure(rootContext, (rootContext.applicationContext as PassbookApp).db) } }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val c = LocalPb.current
@@ -390,6 +395,7 @@ fun AppRoot(
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },
                 openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); toTab(Tab.Ledger, restore = false) }) }
             composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
+            composable("categories") { app.passbook.ui.CategoriesScreen(dao, homeDao, onBack = { nav.popBackStack() }, openCategory = { go("category/this/$it") }) }
             composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, open = { go(it) }) }
             composable("tagmore/{name}?from={from}", arguments = listOf(navArgument("from") { type = NavType.LongType; defaultValue = 0L })) { e ->

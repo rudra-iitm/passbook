@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -122,7 +123,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                     Rule()
                     // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
                     ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> if (t.categoryName == "Card payment") "Matched to a card statement's total" else "Matched to a fund purchase"; "rule" -> if (t.categoryName == "Cash withdrawal") "Cash taken from a machine" else "Recognised as an investment payment"; "merchant" -> "Known merchant"; "payee" -> "Same as your other payments here"; "name" -> "From the payee's name"; "judge" -> "Chosen by Gemini on this phone"; "refund" -> "Matched to the payment it refunds"; "check" -> "Kept as read; please check it"; "routine" -> routineSource(t.id); else -> null }, onClick = { choosing = true },
-                        trailing = { if (t.categoryName != null) Chip(t.categoryName) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                        trailing = { if (t.categoryName != null) Chip(app.passbook.data.Categories.current.label(t.categoryId) ?: t.categoryName, Modifier.widthIn(max = 220.dp)) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                     // A payment to a person the app knows nothing about: one tap says which kind of person it was.
                     if (t.categoryName == "People" && t.categorySource != "you" && t.amountMinor < 0) {
                         Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s3), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {

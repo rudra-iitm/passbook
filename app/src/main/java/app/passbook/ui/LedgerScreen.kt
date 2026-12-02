@@ -38,6 +38,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.verticalScroll
+import androidx.room.withTransaction
+import kotlinx.coroutines.launch
+import app.passbook.data.decide
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.asPaddingValues
@@ -92,6 +95,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     var chosen by remember { mutableStateOf(emptySet<Long>()) }
     var tagSheet by remember { mutableStateOf<Boolean?>(null) }      // true: add a tag, false: take one off
     var titleSheet by remember { mutableStateOf(false) }
+    var categorySheet by remember { mutableStateOf(false) }
     // By purpose or by payee: the owner's choice, kept; until there is one, by purpose once anything has a title or a tag.
     val viewContext = androidx.compose.ui.platform.LocalContext.current
     var purposeSaved by remember { mutableStateOf(LedgerView.read(viewContext)) }
@@ -131,6 +135,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     )
     tagSheet?.let { adding -> TagManySheet(adding, chosen, extras, tagNames, onDone = { done -> tagSheet = null; if (done) chosen = emptySet() }) }
     if (titleSheet) TitleManySheet(chosen, extras, rows.orEmpty(), onDone = { done -> titleSheet = false; if (done) chosen = emptySet() })
+    if (categorySheet) CategoryManySheet(rows.orEmpty().filter { it.id in chosen }, onDone = { done -> categorySheet = false; if (done) chosen = emptySet() })
 
     // Each set of filters is its own list with its own scroll position; typing in the search box does not reset it.
     Box(Modifier.fillMaxSize()) {
@@ -211,7 +216,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
             }
         }
     }
-    if (selecting) SelectionBar(chosen, rows.orEmpty(), extras, Modifier.align(Alignment.BottomCenter), onTag = { tagSheet = true }, onUntag = { tagSheet = false }, onTitle = { titleSheet = true }, onClose = { chosen = emptySet() })
+    if (selecting) SelectionBar(chosen, rows.orEmpty(), extras, Modifier.align(Alignment.BottomCenter), onTag = { tagSheet = true }, onUntag = { tagSheet = false }, onTitle = { titleSheet = true }, onCategory = { categorySheet = true }, onClose = { chosen = emptySet() })
     }
 }
 
@@ -375,7 +380,7 @@ private fun FilterSheet(
  * and is read out as one group. Rows the ledger does not count are in the count but not in the money.
  */
 @Composable
-private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, modifier: Modifier, onTag: () -> Unit, onUntag: () -> Unit, onTitle: () -> Unit, onClose: () -> Unit) {
+private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>, modifier: Modifier, onTag: () -> Unit, onUntag: () -> Unit, onTitle: () -> Unit, onCategory: () -> Unit, onClose: () -> Unit) {
     val c = LocalPb.current
     val picked = remember(chosen, rows) { rows.filter { it.id in chosen } }
     val out = picked.filter { !it.excluded && it.amountMinor < 0 }.sumOf { -it.amountMinor }
@@ -393,6 +398,7 @@ private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long
             T("${chosen.size} chosen", PbType.bodyStrong, maxLines = 1)
             T(listOfNotNull(if (out > 0) Money.plain(out) + " out" else null, if (inn > 0) Money.plain(inn) + " in" else null).joinToString(" · ").ifEmpty { "Nothing counted" }, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
         }
+        QuietButton("Category", onCategory)
         QuietButton("Title", onTitle)
         if (anyTagged) QuietButton("Untag", onUntag)
         androidx.compose.material3.Button(onClick = onTag, shape = androidx.compose.foundation.shape.CircleShape,
@@ -475,6 +481,56 @@ private fun TitleManySheet(chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>
                 offered.forEach { t -> Chip(t, onClick = { apply(t) }) }
             }
             if (chosen.any { extras[it]?.title?.isNotEmpty() == true }) QuietButton("Clear their titles", { val n = TxnExtras.setTitle(context, chosen, ""); android.widget.Toast.makeText(context, "Cleared $n title${if (n == 1) "" else "s"}.", android.widget.Toast.LENGTH_SHORT).show(); onDone(true) }, danger = true)
+        }
+    }
+}
+
+/** What a category set on many rows at once applies to, and how that is said. Pure. */
+internal object ManyScope {
+    /** The one payee every chosen row names (as the bank wrote it, one direction), when there is one: only then can the choice be for all its payments. */
+    fun sharedPayee(rows: List<TxnRow>): TxnRow? = rows.firstOrNull()?.takeIf { f -> f.payeeRaw != null && !app.passbook.data.PayeeNames.isGeneric(f.payeeRaw) &&
+        rows.all { it.payeeRaw != null && app.passbook.data.RuleKeys.payee(it.amountMinor < 0, it.payeeRaw) == app.passbook.data.RuleKeys.payee(f.amountMinor < 0, f.payeeRaw) } }
+    /** All out, all in, or a mix (null), which no one category fits. */
+    fun outgoing(rows: List<TxnRow>): Boolean? = rows.map { it.amountMinor < 0 }.distinct().singleOrNull()
+}
+
+/**
+ * Files every chosen row under one category, with the same clarity as one payment's page: only these payments, or (when they all
+ * name one payee) every payment to that payee, past and future. One tap on a category files them and closes.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryManySheet(picked: List<TxnRow>, onDone: (Boolean) -> Unit) {
+    val c = LocalPb.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val db = remember(context) { (context.applicationContext as app.passbook.PassbookApp).db }
+    val shared = remember(picked) { ManyScope.sharedPayee(picked) }
+    val out = remember(picked) { ManyScope.outgoing(picked) }
+    var forAll by remember { mutableStateOf(false) }
+    val n = picked.size
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            T("Category for $n transaction${if (n == 1) "" else "s"}", PbType.section)
+            if (out == null) { T("Some of these are money out and some money in, so no one category fits them all. Choose only payments out, or only money in.", PbType.body, c.inkMuted); return@Column }
+            if (shared != null) {
+                T("Apply to", PbType.control, c.inkMuted)
+                androidx.compose.foundation.layout.FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    ChoiceChip(TxnScope.allLabel(shared.payee ?: shared.payeeRaw, out), selected = forAll, onClick = { forAll = true })
+                    ChoiceChip("Only these $n", selected = !forAll, onClick = { forAll = false })
+                }
+                T(if (forAll) "Past and future payments ${if (out) "to" else "from"} this payee follow your choice." else "Other payments ${if (out) "to" else "from"} this payee keep their category.", PbType.caption, c.inkMuted)
+            } else T("Only these $n are changed; other payments to the same payees keep their category.", PbType.caption, c.inkMuted)
+            Rule()
+            CategoryPicker(picked.map { it.categoryId }.distinct().singleOrNull(), { id ->
+                val all = forAll && shared != null
+                app.passbook.data.Decisions.scope.launch {
+                    db.withTransaction { if (all) db.dao().decide(shared!!, id, applyToSimilar = true) else picked.forEach { db.dao().decide(it, id, applyToSimilar = false) } }
+                }
+                val label = app.passbook.data.Categories.current.label(id) ?: "it"
+                android.widget.Toast.makeText(context, (if (all) "Every payment ${if (out) "to" else "from"} ${TxnScope.short(shared!!.payee ?: shared.payeeRaw ?: "")}" else "$n transaction${if (n == 1) "" else "s"}") + " filed under $label.", android.widget.Toast.LENGTH_SHORT).show()
+                onDone(true)
+            }, allow = { if (out) it.kind != "income" else it.kind != "expense" })
         }
     }
 }

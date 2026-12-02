@@ -21,7 +21,7 @@ class PlacesTest {
         val all = titles(debuggable = true, demo = false)
         old.forEach { assertEquals("$it once", 1, all.count { t -> t == it }) }
         // What is new: the way to Settings, the version that used to be a footer, Routines, Ask Passbook and its cloud switch.
-        assertEquals(setOf("Settings", "Version", "Routines", "Ask Passbook", "Use Gemini cloud for questions"), all.toSet() - old.toSet())
+        assertEquals(setOf("Settings", "Version", "Routines", "Ask Passbook", "Use Gemini cloud for questions", "Categories"), all.toSet() - old.toSet())
     }
 
     @Test fun theDeveloperRowOnlyInADebuggableBuild() {
@@ -77,5 +77,15 @@ class PlacesTest {
         // Opened straight on a page (a debug start), nothing is under it: Home.
         assertEquals(Tab.Home, tabUnder(listOf(null, "profile")))
         assertEquals(Tab.Home, tabUnder(emptyList()))
+    }
+
+    @Test fun categoriesIsInUnderstandItWithAGlyphOfItsOwn() {
+        val understand = Places.profile().single { it.title == "Understand it" }.places
+        assertTrue(Place.Categories in understand)
+        assertEquals("categories", Place.Categories.route)
+        assertEquals(1, Places.profile().flatMap { it.places }.count { it.glyph == Place.Categories.glyph })
+        assertEquals("20 built in", CategoriesSummary.of(app.passbook.data.CategoryBook()))
+        val b = (app.passbook.data.CategoryBook().add("Office travel", 4L) as app.passbook.data.CategoryBook.Edit.Done).book
+        assertEquals("20 built in · 1 of your own", CategoriesSummary.of(b))
     }
 }

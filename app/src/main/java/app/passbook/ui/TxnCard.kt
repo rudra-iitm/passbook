@@ -1,5 +1,7 @@
 package app.passbook.ui
 
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
@@ -155,7 +157,10 @@ fun TxnRowItem(
     // A row the ledger does not count says so where the category would be, and its amount is drawn faint: it is in no total.
     val label = row.countLabel
     val shownTags = tags.filter { it != TxnExtras.BOOKMARK }
-    val named = if (purpose && !transfer) RowLabel.of(title, ownTitle, tags, account, if (app.passbook.data.TagAnalysis.placeholderTime(row)) null else Dates.time(row.postedAt)) else null
+    // A row filed under one of the owner's subcategories is named by it, by purpose, when it has no title of its own.
+    val book by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
+    val sub = book.parentOf(row.categoryId)?.let { book.name(row.categoryId) }
+    val named = if (purpose && !transfer) RowLabel.of(title, ownTitle, tags, account, if (app.passbook.data.TagAnalysis.placeholderTime(row)) null else Dates.time(row.postedAt), subcategory = sub) else null
     val marks = if (named?.source == RowLabel.Source.Tag) shownTags.drop(1) else shownTags
     ValueRow(
         named?.title ?: title,
@@ -179,8 +184,10 @@ fun TxnRowItem(
 @Composable
 private fun PurposeTile(row: TxnRow, named: RowLabel.Label, size: Dp = 40.dp, badge: Dp = 18.dp) {
     val c = LocalPb.current
-    val hue = if (named.tag != null) tagHue(named.tag) else if (row.categoryName == null) c.inkFaint else PbData.hueFor(row.categoryName, c)
-    val glyph = if (named.tag != null) tagGlyph(named.tag) else CategoryLook.glyph(row.categoryName)
+    // The category's own mark and colour where the owner chose them (a subcategory's, else its parent's); otherwise as always.
+    val book by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
+    val hue = if (named.tag != null) tagHue(named.tag) else CategoryColour.named(c, book, row.categoryId, row.categoryName)
+    val glyph = if (named.tag != null) tagGlyph(named.tag) else if (row.categoryId != null && (book.isOwn(row.categoryId) || book.looks.containsKey(row.categoryId))) CategoryColour.glyph(book, row.categoryId, row.categoryName) else CategoryLook.glyph(row.categoryName)
     Box(Modifier.size(size + 6.dp)) {
         Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, size * 0.55f) }
         Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {

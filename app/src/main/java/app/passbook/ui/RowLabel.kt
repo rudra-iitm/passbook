@@ -16,8 +16,8 @@ object RowLabel {
     data class Label(val title: String, val second: String, val source: Source, val tag: String? = null)
 
     /**
-     * The first line: the owner's own title when there is one; else the subcategory, when one is set (there are none yet: the categories
-     * are the app's own fixed list); else the first tag (not the bookmark); else the payee as the list has always named it. The second
+     * The first line: the owner's own title when there is one; else the owner's subcategory the row is filed under ("Office travel");
+     * else the first tag (not the bookmark); else the payee as the list has always named it. The second
      * line: the payee, unless the first line already is the payee, then the account and the time, each once.
      */
     fun of(payee: String, title: String?, tags: List<String>, account: String, time: String?, subcategory: String? = null): Label {

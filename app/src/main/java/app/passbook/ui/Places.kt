@@ -9,6 +9,7 @@ enum class Place(val title: String, val glyph: Glyph, val route: String? = null)
     Accounts("Accounts", Glyph.Bank), Cards("Cards", Glyph.CardIcon), Investments("Investments", Glyph.Chart), Bills("Bills", Glyph.Receipt),
     Budget("Budget", Glyph.Wallet), Goals("Goals", Glyph.Target),
     Recurring("Regular money", Glyph.History), Owed("Owed to you", Glyph.Hourglass), Tax("Tax year", Glyph.Calendar), Tags("Tags", Glyph.Tag),
+    Categories("Categories", Glyph.Filter, "categories"),
     Payees("Payees", Glyph.Store), Ask("Ask Passbook", Glyph.Ask, "ask"), Routines("Routines", Glyph.Clock, "routines"),
     Health("Ledger health", Glyph.Check), Statements("Statements", Glyph.Doc), Log("Activity log", Glyph.List), Documents("Documents", Glyph.Copy),
     Settings("Settings", Glyph.Gear),
@@ -28,7 +29,7 @@ data class PlaceGroup(val title: String, val places: List<Place>)
 object Places {
     fun profile(): List<PlaceGroup> = listOf(
         PlaceGroup("Money", listOf(Place.Accounts, Place.Cards, Place.Investments, Place.Bills, Place.Budget, Place.Goals)),
-        PlaceGroup("Understand it", listOf(Place.Ask, Place.Recurring, Place.Routines, Place.Owed, Place.Tax, Place.Tags, Place.Payees)),
+        PlaceGroup("Understand it", listOf(Place.Ask, Place.Recurring, Place.Routines, Place.Owed, Place.Tax, Place.Categories, Place.Tags, Place.Payees)),
         PlaceGroup("Trust it", listOf(Place.Health, Place.Statements, Place.Log, Place.Documents)),
         PlaceGroup("", listOf(Place.Settings)),
     )

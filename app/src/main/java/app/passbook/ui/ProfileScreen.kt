@@ -141,6 +141,7 @@ fun ProfileScreen(
     val bills by androidx.compose.runtime.remember(billsDao) { billsDao.bills() }.collectAsStateWithLifecycle(emptyList())
     var sheet by remember { mutableStateOf<String?>(null) }   // "name"
     val documentCount by remember { host.db.documentDao().count() }.collectAsStateWithLifecycle(0)
+    val categoryBook by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
 
     val banks = accounts.filter { it.kind == "bank" }
     val cards = accounts.filter { it.kind == "card" }
@@ -184,6 +185,8 @@ fun ProfileScreen(
                         Place.Owed -> SettingRow(p, "", { open("owed") }, last)
                         Place.Tax -> SettingRow(p, "$taxYear–${(taxYear + 1) % 100}", { open("tax") }, last)
                         Place.Tags -> SettingRow(p, "", { open("tags") }, last)
+                        // What it holds goes under its name, where large text has room for it.
+                        Place.Categories -> SettingRow(p, "", { open("categories") }, last, caption = CategoriesSummary.of(categoryBook))
                         // How many payments have a payee named, and how many have a category: what was "How complete the ledger is".
                         Place.Payees -> SettingRow(p, if (rows.isEmpty()) "" else "${pct(rows.count { it.payee != null || it.isOwnTransfer })}% named", { open("payees") }, last)
                         Place.Health -> SettingRow(p, if (rows.isEmpty()) "" else "${pct(rows.count { it.categoryId != null })}% categorised", { open("health") }, last)
