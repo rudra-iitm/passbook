@@ -186,6 +186,31 @@ object Routines {
         return h * 60 + min
     }
 
+    // ---- in words ----
+
+    /** The Profile row's value: "No routines", "1 routine · ₹370 this month". */
+    fun summary(count: Int, thisMonthMinor: Long): String = when (count) {
+        0 -> "None yet"
+        else -> "$count routine${if (count == 1) "" else "s"}" + if (thisMonthMinor > 0) " · " + app.passbook.ui.Money.plain(thisMonthMinor) + " this month" else ""
+    }
+
+    /** "Mon–Fri", "Every day", "Weekends", "Mon, Wed, Fri". */
+    fun daysText(days: Set<DayOfWeek>): String = when {
+        days.size == 7 -> "Every day"
+        days == WEEKDAYS -> "Mon–Fri"
+        days == setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY) -> "Weekends"
+        days.isEmpty() -> "No days"
+        else -> days.sorted().joinToString(", ") { it.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) }
+    }
+
+    /** What a routine catches, in one line: "₹100–₹150 · 10:30–11:30, 19:00–20:00 · Mon–Fri · UPI · people only". */
+    fun describe(r: Routine): String = listOfNotNull(
+        app.passbook.ui.Money.plain(r.minMinor, r.minMinor % 100 != 0L) + "–" + app.passbook.ui.Money.plain(r.maxMinor, r.maxMinor % 100 != 0L),
+        if (r.windows.isEmpty()) "any time" else r.windows.joinToString(", ") { it.range },
+        daysText(r.days), r.mode ?: "any way", r.account?.let { a -> a.substringBefore('|') + " ··" + a.substringAfter('|').takeLast(4) },
+        if (r.peopleOnly) "people only" else null, if (r.outgoing) null else "money in",
+    ).joinToString(" · ")
+
     fun hhmm(minute: Int): String = "%02d:%02d".format(minute / 60, minute % 60)
     fun partOfDay(minute: Int): String = when (minute) { in 240 until 720 -> "Morning"; in 720 until 1020 -> "Afternoon"; in 1020 until 1260 -> "Evening"; else -> "Night" }
 

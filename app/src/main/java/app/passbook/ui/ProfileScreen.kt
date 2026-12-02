@@ -189,6 +189,7 @@ fun ProfileScreen(
         group("Keeping it right") {
             SettingRow(Glyph.Tag, "Tags", "", { open("tags") })
             SettingRow(Glyph.Person, "Payees", "", { open("payees") })
+            SettingRow(Glyph.Clock, "Routines", routinesSummary(rows), { open("routines") })
             SettingRow(Glyph.Check, "Ledger health", "", { open("health") })
             SettingRow(Glyph.List, "Activity log", "", { open("log") }, last = true)
         }

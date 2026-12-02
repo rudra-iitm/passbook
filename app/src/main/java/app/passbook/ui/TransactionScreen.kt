@@ -121,7 +121,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 if (t.categorySource != "transfer") {
                     Rule()
                     // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
-                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> if (t.categoryName == "Card payment") "Matched to a card statement's total" else "Matched to a fund purchase"; "rule" -> if (t.categoryName == "Cash withdrawal") "Cash taken from a machine" else "Recognised as an investment payment"; "merchant" -> "Known merchant"; "payee" -> "Same as your other payments here"; "name" -> "From the payee's name"; "judge" -> "Chosen by Gemini on this phone"; "refund" -> "Matched to the payment it refunds"; "check" -> "Kept as read; please check it"; else -> null }, onClick = { choosing = true },
+                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> if (t.categoryName == "Card payment") "Matched to a card statement's total" else "Matched to a fund purchase"; "rule" -> if (t.categoryName == "Cash withdrawal") "Cash taken from a machine" else "Recognised as an investment payment"; "merchant" -> "Known merchant"; "payee" -> "Same as your other payments here"; "name" -> "From the payee's name"; "judge" -> "Chosen by Gemini on this phone"; "refund" -> "Matched to the payment it refunds"; "check" -> "Kept as read; please check it"; "routine" -> routineSource(t.id); else -> null }, onClick = { choosing = true },
                         trailing = { if (t.categoryName != null) Chip(t.categoryName) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                     // A payment to a person the app knows nothing about: one tap says which kind of person it was.
                     if (t.categoryName == "People" && t.categorySource != "you" && t.amountMinor < 0) {
@@ -131,6 +131,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         }
                     }
                 }
+                RoutineFromPayment(dao, t)
                 // Where the row stands is said once: in the Record list below when there are sources to list, here otherwise.
                 if (app.passbook.data.Manual.isManual(t.id)) {
                     Rule()

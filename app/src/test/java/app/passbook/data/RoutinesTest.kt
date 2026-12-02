@@ -215,6 +215,16 @@ class RoutinesTest {
         assertEquals("Night 23:00–00:30", Window.of(23, 0, 0, 30).label)
     }
 
+    @Test fun `a routine in words`() {
+        assertEquals("₹100–₹150 · 10:30–11:30, 19:00–20:00 · Mon–Fri · UPI · people only", Routines.describe(rides))
+        assertEquals("₹99.50–₹150 · any time · Weekends · any way · Kaveri Bank ··4821 · money in",
+            Routines.describe(rides.copy(minMinor = 9_950, windows = emptyList(), days = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY), mode = null, account = "Kaveri Bank|4821", peopleOnly = false, outgoing = false)))
+        assertEquals("Mon, Wed", Routines.daysText(setOf(DayOfWeek.WEDNESDAY, DayOfWeek.MONDAY)))
+        assertEquals("None yet", Routines.summary(0, 0))
+        assertEquals("1 routine", Routines.summary(1, 0))
+        assertEquals("2 routines · ₹4,950 this month", Routines.summary(2, 495_000))
+    }
+
     @Test fun `a routine is kept as text and read back the same`() {
         val r = rides.copy(name = "Office \"travel\"\t|", account = "Kaveri Bank|4821", mode = null, days = setOf(DayOfWeek.MONDAY, DayOfWeek.SATURDAY), peopleOnly = false, outgoing = false)
         assertEquals(r, Routines.decode(Routines.encode(r)))
