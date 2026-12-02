@@ -185,7 +185,7 @@ internal fun TagMarks(tags: List<String>) {
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         tags.take(2).forEach { t ->
             Row(Modifier.widthIn(max = 150.dp).clip(CircleShape).background(c.surfaceRaised).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(PbData.hueFor(t, c)))
+                LineIcon(tagGlyph(t), tagHue(t), 12.dp)
                 T(t, PbType.caption, c.inkMuted, Modifier.padding(start = 5.dp), maxLines = 1)
             }
         }

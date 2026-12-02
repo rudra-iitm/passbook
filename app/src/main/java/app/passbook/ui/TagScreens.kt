@@ -96,9 +96,21 @@ object Tags {
     fun outOfSpend(accounts: List<app.passbook.data.Account>): Set<Pair<String, String>> = accounts.filter { !it.countInSpend }.map { it.name to it.masked }.toSet()
 }
 
-/** A tag's own colour: its name always gets the same hue, on its chip and its bars. */
+/** A tag's own colour: the one the owner chose, else the hue its name always gets; on its chip, its rows and its bars. */
 @Composable
-internal fun tagHue(name: String): Color = PbData.hueFor(name, LocalPb.current)
+internal fun tagHue(name: String): Color {
+    val c = LocalPb.current
+    val styles by TagStore.styles.collectAsStateWithLifecycle()
+    val i = styles[name.lowercase()]?.hue
+    return if (i != null) PbData.hues(c).let { it[Math.floorMod(i, it.size)] } else PbData.hueFor(name, c)
+}
+
+/** A tag's own mark: the one the owner chose, else the tag glyph. */
+@Composable
+internal fun tagGlyph(name: String): Glyph {
+    val styles by TagStore.styles.collectAsStateWithLifecycle()
+    return styles[name.lowercase()]?.glyph ?: Glyph.Tag
+}
 
 private val monthShort = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
 private val monthLong = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
