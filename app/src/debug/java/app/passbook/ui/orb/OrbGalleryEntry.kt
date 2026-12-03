@@ -50,7 +50,7 @@ private fun OrbGallery(onBack: () -> Unit) {
     var mood by remember { mutableStateOf(OrbMood.Idle) }
     var tab by remember { mutableStateOf("None") }
     var dark by remember { mutableStateOf(true) }
-    var size by remember { mutableStateOf(60) }
+    var size by remember { mutableStateOf(48) }
     var canvasOnly by remember { mutableStateOf(OrbDebug.forceCanvas) }
     PassbookTheme(dark = dark) {
         val c = LocalPb.current
@@ -70,7 +70,8 @@ private fun OrbGallery(onBack: () -> Unit) {
                         Chip("Canvas", canvasOnly) { canvasOnly = !canvasOnly; OrbDebug.forceCanvas = canvasOnly }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(44, 48, 52, 56, 60).forEach { s -> Chip("${s}dp", s == size) { size = s } }
+                        // A size chosen here is also what the real bar draws, once you go back to a tab.
+                        listOf(40, 44, 48).forEach { s -> Chip("${s}dp", s == size) { size = s; OrbDebug.barSizeDp = s.toFloat() } }
                     }
                 }
             }

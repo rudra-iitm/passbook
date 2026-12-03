@@ -6,14 +6,14 @@ import androidx.compose.ui.graphics.toArgb
 import app.passbook.ui.PbColors
 
 /**
- * The orb's colours: five stops in OKLab that sweep round the form as a closed loop, violet → magenta → indigo → cyan →
- * periwinkle → violet. Every hue comes from the theme's own tokens: violet from Investments, magenta from Ask's dusk rose, indigo
- * from Home, cyan from Sources, periwinkle from the accent. On ink they are rich and luminous; on paper deeper, so the rim holds on
- * white. [deep] is the see-through interior (a dark indigo on ink, a soft tinted fill on paper); [muted] is what the colours drain
- * toward in the Error state.
+ * The orb's colours, taken from the page it sits on. Every root page glows with its own tone from the top (see `backdrop` in
+ * Scaffold.kt) and fades to the ground by the bar; the orb carries that glow: its dominant hue is the page's top colour lifted to
+ * the orb's lightness, with analogous hues either side, a lighter rim tint, a richer shade, and one small shared accent (the
+ * accent's periwinkle, one stop in six) so it is the same assistant on every page. [deep], the see-through interior, comes from
+ * the ground near the bar, tinted with the page's hue: so the orb echoes the page's vertical gradient, lit tone over deep ground.
  *
- * A tab's tone tints the whole set by [IDENTITY_TINT]: each stop keeps its lightness and chroma and moves that far toward the tab's
- * hue, so the orb belongs to the page while staying itself.
+ * The stops form a loop that sweeps round the form, in this order: dominant, analogous +35°, light rim, accent, analogous −25°,
+ * rich. [muted] is what the colours drain toward in the Error state.
  */
 @Immutable
 class OrbPalette internal constructor(internal val stops: FloatArray, internal val muted: FloatArray, internal val deep: FloatArray, val dark: Boolean) {
@@ -26,49 +26,68 @@ class OrbPalette internal constructor(internal val stops: FloatArray, internal v
     override fun hashCode(): Int = stops.contentHashCode() * 31 + dark.hashCode()
 
     companion object {
-        const val STOPS = 5
-        /** How far a tab's hue pulls the palette: enough to belong to the page, not enough to lose the orb's identity. */
-        const val IDENTITY_TINT = 0.28f
+        const val STOPS = 6
+        /** Which stop is the shared identity accent. */
+        const val ACCENT = 3
 
-        /** The palette for a theme and, optionally, the tone of the tab the bar is on. */
-        fun fromTheme(c: PbColors, tone: Color? = null, tint: Float = IDENTITY_TINT): OrbPalette = derive(
-            dark = OkLab.luminance(c.bg.toArgb()) < 0.5, accent = c.accent.toArgb(), home = c.toneHome.toArgb(), invest = c.toneInvest.toArgb(),
-            sources = c.toneSources.toArgb(), ask = c.toneAsk.toArgb(), muted = c.inkMuted.toArgb(), tone = tone?.toArgb(), tint = tint,
-        )
+        /** The palette for a page whose ambient glow is [tone] (Home's when null), in the theme [c]. */
+        fun fromTheme(c: PbColors, tone: Color? = null): OrbPalette {
+            val g = screenGradient(c.bg.toArgb(), (tone ?: c.toneHome).toArgb(), c.accent.toArgb())
+            return fromScreen(g[0], g[1], c.accent.toArgb(), c.inkMuted.toArgb(), dark = OkLab.luminance(c.bg.toArgb()) < 0.5)
+        }
 
-        // Per stop (violet, magenta, indigo, cyan, periwinkle): lightness and chroma, on ink then on paper. Chroma is asked for
-        // generously and trimmed to sRGB per hue, so each colour is as rich as the screen can show at that lightness.
-        private val inkL = floatArrayOf(0.6f, 0.66f, 0.56f, 0.78f, 0.66f)
-        private val inkC = floatArrayOf(0.27f, 0.26f, 0.25f, 0.15f, 0.22f)
-        private val paperL = floatArrayOf(0.47f, 0.52f, 0.42f, 0.55f, 0.52f)
-        private val paperC = floatArrayOf(0.24f, 0.22f, 0.22f, 0.12f, 0.2f)
+        /**
+         * The page's ambient gradient sampled where the orb needs it, as [top, nearBar] ARGB: what `backdrop` paints at the top of
+         * the page (the vertical wash at its first stop, under the tone's radial glow centred just above the top, under the faint
+         * accent companion from the top-right, all at the top-centre of a typical phone) and at the bar, where every page has
+         * faded to its ground.
+         */
+        fun screenGradient(bg: Int, tone: Int, accent: Int): IntArray {
+            val wash = mixLab(bg, tone, 0.62f)
+            // Radial 1: tone at 0.95 alpha, centre 10% of the glow's height above the top, radius 1.05 widths: at the top-centre
+            // of a 411 × 560 dp glow that is 0.13 of the way out. Radial 2: lerp(tone, accent, 0.45) at 0.34, from the top-right,
+            // 0.76 of the way out.
+            var top = over(wash, tone, 0.95f * (1f - 0.13f))
+            top = over(top, mixLab(tone, accent, 0.45f), 0.34f * (1f - 0.76f))
+            return intArrayOf(top, bg)
+        }
 
-        /** Pure: the palette from ARGB tokens. [tone] null leaves the identity untinted. */
-        internal fun derive(dark: Boolean, accent: Int, home: Int, invest: Int, sources: Int, ask: Int, muted: Int, tone: Int?, tint: Float = IDENTITY_TINT): OrbPalette {
+        // Per stop (dominant, analogous +, light rim, accent, analogous −, rich): lightness and chroma on ink, then on paper. Chroma
+        // is asked for generously and trimmed to sRGB per hue, so each colour is as rich as the screen shows at that lightness.
+        private val inkL = floatArrayOf(0.62f, 0.66f, 0.8f, 0.72f, 0.6f, 0.56f)
+        private val inkC = floatArrayOf(0.25f, 0.23f, 0.13f, 0.16f, 0.22f, 0.26f)
+        private val paperL = floatArrayOf(0.48f, 0.5f, 0.58f, 0.52f, 0.47f, 0.42f)
+        private val paperC = floatArrayOf(0.21f, 0.2f, 0.13f, 0.16f, 0.2f, 0.21f)
+        private val offsets = floatArrayOf(0f, 35f, 15f, 0f, -25f, 0f)
+
+        /** Pure: the palette from the page's gradient samples ([top], [nearBar]), the theme's [accent] and [muted] ink. */
+        internal fun fromScreen(top: Int, nearBar: Int, accent: Int, muted: Int, dark: Boolean): OrbPalette {
             val lab = FloatArray(3)
-            fun hueOf(argb: Int): Float { OkLab.fromArgb(argb, lab); return OkLab.hue(lab[1], lab[2]) }
-            val hues = floatArrayOf(hueOf(invest), hueOf(ask), hueOf(home), hueOf(sources), hueOf(accent))
+            OkLab.fromArgb(top, lab); val hue = OkLab.hue(lab[1], lab[2])
+            OkLab.fromArgb(accent, lab); val accentHue = OkLab.hue(lab[1], lab[2])
             val L = if (dark) inkL else paperL; val C = if (dark) inkC else paperC
             val out = FloatArray(STOPS * 3)
-            val toneHue = tone?.let { hueOf(it) }
-            val t = FloatArray(3)
             for (i in 0 until STOPS) {
-                OkLab.lch(L[i], C[i], hues[i], C[i], out, i * 3)
-                if (toneHue != null && tint > 0f) {
-                    // The same lightness and chroma at the tab's hue, mixed in OKLab: the colour leans, it does not jump hue families.
-                    OkLab.lch(L[i], C[i], toneHue, C[i], t)
-                    for (k in 0..2) out[i * 3 + k] += (t[k] - out[i * 3 + k]) * tint
-                    // The mix of two in-gamut colours can sit just outside sRGB; trim its chroma (same L and hue) so nothing clips.
-                    val a = out[i * 3 + 1]; val b = out[i * 3 + 2]; val ch = OkLab.chroma(a, b)
-                    OkLab.lch(out[i * 3], ch, OkLab.hue(a, b), ch, out, i * 3)
-                }
+                val h = if (i == ACCENT) accentHue else (hue + offsets[i] + 360f) % 360f
+                OkLab.lch(L[i], C[i], h, C[i], out, i * 3)
             }
+            // The interior: the ground near the bar, lifted a little (ink) or kept pale (paper), carrying the page's hue.
+            OkLab.fromArgb(nearBar, lab)
+            val deep = FloatArray(3)
+            OkLab.lch(if (dark) (lab[0] + 0.07f).coerceIn(0.14f, 0.24f) else (lab[0] - 0.06f).coerceIn(0.84f, 0.92f), if (dark) 0.1f else 0.05f, hue, 0.1f, deep)
             val m = FloatArray(3); OkLab.fromArgb(muted, m)
-            val d = FloatArray(3)
-            // The interior: a deep violet between Home's indigo and Investments' violet on ink; a pale tint of it on paper.
-            val deepHue = (hueOf(home) + hueOf(invest)) / 2
-            OkLab.lch(if (dark) 0.17f else 0.9f, if (dark) 0.1f else 0.05f, toneHue?.let { (deepHue * 3 + it) / 4 } ?: deepHue, 0.15f, d)
-            return OrbPalette(out, m, d, dark)
+            return OrbPalette(out, m, deep, dark)
+        }
+
+        private fun mixLab(a: Int, b: Int, t: Float): Int {
+            val x = FloatArray(3); val y = FloatArray(3); OkLab.fromArgb(a, x); OkLab.fromArgb(b, y)
+            return OkLab.toArgb(x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t, FloatArray(3))
+        }
+
+        /** [src] at [alpha] over [dst], in sRGB as the canvas composites. */
+        private fun over(dst: Int, src: Int, alpha: Float): Int {
+            fun ch(d: Int, s: Int, sh: Int) = ((((d shr sh) and 0xFF) * (1 - alpha) + ((s shr sh) and 0xFF) * alpha) + 0.5f).toInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (ch(dst, src, 16) shl 16) or (ch(dst, src, 8) shl 8) or ch(dst, src, 0)
         }
     }
 }

@@ -27,8 +27,11 @@ internal object OrbMotion {
     const val LEVEL = 13     // smoothed input level, target is level() × LISTEN
     const val COUNT = 14
 
-    /** Spring stiffness (rad/s) per parameter: press is quick, everything mood-related is unhurried (settles in about a second). */
-    val OMEGA = floatArrayOf(4.5f, 4f, 3.5f, 3.5f, 5f, 30f, 3.5f, 4f, 4f, 6f, 20f, 3.5f, 14f, 14f)
+    /**
+     * Spring stiffness (rad/s) per parameter: press is quick, everything mood-related is unhurried (settles in about a second); the
+     * input level follows briskly but not so fast that the lobes snap in when listening stops.
+     */
+    val OMEGA = floatArrayOf(4.5f, 4f, 3.5f, 3.5f, 5f, 30f, 3.5f, 4f, 4f, 6f, 20f, 3.5f, 14f, 8f)
 
     /** How long Error holds before it eases back to Idle, in ms of the orb's own clock. */
     const val ERROR_HOLD_MS = 1500.0
@@ -68,14 +71,9 @@ internal object OrbMotion {
         }
     }
 
-    /** One critically damped spring step for a free array of values (the palette), all at stiffness [w]. */
-    fun stepAll(value: FloatArray, velocity: FloatArray, target: FloatArray, w: Float, dtSec: Float) {
-        val e = exp(-w * dtSec)
-        for (i in value.indices) {
-            val x0 = value[i] - target[i]; val v0 = velocity[i]; val k = v0 + w * x0
-            value[i] = target[i] + (x0 + k * dtSec) * e
-            velocity[i] = (v0 - w * k * dtSec) * e
-        }
+    /** [out] = [from] + ([to] − [from]) × [t], element by element. */
+    fun blend(from: FloatArray, to: FloatArray, t: Float, out: FloatArray) {
+        for (i in out.indices) out[i] = from[i] + (to[i] - from[i]) * t
     }
 
     /** Whether the orb should run its frame loop. Anything else draws one still frame (or holds the last one). */

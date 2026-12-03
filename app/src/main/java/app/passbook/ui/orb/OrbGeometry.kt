@@ -67,8 +67,9 @@ internal object OrbGeometry {
                 x = dist * sin(th) * cos(ph); y = dist * cos(th); z = dist * sin(th) * sin(ph)
                 r = 0.5f + 0.1f * s; w = 0.5f + 0.5f * s
             }
-            // Stripe axis: mostly "up", leaning a little differently per lobe, so the striations of overlapping lobes cross.
-            var ax = 0.35f + 0.14f * sin(i * 2.1f); var ay = 0.88f; var az = 0.32f + 0.14f * cos(i * 1.7f)
+            // Stripe axis: up and well toward the viewer, so slices across it are seen as curves, not flat lines; leaning a
+            // little differently per lobe. The renderers use the core's, which turns with the form.
+            var ax = 0.3f + 0.14f * sin(i * 2.1f); var ay = 0.62f; var az = 0.72f + 0.1f * cos(i * 1.7f)
             val al = sqrt(ax * ax + ay * ay + az * az); ax /= al; ay /= al; az /= al
             // Turn both into view: yaw, then pitch, then roll.
             val x1 = x * cyaw + z * syaw; val z1 = -x * syaw + z * cyaw

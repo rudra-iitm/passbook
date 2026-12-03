@@ -184,7 +184,7 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
                 .clickable(interactionSource = press, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
                 .semantics { contentDescription = "Ask Passbook" },
             contentAlignment = Alignment.Center,
-        ) { AskOrb(press, current, askSize) }
+        ) { AskOrb(press, current) }
     }
     }
 }
@@ -194,14 +194,20 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
  * composable, so a press recomposes only this, not the bar.
  */
 @Composable
-private fun AskOrb(press: androidx.compose.foundation.interaction.InteractionSource, route: String?, askSize: androidx.compose.ui.unit.Dp) {
+private fun AskOrb(press: androidx.compose.foundation.interaction.InteractionSource, route: String?) {
     val c = LocalPb.current
     val pressed by press.collectIsPressedAsState()
     val tone = when (route) { Tab.Home.route -> c.toneHome; Tab.Ledger.route -> c.toneTxn; Tab.Invest.route -> c.toneInvest; Tab.Sources.route -> c.toneSources; else -> null }
-    // As big as the Ask box: the form stands about as tall as the bar, as in the owner's reference; its glow may reach a few dp past.
+    val size = app.passbook.ui.orb.OrbDebug.barSizeDp.takeIf { it > 0f }?.dp ?: AskOrbSize
     app.passbook.ui.orb.AssistantOrb(if (pressed) app.passbook.ui.orb.OrbMood.Pressed else app.passbook.ui.orb.OrbMood.Idle,
-        size = askSize, palette = app.passbook.ui.orb.rememberOrbPalette(tone))
+        size = size, palette = app.passbook.ui.orb.rememberOrbPalette(tone))
 }
+
+/**
+ * The orb's size, centred in the 60 dp Ask box. As its lobes come and go it shows about 41–46 dp across: just under the bar's
+ * 48 dp selected tab, so it balances the bar rather than outweighing it, with its short glow still inside the box.
+ */
+private val AskOrbSize = 48.dp
 
 /** Under the floating bar: the page fades into the ground, so rows scrolling beneath the bar dim out instead of colliding with it. */
 @Composable

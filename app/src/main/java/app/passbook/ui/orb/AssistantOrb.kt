@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -65,6 +66,7 @@ private fun OrbCanvas(
     paused: Boolean, contentDescription: String?,
 ) {
     val engine = remember { OrbEngine() }
+    androidx.compose.runtime.DisposableEffect(engine) { onDispose { engine.release() } }
     val still = reducedMotion()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val running = OrbMotion.shouldAnimate(lifecycle.isAtLeast(Lifecycle.State.RESUMED), paused, still)
@@ -82,7 +84,7 @@ private fun OrbCanvas(
     val lvl = rememberUpdatedState(level)
     val described = if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription; role = Role.Image } else Modifier
     Spacer(
-        modifier.size(size).then(described).drawBehind {
+        modifier.size(size).then(described).graphicsLayer().drawBehind {
             val now = frame.longValue
             drawIntoCanvas {
                 engine.render(it.nativeCanvas, this.size.width, this.size.height, pal.value, mood.value, inten.value, spd.value, lvl.value, now, still)

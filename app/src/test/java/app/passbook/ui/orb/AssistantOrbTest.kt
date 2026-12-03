@@ -12,14 +12,45 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 class OrbPaletteTest {
-    private fun tones(c: PbColors) = listOf(null, c.toneHome, c.toneTxn, c.toneInvest, c.toneSources)
+    private fun tones(c: PbColors) = listOf(c.toneHome, c.toneTxn, c.toneInvest, c.toneSources)
     private fun lab(p: OrbPalette, i: Int) = Triple(p.stops[i * 3], p.stops[i * 3 + 1], p.stops[i * 3 + 2])
+    private fun hueOf(argb: Int): Float { val l = FloatArray(3); OkLab.fromArgb(argb, l); return OkLab.hue(l[1], l[2]) }
+    private fun hueDist(a: Float, b: Float) = abs(((a - b + 540f) % 360f) - 180f)
 
     @Test fun okLabRoundTripsSrgb() {
         val out = FloatArray(3); val s = FloatArray(3)
         for (argb in listOf(0xFFA3ADFF.toInt(), 0xFF2E2A8C.toInt(), 0xFF0C5158.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF7F3FA0.toInt())) {
             OkLab.fromArgb(argb, out)
             assertEquals(argb, OkLab.toArgb(out[0], out[1], out[2], s))
+        }
+    }
+
+    @Test fun theGradientSamplesAreThePagesToneAtTheTopAndItsGroundAtTheBar() {
+        for (c in listOf(InkColors, PaperColors)) for (tone in tones(c)) {
+            val g = OrbPalette.screenGradient(c.bg.toArgb(), tone.toArgb(), c.accent.toArgb())
+            // The accent companion glow leans it a little (most on paper Sources, 13°).
+            assertTrue("top hue near the tone", hueDist(hueOf(g[0]), hueOf(tone.toArgb())) < 15f)
+            assertEquals(c.bg.toArgb(), g[1])
+        }
+    }
+
+    @Test fun eachPagesOrbIsDominatedByThatPagesHue() {
+        // Home indigo-violet, Transactions blue, Investments violet-magenta, Sources teal-cyan: within 20° of the page's tone.
+        for (c in listOf(InkColors, PaperColors)) for (tone in tones(c)) {
+            val p = OrbPalette.fromTheme(c, tone)
+            val (_, a, b) = lab(p, 0)
+            assertTrue("dominant ${OkLab.hue(a, b)} vs tone ${hueOf(tone.toArgb())}", hueDist(OkLab.hue(a, b), hueOf(tone.toArgb())) <= 20f)
+            // Its analogous neighbours sit either side of it, and the rich shade shares its hue.
+            assertTrue(hueDist(OkLab.hue(lab(p, 5).second, lab(p, 5).third), OkLab.hue(a, b)) < 8f)
+        }
+    }
+
+    @Test fun theSharedAccentIsOneStopInSixOnEveryPage() {
+        for (c in listOf(InkColors, PaperColors)) for (tone in tones(c)) {
+            val p = OrbPalette.fromTheme(c, tone)
+            val (_, a, b) = lab(p, OrbPalette.ACCENT)
+            assertTrue(hueDist(OkLab.hue(a, b), hueOf(c.accent.toArgb())) < 4f)
+            assertEquals(6, p.size)
         }
     }
 
@@ -40,48 +71,24 @@ class OrbPaletteTest {
         }
     }
 
-    @Test fun lightnessIsLiftedOnInkAndHeldDownOnPaper() {
-        for (tone in tones(InkColors)) {
-            val p = OrbPalette.fromTheme(InkColors, tone)
-            for (i in 0 until p.size) assertTrue(lab(p, i).first in 0.54f..0.8f)
-            assertTrue("ink interior is deep", p.deep[0] < 0.25f)
-        }
-        for (tone in tones(PaperColors)) {
-            val p = OrbPalette.fromTheme(PaperColors, tone)
-            for (i in 0 until p.size) assertTrue(lab(p, i).first in 0.4f..0.58f)
-            assertTrue("paper interior is a soft tinted fill", p.deep[0] > 0.85f && OkLab.chroma(p.deep[1], p.deep[2]) > 0.02f)
-        }
+    @Test fun theInteriorIsDeepOnInkAndASoftTintOnPaper() {
+        for (tone in tones(InkColors)) assertTrue(OrbPalette.fromTheme(InkColors, tone).deep[0] < 0.25f)
+        for (tone in tones(PaperColors)) { val d = OrbPalette.fromTheme(PaperColors, tone).deep; assertTrue(d[0] > 0.83f && OkLab.chroma(d[1], d[2]) > 0.02f) }
     }
 
-    @Test fun tabBlendsStayInTheCoolHalfAndTheCoreStaysVioletIndigoPeriwinkle() {
-        for (c in listOf(InkColors, PaperColors)) for (tone in tones(c)) {
-            val p = OrbPalette.fromTheme(c, tone)
-            // Cyan through violet to magenta: never into green, yellow or orange.
-            for (i in 0 until p.size) { val (_, a, b) = lab(p, i); val h = OkLab.hue(a, b); assertTrue("stop $i hue $h tone $tone", h in 180f..360f) }
-            // Violet, indigo and periwinkle carry the form's body colour on every tab.
-            for (i in listOf(0, 2, 4)) { val (_, a, b) = lab(p, i); val h = OkLab.hue(a, b); assertTrue("core stop $i hue $h tone $tone", h in 245f..335f) }
+    @Test fun aGradualChangeOfPageColourGivesAGradualChangeOfOrbColour() {
+        val c = InkColors
+        val from = FloatArray(3); val to = FloatArray(3)
+        OkLab.fromArgb(OrbPalette.screenGradient(c.bg.toArgb(), c.toneHome.toArgb(), c.accent.toArgb())[0], from)
+        OkLab.fromArgb(OrbPalette.screenGradient(c.bg.toArgb(), c.toneSources.toArgb(), c.accent.toArgb())[0], to)
+        var prev: OrbPalette? = null
+        for (k in 0..100) {
+            val t = k / 100f
+            val top = OkLab.toArgb(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t, FloatArray(3))
+            val p = OrbPalette.fromScreen(top, c.bg.toArgb(), c.accent.toArgb(), c.inkMuted.toArgb(), dark = true)
+            prev?.let { q -> for (i in p.stops.indices) assertTrue("stop value $i jumped at $t", abs(p.stops[i] - q.stops[i]) < 0.04f) }
+            prev = p
         }
-    }
-
-    @Test fun theStopsAreRichNotPastel() {
-        // The reference is saturated; at least three stops carry real chroma in each theme.
-        for (c in listOf(InkColors, PaperColors)) {
-            val p = OrbPalette.fromTheme(c)
-            assertTrue((0 until p.size).count { val (_, a, b) = lab(p, it); OkLab.chroma(a, b) > 0.15f } >= 3)
-        }
-    }
-
-    @Test fun aTabLeansThePaletteTowardItsHueByAboutAQuarter() {
-        val plain = OrbPalette.fromTheme(InkColors)
-        val teal = OrbPalette.fromTheme(InkColors, InkColors.toneSources)
-        val t = FloatArray(3); OkLab.fromArgb(InkColors.toneSources.toArgb(), t)
-        val toneHue = OkLab.hue(t[1], t[2])
-        fun dist(h: Float) = abs(((h - toneHue + 540f) % 360f) - 180f)
-        val (_, a0, b0) = lab(plain, 4); val (_, a1, b1) = lab(teal, 4)
-        val before = dist(OkLab.hue(a0, b0)); val after = dist(OkLab.hue(a1, b1))
-        assertTrue("periwinkle moves toward teal: $before -> $after", after < before && after > before * 0.5f)
-        assertFalse(plain == teal)
-        assertEquals(plain, OrbPalette.fromTheme(InkColors))
     }
 }
 
@@ -232,5 +239,65 @@ class OrbGeometryTest {
             val a = at(base); val b = at(base + p)
             assertTrue("repeats after $p ms", a.indices.maxOf { abs(a[it] - b[it]) } > 0.02f)
         }
+    }
+}
+
+class OrbFrameTest {
+    private fun circ(a: Float, b: Float, period: Float): Float { val d = abs(a - b) % period; return minOf(d, period - d) }
+
+    /**
+     * Ten minutes at 120 Hz, changing mood every 7 s and page every 11 s: no output may move more than a small amount between
+     * two consecutive frames. A wrap, a reset, a stepped target or an unsmoothed palette change would show here as a jump.
+     */
+    @Test fun everyOutputMovesSmoothlyAt120HzForTenMinutesThroughMoodAndPageChanges() {
+        val f = OrbFrame()
+        val pages = listOf(InkColors.toneHome, InkColors.toneTxn, InkColors.toneInvest, InkColors.toneSources).map { OrbPalette.fromTheme(InkColors, it) }
+        val dt = 1000.0 / 120.0
+        var t = 0.0; var mood = OrbMood.Idle; var page = pages[0]
+        f.advance(dt, mood, page, 1f, 1f, { 0.5f }, false)
+        var lobes = f.lobes.copyOf(); var pal = f.pal.copyOf()
+        var turn = f.colourTurn; var stripe = f.stripePhase; var sx = f.sx; var sy = f.sy; var bright = f.bright; var sat = f.sat
+        val worst = FloatArray(8)
+        while (t < 600_000.0) {
+            t += dt
+            mood = OrbMood.entries[((t / 7_000.0).toInt()) % OrbMood.entries.size]
+            page = pages[((t / 11_000.0).toInt()) % pages.size]
+            f.advance(dt, mood, page, 1f, 1f, { (0.5 + 0.5 * kotlin.math.sin(t / 300.0)).toFloat() }, false)
+            for (i in lobes.indices) worst[0] = maxOf(worst[0], abs(f.lobes[i] - lobes[i]))
+            for (i in pal.indices) worst[1] = maxOf(worst[1], abs(f.pal[i] - pal[i]))
+            worst[2] = maxOf(worst[2], circ(f.colourTurn, turn, 1f))
+            worst[3] = maxOf(worst[3], circ(f.stripePhase, stripe, TAU.toFloat()))
+            worst[4] = maxOf(worst[4], abs(f.sx - sx), abs(f.sy - sy))
+            worst[5] = maxOf(worst[5], abs(f.bright - bright))
+            worst[6] = maxOf(worst[6], abs(f.sat - sat))
+            lobes = f.lobes.copyOf(); pal = f.pal.copyOf(); turn = f.colourTurn; stripe = f.stripePhase; sx = f.sx; sy = f.sy; bright = f.bright; sat = f.sat
+        }
+        // The palette's bound is the largest: it crosses a whole page change in the pages' own 220 ms, so it moves as fast as the
+        // page glow does, but on the eased curve, never in a step (a step would be the whole distance, ~0.3, in one frame).
+        val limits = floatArrayOf(0.01f, 0.06f, 0.003f, 0.05f, 0.012f, 0.02f, 0.02f)
+        val names = listOf("lobes", "palette", "colour turn", "stripe phase", "squash", "brightness", "saturation")
+        for (i in names.indices) assertTrue("${names[i]} moved ${worst[i]} in one 1/120 s frame", worst[i] < limits[i])
+    }
+
+    @Test fun thePaletteEasesWithThePagesCrossFadeNeverStepping() {
+        val f = OrbFrame()
+        val a = OrbPalette.fromTheme(InkColors, InkColors.toneHome); val b = OrbPalette.fromTheme(InkColors, InkColors.toneSources)
+        f.advance(16.0, OrbMood.Idle, a, 1f, 1f, { 0f }, false)
+        val start = f.pal.copyOf()
+        f.advance(1.0, OrbMood.Idle, b, 1f, 1f, { 0f }, false)
+        // One millisecond in, it has barely begun; at the pages' 220 ms it has arrived.
+        for (i in start.indices) assertTrue(abs(f.pal[i] - start[i]) < 0.01f)
+        repeat(30) { f.advance(8.0, OrbMood.Idle, b, 1f, 1f, { 0f }, false) }
+        for (i in 0 until OrbPalette.STOPS * 3) assertEquals(b.stops[i], f.pal[i], 1e-4f)
+    }
+
+    @Test fun stillDrawsTheTargetAtOnceAndMovesNothing() {
+        val f = OrbFrame()
+        val a = OrbPalette.fromTheme(InkColors, InkColors.toneHome)
+        f.advance(0.0, OrbMood.Idle, a, 1f, 1f, { 0f }, true)
+        val lobes = f.lobes.copyOf()
+        f.advance(0.0, OrbMood.Pressed, a, 1f, 1f, { 0f }, true)
+        assertTrue(lobes.contentEquals(f.lobes))
+        assertTrue(f.bright < 0.7f)
     }
 }
