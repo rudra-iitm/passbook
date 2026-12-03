@@ -71,9 +71,65 @@ object AskEntry {
     }
 }
 
-/** The one quiet line on Ask's opening page about where questions are read, true to the switches as they are. */
+/** The one quiet line on Ask's opening page about where questions are read, true to the switches as they are; and what is never sent. */
 object AskPrivacy {
-    fun line(cloudOn: Boolean, onDevice: Boolean): String = when {
+    /** The longest any one text may be when it leaves the phone: a name, a title or a note fits; a pasted email or statement does not. */
+    const val MAX_TEXT = 160
+    const val REMOVED = "[removed]"
+
+    private val apiKey = Regex("AIza[0-9A-Za-z_\\-]{20,}")
+    private val oauth = Regex("ya29\\.[0-9A-Za-z_\\-.]+|(?i)bearer\\s+[0-9A-Za-z_\\-.=]{12,}|1//[0-9A-Za-z_\\-]{20,}")
+    /** Nine or more digits in a run, allowing spaces or dashes between groups: an account, card, phone or reference number. */
+    private val longNumber = Regex("(?<![0-9])[0-9](?:[ \\-]?[0-9]){8,}(?![0-9])")
+
+    /**
+     * Makes one text safe to send to Gemini in full-context mode: every long number is cut to its last four digits ("••3141"), anything
+     * shaped like an API key or a Google sign-in token is removed, each of [secrets] (the Gemini key, statement passwords) is removed
+     * wherever it appears, and the text is cut to [MAX_TEXT] characters, so no statement text or email body can ride along in a field.
+     * Pure; applied to every request at the one place it is sent ([AskAgent]).
+     */
+    fun redact(text: String, secrets: Collection<String> = emptyList()): String {
+        val t = redactLong(text, secrets)
+        return if (t.length > MAX_TEXT) t.take(MAX_TEXT - 1) + "…" else t
+    }
+
+    /** [redact] applied to every text in [json], keys kept as they are; numbers and flags are left alone. Returns a new object. */
+    fun redact(json: org.json.JSONObject, secrets: Collection<String> = emptyList(), long: Set<String> = LONG): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        // Gemini's own opaque token for its reasoning is handed back exactly as it came; it holds nothing of the owner's.
+        for (k in json.keys()) out.put(k, if (k in OPAQUE) json.opt(k) else redactValue(json.opt(k), secrets, k in long, long))
+        return out
+    }
+
+    private val OPAQUE = setOf("thoughtSignature", "thought_signature")
+
+    fun redact(json: org.json.JSONArray, secrets: Collection<String> = emptyList(), long: Set<String> = LONG): org.json.JSONArray =
+        org.json.JSONArray().also { a -> for (i in 0 until json.length()) a.put(redactValue(json.opt(i), secrets, false, long)) }
+
+    /**
+     * Fields whose text is the conversation itself (the owner's question, the model's own words, the instructions): numbers and keys are
+     * still cut from them, but not their length.
+     */
+    val LONG = setOf("text", "said", "counted", "how", "needs_choice", "note", "coverage", "detail", "not_found")
+
+    private fun redactValue(v: Any?, secrets: Collection<String>, longOk: Boolean, long: Set<String>): Any? = when (v) {
+        is String -> if (longOk) redactLong(v, secrets) else redact(v, secrets)
+        is org.json.JSONObject -> redact(v, secrets, long)
+        is org.json.JSONArray -> redact(v, secrets, long)
+        else -> v
+    }
+
+    /** As [redact], without the cut to [MAX_TEXT]. */
+    fun redactLong(text: String, secrets: Collection<String> = emptyList()): String {
+        var t = text
+        for (s in secrets) if (s.length >= 4) t = t.replace(s, REMOVED)
+        t = apiKey.replace(t, REMOVED)
+        t = oauth.replace(t, REMOVED)
+        return longNumber.replace(t) { m -> "••" + m.value.filter(Char::isDigit).takeLast(4) }
+    }
+
+    fun line(cloudOn: Boolean, onDevice: Boolean, fullContext: Boolean = false): String = when {
+        fullContext -> "Full context is on: your question and the parts of your records needed to answer it go to Google's Gemini with your key. Figures are worked out on this phone."
         cloudOn -> "Figures are always worked out on this phone. A question it can't read may go to a cloud model, words only."
         onDevice -> "Read and worked out on this phone, by fixed rules or the on-device model. Nothing leaves it."
         else -> "Read and worked out on this phone, from your own records. Nothing leaves it."

@@ -13,6 +13,8 @@ enum class Source(val footer: String) {
     Rules("Understood on this phone"),
     Nano("Understood by on-device Gemini"),
     Cloud("Understood by Gemini cloud — only your question was sent"),
+    /** Full context: Gemini answered with the parts of the records it asked for; every figure was worked out and checked on this phone. */
+    Agent("Answered by Gemini with full context — figures worked out on this phone"),
 }
 
 /**

@@ -471,6 +471,7 @@ private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: 
                     }
                 }
                 is Outcome.Answered -> {}
+                is Outcome.Composed -> Reveal(shown > 0, reduced) { ComposedText(outcome, act) }
             }
             blocks.forEachIndexed { i, b ->
                 Reveal(shown > i + (if (outcome is Outcome.Advice) 1 else 0), reduced) { AnswerBlock(b, rows, act, first) }
@@ -481,6 +482,26 @@ private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: 
             if (outcome !is Outcome.Clarify) Reveal(shown > blocks.size, reduced) {
                 val callouts = blocks.filterIsInstance<Block.Callout>().map { it.text }
                 ActionRow(t, copyText = AnswerText.of(t.question, outcome, t.source, callouts), again = again, share = share)
+            }
+        }
+    }
+}
+
+/** A full-context answer's words: Gemini's, checked; a quiet note when they were replaced by the app's own; a question back's choices. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ComposedText(o: Outcome.Composed, act: AskActions) {
+    val c = LocalPb.current
+    Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        T(o.text, PbType.lead, c.ink)
+        o.note?.let { T(it, PbType.caption, c.inkMuted) }
+        o.clarify?.let { q ->
+            val ctx = LocalContext.current
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                q.choices.forEach { ch -> IconChip(ch.label, Glyph.Chevron, outlined = false, trailingGlyph = true) {
+                    ch.samePerson?.let { app.passbook.ask.PayeeAliases.add(ctx, it) }
+                    act.run(ch.label, ch.query)
+                } }
             }
         }
     }
