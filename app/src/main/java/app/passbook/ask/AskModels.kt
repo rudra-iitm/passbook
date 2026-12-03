@@ -62,6 +62,11 @@ object AskSettings {
         fullContext.value = on; fullContextAt.value = if (on) now else null
     }
 
+    /** Debug builds only ([askDebugModel]): full context answered by a scripted stand-in on the phone, with no key and nothing sent. Never saved. */
+    val debugModel = MutableStateFlow(false)
+    /** The scripted stand-in, when this build has one. */
+    val debugStandIn: AgentModel? get() = askDebugModel
+
     /** Whether a question may go to Gemini with context now: the owner agreed and a key is saved. Pure. */
     fun fullContextReady(consented: Boolean, hasKey: Boolean): Boolean = consented && hasKey
 }

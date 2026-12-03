@@ -44,7 +44,9 @@ object AskPipeline {
         /** The clarifying question still open, if the last turn asked one: a typed reply belongs to it first. */
         pending: Outcome.Clarify? = null,
         /** Told the payee keys a reply said are one person, to remember ([PayeeAliases]). */
-        samePerson: (Set<String>) -> Unit = { PayeeAliases.add(null, it) }): Flow<AskEvent> = flow {
+        samePerson: (Set<String>) -> Unit = { PayeeAliases.add(null, it) },
+        /** A refusal may offer to turn on full context ([AskFlow.FULL_CONTEXT]); the page offers it once a session. */
+        offerFullContext: Boolean = false): Flow<AskEvent> = flow {
         if (pending != null) {
             // Matched here, against the question's own choices; never sent to a model as a fresh question.
             when (val reply = ClarifyReply.of(text, pending) { Rules.parse(it, today, known) is Rules.Understood }) {
@@ -76,7 +78,7 @@ object AskPipeline {
             match(r.query, ledger)?.let { emit(AskEvent.Stage(Step(StepKind.Match, MATCH, it, live = false))) }
             emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), null, live = true)))
         }
-        val outcome = AskFlow.outcome(r, ledger, previous)
+        val outcome = AskFlow.outcome(r, ledger, previous, offerFullContext)
         if (r is Interpreter.Read) emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), "With the same rules as every page", live = false)))
         val answer = (outcome as? Outcome.Answered)?.answer ?: (outcome as? Outcome.Advice)?.facts
         check(answer)?.let { emit(AskEvent.Stage(Step(StepKind.Check, CHECK, it, live = false))) }

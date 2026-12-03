@@ -23,7 +23,9 @@ object Rules {
     /** Names on the phone the patterns may recognise without a preposition: account names and digits, tag names, routines. Never sent anywhere. */
     data class Known(val accountWords: Set<String> = emptySet(), val tags: List<String> = emptyList(), val payeeWords: Set<String> = emptySet(), val routines: List<String> = emptyList(), val titles: List<String> = emptyList(),
         /** The owner's own category and subcategory names ([app.passbook.data.Categories]): read here, on the phone, and never sent to a model. */
-        val categories: List<String> = emptyList()) {
+        val categories: List<String> = emptyList(),
+        /** The shape of the records, with no name or amount in it: what the on-device model may be told ([Prompt]). */
+        val hints: Hints = Hints()) {
         companion object {
             private val generic = setOf("bank", "card", "cards", "savings", "salary", "account", "credit", "debit", "current", "wallet", "the", "and")
             /** The names on this phone the parser may know without a preposition. Used on the phone only. */
@@ -38,7 +40,31 @@ object Rules {
                     routines = ledger.routines.keys.toList(),
                     titles = ledger.titles.values.distinctBy { it.lowercase() },
                     categories = ledger.categories.own.map { it.name }.distinctBy { it.lowercase() },
+                    hints = Hints.of(ledger),
                 )
+            }
+        }
+    }
+
+    /**
+     * What a model reading a question in private mode may know about the records without learning anything in them: which days they
+     * cover, how many accounts of each kind, and for each of the owner's names (which it only ever sees as a placeholder) how many
+     * payments carry it. Never a name, an amount or an account number.
+     */
+    data class Hints(val firstDay: java.time.LocalDate? = null, val lastDay: java.time.LocalDate? = null, val accountKinds: Map<String, Int> = emptyMap(),
+        /** Payments per tag, title, routine or own category, by its name in lower case. */
+        val counts: Map<String, Int> = emptyMap()) {
+        val empty: Boolean get() = firstDay == null && accountKinds.isEmpty()
+        companion object {
+            fun of(ledger: Ledger): Hints {
+                val ids = ledger.rows.map { it.id }.toSet()
+                val counts = HashMap<String, Int>()
+                ledger.tags.filterKeys { it in ids }.values.flatten().forEach { counts.merge(it.lowercase(), 1, Int::plus) }
+                ledger.titles.filterKeys { it in ids }.values.forEach { counts.merge(it.lowercase(), 1, Int::plus) }
+                ledger.routines.forEach { (n, s) -> counts[n.lowercase()] = s.count { it in ids } }
+                ledger.categories.own.forEach { c -> counts[c.name.lowercase()] = ledger.rows.count { ledger.inCategory(it, c.name) } }
+                return Hints(ledger.firstDay, ledger.rows.maxOfOrNull { it.postedAt }?.let { java.time.Instant.ofEpochMilli(it).atZone(ledger.zone).toLocalDate() },
+                    ledger.accounts.groupingBy { it.kind }.eachCount(), counts)
             }
         }
     }
@@ -47,6 +73,7 @@ object Rules {
 
     private val hinglish = listOf(
         "kitna kharcha hua" to "how much spent", "kitna kharch hua" to "how much spent", "kitna kharch kiya" to "how much spent", "kitna kharcha kiya" to "how much spent",
+        "kitna gaya" to "how much spent", "kitne gaye" to "how much spent", "kitna laga" to "how much spent", "kitna diya" to "how much paid", "kitne diye" to "how much paid",
         "kitna kharch" to "how much spent", "kitna kharcha" to "how much spent", "kitna" to "how much", "kitne" to "how many",
         "kharcha" to "spent", "kharch" to "spent", "kharche" to "spent",
         "pichle mahine" to "last month", "pichhle mahine" to "last month", "is mahine" to "this month", "iss mahine" to "this month",
@@ -58,7 +85,9 @@ object Rules {
     private val phrases = listOf(
         "family and friends" to "family_and_friends", "fees and charges" to "fees_and_charges", "eating out" to "eating_out",
         "own transfers" to "own_transfer", "own transfer" to "own_transfer", "card payments" to "card_payment", "card payment" to "card_payment",
-        "cash withdrawals" to "cash_withdrawal", "cash withdrawal" to "cash_withdrawal", "other income" to "other_income", "net worth" to "net_worth",
+        "cash withdrawals" to "cash_withdrawal", "cash withdrawal" to "cash_withdrawal", "cash did i withdraw" to "cash_withdrawal", "cash i withdrew" to "cash_withdrawal",
+        "withdrew cash" to "cash_withdrawal", "withdraw cash" to "cash_withdrawal", "cash withdrawn" to "cash_withdrawal", "atm withdrawals" to "cash_withdrawal", "atm withdrawal" to "cash_withdrawal",
+        "where did my money go" to "where did i spend", "where has my money gone" to "where did i spend", "where does my money go" to "where did i spend", "where did all my money go" to "where did i spend", "other income" to "other_income", "net worth" to "net_worth",
         "networth" to "net_worth", "cash flow" to "cash_flow", "money back" to "refunds", "credit cards" to "cards", "credit card" to "card",
         "mutual funds" to "funds", "mutual fund" to "fund", "dining out" to "eating_out", "eat out" to "eating_out", "ate out" to "eating_out",
     )
@@ -403,7 +432,7 @@ object Rules {
         var by: GroupBy? = null; var rank: Rank? = null; var per: Per? = null; var which: Which? = null
         val income = has("\\b(earn|earned|earnings|income|received|receive|credited|salary|salaries|came in|come in|money in|inflow|got paid|get paid|getting paid)\\b")
         val gotPaid = has("\\b(got|get|getting) paid\\b")
-        val spendWord = has("\\b(spend|spent|spending|spends|expenses?|expenditure|paid|pay|payments?|bought|buy|cost|outflow|money out|debits?)\\b")
+        val spendWord = has("\\b(spend|spent|spending|spends|expenses?|expenditure|paid|pay|payments?|bought|buy|cost|outflow|money out|debits?|sent|send|transferred|gave)\\b")
         val invested = has("\\b(invest|invested|investing|sips?|investments)\\b")
         val refunds = has("\\b(refunds?|refunded)\\b")
         val net = has("\\b(saved|save|savings|net|cash_flow|surplus)\\b")
@@ -416,9 +445,12 @@ object Rules {
                 { intent = Intent.Holdings; holdings = if (has("\\b(gains?|returns?|profit)\\b")) HoldingsShow.Gain else if (has("\\b(by fund|each fund|per fund|which funds)\\b")) HoldingsShow.ByFund else HoldingsShow.Value }
             has("\\b(needs? (?:a )?(?:category|review|attention|sorting|look)|uncategori[sz]ed|without (?:a )?category|to review|to sort|need categori[sz]ing)\\b") && !has("\\b(spend|spent|how much)\\b") -> intent = Intent.Review
             has("\\bstatements?\\b") && has("\\b(add up|adds up|missing|cover|covered|coverage|gaps?)\\b") || has("\\bmissing statements?\\b") -> intent = Intent.Coverage
-            has("\\b(recurring|regular (?:payments?|income|money|bills|expenses)|repeat(?:ing)? payments|what subscriptions|subscriptions do i have|standing instructions|autopays)\\b") -> { intent = Intent.Recurring; flow = if (income) Flow.In else Flow.Out }
+            has("\\b(recurring|regular (?:payments?|income|money|bills|expenses)|repeat(?:ing)? payments|what subscriptions|subscriptions do i have|standing instructions|autopays)\\b") ||
+                (has("\\b(?:what|which) (?:are )?(?:all )?my subscriptions\\b|^ ?(?:list |show )?(?:all )?(?:of )?my subscriptions ?$") && !has("\\b(how much|spent|spend|total)\\b")) -> { intent = Intent.Recurring; flow = if (income) Flow.In else Flow.Out }
             has("\\b(when (?:did|was|do) i (?:last |first )?(?:pay|paid|spend|spent|buy|bought|get|receive|go|order)|last time i|first time i|when was (?:my |the )?(?:last|first) (?:payment|time)|(?:last|first) (?:payment|paid) to)") -> { intent = Intent.When; which = if (has("\\bfirst\\b")) Which.First else Which.Last }
             has("\\b(compare|compared|comparison|vs|versus)\\b") -> intent = Intent.Compare
+            // "Did I spend more this month than last month": two periods set against each other.
+            x.periods.size == 2 && has("\\b(more|less|higher|lower)\\s+than\\b") -> intent = Intent.Compare
             has("\\b(average|avg|on average|daily|per day|a day|per week|weekly|a week|per month|a month)\\b") && !has("\\b(trend|by month|month by month|each month|every month|monthly)\\b") -> {
                 intent = Intent.Average; per = if (has("\\b(week|weekly)\\b")) Per.Week else if (has("\\b(month|monthly)\\b")) Per.Month else Per.Day }
             has("\\b(trend|month by month|by month|each month|every month|monthly|month-wise|month wise|over time|over the months)\\b") -> intent = Intent.Trend
@@ -435,6 +467,8 @@ object Rules {
             has("\\b(how much|total|sum|amount)\\b") || spendWord || income || invested || refunds || net -> intent = Intent.Total
             // A routine named with a period and nothing else ("office travel last month") asks what it came to.
             x.routine != null -> intent = Intent.Total
+            // So is one of the owner's tags named alone ("office travel", "hill trip last month").
+            x.known.tags.any { t -> s0.trim() == t.lowercase().trim() } -> intent = Intent.Total
         }
         // "With Ravi", asked about no particular way, is money both ways with Ravi.
         if (!x.exchange && x.payees.size == 1 && has("\\bwith $MARK") && !spendWord && !income && !invested && !refunds && !net && intent in setOf(null, Intent.Total, Intent.List)) x.exchange = true
@@ -452,6 +486,8 @@ object Rules {
         if (intent == Intent.Recurring) x.drop("\\b(recurring|regular|repeat(?:ing)?|subscriptions|standing instructions|autopays|income)\\b")
         if (intent == Intent.When) x.drop("\\b(when|last time|first time|last|first|did|was|i|go|order|buy|bought|get|receive)\\b")
         x.drop("\\b(compare|compared|comparison|vs|versus|with|against)\\b")
+        if (intent == Intent.Compare) x.drop("\\b(more|less|higher|lower)\\s+than\\b")
+        x.drop("\\b(sent|send|transferred|gave)\\b")
         x.drop("\\b(average|avg|on average|daily|per day|a day|per week|weekly|a week|per month|a month)\\b")
         x.drop("\\b(trend|month by month|by month|each month|every month|monthly|month-wise|month wise|over time|over the months)\\b")
         x.drop("\\b(top|most often|most times|how often|frequently|most frequent|most|highest|by number|by count|by amount|by total|categories|category-wise|category|payees|payee|merchants|shops|tags|tag|whom|where)\\b")

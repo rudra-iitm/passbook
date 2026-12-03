@@ -118,7 +118,7 @@ object ContextPack {
                 .also { j -> if (lim.holdings > 0) j.put("largest", JSONArray().also { a -> h.sortedByDescending { it.valueMinor ?: 0L }.take(lim.holdings).forEach { x -> a.put(JSONObject().put("name", x.name).put("value", x.valueMinor?.let(::rupees) ?: JSONObject.NULL)) } }) })
         }
         ledger.netWorth?.let { n -> o.put("net_worth", JSONObject().put("bank", rupees(n.bankMinor)).put("invested", rupees(n.investedMinor)).put("cards_owed", rupees(n.owedMinor))
-            .put("total", rupees(n.bankMinor + n.investedMinor - n.owedMinor + n.cardCreditMinor)).put("accounts_without_balance", n.unknown)) }
+            .put("total", rupees(n.totalMinor)).put("accounts_without_balance", n.unknown)) }
 
         // The last three months as Home and the breakdown count them: worked out by the executor, so they equal the screens.
         o.put("months", JSONArray().also { a ->

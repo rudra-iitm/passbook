@@ -92,7 +92,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                         Place.AskCloud -> {
                             Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
                                 LineIcon(p.glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
-                                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { AskCloudRow(askCloudOn, hasKey) { app.passbook.ask.AskSettings.set(context, it) } }
+                                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { AskCloudRow(askCloudOn, hasKey, openKey = openSources) { app.passbook.ask.AskSettings.set(context, it) } }
                             }
                             if (!last) Rule(Modifier.padding(start = 52.dp))
                         }
