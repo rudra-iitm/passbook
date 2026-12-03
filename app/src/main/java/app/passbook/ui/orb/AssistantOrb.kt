@@ -1,0 +1,91 @@
+package app.passbook.ui.orb
+
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import app.passbook.ui.LocalPb
+import app.passbook.ui.reducedMotion
+
+/**
+ * The assistant's orb: a small living sphere of translucent mesh and flowing colour that shows what the assistant is doing
+ * ([state]). It has no container of its own; it draws on a transparent ground inside [size].
+ *
+ * Every change is continuous: a new [state], [palette], [intensity] or [speed] only moves targets, and the orb travels there on
+ * springs. The frame clock is read only while drawing, so a running orb redraws without recomposing anything. It stops its frame
+ * loop when it leaves the screen, when the screen is not resumed, and when [paused]; with animations removed in the system's
+ * settings it draws one still frame and shows its state by colour and brightness alone.
+ *
+ * @param level For [OrbMood.Listening]: the input level, 0..1, read once per frame.
+ * @param contentDescription What TalkBack reads; without one the orb is decorative (the usual case inside a labelled button).
+ */
+@Composable
+fun AssistantOrb(
+    state: OrbMood,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    palette: OrbPalette = rememberOrbPalette(),
+    intensity: Float = 1f,
+    speed: Float = 1f,
+    level: () -> Float = { 0f },
+    paused: Boolean = false,
+    contentDescription: String? = null,
+) = StyledOrb(state, modifier, size, palette, intensity, speed, level, paused, contentDescription, OrbStyle.Default)
+
+/** The orb's palette for the current theme, leaning toward [tone] (a tab's tone) when one is given. */
+@Composable
+fun rememberOrbPalette(tone: Color? = null): OrbPalette {
+    val c = LocalPb.current
+    return remember(c, tone) { OrbPalette.fromTheme(c, tone) }
+}
+
+@Composable
+internal fun StyledOrb(
+    state: OrbMood, modifier: Modifier, size: Dp, palette: OrbPalette, intensity: Float, speed: Float, level: () -> Float,
+    paused: Boolean, contentDescription: String?, style: OrbStyle,
+) {
+    val engine = remember(style) { OrbEngine(style) }
+    val still = reducedMotion()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val running = OrbMotion.shouldAnimate(lifecycle.isAtLeast(Lifecycle.State.RESUMED), paused, still)
+    val frame = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(running, engine) {
+        if (!running) return@LaunchedEffect
+        engine.resetClock()
+        while (true) withFrameNanos { frame.longValue = it }
+    }
+    // Read in the draw phase only: a change redraws the orb, it never recomposes it or its parent.
+    val mood = rememberUpdatedState(state)
+    val pal = rememberUpdatedState(palette)
+    val inten = rememberUpdatedState(intensity)
+    val spd = rememberUpdatedState(speed)
+    val lvl = rememberUpdatedState(level)
+    val described = if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription; role = Role.Image } else Modifier
+    Spacer(
+        modifier.size(size).then(described).drawBehind {
+            val now = frame.longValue
+            drawIntoCanvas {
+                engine.render(it.nativeCanvas, this.size.width, this.size.height, density, pal.value, mood.value, inten.value, spd.value, lvl.value(), now, still)
+            }
+        },
+    )
+}
