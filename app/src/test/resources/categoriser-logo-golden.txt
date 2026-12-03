@@ -1,0 +1,568 @@
+Ola|out|null|Transport|merchant|false
+Ola|out|People|Transport|merchant|false
+Ola|out|Shopping|Transport|merchant|false
+Ola|out|Transport|Transport|merchant|false
+Ola|in|null|null|null|true
+Ola|in|People|null|null|true
+Ola|in|Shopping|null|null|true
+Ola|in|Transport|null|null|true
+OLA|out|null|Transport|merchant|false
+OLA|out|People|Transport|merchant|false
+OLA|out|Shopping|Transport|merchant|false
+OLA|out|Transport|Transport|merchant|false
+OLA|in|null|null|null|true
+OLA|in|People|null|null|true
+OLA|in|Shopping|null|null|true
+OLA|in|Transport|null|null|true
+Ola Cabs|out|null|Transport|merchant|false
+Ola Cabs|out|People|Transport|merchant|false
+Ola Cabs|out|Shopping|Transport|merchant|false
+Ola Cabs|out|Transport|Transport|merchant|false
+Ola Cabs|in|null|null|null|true
+Ola Cabs|in|People|null|null|true
+Ola Cabs|in|Shopping|null|null|true
+Ola Cabs|in|Transport|null|null|true
+OLACABS|out|null|null|null|true
+OLACABS|out|People|People|cloud|false
+OLACABS|out|Shopping|Shopping|cloud|false
+OLACABS|out|Transport|Transport|cloud|false
+OLACABS|in|null|null|null|true
+OLACABS|in|People|null|null|true
+OLACABS|in|Shopping|null|null|true
+OLACABS|in|Transport|null|null|true
+Ola Fernandes|out|null|null|null|true
+Ola Fernandes|out|People|People|cloud|false
+Ola Fernandes|out|Shopping|Shopping|cloud|false
+Ola Fernandes|out|Transport|Transport|cloud|false
+Ola Fernandes|in|null|null|null|true
+Ola Fernandes|in|People|null|null|true
+Ola Fernandes|in|Shopping|null|null|true
+Ola Fernandes|in|Transport|null|null|true
+ANI Technologies Pvt Ltd|out|null|Transport|merchant|false
+ANI Technologies Pvt Ltd|out|People|Transport|merchant|false
+ANI Technologies Pvt Ltd|out|Shopping|Transport|merchant|false
+ANI Technologies Pvt Ltd|out|Transport|Transport|merchant|false
+ANI Technologies Pvt Ltd|in|null|null|null|true
+ANI Technologies Pvt Ltd|in|People|null|null|true
+ANI Technologies Pvt Ltd|in|Shopping|null|null|true
+ANI Technologies Pvt Ltd|in|Transport|null|null|true
+Ola Money|out|null|Transport|merchant|false
+Ola Money|out|People|Transport|merchant|false
+Ola Money|out|Shopping|Transport|merchant|false
+Ola Money|out|Transport|Transport|merchant|false
+Ola Money|in|null|null|null|true
+Ola Money|in|People|null|null|true
+Ola Money|in|Shopping|null|null|true
+Ola Money|in|Transport|null|null|true
+Ola Electric|out|null|Transport|merchant|false
+Ola Electric|out|People|Transport|merchant|false
+Ola Electric|out|Shopping|Transport|merchant|false
+Ola Electric|out|Transport|Transport|merchant|false
+Ola Electric|in|null|null|null|true
+Ola Electric|in|People|null|null|true
+Ola Electric|in|Shopping|null|null|true
+Ola Electric|in|Transport|null|null|true
+Ola Auto|out|null|null|null|true
+Ola Auto|out|People|People|cloud|false
+Ola Auto|out|Shopping|Shopping|cloud|false
+Ola Auto|out|Transport|Transport|cloud|false
+Ola Auto|in|null|null|null|true
+Ola Auto|in|People|null|null|true
+Ola Auto|in|Shopping|null|null|true
+Ola Auto|in|Transport|null|null|true
+BluSmart|out|null|Transport|merchant|false
+BluSmart|out|People|Transport|merchant|false
+BluSmart|out|Shopping|Transport|merchant|false
+BluSmart|out|Transport|Transport|merchant|false
+BluSmart|in|null|null|null|true
+BluSmart|in|People|null|null|true
+BluSmart|in|Shopping|null|null|true
+BluSmart|in|Transport|null|null|true
+BLUSMART MOBILITY|out|null|Transport|merchant|false
+BLUSMART MOBILITY|out|People|Transport|merchant|false
+BLUSMART MOBILITY|out|Shopping|Transport|merchant|false
+BLUSMART MOBILITY|out|Transport|Transport|merchant|false
+BLUSMART MOBILITY|in|null|null|null|true
+BLUSMART MOBILITY|in|People|null|null|true
+BLUSMART MOBILITY|in|Shopping|null|null|true
+BLUSMART MOBILITY|in|Transport|null|null|true
+Blu Smart|out|null|null|null|true
+Blu Smart|out|People|People|cloud|false
+Blu Smart|out|Shopping|Shopping|cloud|false
+Blu Smart|out|Transport|Transport|cloud|false
+Blu Smart|in|null|null|null|true
+Blu Smart|in|People|null|null|true
+Blu Smart|in|Shopping|null|null|true
+Blu Smart|in|Transport|null|null|true
+BigBasket|out|null|Groceries|merchant|false
+BigBasket|out|People|Groceries|merchant|false
+BigBasket|out|Shopping|Groceries|merchant|false
+BigBasket|out|Transport|Groceries|merchant|false
+BigBasket|in|null|null|null|true
+BigBasket|in|People|null|null|true
+BigBasket|in|Shopping|null|null|true
+BigBasket|in|Transport|null|null|true
+BIG BASKET|out|null|Groceries|merchant|false
+BIG BASKET|out|People|Groceries|merchant|false
+BIG BASKET|out|Shopping|Groceries|merchant|false
+BIG BASKET|out|Transport|Groceries|merchant|false
+BIG BASKET|in|null|null|null|true
+BIG BASKET|in|People|null|null|true
+BIG BASKET|in|Shopping|null|null|true
+BIG BASKET|in|Transport|null|null|true
+Supermarket Grocery Supplies|out|null|Groceries|name|false
+Supermarket Grocery Supplies|out|People|Groceries|name|false
+Supermarket Grocery Supplies|out|Shopping|Shopping|cloud|false
+Supermarket Grocery Supplies|out|Transport|Transport|cloud|false
+Supermarket Grocery Supplies|in|null|null|null|true
+Supermarket Grocery Supplies|in|People|null|null|true
+Supermarket Grocery Supplies|in|Shopping|null|null|true
+Supermarket Grocery Supplies|in|Transport|null|null|true
+bigbasket.com|out|null|Groceries|merchant|false
+bigbasket.com|out|People|Groceries|merchant|false
+bigbasket.com|out|Shopping|Groceries|merchant|false
+bigbasket.com|out|Transport|Groceries|merchant|false
+bigbasket.com|in|null|null|null|true
+bigbasket.com|in|People|null|null|true
+bigbasket.com|in|Shopping|null|null|true
+bigbasket.com|in|Transport|null|null|true
+BIGBASKE|out|null|null|null|true
+BIGBASKE|out|People|People|cloud|false
+BIGBASKE|out|Shopping|Shopping|cloud|false
+BIGBASKE|out|Transport|Transport|cloud|false
+BIGBASKE|in|null|null|null|true
+BIGBASKE|in|People|null|null|true
+BIGBASKE|in|Shopping|null|null|true
+BIGBASKE|in|Transport|null|null|true
+Dunzo|out|null|Groceries|merchant|false
+Dunzo|out|People|Groceries|merchant|false
+Dunzo|out|Shopping|Groceries|merchant|false
+Dunzo|out|Transport|Groceries|merchant|false
+Dunzo|in|null|null|null|true
+Dunzo|in|People|null|null|true
+Dunzo|in|Shopping|null|null|true
+Dunzo|in|Transport|null|null|true
+DUNZO DAILY|out|null|Groceries|merchant|false
+DUNZO DAILY|out|People|Groceries|merchant|false
+DUNZO DAILY|out|Shopping|Groceries|merchant|false
+DUNZO DAILY|out|Transport|Groceries|merchant|false
+DUNZO DAILY|in|null|null|null|true
+DUNZO DAILY|in|People|null|null|true
+DUNZO DAILY|in|Shopping|null|null|true
+DUNZO DAILY|in|Transport|null|null|true
+IRCTC|out|null|Travel|merchant|false
+IRCTC|out|People|Travel|merchant|false
+IRCTC|out|Shopping|Travel|merchant|false
+IRCTC|out|Transport|Travel|merchant|false
+IRCTC|in|null|null|null|true
+IRCTC|in|People|null|null|true
+IRCTC|in|Shopping|null|null|true
+IRCTC|in|Transport|null|null|true
+IRCTC WEB|out|null|Travel|merchant|false
+IRCTC WEB|out|People|Travel|merchant|false
+IRCTC WEB|out|Shopping|Travel|merchant|false
+IRCTC WEB|out|Transport|Travel|merchant|false
+IRCTC WEB|in|null|null|null|true
+IRCTC WEB|in|People|null|null|true
+IRCTC WEB|in|Shopping|null|null|true
+IRCTC WEB|in|Transport|null|null|true
+IRCTC E TICKETING|out|null|Travel|merchant|false
+IRCTC E TICKETING|out|People|Travel|merchant|false
+IRCTC E TICKETING|out|Shopping|Travel|merchant|false
+IRCTC E TICKETING|out|Transport|Travel|merchant|false
+IRCTC E TICKETING|in|null|null|null|true
+IRCTC E TICKETING|in|People|null|null|true
+IRCTC E TICKETING|in|Shopping|null|null|true
+IRCTC E TICKETING|in|Transport|null|null|true
+BSES|out|null|Bills|merchant|false
+BSES|out|People|Bills|merchant|false
+BSES|out|Shopping|Bills|merchant|false
+BSES|out|Transport|Bills|merchant|false
+BSES|in|null|null|null|true
+BSES|in|People|null|null|true
+BSES|in|Shopping|null|null|true
+BSES|in|Transport|null|null|true
+BSES Rajdhani|out|null|null|null|true
+BSES Rajdhani|out|People|People|cloud|false
+BSES Rajdhani|out|Shopping|Shopping|cloud|false
+BSES Rajdhani|out|Transport|Transport|cloud|false
+BSES Rajdhani|in|null|null|null|true
+BSES Rajdhani|in|People|null|null|true
+BSES Rajdhani|in|Shopping|null|null|true
+BSES Rajdhani|in|Transport|null|null|true
+BSES YAMUNA POWER|out|null|null|null|true
+BSES YAMUNA POWER|out|People|People|cloud|false
+BSES YAMUNA POWER|out|Shopping|Shopping|cloud|false
+BSES YAMUNA POWER|out|Transport|Transport|cloud|false
+BSES YAMUNA POWER|in|null|null|null|true
+BSES YAMUNA POWER|in|People|null|null|true
+BSES YAMUNA POWER|in|Shopping|null|null|true
+BSES YAMUNA POWER|in|Transport|null|null|true
+Tata Power|out|null|Bills|merchant|false
+Tata Power|out|People|Bills|merchant|false
+Tata Power|out|Shopping|Bills|merchant|false
+Tata Power|out|Transport|Bills|merchant|false
+Tata Power|in|null|Refund|merchant|false
+Tata Power|in|People|Refund|merchant|false
+Tata Power|in|Shopping|Refund|merchant|false
+Tata Power|in|Transport|Refund|merchant|false
+TATA POWER DDL|out|null|Bills|merchant|false
+TATA POWER DDL|out|People|Bills|merchant|false
+TATA POWER DDL|out|Shopping|Bills|merchant|false
+TATA POWER DDL|out|Transport|Bills|merchant|false
+TATA POWER DDL|in|null|Refund|merchant|false
+TATA POWER DDL|in|People|Refund|merchant|false
+TATA POWER DDL|in|Shopping|Refund|merchant|false
+TATA POWER DDL|in|Transport|Refund|merchant|false
+Rapido|out|null|Transport|merchant|false
+Rapido|out|People|Transport|merchant|false
+Rapido|out|Shopping|Transport|merchant|false
+Rapido|out|Transport|Transport|merchant|false
+Rapido|in|null|Refund|merchant|false
+Rapido|in|People|Refund|merchant|false
+Rapido|in|Shopping|Refund|merchant|false
+Rapido|in|Transport|Refund|merchant|false
+RAPIDO BIKE|out|null|Transport|merchant|false
+RAPIDO BIKE|out|People|Transport|merchant|false
+RAPIDO BIKE|out|Shopping|Transport|merchant|false
+RAPIDO BIKE|out|Transport|Transport|merchant|false
+RAPIDO BIKE|in|null|Refund|merchant|false
+RAPIDO BIKE|in|People|Refund|merchant|false
+RAPIDO BIKE|in|Shopping|Refund|merchant|false
+RAPIDO BIKE|in|Transport|Refund|merchant|false
+Roppen Transportation|out|null|Transport|merchant|false
+Roppen Transportation|out|People|Transport|merchant|false
+Roppen Transportation|out|Shopping|Transport|merchant|false
+Roppen Transportation|out|Transport|Transport|merchant|false
+Roppen Transportation|in|null|Refund|merchant|false
+Roppen Transportation|in|People|Refund|merchant|false
+Roppen Transportation|in|Shopping|Refund|merchant|false
+Roppen Transportation|in|Transport|Refund|merchant|false
+Uber|out|null|Transport|merchant|false
+Uber|out|People|Transport|merchant|false
+Uber|out|Shopping|Transport|merchant|false
+Uber|out|Transport|Transport|merchant|false
+Uber|in|null|Refund|merchant|false
+Uber|in|People|Refund|merchant|false
+Uber|in|Shopping|Refund|merchant|false
+Uber|in|Transport|Refund|merchant|false
+Uber India Systems|out|null|Transport|merchant|false
+Uber India Systems|out|People|Transport|merchant|false
+Uber India Systems|out|Shopping|Transport|merchant|false
+Uber India Systems|out|Transport|Transport|merchant|false
+Uber India Systems|in|null|Refund|merchant|false
+Uber India Systems|in|People|Refund|merchant|false
+Uber India Systems|in|Shopping|Refund|merchant|false
+Uber India Systems|in|Transport|Refund|merchant|false
+Namma Yatri|out|null|Transport|merchant|false
+Namma Yatri|out|People|Transport|merchant|false
+Namma Yatri|out|Shopping|Transport|merchant|false
+Namma Yatri|out|Transport|Transport|merchant|false
+Namma Yatri|in|null|Refund|merchant|false
+Namma Yatri|in|People|Refund|merchant|false
+Namma Yatri|in|Shopping|Refund|merchant|false
+Namma Yatri|in|Transport|Refund|merchant|false
+Blinkit|out|null|Groceries|merchant|false
+Blinkit|out|People|Groceries|merchant|false
+Blinkit|out|Shopping|Groceries|merchant|false
+Blinkit|out|Transport|Groceries|merchant|false
+Blinkit|in|null|Refund|merchant|false
+Blinkit|in|People|Refund|merchant|false
+Blinkit|in|Shopping|Refund|merchant|false
+Blinkit|in|Transport|Refund|merchant|false
+Zepto|out|null|Groceries|merchant|false
+Zepto|out|People|Groceries|merchant|false
+Zepto|out|Shopping|Groceries|merchant|false
+Zepto|out|Transport|Groceries|merchant|false
+Zepto|in|null|Refund|merchant|false
+Zepto|in|People|Refund|merchant|false
+Zepto|in|Shopping|Refund|merchant|false
+Zepto|in|Transport|Refund|merchant|false
+JioMart|out|null|Groceries|merchant|false
+JioMart|out|People|Groceries|merchant|false
+JioMart|out|Shopping|Groceries|merchant|false
+JioMart|out|Transport|Groceries|merchant|false
+JioMart|in|null|Refund|merchant|false
+JioMart|in|People|Refund|merchant|false
+JioMart|in|Shopping|Refund|merchant|false
+JioMart|in|Transport|Refund|merchant|false
+Swiggy|out|null|Eating out|merchant|false
+Swiggy|out|People|Eating out|merchant|false
+Swiggy|out|Shopping|Eating out|merchant|false
+Swiggy|out|Transport|Eating out|merchant|false
+Swiggy|in|null|Refund|merchant|false
+Swiggy|in|People|Refund|merchant|false
+Swiggy|in|Shopping|Refund|merchant|false
+Swiggy|in|Transport|Refund|merchant|false
+Zomato|out|null|Eating out|merchant|false
+Zomato|out|People|Eating out|merchant|false
+Zomato|out|Shopping|Eating out|merchant|false
+Zomato|out|Transport|Eating out|merchant|false
+Zomato|in|null|Refund|merchant|false
+Zomato|in|People|Refund|merchant|false
+Zomato|in|Shopping|Refund|merchant|false
+Zomato|in|Transport|Refund|merchant|false
+PhonePe|out|null|null|null|true
+PhonePe|out|People|People|cloud|false
+PhonePe|out|Shopping|Shopping|cloud|false
+PhonePe|out|Transport|Transport|cloud|false
+PhonePe|in|null|null|null|true
+PhonePe|in|People|null|null|true
+PhonePe|in|Shopping|null|null|true
+PhonePe|in|Transport|null|null|true
+Paytm|out|null|null|null|true
+Paytm|out|People|People|cloud|false
+Paytm|out|Shopping|Shopping|cloud|false
+Paytm|out|Transport|Transport|cloud|false
+Paytm|in|null|null|null|true
+Paytm|in|People|null|null|true
+Paytm|in|Shopping|null|null|true
+Paytm|in|Transport|null|null|true
+PAYTM FASTAG|out|null|Transport|merchant|false
+PAYTM FASTAG|out|People|Transport|merchant|false
+PAYTM FASTAG|out|Shopping|Transport|merchant|false
+PAYTM FASTAG|out|Transport|Transport|merchant|false
+PAYTM FASTAG|in|null|null|null|true
+PAYTM FASTAG|in|People|null|null|true
+PAYTM FASTAG|in|Shopping|null|null|true
+PAYTM FASTAG|in|Transport|null|null|true
+Amazon|out|null|Shopping|merchant|false
+Amazon|out|People|Shopping|merchant|false
+Amazon|out|Shopping|Shopping|merchant|false
+Amazon|out|Transport|Shopping|merchant|false
+Amazon|in|null|Refund|merchant|false
+Amazon|in|People|Refund|merchant|false
+Amazon|in|Shopping|Refund|merchant|false
+Amazon|in|Transport|Refund|merchant|false
+Flipkart|out|null|Shopping|merchant|false
+Flipkart|out|People|Shopping|merchant|false
+Flipkart|out|Shopping|Shopping|merchant|false
+Flipkart|out|Transport|Shopping|merchant|false
+Flipkart|in|null|Refund|merchant|false
+Flipkart|in|People|Refund|merchant|false
+Flipkart|in|Shopping|Refund|merchant|false
+Flipkart|in|Transport|Refund|merchant|false
+Myntra|out|null|Shopping|merchant|false
+Myntra|out|People|Shopping|merchant|false
+Myntra|out|Shopping|Shopping|merchant|false
+Myntra|out|Transport|Shopping|merchant|false
+Myntra|in|null|Refund|merchant|false
+Myntra|in|People|Refund|merchant|false
+Myntra|in|Shopping|Refund|merchant|false
+Myntra|in|Transport|Refund|merchant|false
+MakeMyTrip|out|null|Travel|merchant|false
+MakeMyTrip|out|People|Travel|merchant|false
+MakeMyTrip|out|Shopping|Travel|merchant|false
+MakeMyTrip|out|Transport|Travel|merchant|false
+MakeMyTrip|in|null|Refund|merchant|false
+MakeMyTrip|in|People|Refund|merchant|false
+MakeMyTrip|in|Shopping|Refund|merchant|false
+MakeMyTrip|in|Transport|Refund|merchant|false
+BookMyShow|out|null|Entertainment|merchant|false
+BookMyShow|out|People|Entertainment|merchant|false
+BookMyShow|out|Shopping|Entertainment|merchant|false
+BookMyShow|out|Transport|Entertainment|merchant|false
+BookMyShow|in|null|Refund|merchant|false
+BookMyShow|in|People|Refund|merchant|false
+BookMyShow|in|Shopping|Refund|merchant|false
+BookMyShow|in|Transport|Refund|merchant|false
+Netflix|out|null|Subscriptions|merchant|false
+Netflix|out|People|Subscriptions|merchant|false
+Netflix|out|Shopping|Subscriptions|merchant|false
+Netflix|out|Transport|Subscriptions|merchant|false
+Netflix|in|null|Refund|merchant|false
+Netflix|in|People|Refund|merchant|false
+Netflix|in|Shopping|Refund|merchant|false
+Netflix|in|Transport|Refund|merchant|false
+Hotstar|out|null|Subscriptions|merchant|false
+Hotstar|out|People|Subscriptions|merchant|false
+Hotstar|out|Shopping|Subscriptions|merchant|false
+Hotstar|out|Transport|Subscriptions|merchant|false
+Hotstar|in|null|Refund|merchant|false
+Hotstar|in|People|Refund|merchant|false
+Hotstar|in|Shopping|Refund|merchant|false
+Hotstar|in|Transport|Refund|merchant|false
+Disney Hotstar|out|null|Subscriptions|merchant|false
+Disney Hotstar|out|People|Subscriptions|merchant|false
+Disney Hotstar|out|Shopping|Subscriptions|merchant|false
+Disney Hotstar|out|Transport|Subscriptions|merchant|false
+Disney Hotstar|in|null|Refund|merchant|false
+Disney Hotstar|in|People|Refund|merchant|false
+Disney Hotstar|in|Shopping|Refund|merchant|false
+Disney Hotstar|in|Transport|Refund|merchant|false
+Spotify|out|null|Subscriptions|merchant|false
+Spotify|out|People|Subscriptions|merchant|false
+Spotify|out|Shopping|Subscriptions|merchant|false
+Spotify|out|Transport|Subscriptions|merchant|false
+Spotify|in|null|Refund|merchant|false
+Spotify|in|People|Refund|merchant|false
+Spotify|in|Shopping|Refund|merchant|false
+Spotify|in|Transport|Refund|merchant|false
+Airtel|out|null|Bills|merchant|false
+Airtel|out|People|Bills|merchant|false
+Airtel|out|Shopping|Bills|merchant|false
+Airtel|out|Transport|Bills|merchant|false
+Airtel|in|null|Refund|merchant|false
+Airtel|in|People|Refund|merchant|false
+Airtel|in|Shopping|Refund|merchant|false
+Airtel|in|Transport|Refund|merchant|false
+Jio|out|null|Bills|merchant|false
+Jio|out|People|Bills|merchant|false
+Jio|out|Shopping|Bills|merchant|false
+Jio|out|Transport|Bills|merchant|false
+Jio|in|null|Refund|merchant|false
+Jio|in|People|Refund|merchant|false
+Jio|in|Shopping|Refund|merchant|false
+Jio|in|Transport|Refund|merchant|false
+Jio Prepaid|out|null|Bills|merchant|false
+Jio Prepaid|out|People|Bills|merchant|false
+Jio Prepaid|out|Shopping|Bills|merchant|false
+Jio Prepaid|out|Transport|Bills|merchant|false
+Jio Prepaid|in|null|Refund|merchant|false
+Jio Prepaid|in|People|Refund|merchant|false
+Jio Prepaid|in|Shopping|Refund|merchant|false
+Jio Prepaid|in|Transport|Refund|merchant|false
+Vi|out|null|null|null|true
+Vi|out|People|People|cloud|false
+Vi|out|Shopping|Shopping|cloud|false
+Vi|out|Transport|Transport|cloud|false
+Vi|in|null|null|null|true
+Vi|in|People|null|null|true
+Vi|in|Shopping|null|null|true
+Vi|in|Transport|null|null|true
+Vodafone Idea|out|null|Bills|merchant|false
+Vodafone Idea|out|People|Bills|merchant|false
+Vodafone Idea|out|Shopping|Bills|merchant|false
+Vodafone Idea|out|Transport|Bills|merchant|false
+Vodafone Idea|in|null|Refund|merchant|false
+Vodafone Idea|in|People|Refund|merchant|false
+Vodafone Idea|in|Shopping|Refund|merchant|false
+Vodafone Idea|in|Transport|Refund|merchant|false
+Kolkata Sweets|out|null|Eating out|name|false
+Kolkata Sweets|out|People|Eating out|name|false
+Kolkata Sweets|out|Shopping|Shopping|cloud|false
+Kolkata Sweets|out|Transport|Transport|cloud|false
+Kolkata Sweets|in|null|null|null|true
+Kolkata Sweets|in|People|null|null|true
+Kolkata Sweets|in|Shopping|null|null|true
+Kolkata Sweets|in|Transport|null|null|true
+Rapid Transfer|out|null|null|null|true
+Rapid Transfer|out|People|People|cloud|false
+Rapid Transfer|out|Shopping|Shopping|cloud|false
+Rapid Transfer|out|Transport|Transport|cloud|false
+Rapid Transfer|in|null|null|null|true
+Rapid Transfer|in|People|null|null|true
+Rapid Transfer|in|Shopping|null|null|true
+Rapid Transfer|in|Transport|null|null|true
+Olam Foods|out|null|Eating out|name|false
+Olam Foods|out|People|Eating out|name|false
+Olam Foods|out|Shopping|Shopping|cloud|false
+Olam Foods|out|Transport|Transport|cloud|false
+Olam Foods|in|null|null|null|true
+Olam Foods|in|People|null|null|true
+Olam Foods|in|Shopping|null|null|true
+Olam Foods|in|Transport|null|null|true
+Cafe Aroma|out|null|Eating out|name|false
+Cafe Aroma|out|People|Eating out|name|false
+Cafe Aroma|out|Shopping|Shopping|cloud|false
+Cafe Aroma|out|Transport|Transport|cloud|false
+Cafe Aroma|in|null|null|null|true
+Cafe Aroma|in|People|null|null|true
+Cafe Aroma|in|Shopping|null|null|true
+Cafe Aroma|in|Transport|null|null|true
+Greenbasket|out|null|null|null|true
+Greenbasket|out|People|People|cloud|false
+Greenbasket|out|Shopping|Shopping|cloud|false
+Greenbasket|out|Transport|Transport|cloud|false
+Greenbasket|in|null|null|null|true
+Greenbasket|in|People|null|null|true
+Greenbasket|in|Shopping|null|null|true
+Greenbasket|in|Transport|null|null|true
+Metro Card|out|null|Transport|name|false
+Metro Card|out|People|Transport|name|false
+Metro Card|out|Shopping|Shopping|cloud|false
+Metro Card|out|Transport|Transport|cloud|false
+Metro Card|in|null|null|null|true
+Metro Card|in|People|null|null|true
+Metro Card|in|Shopping|null|null|true
+Metro Card|in|Transport|null|null|true
+Auto ride|out|null|null|null|true
+Auto ride|out|People|People|cloud|false
+Auto ride|out|Shopping|Shopping|cloud|false
+Auto ride|out|Transport|Transport|cloud|false
+Auto ride|in|null|null|null|true
+Auto ride|in|People|null|null|true
+Auto ride|in|Shopping|null|null|true
+Auto ride|in|Transport|null|null|true
+Dosa Corner|out|null|null|null|true
+Dosa Corner|out|People|People|cloud|false
+Dosa Corner|out|Shopping|Shopping|cloud|false
+Dosa Corner|out|Transport|Transport|cloud|false
+Dosa Corner|in|null|null|null|true
+Dosa Corner|in|People|null|null|true
+Dosa Corner|in|Shopping|null|null|true
+Dosa Corner|in|Transport|null|null|true
+Pharma Plus|out|null|Health|name|false
+Pharma Plus|out|People|Health|name|false
+Pharma Plus|out|Shopping|Shopping|cloud|false
+Pharma Plus|out|Transport|Transport|cloud|false
+Pharma Plus|in|null|null|null|true
+Pharma Plus|in|People|null|null|true
+Pharma Plus|in|Shopping|null|null|true
+Pharma Plus|in|Transport|null|null|true
+City Parking|out|null|Transport|name|false
+City Parking|out|People|Transport|name|false
+City Parking|out|Shopping|Shopping|cloud|false
+City Parking|out|Transport|Transport|cloud|false
+City Parking|in|null|null|null|true
+City Parking|in|People|null|null|true
+City Parking|in|Shopping|null|null|true
+City Parking|in|Transport|null|null|true
+Brightwear|out|null|null|null|true
+Brightwear|out|People|People|cloud|false
+Brightwear|out|Shopping|Shopping|cloud|false
+Brightwear|out|Transport|Transport|cloud|false
+Brightwear|in|null|null|null|true
+Brightwear|in|People|null|null|true
+Brightwear|in|Shopping|null|null|true
+Brightwear|in|Transport|null|null|true
+Mega Mart|out|null|Groceries|name|false
+Mega Mart|out|People|Groceries|name|false
+Mega Mart|out|Shopping|Shopping|cloud|false
+Mega Mart|out|Transport|Transport|cloud|false
+Mega Mart|in|null|null|null|true
+Mega Mart|in|People|null|null|true
+Mega Mart|in|Shopping|null|null|true
+Mega Mart|in|Transport|null|null|true
+Streamly|out|null|null|null|true
+Streamly|out|People|People|cloud|false
+Streamly|out|Shopping|Shopping|cloud|false
+Streamly|out|Transport|Transport|cloud|false
+Streamly|in|null|null|null|true
+Streamly|in|People|null|null|true
+Streamly|in|Shopping|null|null|true
+Streamly|in|Transport|null|null|true
+ola.cabs@axis|out|null|Transport|merchant|false
+ola.cabs@axis|out|People|Transport|merchant|false
+ola.cabs@axis|out|Shopping|Transport|merchant|false
+ola.cabs@axis|out|Transport|Transport|merchant|false
+ola.cabs@axis|in|null|null|null|true
+ola.cabs@axis|in|People|null|null|true
+ola.cabs@axis|in|Shopping|null|null|true
+ola.cabs@axis|in|Transport|null|null|true
+rapido@ybl|out|null|Transport|merchant|false
+rapido@ybl|out|People|Transport|merchant|false
+rapido@ybl|out|Shopping|Transport|merchant|false
+rapido@ybl|out|Transport|Transport|merchant|false
+rapido@ybl|in|null|Refund|merchant|false
+rapido@ybl|in|People|Refund|merchant|false
+rapido@ybl|in|Shopping|Refund|merchant|false
+rapido@ybl|in|Transport|Refund|merchant|false
+bigbasket@hdfc|out|null|Groceries|merchant|false
+bigbasket@hdfc|out|People|Groceries|merchant|false
+bigbasket@hdfc|out|Shopping|Groceries|merchant|false
+bigbasket@hdfc|out|Transport|Groceries|merchant|false
+bigbasket@hdfc|in|null|null|null|true
+bigbasket@hdfc|in|People|null|null|true
+bigbasket@hdfc|in|Shopping|null|null|true
+bigbasket@hdfc|in|Transport|null|null|true
