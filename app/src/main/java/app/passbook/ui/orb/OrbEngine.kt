@@ -135,6 +135,8 @@ internal class OrbEngine(val style: OrbStyle) {
             // One still frame: Idle geometry; the mood in colour and brightness only.
             OrbMotion.targets(OrbMood.Idle, 0.0, value)
             value[OrbMotion.SAT] = target[OrbMotion.SAT]; value[OrbMotion.BRIGHT] = target[OrbMotion.BRIGHT]; value[OrbMotion.MESH] = target[OrbMotion.MESH]
+            // Without the compression to show it, a press is a clear dim of the still frame.
+            if (shown == OrbMood.Pressed) value[OrbMotion.BRIGHT] = 0.62f
             palT.copyInto(pal); bodyMix = 1f
         } else if (dtMs > 0) {
             val dt = (dtMs / 1000).toFloat()

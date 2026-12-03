@@ -109,6 +109,7 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
 
 /** The variants explored. Debug builds only. */
 private val variants = listOf(
+    OrbStyle.Default.copy(name = "F Nebula (chosen)"),
     /** A: mesh-forward wireframe, depth-faded edges, small joints, a faint body. Read as a globe. */
     OrbStyle("A Mesh", points = 110, k = 3, edgeAlpha = 0.62f, dotAlpha = 0.5f, bodyAlpha = 0.14f),
     /** B: dense point cloud with whisper edges (closest to Thinking Orbs, in colour). Read as a dotted sticker. */
@@ -119,5 +120,4 @@ private val variants = listOf(
     OrbStyle("D Ribbons", points = 60, k = 0, edgeAlpha = 0f, dotAlpha = 0.35f, dotRadiusDp = 0.36f, ribbons = 5, ribbonAlpha = 0.5f, bodyAlpha = 0.32f),
     /** E: a jittered translucent mesh with two ribbons through it over a static body. Close, but flat colour. */
     OrbStyle("E Hybrid", points = 92, k = 3, edgeAlpha = 0.46f, dotAlpha = 0.42f, ribbons = 2, ribbonAlpha = 0.34f, bodyAlpha = 0.3f, jitter = 0.4f, glow = true, shimmer = 0.5f),
-    OrbStyle.Default.copy(name = "F Nebula (chosen)"),
 )
