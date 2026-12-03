@@ -184,7 +184,7 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
                 .clickable(interactionSource = press, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
                 .semantics { contentDescription = "Ask Passbook" },
             contentAlignment = Alignment.Center,
-        ) { AskOrb(press, current) }
+        ) { AskOrb(press, current, askSize) }
     }
     }
 }
@@ -194,13 +194,13 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
  * composable, so a press recomposes only this, not the bar.
  */
 @Composable
-private fun AskOrb(press: androidx.compose.foundation.interaction.InteractionSource, route: String?) {
+private fun AskOrb(press: androidx.compose.foundation.interaction.InteractionSource, route: String?, askSize: androidx.compose.ui.unit.Dp) {
     val c = LocalPb.current
     val pressed by press.collectIsPressedAsState()
     val tone = when (route) { Tab.Home.route -> c.toneHome; Tab.Ledger.route -> c.toneTxn; Tab.Invest.route -> c.toneInvest; Tab.Sources.route -> c.toneSources; else -> null }
-    // 44dp: the sphere is about 32dp across, the same visual weight as the bar's selected pill beside it.
+    // As big as the Ask box: the form stands about as tall as the bar, as in the owner's reference; its glow may reach a few dp past.
     app.passbook.ui.orb.AssistantOrb(if (pressed) app.passbook.ui.orb.OrbMood.Pressed else app.passbook.ui.orb.OrbMood.Idle,
-        size = 44.dp, palette = app.passbook.ui.orb.rememberOrbPalette(tone))
+        size = askSize, palette = app.passbook.ui.orb.rememberOrbPalette(tone))
 }
 
 /** Under the floating bar: the page fades into the ground, so rows scrolling beneath the bar dim out instead of colliding with it. */

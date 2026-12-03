@@ -41,16 +41,33 @@ class OrbPaletteTest {
     }
 
     @Test fun lightnessIsLiftedOnInkAndHeldDownOnPaper() {
-        for (tone in tones(InkColors)) { val p = OrbPalette.fromTheme(InkColors, tone); for (i in 0 until p.size) assertTrue(lab(p, i).first in 0.68f..0.86f) }
-        for (tone in tones(PaperColors)) { val p = OrbPalette.fromTheme(PaperColors, tone); for (i in 0 until p.size) assertTrue(lab(p, i).first in 0.4f..0.62f) }
+        for (tone in tones(InkColors)) {
+            val p = OrbPalette.fromTheme(InkColors, tone)
+            for (i in 0 until p.size) assertTrue(lab(p, i).first in 0.54f..0.8f)
+            assertTrue("ink interior is deep", p.deep[0] < 0.25f)
+        }
+        for (tone in tones(PaperColors)) {
+            val p = OrbPalette.fromTheme(PaperColors, tone)
+            for (i in 0 until p.size) assertTrue(lab(p, i).first in 0.4f..0.58f)
+            assertTrue("paper interior is a soft tinted fill", p.deep[0] > 0.85f && OkLab.chroma(p.deep[1], p.deep[2]) > 0.02f)
+        }
     }
 
-    @Test fun tabBlendsStayInsideTheIdentityHueRangeAndTheCoreStaysLavenderPeriwinkle() {
+    @Test fun tabBlendsStayInTheCoolHalfAndTheCoreStaysVioletIndigoPeriwinkle() {
         for (c in listOf(InkColors, PaperColors)) for (tone in tones(c)) {
             val p = OrbPalette.fromTheme(c, tone)
-            for (i in 0 until p.size) { val (_, a, b) = lab(p, i); val h = OkLab.hue(a, b); assertTrue("stop $i hue $h tone $tone", h in 180f..335f) }
-            // Periwinkle and lavender, the middle of the range where most of the surface sits, keep to blue-violet on every tab.
-            for (i in 1..2) { val (_, a, b) = lab(p, i); val h = OkLab.hue(a, b); assertTrue("core stop $i hue $h tone $tone", h in 245f..315f) }
+            // Cyan through violet to magenta: never into green, yellow or orange.
+            for (i in 0 until p.size) { val (_, a, b) = lab(p, i); val h = OkLab.hue(a, b); assertTrue("stop $i hue $h tone $tone", h in 180f..360f) }
+            // Violet, indigo and periwinkle carry the form's body colour on every tab.
+            for (i in listOf(0, 2, 4)) { val (_, a, b) = lab(p, i); val h = OkLab.hue(a, b); assertTrue("core stop $i hue $h tone $tone", h in 245f..335f) }
+        }
+    }
+
+    @Test fun theStopsAreRichNotPastel() {
+        // The reference is saturated; at least three stops carry real chroma in each theme.
+        for (c in listOf(InkColors, PaperColors)) {
+            val p = OrbPalette.fromTheme(c)
+            assertTrue((0 until p.size).count { val (_, a, b) = lab(p, it); OkLab.chroma(a, b) > 0.15f } >= 3)
         }
     }
 
@@ -60,7 +77,7 @@ class OrbPaletteTest {
         val t = FloatArray(3); OkLab.fromArgb(InkColors.toneSources.toArgb(), t)
         val toneHue = OkLab.hue(t[1], t[2])
         fun dist(h: Float) = abs(((h - toneHue + 540f) % 360f) - 180f)
-        val (_, a0, b0) = lab(plain, 1); val (_, a1, b1) = lab(teal, 1)
+        val (_, a0, b0) = lab(plain, 4); val (_, a1, b1) = lab(teal, 4)
         val before = dist(OkLab.hue(a0, b0)); val after = dist(OkLab.hue(a1, b1))
         assertTrue("periwinkle moves toward teal: $before -> $after", after < before && after > before * 0.5f)
         assertFalse(plain == teal)
@@ -149,44 +166,12 @@ class OrbMotionTest {
 }
 
 class OrbGeometryTest {
-    @Test fun spherePointsAreUnitAndEvenlySpreadEvenWithJitter() {
-        for (j in listOf(0.0, 0.42)) {
-            val n = 84; val x = FloatArray(n); val y = FloatArray(n); val z = FloatArray(n)
-            OrbGeometry.sphere(n, x, y, z, jitter = j)
-            var minD = Float.MAX_VALUE
-            for (i in 0 until n) {
-                assertEquals(1f, sqrt(x[i] * x[i] + y[i] * y[i] + z[i] * z[i]), 1e-4f)
-                for (k in i + 1 until n) { val dx = x[i] - x[k]; val dy = y[i] - y[k]; val dz = z[i] - z[k]; minD = minOf(minD, sqrt(dx * dx + dy * dy + dz * dz)) }
-            }
-            // Mean spacing is about 0.39 for 84 points; no two collapse together.
-            assertTrue("min spacing $minD with jitter $j", minD > 0.12f)
-        }
-    }
-
-    @Test fun neighbourPairsAreUniqueOrderedAndCoverEveryPoint() {
-        val n = 84; val k = 3; val x = FloatArray(n); val y = FloatArray(n); val z = FloatArray(n)
-        OrbGeometry.sphere(n, x, y, z, jitter = 0.42)
-        val pairs = OrbGeometry.neighbourPairs(x, y, z, n, k)
-        val m = pairs.size / 2
-        assertTrue("pair count $m", m in (n * k / 2)..(n * k))
-        val seen = HashSet<Long>(); val touched = BooleanArray(n)
-        for (e in 0 until m) {
-            val a = pairs[2 * e]; val b = pairs[2 * e + 1]
-            assertTrue(a < b); assertTrue(seen.add(a.toLong() * n + b)); touched[a] = true; touched[b] = true
-        }
-        assertTrue(touched.all { it })
-        // Each point's nearest neighbour is among its pairs.
-        for (i in 0 until n) {
-            var best = -1; var bd = Float.MAX_VALUE
-            for (j in 0 until n) if (j != i) { val dx = x[i] - x[j]; val dy = y[i] - y[j]; val dz = z[i] - z[j]; val d = dx * dx + dy * dy + dz * dz; if (d < bd) { bd = d; best = j } }
-            assertTrue(seen.contains(minOf(i, best).toLong() * n + maxOf(i, best)))
-        }
-    }
-
     private val ph = FloatArray(OrbGeometry.PHASES)
-    private fun f(t: Double, x: Float = 0.3f, y: Float = -0.5f, z: Float = 0.81f): Float {
+    private val out = FloatArray(OrbGeometry.LOBES * OrbGeometry.STRIDE)
+    private fun at(t: Double, amp: Float = 0.075f): FloatArray {
         OrbGeometry.phases(t, t * 1.3, t, ph)
-        return OrbGeometry.field(x, y, z, ph, 0.8f, 0.6f)
+        OrbGeometry.lobes(ph, amp, t * 3e-4 % TAU, t * 4.9e-4 % TAU, t * 7.9e-4 % TAU, out)
+        return out.copyOf()
     }
 
     @Test fun phasesStayInRangeForAnyTime() {
@@ -196,36 +181,56 @@ class OrbGeometryTest {
         }
     }
 
-    @Test fun theFieldIsContinuousOverLongRunsAndAcrossEveryPhaseWrap() {
-        // Frame by frame through windows up to 10^7 ms (and beyond): no step bigger than a smooth field allows, so no wrap or reset.
+    @Test fun theLobesMoveContinuouslyOverLongRunsAndAcrossEveryPhaseWrap() {
+        // Frame by frame through windows up to 10^7 ms (and beyond): every lobe value changes a little per frame and its change
+        // changes even less, so nothing wraps, resets or jumps.
         for (start in listOf(0.0, 9_999.0, 1e5, 1e6, 1e7 - 30_000, 1e7, 1e9)) {
-            var prev2 = f(start - 16.0); var prev = f(start); var t = start
-            repeat(4000) {
+            var prev2 = at(start - 16.0); var prev = at(start); var t = start
+            repeat(3000) {
                 t += 16.0
-                val v = f(t)
-                // A smooth field changes a little per frame and its change changes even less; a wrap or reset breaks both.
-                assertTrue("jump at $t: ${abs(v - prev)}", abs(v - prev) < 0.06f)
-                assertTrue("kink at $t: ${abs(v - 2 * prev + prev2)}", abs(v - 2 * prev + prev2) < 0.004f)
-                assertTrue(abs(v) < 2.2f)
+                val v = at(t)
+                for (i in v.indices) {
+                    assertTrue("jump at $t [$i]: ${abs(v[i] - prev[i])}", abs(v[i] - prev[i]) < 0.02f)
+                    assertTrue("kink at $t [$i]", abs(v[i] - 2 * prev[i] + prev2[i]) < 0.002f)
+                }
                 prev2 = prev; prev = v
             }
         }
     }
 
-    @Test fun theFieldDoesNotRepeatOnAnyOneComponentsPeriod() {
-        val base = 123_456.0
-        val periods = listOf(0.00021, 0.00021 * sqrt(2.0), 0.00021 * (1 + sqrt(5.0)) / 2, 0.00021 * sqrt(3.0)).map { TAU / it }
-        for (p in periods) {
-            var diff = 0f
-            for (s in 0 until 20) { val xs = -0.9f + s * 0.09f; diff = maxOf(diff, abs(f(base, xs, 0.2f, 0.3f) - f(base + p, xs, 0.2f, 0.3f))) }
-            assertTrue("repeats after $p ms", diff > 0.05f)
+    @Test fun theFormStaysInsideItsBoxAtEveryMoodsAmplitude() {
+        for (amp in listOf(0f, 0.05f, 0.075f, 0.1f, 0.16f)) {
+            var t = 0.0
+            repeat(2000) {
+                val v = at(t, amp)
+                for (i in 0 until OrbGeometry.LOBES) {
+                    val o = i * OrbGeometry.STRIDE
+                    val reach = sqrt(v[o] * v[o] + v[o + 1] * v[o + 1]) + v[o + 2]
+                    // In orb radii: drawn at 0.6 of the box, with a 0.2 margin, a reach of 1.2 radii stays inside what is drawn.
+                    assertTrue("reach $reach at amp $amp", reach < 1.2f)
+                    assertTrue(v[o + 7] in 0f..1f && v[o + 3] in -1f..1f)
+                }
+                assertEquals(0f, v[0], 1e-6f); assertEquals(0f, v[1], 1e-6f)
+                t += 997.0
+            }
         }
     }
 
-    @Test fun colourStaysInTheUnitRange() {
-        for (t in listOf(0.0, 5e4, 1e7)) {
-            OrbGeometry.phases(t, t, t, ph)
-            for (s in 0 until 50) { val c = OrbGeometry.colour(-1f + s * 0.04f, 0.3f, -0.2f, ph, 1f); assertTrue(c in 0f..1f) }
+    @Test fun aLargerAmplitudeOnlyPushesLobesFurtherOut() {
+        val calm = at(55_555.0, 0.05f); val busy = at(55_555.0, 0.12f)
+        for (i in 1 until OrbGeometry.LOBES) {
+            val o = i * OrbGeometry.STRIDE
+            val d0 = sqrt(calm[o] * calm[o] + calm[o + 1] * calm[o + 1]); val d1 = sqrt(busy[o] * busy[o] + busy[o + 1] * busy[o + 1])
+            assertTrue(d1 >= d0 - 1e-4f)
+        }
+    }
+
+    @Test fun theFormDoesNotRepeatOnAnyOneComponentsPeriod() {
+        val base = 123_456.0
+        val periods = listOf(0.00021, 0.00021 * sqrt(2.0), 0.00021 * (1 + sqrt(5.0)) / 2, 0.00021 * sqrt(3.0)).map { TAU / it }
+        for (p in periods) {
+            val a = at(base); val b = at(base + p)
+            assertTrue("repeats after $p ms", a.indices.maxOf { abs(a[it] - b[it]) } > 0.02f)
         }
     }
 }

@@ -6,22 +6,23 @@ import androidx.compose.ui.graphics.toArgb
 import app.passbook.ui.PbColors
 
 /**
- * The orb's colours: five stops in OKLab that the surface flows through, in order teal, periwinkle, lavender, violet, indigo, so
- * the middle of the range (where most of the surface sits) is the orb's own lavender–periwinkle and the ends are accents. Derived
- * from the theme's tokens, lifted in lightness to read on the bar's ground: light and moderately chromatic on ink, mid-tone and a
- * little richer on paper. [muted] is what the colours drain toward in the Error state (the theme's muted ink).
+ * The orb's colours: five stops in OKLab that sweep round the form as a closed loop, violet → magenta → indigo → cyan →
+ * periwinkle → violet. Every hue comes from the theme's own tokens: violet from Investments, magenta from Ask's dusk rose, indigo
+ * from Home, cyan from Sources, periwinkle from the accent. On ink they are rich and luminous; on paper deeper, so the rim holds on
+ * white. [deep] is the see-through interior (a dark indigo on ink, a soft tinted fill on paper); [muted] is what the colours drain
+ * toward in the Error state.
  *
  * A tab's tone tints the whole set by [IDENTITY_TINT]: each stop keeps its lightness and chroma and moves that far toward the tab's
- * hue, so Home leans indigo, Transactions blue, Investments violet and Sources teal, while every tab still reads as the same orb.
+ * hue, so the orb belongs to the page while staying itself.
  */
 @Immutable
-class OrbPalette internal constructor(internal val stops: FloatArray, internal val muted: FloatArray, val dark: Boolean) {
+class OrbPalette internal constructor(internal val stops: FloatArray, internal val muted: FloatArray, internal val deep: FloatArray, val dark: Boolean) {
     internal val size: Int get() = stops.size / 3
 
     /** A stop as an opaque ARGB colour. */
     internal fun argb(i: Int): Int = OkLab.toArgb(stops[i * 3], stops[i * 3 + 1], stops[i * 3 + 2], FloatArray(3))
 
-    override fun equals(other: Any?): Boolean = other is OrbPalette && other.dark == dark && other.stops.contentEquals(stops) && other.muted.contentEquals(muted)
+    override fun equals(other: Any?): Boolean = other is OrbPalette && other.dark == dark && other.stops.contentEquals(stops) && other.muted.contentEquals(muted) && other.deep.contentEquals(deep)
     override fun hashCode(): Int = stops.contentHashCode() * 31 + dark.hashCode()
 
     companion object {
@@ -32,23 +33,21 @@ class OrbPalette internal constructor(internal val stops: FloatArray, internal v
         /** The palette for a theme and, optionally, the tone of the tab the bar is on. */
         fun fromTheme(c: PbColors, tone: Color? = null, tint: Float = IDENTITY_TINT): OrbPalette = derive(
             dark = OkLab.luminance(c.bg.toArgb()) < 0.5, accent = c.accent.toArgb(), home = c.toneHome.toArgb(), invest = c.toneInvest.toArgb(),
-            sources = c.toneSources.toArgb(), muted = c.inkMuted.toArgb(), tone = tone?.toArgb(), tint = tint,
+            sources = c.toneSources.toArgb(), ask = c.toneAsk.toArgb(), muted = c.inkMuted.toArgb(), tone = tone?.toArgb(), tint = tint,
         )
 
-        // Per stop: lightness and chroma cap, on ink then on paper. Ink keeps L in 0.70–0.84 so the thinnest edge still clears the bar;
-        // paper sits at 0.46–0.60 so it holds 3:1 on white. Teal is kept low in chroma: a hint, not a second identity.
-        private val inkL = floatArrayOf(0.76f, 0.76f, 0.82f, 0.72f, 0.70f)
-        private val inkC = floatArrayOf(0.08f, 0.14f, 0.10f, 0.15f, 0.15f)
-        private val paperL = floatArrayOf(0.56f, 0.52f, 0.60f, 0.50f, 0.46f)
-        private val paperC = floatArrayOf(0.075f, 0.15f, 0.11f, 0.15f, 0.16f)
+        // Per stop (violet, magenta, indigo, cyan, periwinkle): lightness and chroma, on ink then on paper. Chroma is asked for
+        // generously and trimmed to sRGB per hue, so each colour is as rich as the screen can show at that lightness.
+        private val inkL = floatArrayOf(0.6f, 0.66f, 0.56f, 0.78f, 0.66f)
+        private val inkC = floatArrayOf(0.27f, 0.26f, 0.25f, 0.15f, 0.22f)
+        private val paperL = floatArrayOf(0.47f, 0.52f, 0.42f, 0.55f, 0.52f)
+        private val paperC = floatArrayOf(0.24f, 0.22f, 0.22f, 0.12f, 0.2f)
 
         /** Pure: the palette from ARGB tokens. [tone] null leaves the identity untinted. */
-        internal fun derive(dark: Boolean, accent: Int, home: Int, invest: Int, sources: Int, muted: Int, tone: Int?, tint: Float = IDENTITY_TINT): OrbPalette {
+        internal fun derive(dark: Boolean, accent: Int, home: Int, invest: Int, sources: Int, ask: Int, muted: Int, tone: Int?, tint: Float = IDENTITY_TINT): OrbPalette {
             val lab = FloatArray(3)
             fun hueOf(argb: Int): Float { OkLab.fromArgb(argb, lab); return OkLab.hue(lab[1], lab[2]) }
-            val hAccent = hueOf(accent); val hInvest = hueOf(invest)
-            // Lavender sits between periwinkle and violet: the mean of the two hues (both in the blue–purple half, so no wrap).
-            val hues = floatArrayOf(hueOf(sources), hAccent, (hAccent + hInvest) / 2f, hInvest, hueOf(home))
+            val hues = floatArrayOf(hueOf(invest), hueOf(ask), hueOf(home), hueOf(sources), hueOf(accent))
             val L = if (dark) inkL else paperL; val C = if (dark) inkC else paperC
             val out = FloatArray(STOPS * 3)
             val toneHue = tone?.let { hueOf(it) }
@@ -65,7 +64,11 @@ class OrbPalette internal constructor(internal val stops: FloatArray, internal v
                 }
             }
             val m = FloatArray(3); OkLab.fromArgb(muted, m)
-            return OrbPalette(out, m, dark)
+            val d = FloatArray(3)
+            // The interior: a deep violet between Home's indigo and Investments' violet on ink; a pale tint of it on paper.
+            val deepHue = (hueOf(home) + hueOf(invest)) / 2
+            OkLab.lch(if (dark) 0.17f else 0.9f, if (dark) 0.1f else 0.05f, toneHue?.let { (deepHue * 3 + it) / 4 } ?: deepHue, 0.15f, d)
+            return OrbPalette(out, m, d, dark)
         }
     }
 }

@@ -27,7 +27,8 @@ import app.passbook.ui.LocalPb
 import app.passbook.ui.reducedMotion
 
 /**
- * The assistant's orb: a small living sphere of translucent mesh and flowing colour that shows what the assistant is doing
+ * The assistant's orb: a soft lobed form of fused, translucent bubble volumes with fine striations, a bright rim and colour
+ * sweeping round it, that shows what the assistant is doing
  * ([state]). It has no container of its own; it draws on a transparent ground inside [size].
  *
  * Every change is continuous: a new [state], [palette], [intensity] or [speed] only moves targets, and the orb travels there on
@@ -49,7 +50,7 @@ fun AssistantOrb(
     level: () -> Float = { 0f },
     paused: Boolean = false,
     contentDescription: String? = null,
-) = StyledOrb(state, modifier, size, palette, intensity, speed, level, paused, contentDescription, OrbStyle.Default)
+) = OrbCanvas(state, modifier, size, palette, intensity, speed, level, paused, contentDescription)
 
 /** The orb's palette for the current theme, leaning toward [tone] (a tab's tone) when one is given. */
 @Composable
@@ -59,11 +60,11 @@ fun rememberOrbPalette(tone: Color? = null): OrbPalette {
 }
 
 @Composable
-internal fun StyledOrb(
+private fun OrbCanvas(
     state: OrbMood, modifier: Modifier, size: Dp, palette: OrbPalette, intensity: Float, speed: Float, level: () -> Float,
-    paused: Boolean, contentDescription: String?, style: OrbStyle,
+    paused: Boolean, contentDescription: String?,
 ) {
-    val engine = remember(style) { OrbEngine(style) }
+    val engine = remember { OrbEngine() }
     val still = reducedMotion()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val running = OrbMotion.shouldAnimate(lifecycle.isAtLeast(Lifecycle.State.RESUMED), paused, still)
@@ -84,7 +85,7 @@ internal fun StyledOrb(
         modifier.size(size).then(described).drawBehind {
             val now = frame.longValue
             drawIntoCanvas {
-                engine.render(it.nativeCanvas, this.size.width, this.size.height, density, pal.value, mood.value, inten.value, spd.value, lvl.value, now, still)
+                engine.render(it.nativeCanvas, this.size.width, this.size.height, pal.value, mood.value, inten.value, spd.value, lvl.value, now, still)
             }
         },
     )

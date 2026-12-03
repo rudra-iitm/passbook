@@ -1,8 +1,3 @@
-/*
- * The sphere sampling (a golden-angle spiral) and the nearest-neighbour mesh are adapted from Thinking Orbs by Yogesh, MIT License,
- * Copyright (c) 2026 Yogesh (https://thinkingorbs.com): `distribute` and `nearest` in OrbCore.kt and the `mesh` render in
- * renders.ts. The full notice is in docs/licenses/ThinkingOrbs-MIT.txt.
- */
 package app.passbook.ui.orb
 
 import kotlin.math.PI
@@ -11,57 +6,16 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 internal const val TAU = (2 * PI)
-private val GOLDEN = PI * (3 - sqrt(5.0))
 private val SQRT2 = sqrt(2.0); private val SQRT3 = sqrt(3.0); private val SQRT5 = sqrt(5.0); private val PHI = (1 + sqrt(5.0)) / 2
 
-/** Pure geometry for the orb: where the points sit, which are joined, and the smooth fields that move and colour them. */
+/**
+ * Pure geometry for the orb: a core and six lobes, each a translucent sphere, fused into one soft lobed form. The lobes drift
+ * over the core and swell and shrink on their own incommensurate phases, so the form never repeats; the whole turns slowly.
+ */
 internal object OrbGeometry {
-    /** [n] points spread evenly over the unit sphere on a golden-angle spiral, [turn] radians round the axis, into x, y, z. */
-    fun sphere(n: Int, x: FloatArray, y: FloatArray, z: FloatArray, turn: Double = 0.0, jitter: Double = 0.0) {
-        // Jitter, as a fraction of the mean spacing, breaks the spiral's lattice so the mesh reads as grown rather than gridded.
-        val j = jitter * sqrt(4 * PI / maxOf(n, 1))
-        for (i in 0 until n) {
-            val yy = 1 - (2 * (i + 0.5)) / n
-            val r = sqrt(1 - yy * yy)
-            val th = i * GOLDEN + turn
-            var px = r * cos(th); var py = yy; var pz = r * sin(th)
-            if (j > 0) {
-                px += j * (hash(i * 3.0) - 0.5) * 2; py += j * (hash(i * 3.0 + 1) - 0.5) * 2; pz += j * (hash(i * 3.0 + 2) - 0.5) * 2
-                val l = sqrt(px * px + py * py + pz * pz); px /= l; py /= l; pz /= l
-            }
-            x[i] = px.toFloat(); y[i] = py.toFloat(); z[i] = pz.toFloat()
-        }
-    }
-
-    /** A fixed pseudo-random number in 0..1 for [v] (the usual sine hash): the same on every run and every device. */
-    fun hash(v: Double): Double { val s = sin(v * 127.1 + 311.7) * 43758.5453; return s - kotlin.math.floor(s) }
-
-    /**
-     * Every pair of points where one is among the other's [k] nearest, each pair once, as a flat array [i0, j0, i1, j1, …]. Built
-     * once per orb, on the undeformed sphere, so the mesh keeps its topology while the surface moves.
-     */
-    fun neighbourPairs(x: FloatArray, y: FloatArray, z: FloatArray, n: Int, k: Int): IntArray {
-        val seen = HashSet<Long>()
-        val out = ArrayList<Int>()
-        val idx = IntArray(k); val d = FloatArray(k)
-        for (i in 0 until n) {
-            var filled = 0
-            for (j in 0 until n) {
-                if (j == i) continue
-                val dx = x[i] - x[j]; val dy = y[i] - y[j]; val dz = z[i] - z[j]
-                val e = dx * dx + dy * dy + dz * dz
-                if (filled == k && e >= d[k - 1]) continue
-                var at = if (filled < k) filled++ else k - 1
-                while (at > 0 && d[at - 1] > e) { d[at] = d[at - 1]; idx[at] = idx[at - 1]; at-- }
-                d[at] = e; idx[at] = j
-            }
-            for (m in 0 until filled) {
-                val a = minOf(i, idx[m]); val b = maxOf(i, idx[m])
-                if (seen.add(a.toLong() * n + b)) { out += a; out += b }
-            }
-        }
-        return out.toIntArray()
-    }
+    const val LOBES = 7
+    /** Per lobe in [lobes]' output: centre x, centre y (y up), radius, depth z (−1 back … 1 front), stripe axis x, y, z, weight. */
+    const val STRIDE = 8
 
     // Phase rates in rad per ms of the orb's clock. All mutually incommensurate (√2, √3, √5, φ), so the sum never repeats.
     private const val R = 0.00021
@@ -70,8 +24,8 @@ internal object OrbGeometry {
     const val PHASES = 11
 
     /**
-     * The field's phases for a moment, each reduced into 0..2π on its own (as a double, before any float math), so arbitrarily
-     * long runs keep full precision and no phase is ever multiplied after wrapping: the fields stay continuous for any time.
+     * The phases for a moment, each reduced into 0..2π on its own (as a double, before any float math), so arbitrarily long runs
+     * keep full precision and no phase is ever multiplied after wrapping: everything built on them stays continuous for any time.
      * [shapeMs], [colourMs] and [flowMs] are the orb's three clocks (each advances at its own, spring-smoothed rate).
      */
     fun phases(shapeMs: Double, colourMs: Double, flowMs: Double, out: FloatArray) {
@@ -81,30 +35,54 @@ internal object OrbGeometry {
         out[10] = ((flowMs * 0.0042) % TAU).toFloat()
     }
 
-    // The axis Processing flows along: up and a little toward the viewer's right.
-    private const val AX = 0.28f; private const val AY = 0.92f; private const val AZ = 0.27f
+    // The six lobes' resting directions (polar, azimuth), spread round the core but deliberately irregular.
+    private val theta0 = floatArrayOf(0.55f, 1.25f, 1.95f, 1.05f, 2.35f, 1.6f)
+    private val phi0 = floatArrayOf(0.3f, 1.45f, 2.6f, 3.9f, 4.75f, 5.75f)
 
     /**
-     * Radial displacement at unit point (x, y, z), about −1..1: three low-frequency sinusoidal fields over a domain gently warped
-     * by three more (a curl-like swirl), plus a finer field weighted by [detail] and a travelling band along one axis weighted by
-     * [dir]. Smooth in space and in every phase.
+     * Where the core and lobes are, seen from the front, in units of the orb's radius, into [out] ([LOBES] × [STRIDE]). [amp] is
+     * the mood's displacement (0.075 at Idle): it sets how far lobes stand out. [yaw], [wobble] and [rollPhase] turn the whole;
+     * each is its own phase, wrapped on its own, and none is multiplied after wrapping. Smooth in every
+     * input, so the form only ever flows.
      */
-    fun field(x: Float, y: Float, z: Float, p: FloatArray, detail: Float, dir: Float): Float {
-        val wx = x + 0.32f * sin(1.3f * y + p[0])
-        val wy = y + 0.32f * sin(1.3f * z + p[1])
-        val wz = z + 0.32f * sin(1.3f * x + p[2])
-        var f = 0.50f * sin(1.9f * wx + p[0]) * cos(1.7f * wy - p[2]) +
-            0.32f * sin(2.3f * wy + p[1] + 1.1f) * cos(2.1f * wz + p[3]) +
-            0.22f * sin(2.9f * wz - p[4] + 2.0f) * cos(2.6f * wx + p[5])
-        if (detail > 0.001f) f += detail * 0.55f * sin(4.6f * wx + 3.1f * wy + p[6]) * sin(4.9f * wz - p[7])
-        if (dir > 0.001f) f += dir * 0.6f * sin(5f * (x * AX + y * AY + z * AZ) - p[10])
-        return f
+    fun lobes(p: FloatArray, amp: Float, yaw: Double, wobble: Double, rollPhase: Double, out: FloatArray) {
+        val pitch = 0.32 + 0.16 * sin(wobble); val roll = 0.10 * sin(rollPhase + 1.0)
+        val cyaw = cos(yaw).toFloat(); val syaw = sin(yaw).toFloat()
+        val cp = cos(pitch).toFloat(); val sp = sin(pitch).toFloat()
+        val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
+        val a = (amp / 0.075f).coerceIn(0f, 2.2f)
+        for (i in 0 until LOBES) {
+            val o = i * STRIDE
+            var x: Float; var y: Float; var z: Float; var r: Float; var w: Float
+            if (i == 0) {
+                // The core: the form's centre, a little smaller as the lobes stand further out.
+                x = 0f; y = 0f; z = 0f; r = 0.78f - 0.04f * a; w = 0.8f
+            } else {
+                val k = i - 1
+                val th = theta0[k] + 0.28f * sin(p[k % 8] + k)
+                val ph = phi0[k] + 0.45f * sin(p[(k + 3) % 8] + 2f * k)
+                val s = 0.5f + 0.5f * sin(p[(k + 5) % 8] + 1.3f * k)
+                // Lobes sit mostly inside the core and swell past its edge, so the outline is lumpy but reads as one form.
+                val dist = 0.22f + 0.15f * a * s
+                x = dist * sin(th) * cos(ph); y = dist * cos(th); z = dist * sin(th) * sin(ph)
+                r = 0.5f + 0.1f * s; w = 0.5f + 0.5f * s
+            }
+            // Stripe axis: mostly "up", leaning a little differently per lobe, so the striations of overlapping lobes cross.
+            var ax = 0.35f + 0.14f * sin(i * 2.1f); var ay = 0.88f; var az = 0.32f + 0.14f * cos(i * 1.7f)
+            val al = sqrt(ax * ax + ay * ay + az * az); ax /= al; ay /= al; az /= al
+            // Turn both into view: yaw, then pitch, then roll.
+            val x1 = x * cyaw + z * syaw; val z1 = -x * syaw + z * cyaw
+            val y2 = y * cp - z1 * sp; val z2 = y * sp + z1 * cp
+            val x3 = x1 * cr - y2 * sr; val y3 = x1 * sr + y2 * cr
+            val bx1 = ax * cyaw + az * syaw; val bz1 = -ax * syaw + az * cyaw
+            val by2 = ay * cp - bz1 * sp; val bz2 = ay * sp + bz1 * cp
+            val bx3 = bx1 * cr - by2 * sr; val by3 = bx1 * sr + by2 * cr
+            val f = PERSPECTIVE / (PERSPECTIVE - z2)
+            out[o] = x3 * f; out[o + 1] = y3 * f; out[o + 2] = r * f; out[o + 3] = (z2 / 0.6f).coerceIn(-1f, 1f)
+            out[o + 4] = bx3; out[o + 5] = by3; out[o + 6] = bz2; out[o + 7] = w
+        }
     }
 
-    /** Where in the palette (0..1) the surface is at (x, y, z): a slow field that drifts across the sphere with the colour clock. */
-    fun colour(x: Float, y: Float, z: Float, p: FloatArray, dir: Float): Float {
-        var s = 0.62f * sin(1.4f * x + 0.9f * y + p[8]) + 0.46f * sin(1.8f * z - 1.1f * x + p[9])
-        if (dir > 0.001f) s = s * (1 - 0.4f * dir) + dir * 0.4f * sin(3f * (x * AX + y * AY + z * AZ) - p[10])
-        return (0.5f + 0.5f * s).coerceIn(0f, 1f)
-    }
+    /** Camera distance in radii: a gentle perspective, enough that nearer lobes read nearer. */
+    private const val PERSPECTIVE = 4.2f
 }

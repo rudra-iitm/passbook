@@ -2,118 +2,82 @@ package app.passbook.ui.orb
 
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
-import kotlin.math.abs
-import kotlin.math.cos
+import android.os.Build
+import androidx.annotation.RequiresApi
+import kotlin.math.atan2
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * How an orb is built and drawn: the core mesh, an optional outer shell and latitude ribbons, and the soft body behind them. Sizes
- * are in dp at the 40 dp design size and scale with the orb.
+ * Debug builds only flip this (from the orb gallery): draw with the Canvas fallback even where the shader is available, so the
+ * fallback can be looked at on any phone.
  */
-internal data class OrbStyle(
-    val name: String,
-    val points: Int = 96, val k: Int = 3,
-    val edgeAlpha: Float = 0.5f, val edgeWidthDp: Float = 0.32f,
-    val dotAlpha: Float = 0.55f, val dotRadiusDp: Float = 0.42f,
-    val shellPoints: Int = 0, val shellK: Int = 3, val shellRadius: Float = 1.14f, val shellAlpha: Float = 0.2f,
-    val ribbons: Int = 0, val ribbonAlpha: Float = 0.3f,
-    val bodyAlpha: Float = 0.22f, val amp: Float = 1f, val rim: Float = 0.3f,
-    /** The sphere's radius as a fraction of the orb's size. */
-    val radius: Float = 0.36f,
-    /** Point jitter (fraction of spacing): 0 is the bare golden spiral, ~0.4 reads as grown. */
-    val jitter: Float = 0f,
-    /** On ink, the body adds light (additive) rather than covering: luminous without a halo. */
-    val glow: Boolean = false,
-    /** How much travelling light bands modulate the mesh's edges (0 = even). */
-    val shimmer: Float = 0f,
-    /** Soft coloured lights drifting inside the body (0..3): the flowing gradient under the mesh. */
-    val lobes: Int = 0, val lobeAlpha: Float = 0.35f,
-) {
-    companion object {
-        /**
-         * The orb: a coloured luminous body with three soft lights drifting inside it, carrying a grown, irregular, faint mesh that
-         * light travels through. Chosen over a bare wireframe, a point cloud, layered shells and ribbons (see the debug gallery).
-         */
-        val Default = OrbStyle("Nebula", points = 84, k = 3, edgeAlpha = 0.4f, dotAlpha = 0.34f, dotRadiusDp = 0.38f, bodyAlpha = 0.34f, jitter = 0.42f, glow = true, shimmer = 0.6f, lobes = 3, lobeAlpha = 0.42f)
-    }
-}
+internal object OrbDebug { @Volatile var forceCanvas = false }
 
 /**
- * One orb's state and drawing. Every buffer is allocated here, once; [render] allocates nothing (it reuses its arrays, paint and
- * matrix). Time only moves forward in [render], by the frame-to-frame gap capped at 100 ms (as Thinking Orbs does), so an orb
- * coming back from a pause carries on instead of jumping.
+ * One orb's state and drawing. A soft lobed form (a core and six lobes, see [OrbGeometry.lobes]) drawn as fused translucent bubble
+ * volumes: a see-through deep interior, fine contour striations, a bright fresnel rim where each lobe turns away, and a colour
+ * gradient that sweeps round the form. On Android 13+ an AGSL shader draws it per pixel; below, a Canvas version draws each lobe
+ * as a few concentric contour rings over a translucent fill.
+ *
+ * Every buffer is allocated here, once. Time only moves forward in [render], by the frame-to-frame gap capped at 100 ms, so an
+ * orb coming back from a pause carries on instead of jumping.
  */
-internal class OrbEngine(val style: OrbStyle) {
-    private val n = style.points
-    private val bx = FloatArray(n); private val by = FloatArray(n); private val bz = FloatArray(n)
-    private val sx = FloatArray(n); private val sy = FloatArray(n); private val sz = FloatArray(n); private val sc = FloatArray(n)
-    private val pairs: IntArray
-
-    private val m = style.shellPoints
-    private val hx = FloatArray(m); private val hy = FloatArray(m); private val hz = FloatArray(m)
-    private val tx = FloatArray(m); private val ty = FloatArray(m); private val tz = FloatArray(m); private val tc = FloatArray(m)
-    private val shellPairs: IntArray
-
-    private val seg = 44
-    private val ringCos = FloatArray(seg); private val ringSin = FloatArray(seg)
-    private val rx = FloatArray(style.ribbons * seg); private val ry = FloatArray(style.ribbons * seg); private val rz = FloatArray(style.ribbons * seg)
-    private val rc = FloatArray(style.ribbons * seg)
-
+internal class OrbEngine {
     // Motion: current values, velocities and targets of every parameter.
     private val value = FloatArray(OrbMotion.COUNT)
     private val velocity = FloatArray(OrbMotion.COUNT)
     private val target = FloatArray(OrbMotion.COUNT)
     private val ph = FloatArray(OrbGeometry.PHASES)
+    private val lobes = FloatArray(OrbGeometry.LOBES * OrbGeometry.STRIDE)
 
-    // Palette: current OKLab stops + muted, springing toward the target palette's.
-    private val pal = FloatArray(OrbPalette.STOPS * 3 + 3)
-    private val palV = FloatArray(OrbPalette.STOPS * 3 + 3)
-    private val palT = FloatArray(OrbPalette.STOPS * 3 + 3)
-    private val lut = IntArray(LUT)
-    private val scratch = FloatArray(3)
+    // Palette: current OKLab stops + muted + deep, springing toward the target palette's.
+    private val pal = FloatArray(PAL)
+    private val palV = FloatArray(PAL)
+    private val palT = FloatArray(PAL)
     private var palette: OrbPalette? = null
+    private val rgb = FloatArray(OrbPalette.STOPS * 3)   // stops as sRGB 0..1, drained by SAT
+    private val deepRgb = FloatArray(3)
+    private val lut = IntArray(LUT)                       // the loop of colours for the Canvas path
+    private var deepArgb = 0
+    private val scratch = FloatArray(3)
 
     // Clocks (ms of the orb's own time, which a mood can slow).
-    private var shapeMs = 0.0; private var colourMs = 0.0; private var flowMs = 0.0; private var pulseMs = 0.0
-    private var yaw = 0.0; private var wobble = 0.0; private var rippleMs = 0.0
+    private var shapeMs = 41_000.0; private var colourMs = 23_000.0; private var flowMs = 0.0; private var pulseMs = 0.0
+    private var yaw = 0.9; private var wobble = 0.4; private var rollPhase = 2.2; private var stripeMs = 0.0
     private var lastNanos = 0L
-    private var mood = OrbMood.Idle; private var moodMs = 0.0; private var shown = OrbMood.Idle; private var shownMs = 0.0
-    private var started = false
+    private var mood = OrbMood.Idle; private var shown = OrbMood.Idle; private var shownMs = 0.0
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var bodyNow: Shader? = null; private var bodyWas: Shader? = null; private var bodyMuted: Shader? = null
-    private var bodyMix = 1f; private var bodyMixV = 0f
-    private val lobeNow = arrayOfNulls<Shader>(3); private val lobeWas = arrayOfNulls<Shader>(3)
+    // Shader path (API 33+), built once on first use.
+    private var shader: Any? = null
+    private val shaderPaint = Paint()
+    private val lobeU = FloatArray(OrbGeometry.LOBES * 4)
+    private val axisU = FloatArray(OrbGeometry.LOBES * 4)
 
-    init {
-        OrbGeometry.sphere(n, bx, by, bz, jitter = style.jitter.toDouble())
-        pairs = if (style.k > 0) OrbGeometry.neighbourPairs(bx, by, bz, n, style.k) else IntArray(0)
-        OrbGeometry.sphere(m, hx, hy, hz, turn = 1.1)
-        shellPairs = if (m > 0) OrbGeometry.neighbourPairs(hx, hy, hz, m, style.shellK) else IntArray(0)
-        for (i in 0 until seg) { val a = TAU * i / seg; ringCos[i] = cos(a).toFloat(); ringSin[i] = sin(a).toFloat() }
-        OrbMotion.targets(OrbMood.Idle, 0.0, value)
-        // A pleasant starting pose rather than every phase at zero.
-        shapeMs = 41_000.0; colourMs = 23_000.0; flowMs = 0.0; yaw = 0.9; wobble = 0.4
-    }
+    // Canvas path.
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val order = IntArray(OrbGeometry.LOBES)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** One fresnel-profile radial light per palette stop, plus the muted ink: made when the palette changes, never per frame. */
+    private val rims = arrayOfNulls<android.graphics.Shader>(OrbPalette.STOPS + 1)
+
+    init { OrbMotion.targets(OrbMood.Idle, 0.0, value) }
 
     /** Forget the last frame time, so the first frame after a pause advances by nothing rather than by the pause. */
     fun resetClock() { lastNanos = 0L }
 
     /**
-     * Advances to [nanos] (ignored when [still]) and draws into [canvas], a [w]×[h] px area, at [density] px per dp. With [still],
-     * nothing moves: geometry stays at Idle and the mood shows only in colour and brightness, as a single frame.
+     * Advances to [nanos] (ignored when [still]) and draws into [canvas], a [w]×[h] px area. With [still], nothing moves: the form
+     * holds its Idle shape and the mood shows only in colour and brightness, as a single frame.
      */
-    fun render(canvas: Canvas, w: Float, h: Float, density: Float, p: OrbPalette, requested: OrbMood, intensity: Float, speed: Float, level: () -> Float, nanos: Long, still: Boolean) {
+    fun render(canvas: Canvas, w: Float, h: Float, p: OrbPalette, requested: OrbMood, intensity: Float, speed: Float, level: () -> Float, nanos: Long, still: Boolean) {
         val dtMs = if (still || lastNanos == 0L || nanos <= lastNanos) 0.0 else min((nanos - lastNanos) / 1e6, 100.0)
         if (!still) lastNanos = nanos
 
         // Mood: the requested one, except that a press is held long enough to be seen.
-        if (requested != mood) { mood = requested; moodMs = 0.0 } else moodMs += dtMs
+        mood = requested
         val next = if (shown == OrbMood.Pressed && requested != OrbMood.Pressed && shownMs < OrbMotion.PRESS_HOLD_MS) OrbMood.Pressed else requested
         if (next != shown) { shown = next; shownMs = 0.0 } else shownMs += dtMs
         OrbMotion.targets(shown, shownMs, target)
@@ -122,255 +86,268 @@ internal class OrbEngine(val style: OrbStyle) {
 
         if (p !== palette) {
             val first = palette == null
-            if (palette != null && palette != p) { bodyWas = bodyNow; lobeNow.copyInto(lobeWas); bodyMix = 0f; bodyMixV = 0f }
             palette = p
-            p.stops.copyInto(palT); p.muted.copyInto(palT, OrbPalette.STOPS * 3)
+            p.stops.copyInto(palT); p.muted.copyInto(palT, MUTED); p.deep.copyInto(palT, DEEP)
             if (first) palT.copyInto(pal)
-            bodyNow = body(p, 2); bodyMuted = body(p, -1)
-            for (i in 0 until style.lobes) lobeNow[i] = lobe(p, LOBE_STOPS[i])
-            bodyPaint.blendMode = if (style.glow && p.dark) android.graphics.BlendMode.PLUS else android.graphics.BlendMode.SRC_OVER
+            if (Build.VERSION.SDK_INT < 33 || OrbDebug.forceCanvas) {
+                for (i in 0 until OrbPalette.STOPS) rims[i] = rim(p.argb(i))
+                rims[OrbPalette.STOPS] = rim(OkLab.toArgb(p.muted[0], p.muted[1], p.muted[2], scratch))
+                rimPaint.blendMode = if (p.dark) android.graphics.BlendMode.PLUS else android.graphics.BlendMode.SRC_OVER
+            }
         }
 
         if (still) {
-            // One still frame: Idle geometry; the mood in colour and brightness only.
             OrbMotion.targets(OrbMood.Idle, 0.0, value)
             value[OrbMotion.SAT] = target[OrbMotion.SAT]; value[OrbMotion.BRIGHT] = target[OrbMotion.BRIGHT]; value[OrbMotion.MESH] = target[OrbMotion.MESH]
-            // Without the compression to show it, a press is a clear dim of the still frame.
+            // Without the squash to show it, a press is a clear dim of the still frame.
             if (shown == OrbMood.Pressed) value[OrbMotion.BRIGHT] = 0.62f
-            palT.copyInto(pal); bodyMix = 1f
+            palT.copyInto(pal)
         } else if (dtMs > 0) {
             val dt = (dtMs / 1000).toFloat()
             OrbMotion.step(value, velocity, target, dt)
             OrbMotion.stepAll(pal, palV, palT, 4.5f, dt)
-            val e = kotlin.math.exp(-4.5f * dt); val x0 = bodyMix - 1f; val k = bodyMixV + 4.5f * x0
-            bodyMix = 1f + (x0 + k * dt) * e; bodyMixV = (bodyMixV - 4.5f * k * dt) * e
             val rate = dtMs * speed * value[OrbMotion.TIME]
-            shapeMs += rate * (1 + 0.7 * (value[OrbMotion.DETAIL] - 0.12))
+            shapeMs += rate * (1 + 0.9 * (value[OrbMotion.DETAIL] - 0.12))
             colourMs += rate * value[OrbMotion.FLOW]
-            flowMs += rate; pulseMs += rate; rippleMs += dtMs
-            // Two slow, incommensurate turns: a yaw of about 17 s and a nodding wobble, never one mechanical spin.
-            yaw = (yaw + rate * value[OrbMotion.ROT] * TAU / 17_000.0) % TAU
+            flowMs += rate; pulseMs += rate
+            stripeMs += rate * (1 + 1.5 * value[OrbMotion.DETAIL] + value[OrbMotion.DIR])
+            // Two slow, incommensurate turns: a yaw of about 21 s and a nodding wobble, never one mechanical spin.
+            yaw = (yaw + rate * value[OrbMotion.ROT] * TAU / 21_000.0) % TAU
             wobble = (wobble + rate * value[OrbMotion.ROT] * TAU / (9_000.0 * 1.41421356)) % TAU
+            // Roll has its own phase: deriving it from the wrapped wobble (wobble × φ) would jump at every wrap.
+            rollPhase = (rollPhase + rate * value[OrbMotion.ROT] * TAU / (9_000.0 * 1.41421356) * 1.618) % TAU
         }
-        started = true
 
         OrbGeometry.phases(shapeMs, colourMs, flowMs, ph)
-        buildLut()
+        val pulse = 0.5f + 0.5f * sin((pulseMs % 1_700.0) / 1_700.0 * TAU).toFloat()
+        val amp = value[OrbMotion.AMP] * (0.6f + 0.4f * intensity) * (1f + value[OrbMotion.PULSE] * 0.7f * pulse * pulse) + value[OrbMotion.LEVEL] * 0.09f
+        OrbGeometry.lobes(ph, amp, yaw, wobble, rollPhase, lobes)
+        colours()
 
         val cx = w / 2f; val cy = h / 2f
-        val unit = min(w, h) / 40f   // px per design dp
         val breath = 1f + 0.022f * sin((shapeMs % 6_300.0) / 6_300.0 * TAU).toFloat()
-        val radius = min(w, h) * style.radius * value[OrbMotion.SCALE] * breath
-        val pulse = 0.5f + 0.5f * sin((pulseMs % 1_700.0) / 1_700.0 * TAU).toFloat()
-        val amp = value[OrbMotion.AMP] * style.amp * (0.6f + 0.4f * intensity) * (1f + value[OrbMotion.PULSE] * 0.6f * pulse * pulse) + value[OrbMotion.LEVEL] * 0.1f
-        val detail = value[OrbMotion.DETAIL]; val dir = value[OrbMotion.DIR]
-        val ripple = value[OrbMotion.RIPPLE]; val ripPhase = ((rippleMs * 0.018) % TAU).toFloat()
-        // On paper, thin coloured lines over white lose more than they do over ink: they carry a little more opacity.
-        val ink = if (p.dark) 1f else 1.45f
-        val bright = ink * (value[OrbMotion.BRIGHT] * (0.75f + 0.25f * intensity) * (1f + value[OrbMotion.PULSE] * 0.08f * pulse)).coerceIn(0f, 1.9f)
+        val s = value[OrbMotion.SCALE]
+        // A press squashes: shorter and a little wider, as something soft would.
+        val sx = (1f + (1f - s) * 0.45f) * breath * (s * 0.35f + 0.65f); val sy = s * breath
+        val radius = min(w, h) * RADIUS
+        val bright = (value[OrbMotion.BRIGHT] * (0.75f + 0.25f * intensity) * (1f + value[OrbMotion.PULSE] * 0.1f * pulse)).coerceIn(0f, 1.4f)
+        val colourTurn = (ph[8] / TAU).toFloat()
+        val stripeDrift = ((stripeMs * 0.0011) % TAU).toFloat()
+        val freq = 78f + 40f * value[OrbMotion.DETAIL] + 10f * value[OrbMotion.DIR]
+        val dark = p.dark
 
-        // View rotation: yaw, then a pitch that nods around 18°, then a little roll.
-        val pitch = 0.32 + 0.16 * sin(wobble); val roll = 0.10 * sin(wobble * 1.618 + 1.0)
-        val cyaw = cos(yaw).toFloat(); val syaw = sin(yaw).toFloat()
-        val cp = cos(pitch).toFloat(); val sp = sin(pitch).toFloat()
-        val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
-
-        // --- Body: a soft radial light, offset up-left, cross-faded between palettes and toward the muted ink.
-        drawBody(canvas, cx - radius * 0.16f, cy - radius * 0.2f, radius * 1.18f, bright / ink)
-        if (style.lobes > 0) drawLobes(canvas, cx, cy, radius, bright / ink, cyaw, syaw, cp, sp)
-
-        // --- Core points.
-        for (i in 0 until n) {
-            val x = bx[i]; val y = by[i]; val z = bz[i]
-            var r = 1f + amp * OrbGeometry.field(x, y, z, ph, detail, dir)
-            // Rotate the unit point into view.
-            val x1 = x * cyaw + z * syaw; val z1 = -x * syaw + z * cyaw
-            val y2 = y * cp - z1 * sp; val z2 = y * sp + z1 * cp
-            val x3 = x1 * cr - y2 * sr; val y3 = x1 * sr + y2 * cr
-            if (ripple > 0.001f) r += ripple * 0.045f * sin(8f * z2 + ripPhase)
-            val f = PERSPECTIVE / (PERSPECTIVE - z2 * r)
-            sx[i] = cx + radius * r * x3 * f; sy[i] = cy - radius * r * y3 * f; sz[i] = z2
-            sc[i] = OrbGeometry.colour(x, y, z, ph, dir)
+        if (Build.VERSION.SDK_INT >= 33 && !OrbDebug.forceCanvas) {
+            drawShader(canvas, w, h, cx, cy, sx, sy, radius, bright, colourTurn, stripeDrift, freq, dark)
+        } else {
+            drawCanvas(canvas, cx, cy, sx, sy, radius, bright, colourTurn, dark)
         }
+    }
 
-        // --- Ribbons: latitude rings that drift up and down, carried by the same surface.
-        if (style.ribbons > 0) {
-            for (k in 0 until style.ribbons) {
-                val base = if (style.ribbons == 1) 0f else -0.62f + 1.24f * k / (style.ribbons - 1)
-                val lat = (base + 0.09f * sin(ph[k % 8] + k * 1.7f)).coerceIn(-0.9f, 0.9f)
-                val rr = sqrt(1f - lat * lat)
-                // Each ribbon has its own tilt, so they cross rather than stack.
-                val tilt = 0.3f + 0.22f * k; val ct = cos(tilt); val st = sin(tilt)
-                for (s in 0 until seg) {
-                    val ux = rr * ringCos[s]; val uz0 = rr * ringSin[s]
-                    val uy = lat * ct - uz0 * st; val uz = lat * st + uz0 * ct
-                    val r = 1f + amp * OrbGeometry.field(ux, uy, uz, ph, detail, dir)
-                    val x1 = ux * cyaw + uz * syaw; val z1 = -ux * syaw + uz * cyaw
-                    val y2 = uy * cp - z1 * sp; val z2 = uy * sp + z1 * cp
-                    val x3 = x1 * cr - y2 * sr; val y3 = x1 * sr + y2 * cr
-                    val f = PERSPECTIVE / (PERSPECTIVE - z2 * r)
-                    val o = k * seg + s
-                    rx[o] = cx + radius * r * x3 * f; ry[o] = cy - radius * r * y3 * f; rz[o] = z2
-                    rc[o] = OrbGeometry.colour(ux, uy, uz, ph, dir) * 0.8f + 0.2f
-                }
-            }
+    /** The current stops as sRGB floats (and the Canvas path's loop of colours), drained toward the muted ink by (1 − SAT). */
+    private fun colours() {
+        val sat = value[OrbMotion.SAT].coerceIn(0f, 1f)
+        for (i in 0 until OrbPalette.STOPS) {
+            var L = pal[i * 3]; var A = pal[i * 3 + 1]; var B = pal[i * 3 + 2]
+            if (sat < 0.999f) { L = pal[MUTED] + (L - pal[MUTED]) * sat; A = pal[MUTED + 1] + (A - pal[MUTED + 1]) * sat; B = pal[MUTED + 2] + (B - pal[MUTED + 2]) * sat }
+            OkLab.linear(L, A, B, scratch)
+            for (k in 0..2) rgb[i * 3 + k] = OkLab.toGamma(scratch[k].coerceIn(0f, 1f))
         }
-
-        // --- Shell: a larger, sparser surface turning the other way, slower.
-        if (m > 0) {
-            val sy2 = sin(-yaw * 0.6 + 0.7).toFloat(); val cy2 = cos(-yaw * 0.6 + 0.7).toFloat()
-            for (i in 0 until m) {
-                val x = hx[i]; val y = hy[i]; val z = hz[i]
-                val r = style.shellRadius + amp * 0.8f * OrbGeometry.field(y, z, x, ph, detail * 0.5f, dir)
-                val x1 = x * cy2 + z * sy2; val z1 = -x * sy2 + z * cy2
-                val y2 = y * cp - z1 * sp; val z2 = y * sp + z1 * cp
-                val f = PERSPECTIVE / (PERSPECTIVE - z2 * r)
-                tx[i] = cx + radius * r * x1 * f; ty[i] = cy - radius * r * y2 * f; tz[i] = z2
-                tc[i] = 1f - OrbGeometry.colour(x, y, z, ph, dir)
-            }
-        }
-
-        val minStroke = 0.6f
-        paint.style = Paint.Style.STROKE
-
-        // Ribbons first (they sit in the surface), then shell edges, then the core mesh, then joints on top.
-        if (style.ribbons > 0) {
-            paint.strokeWidth = maxOf(minStroke, 0.36f * unit)
-            for (k in 0 until style.ribbons) for (s in 0 until seg) {
-                val a = k * seg + s; val b = k * seg + (s + 1) % seg
-                val d = (rz[a] + rz[b]) * 0.5f
-                val alpha = style.ribbonAlpha * depth(d, 0f) * depth(d, 0f) * bright
-                line(canvas, rx[a], ry[a], rx[b], ry[b], alpha, (rc[a] + rc[b]) * 0.5f)
-            }
-        }
-        if (shellPairs.isNotEmpty()) {
-            paint.strokeWidth = maxOf(minStroke, 0.26f * unit)
-            var e = 0
-            while (e < shellPairs.size) {
-                val a = shellPairs[e]; val b = shellPairs[e + 1]; e += 2
-                val d = (tz[a] + tz[b]) * 0.5f
-                line(canvas, tx[a], ty[a], tx[b], ty[b], style.shellAlpha * depth(d, 0.05f) * bright, (tc[a] + tc[b]) * 0.5f)
-            }
-        }
-        if (pairs.isNotEmpty() && style.edgeAlpha > 0f) {
-            paint.strokeWidth = maxOf(minStroke, style.edgeWidthDp * unit)
-            val ea = style.edgeAlpha * value[OrbMotion.MESH] * bright
-            var e = 0
-            while (e < pairs.size) {
-                val a = pairs[e]; val b = pairs[e + 1]; e += 2
-                val d = (sz[a] + sz[b]) * 0.5f
-                // Back edges faint, front edges full, and the silhouette a touch brighter, so it reads as a sphere.
-                val rimBoost = 1f + style.rim * (1f - abs(d)).let { it * it * it }
-                val s = (sc[a] + sc[b]) * 0.5f
-                // Light travelling through the mesh: bands that ride the colour field, so the net glints as it turns.
-                val band = if (style.shimmer > 0f) 1f - style.shimmer + style.shimmer * (0.5f + 0.5f * sin(s * 9f + ph[8] * 3f)) else 1f
-                line(canvas, sx[a], sy[a], sx[b], sy[b], ea * depth(d, 0.1f) * rimBoost * band, s)
-            }
-        }
-        if (style.dotAlpha > 0f) {
-            paint.style = Paint.Style.FILL
-            val dr = maxOf(0.45f, style.dotRadiusDp * unit)
-            for (i in 0 until n) {
-                val d = sz[i]
-                val alpha = style.dotAlpha * depth(d, 0.06f) * bright
-                if (alpha < 0.01f) continue
-                paint.color = withAlpha(lut[(sc[i] * (LUT - 1) + 0.5f).toInt()], alpha)
-                canvas.drawCircle(sx[i], sy[i], dr * (0.7f + 0.45f * (d + 1f) * 0.5f), paint)
+        OkLab.linear(pal[DEEP], pal[DEEP + 1] * sat, pal[DEEP + 2] * sat, scratch)
+        for (k in 0..2) deepRgb[k] = OkLab.toGamma(scratch[k].coerceIn(0f, 1f))
+        deepArgb = OkLab.toArgb(pal[DEEP], pal[DEEP + 1] * sat, pal[DEEP + 2] * sat, scratch)
+        if (Build.VERSION.SDK_INT < 33 || OrbDebug.forceCanvas) {
+            val stops = OrbPalette.STOPS
+            for (i in 0 until LUT) {
+                val t = i * stops / LUT.toFloat(); val a = t.toInt() % stops; val b = (a + 1) % stops
+                var f = t - t.toInt(); f = f * f * (3 - 2 * f)
+                var L = pal[a * 3] + (pal[b * 3] - pal[a * 3]) * f
+                var A = pal[a * 3 + 1] + (pal[b * 3 + 1] - pal[a * 3 + 1]) * f
+                var B = pal[a * 3 + 2] + (pal[b * 3 + 2] - pal[a * 3 + 2]) * f
+                if (sat < 0.999f) { L = pal[MUTED] + (L - pal[MUTED]) * sat; A = pal[MUTED + 1] + (A - pal[MUTED + 1]) * sat; B = pal[MUTED + 2] + (B - pal[MUTED + 2]) * sat }
+                lut[i] = OkLab.toArgb(L, A, B, scratch)
             }
         }
     }
 
-    /** Opacity by depth: [floor] at the very back, rising to 1 at the front. */
-    private fun depth(z: Float, floor: Float): Float { val t = ((z + 1f) * 0.5f).coerceIn(0f, 1f); return floor + (1f - floor) * t * sqrt(t) }
+    @RequiresApi(33)
+    private fun drawShader(canvas: Canvas, w: Float, h: Float, cx: Float, cy: Float, sx: Float, sy: Float, radius: Float, bright: Float, colourTurn: Float, drift: Float, freq: Float, dark: Boolean) {
+        val sh = (shader as? android.graphics.RuntimeShader) ?: android.graphics.RuntimeShader(AGSL).also { shader = it; shaderPaint.shader = it }
+        for (i in 0 until OrbGeometry.LOBES) {
+            val o = i * OrbGeometry.STRIDE
+            lobeU[i * 4] = lobes[o] * radius; lobeU[i * 4 + 1] = -lobes[o + 1] * radius; lobeU[i * 4 + 2] = lobes[o + 2] * radius; lobeU[i * 4 + 3] = lobes[o + 3]
+            axisU[i * 4] = lobes[o + 4]; axisU[i * 4 + 1] = lobes[o + 5]; axisU[i * 4 + 2] = lobes[o + 6]; axisU[i * 4 + 3] = lobes[o + 7]
+        }
+        sh.setFloatUniform("uCenter", cx, cy)
+        sh.setFloatUniform("uSq", sx, sy)
+        sh.setFloatUniform("uLobe", lobeU)
+        sh.setFloatUniform("uAxis", axisU)
+        sh.setFloatUniform("uPal0", rgb[0], rgb[1], rgb[2])
+        sh.setFloatUniform("uPal1", rgb[3], rgb[4], rgb[5])
+        sh.setFloatUniform("uPal2", rgb[6], rgb[7], rgb[8])
+        sh.setFloatUniform("uPal3", rgb[9], rgb[10], rgb[11])
+        sh.setFloatUniform("uPal4", rgb[12], rgb[13], rgb[14])
+        sh.setFloatUniform("uDeep", deepRgb[0], deepRgb[1], deepRgb[2])
+        val rim = if (dark) 2.6f else 1.6f
+        sh.setFloatUniform("uA", colourTurn, drift, freq, rim)
+        sh.setFloatUniform("uB", value[OrbMotion.DIR] * 0.35f, bright, 0.6f * value[OrbMotion.MESH], if (dark) 1f else 0f)
+        // Glow reach: about 4% of the orb's size, the most the owner's brief allows without a halo.
+        sh.setFloatUniform("uC", min(w, h) * 0.035f, if (dark) 0.5f else 0.28f, if (dark) 0.78f else 0.5f, radius)
+        // The glow may reach a little past the box (nothing clips it there), so the rect is drawn with a margin.
+        val m = min(w, h) * 0.2f
+        canvas.drawRect(-m, -m, w + m, h + m, shaderPaint)
+    }
 
-    private fun line(canvas: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, alpha: Float, s: Float) {
-        if (alpha < 0.01f) return
-        paint.color = withAlpha(lut[(s.coerceIn(0f, 1f) * (LUT - 1) + 0.5f).toInt()], alpha)
-        canvas.drawLine(x0, y0, x1, y1, paint)
+    private fun drawCanvas(canvas: Canvas, cx: Float, cy: Float, sx: Float, sy: Float, radius: Float, bright: Float, colourTurn: Float, dark: Boolean) {
+        if (rims[0] == null) palette?.let { p -> for (i in 0 until OrbPalette.STOPS) rims[i] = rim(p.argb(i)); rims[OrbPalette.STOPS] = rim(OkLab.toArgb(p.muted[0], p.muted[1], p.muted[2], scratch)); rimPaint.blendMode = if (p.dark) android.graphics.BlendMode.PLUS else android.graphics.BlendMode.SRC_OVER }
+        // Back lobes first, so nearer rims sit over farther ones.
+        for (i in 0 until OrbGeometry.LOBES) order[i] = i
+        for (i in 1 until OrbGeometry.LOBES) { var j = i; while (j > 0 && lobes[order[j - 1] * OrbGeometry.STRIDE + 3] > lobes[order[j] * OrbGeometry.STRIDE + 3]) { val t = order[j]; order[j] = order[j - 1]; order[j - 1] = t; j-- } }
+        val sat = value[OrbMotion.SAT].coerceIn(0f, 1f)
+        canvas.save(); canvas.translate(cx, cy); canvas.scale(sx, sy)
+        val px = 1f / ((sx + sy) / 2f)
+        // The deep interior, once for the whole form, under every lobe.
+        for (n in 0 until OrbGeometry.LOBES) {
+            val o = order[n] * OrbGeometry.STRIDE
+            fill.color = withAlpha(deepArgb, (if (dark) 0.42f else 0.2f) * lobes[o + 7])
+            canvas.drawCircle(lobes[o] * radius, -lobes[o + 1] * radius, lobes[o + 2] * radius, fill)
+        }
+        for (n in 0 until OrbGeometry.LOBES) {
+            val i = order[n]; val o = i * OrbGeometry.STRIDE
+            val x = lobes[o] * radius; val y = -lobes[o + 1] * radius; val r = lobes[o + 2] * radius
+            val front = 0.5f + 0.5f * lobes[o + 3]
+            val wgt = lobes[o + 7] * (0.55f + 0.45f * front) * bright
+            // The colour where this lobe sits on the sweep round the form: a crossfade of the two nearest stops.
+            var turn = (atan2(-y, x) / TAU.toFloat()) + colourTurn + i * 0.022f
+            turn = ((turn % 1f) + 1f) % 1f
+            val t = turn * OrbPalette.STOPS; val a = t.toInt() % OrbPalette.STOPS; val b = (a + 1) % OrbPalette.STOPS
+            var f = t - t.toInt(); f = f * f * (3 - 2 * f)
+            val k = if (dark) 0.75f else 0.85f
+            rimPass(canvas, rims[a], wgt * k * sat * (1f - f), x, y, r)
+            rimPass(canvas, rims[b], wgt * k * sat * f, x, y, r)
+            rimPass(canvas, rims[OrbPalette.STOPS], wgt * k * (1f - sat), x, y, r)
+            // A few fine contour rings near the rim: the striations, as far as a Canvas can draw them.
+            val c = lut[(turn * (LUT - 1)).toInt()]
+            ring.strokeWidth = 0.7f * px
+            for (q in RINGS.indices) {
+                ring.color = withAlpha(c, RING_ALPHA[q] * wgt * (if (dark) 0.55f else 0.7f))
+                canvas.drawCircle(x, y, r * RINGS[q], ring)
+            }
+        }
+        canvas.restore()
+    }
+
+    private fun rimPass(canvas: Canvas, s: android.graphics.Shader?, a: Float, x: Float, y: Float, r: Float) {
+        if (s == null || a < 0.004f) return
+        if (rimPaint.shader !== s) rimPaint.shader = s
+        rimPaint.alpha = (a.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        canvas.save(); canvas.translate(x, y); canvas.scale(r, r)
+        canvas.drawCircle(0f, 0f, 1f, rimPaint)
+        canvas.restore()
+    }
+
+    /** A unit radial light that is clear in the middle and brightest just inside the edge: a sphere's fresnel rim, flattened. */
+    private fun rim(argb: Int): android.graphics.Shader {
+        val c = argb and 0xFFFFFF
+        return android.graphics.RadialGradient(0f, 0f, 1f, intArrayOf(c, c, 0x30 shl 24 or c, 0x9A shl 24 or c, 0xFF shl 24 or c, c),
+            floatArrayOf(0f, 0.45f, 0.75f, 0.9f, 0.97f, 1f), android.graphics.Shader.TileMode.CLAMP)
     }
 
     private fun withAlpha(rgb: Int, alpha: Float): Int = ((alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24) or (rgb and 0xFFFFFF)
 
-    /** The palette gradient as 128 sRGB colours, interpolated in OKLab and drained toward the muted ink by (1 − SAT). */
-    private fun buildLut() {
-        val stops = OrbPalette.STOPS; val sat = value[OrbMotion.SAT].coerceIn(0f, 1f)
-        val mo = stops * 3
-        for (i in 0 until LUT) {
-            val t = i / (LUT - 1f) * (stops - 1)
-            val a = min(t.toInt(), stops - 2); val f = t - a
-            var L = pal[a * 3] + (pal[a * 3 + 3] - pal[a * 3]) * f
-            var A = pal[a * 3 + 1] + (pal[a * 3 + 4] - pal[a * 3 + 1]) * f
-            var B = pal[a * 3 + 2] + (pal[a * 3 + 5] - pal[a * 3 + 2]) * f
-            if (sat < 0.999f) { L = pal[mo] + (L - pal[mo]) * sat; A = pal[mo + 1] + (A - pal[mo + 1]) * sat; B = pal[mo + 2] + (B - pal[mo + 2]) * sat }
-            lut[i] = OkLab.toArgb(L, A, B, scratch)
-        }
-    }
-
-    /** A radial body for stop [stop] of [p] (or its muted ink for −1). Made only when the palette changes, never per frame. */
-    private fun body(p: OrbPalette, stop: Int): Shader {
-        if (stop < 0) {
-            val rgb = OkLab.toArgb(p.muted[0], p.muted[1], p.muted[2], FloatArray(3)) and 0xFFFFFF
-            return RadialGradient(0f, 0f, 1f, intArrayOf(0xFF shl 24 or rgb, 0x5C shl 24 or rgb, 0x1A shl 24 or rgb, rgb), floatArrayOf(0f, 0.45f, 0.78f, 1f), Shader.TileMode.CLAMP)
-        }
-        // A light lavender centre falling through periwinkle and violet to indigo at the edge, gone before the edge.
-        // On paper the centre is periwinkle rather than lavender: a pale centre on a pale ground would only wash out.
-        val l = p.argb(if (p.dark) 2 else 1) and 0xFFFFFF; val pw = p.argb(1) and 0xFFFFFF; val v = p.argb(3) and 0xFFFFFF; val ind = p.argb(4) and 0xFFFFFF
-        return RadialGradient(0f, 0f, 1f, intArrayOf(0xFF shl 24 or l, 0x9E shl 24 or pw, 0x40 shl 24 or v, 0x12 shl 24 or ind, ind), floatArrayOf(0f, 0.3f, 0.62f, 0.85f, 1f), Shader.TileMode.CLAMP)
-    }
-
-    private fun drawBody(canvas: Canvas, x: Float, y: Float, r: Float, bright: Float) {
-        val base = style.bodyAlpha * bright * (if (palette?.dark == false) 0.8f else 1f)
-        if (base < 0.005f) return
-        val sat = value[OrbMotion.SAT].coerceIn(0f, 1f)
-        val mix = bodyMix.coerceIn(0f, 1f)
-        bodyPass(canvas, bodyWas, base * sat * (1f - mix), x, y, r)
-        bodyPass(canvas, bodyNow, base * sat * mix, x, y, r)
-        bodyPass(canvas, bodyMuted, base * (1f - sat), x, y, r)
-    }
-
-    /** A single-colour soft light for a lobe; made when the palette changes, never per frame. */
-    private fun lobe(p: OrbPalette, stop: Int): Shader {
-        val rgb = p.argb(stop) and 0xFFFFFF
-        return RadialGradient(0f, 0f, 1f, intArrayOf(0xFF shl 24 or rgb, 0x70 shl 24 or rgb, 0x18 shl 24 or rgb, rgb), floatArrayOf(0f, 0.35f, 0.7f, 1f), Shader.TileMode.CLAMP)
-    }
-
-    /**
-     * Lobes: three coloured lights inside the sphere, each wandering on its own slow incommensurate path and turning with the
-     * orb, so the colour under the mesh flows rather than sits. Front lobes are brighter than those behind.
-     */
-    private fun drawLobes(canvas: Canvas, cx: Float, cy: Float, radius: Float, bright: Float, cyaw: Float, syaw: Float, cp: Float, sp: Float) {
-        val sat = value[OrbMotion.SAT].coerceIn(0f, 1f)
-        val mix = bodyMix.coerceIn(0f, 1f)
-        val base = style.lobeAlpha * bright * sat * (if (palette?.dark == false) 0.55f else 1f)
-        for (i in 0 until style.lobes) {
-            // A point inside the sphere, 0.45 of the radius out, moving on a Lissajous-like path of the colour phases.
-            val a = ph[8] * (1f + 0.37f * i) + i * 2.1f; val b = ph[9] * (1f - 0.23f * i) + i * 1.3f
-            val x = 0.45f * cos(a) * cos(b); val y = 0.45f * sin(b); val z = 0.45f * sin(a) * cos(b)
-            val x1 = x * cyaw + z * syaw; val z1 = -x * syaw + z * cyaw
-            val y2 = y * cp - z1 * sp; val z2 = y * sp + z1 * cp
-            val lx = cx + radius * x1; val ly = cy - radius * y2; val lr = radius * (0.78f + 0.12f * z2)
-            val front = 0.55f + 0.45f * (z2 / 0.45f + 1f) * 0.5f
-            bodyPass(canvas, lobeWas[i], base * front * (1f - mix), lx, ly, lr)
-            bodyPass(canvas, lobeNow[i], base * front * mix, lx, ly, lr)
-        }
-    }
-
-    private fun bodyPass(canvas: Canvas, s: Shader?, a: Float, x: Float, y: Float, r: Float) {
-        if (s == null || a < 0.004f) return
-        // The shaders are made at unit size about the origin and never changed; the canvas places them. (Changing a shader's
-        // local matrix makes Android rebuild its native object, which allocates every frame.)
-        if (bodyPaint.shader !== s) bodyPaint.shader = s
-        bodyPaint.alpha = (a.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-        canvas.save(); canvas.translate(x, y); canvas.scale(r, r)
-        canvas.drawCircle(0f, 0f, 1f, bodyPaint)
-        canvas.restore()
-    }
-
     private companion object {
         const val LUT = 128
-        /** Which palette stops the lobes take: periwinkle, violet, teal. */
-        val LOBE_STOPS = intArrayOf(1, 3, 0)
-        /** Camera distance in radii: a gentle perspective, enough that the front reads nearer. */
-        const val PERSPECTIVE = 4.2f
+        const val MUTED = OrbPalette.STOPS * 3
+        const val DEEP = MUTED + 3
+        const val PAL = DEEP + 3
+        /** The core's radius as a fraction of the orb's box; the lobes reach about 1.0–1.15 of it. */
+        const val RADIUS = 0.6f
+        val RINGS = floatArrayOf(0.985f, 0.95f, 0.91f, 0.86f)
+        val RING_ALPHA = floatArrayOf(0.5f, 0.35f, 0.24f, 0.15f)
+
+        /**
+         * Each pixel adds up the lobes it lies in. Inside a lobe, with z the height of its sphere at that pixel, the rim term
+         * (1 − z)² is the fresnel glow where the surface turns away; the striations are cosines of the height along a tilted axis,
+         * faded to their average where they would be closer than ~2 px apart (the spacing is known analytically, so no derivatives
+         * are needed); the interior is a see-through deep fill. Colour is a loop of five stops by angle round the form, offset per
+         * lobe. Outside every lobe a short glow falls off from the nearest rim.
+         */
+        const val AGSL = """
+uniform float2 uCenter; uniform float2 uSq;
+uniform float4 uLobe[7]; uniform float4 uAxis[7];
+uniform float3 uPal0; uniform float3 uPal1; uniform float3 uPal2; uniform float3 uPal3; uniform float3 uPal4;
+uniform float3 uDeep;
+uniform float4 uA; uniform float4 uB; uniform float4 uC;
+
+float3 pal(float t) {
+    t = fract(t) * 5.0;
+    float f = fract(t); f = f * f * (3.0 - 2.0 * f);
+    if (t < 1.0) return mix(uPal0, uPal1, f);
+    if (t < 2.0) return mix(uPal1, uPal2, f);
+    if (t < 3.0) return mix(uPal2, uPal3, f);
+    if (t < 4.0) return mix(uPal3, uPal4, f);
+    return mix(uPal4, uPal0, f);
+}
+
+half4 main(float2 fc) {
+    float2 p = (fc - uCenter) / uSq;
+    float turn = atan(p.y, p.x) / 6.2831853 + uA.x + uB.x * p.y / uC.w;
+    // Pass 1: each lobe's surface height here (px, relative to the orb's radius), the highest, and the nearest rim outside.
+    float hmax = -1e5; float near = 1e5; float cover = 0.0;
+    for (int i = 0; i < 7; i++) {
+        float4 L = uLobe[i];
+        float2 v = (p - L.xy) / L.z;
+        float d2 = dot(v, v);
+        float r = sqrt(d2);
+        if (d2 < 1.0) { hmax = max(hmax, L.z * sqrt(1.0 - d2) + L.w * uC.w * 0.12); cover = max(cover, clamp((1.0 - r) * L.z / 1.2, 0.0, 1.0)); }
+        near = min(near, max((r - 1.0) * L.z, 0.0));
+    }
+    float3 gc = pal(turn);
+    float glow = exp(-near / uC.x) * uC.y * uB.y * (1.0 - cover);
+    if (cover <= 0.0) {
+        return uB.w > 0.5 ? half4(half3(gc * glow), half(glow * 0.4)) : half4(half3(gc * glow), half(glow));
+    }
+    // Pass 2: blend the lobes' normals by a smooth maximum of their heights: one fused surface, soft creases where lobes meet.
+    float3 n = float3(0.0); float wsum = 0.0; float inner = 0.0; float sweight = 0.0; float3 ax = float3(0.0);
+    for (int i = 0; i < 7; i++) {
+        float4 L = uLobe[i]; float4 X = uAxis[i];
+        float2 v = (p - L.xy) / L.z;
+        float d2 = dot(v, v);
+        if (d2 < 1.0) {
+            float z = sqrt(1.0 - d2);
+            float h = L.z * z + L.w * uC.w * 0.12;
+            float k = exp((h - hmax) * 6.0 / uC.w) * X.w;
+            n += float3(v.x, -v.y, z) * k; wsum += k; ax += X.xyz * k;
+            // Each lobe's own rim, faint: the bubbles show through each other where they overlap.
+            // Only lobes toward the viewer show their rim through the form, as folds; the rest stay inside the deep.
+            float front = clamp(L.w * 0.5 + 0.5, 0.0, 1.0);
+            float rr = 1.0 - z; inner += rr * rr * rr * X.w * front * front * clamp((1.0 - sqrt(d2)) * L.z / 1.2, 0.0, 1.0);
+        }
+    }
+    n = normalize(n); ax = normalize(ax);
+    float fres = pow(1.0 - n.z, 1.7);
+    // Fine striations: contours of the fused surface along a tilted axis, faded to their average where closer than ~2 px.
+    float lat = dot(n, ax);
+    float spacing = 6.2831853 * uC.w * max(n.z, 0.05) / uA.z;
+    float aa = clamp((spacing - 1.6) / 2.4, 0.0, 1.0);
+    float s = 0.5 + 0.5 * cos(lat * uA.z + uA.y);
+    s = mix(0.3, s * s * s, aa);
+    // The rim leans a step further round the colour loop than the face: the gradient has depth as well as direction.
+    float3 c = mix(pal(turn), pal(turn + 0.12), fres);
+    float light = (fres * uA.w + s * (0.06 + 1.4 * fres) * uB.z + inner * 0.34 + 0.01) * cover * uB.y;
+    float inside = cover * (0.55 + 0.45 * n.z);
+    if (uB.w > 0.5) {
+        // Hue-preserving tonemap: light scales the colour up to the palette's own full value (never past it toward white),
+        // with only a touch of white where the rim is hottest.
+        float t = 1.0 - exp(-light * 1.5);
+        float3 col = c * t + float3(fres * fres * fres * 0.22 * cover * uB.y);
+        float a = clamp(inside * uC.z, 0.0, 1.0);
+        return half4(half3(uDeep * a * (1.0 - col) + col), half(a));
+    }
+    float la = clamp(light * 0.95, 0.0, 1.0);
+    float fa = clamp(inside * uC.z, 0.0, 1.0) * (1.0 - la);
+    float a = clamp(la + fa, 0.0, 1.0);
+    return half4(half3(c * la + uDeep * fa), half(a));
+}
+"""
     }
 }

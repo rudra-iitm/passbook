@@ -15,7 +15,7 @@ internal object OrbMotion {
     const val DETAIL = 1     // weight of the higher-frequency field: more facets, busier surface
     const val ROT = 2        // rotation rate multiplier
     const val FLOW = 3       // colour flow speed multiplier
-    const val MESH = 4       // edge brightness multiplier
+    const val MESH = 4       // striation brightness multiplier
     const val SCALE = 5      // overall scale (press compresses)
     const val SAT = 6        // 1 = full palette, 0 = drained to the muted ink
     const val DIR = 7        // weight of the directional flow (Processing)
