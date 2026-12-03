@@ -2,6 +2,7 @@ package app.passbook.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -175,16 +176,31 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
         }
     }
     if (onAsk != null) {
-        // A sibling of the bar: the same fill, edge and shadow, as tall as it and round, holding a line mark drawn as the tabs' unselected
-        // icons are, in the same ink. It presses as a tab does; nothing in it is filled, so the tab you are on stays the one bright thing.
+        // Beside the bar, as tall as it: the assistant's orb, floating on its own with no container. The box keeps the button's size,
+        // label and touch target; the press shows in the orb itself (it compresses and ripples), so there is no ripple behind it.
+        val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Box(
-            Modifier.size(askSize).then(floating)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
+            Modifier.size(askSize)
+                .clickable(interactionSource = press, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ask Passbook", onClick = onAsk)
                 .semantics { contentDescription = "Ask Passbook" },
             contentAlignment = Alignment.Center,
-        ) { LineIcon(Glyph.Ask, c.inkMuted) }
+        ) { AskOrb(press, current) }
     }
     }
+}
+
+/**
+ * The orb in the Ask button: Idle, or Pressed while a finger is on it, leaning toward the tone of the tab the bar is on. Its own
+ * composable, so a press recomposes only this, not the bar.
+ */
+@Composable
+private fun AskOrb(press: androidx.compose.foundation.interaction.InteractionSource, route: String?) {
+    val c = LocalPb.current
+    val pressed by press.collectIsPressedAsState()
+    val tone = when (route) { Tab.Home.route -> c.toneHome; Tab.Ledger.route -> c.toneTxn; Tab.Invest.route -> c.toneInvest; Tab.Sources.route -> c.toneSources; else -> null }
+    // 44dp: the sphere is about 32dp across, the same visual weight as the bar's selected pill beside it.
+    app.passbook.ui.orb.AssistantOrb(if (pressed) app.passbook.ui.orb.OrbMood.Pressed else app.passbook.ui.orb.OrbMood.Idle,
+        size = 44.dp, palette = app.passbook.ui.orb.rememberOrbPalette(tone))
 }
 
 /** Under the floating bar: the page fades into the ground, so rows scrolling beneath the bar dim out instead of colliding with it. */
