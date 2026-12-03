@@ -301,3 +301,28 @@ class OrbFrameTest {
         assertTrue(f.bright < 0.7f)
     }
 }
+
+class FrameRateVotesTest {
+    @Test fun theFirstOrbToAnimateAsksForNormalAndTheLastToStopRestoresTheViewsOwnRequest() {
+        val v = FrameRateVotes()
+        assertEquals(FrameRateVotes.NORMAL, v.start(Float.NaN)!!, 0f)
+        // A second orb on the same View (the gallery shows two) changes nothing, and its stop restores nothing.
+        assertEquals(null, v.start(FrameRateVotes.NORMAL))
+        assertEquals(null, v.stop())
+        assertTrue(v.stop()!!.isNaN())
+        // A stray stop after everything stopped is ignored.
+        assertEquals(null, v.stop())
+    }
+
+    @Test fun aViewsOwnRequestSurvivesAnOrbAnimatingOnIt() {
+        val v = FrameRateVotes()
+        v.start(-4f)
+        assertEquals(-4f, v.stop()!!, 0f)
+    }
+
+    @Test fun theRequestIsMadeOnlyWhereThePlatformHasIt() {
+        assertFalse(FrameRateVotes.applies(34))
+        assertTrue(FrameRateVotes.applies(35))
+        assertTrue(FrameRateVotes.applies(37))
+    }
+}

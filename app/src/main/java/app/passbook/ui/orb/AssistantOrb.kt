@@ -70,6 +70,14 @@ private fun OrbCanvas(
     val still = reducedMotion()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val running = OrbMotion.shouldAnimate(lifecycle.isAtLeast(Lifecycle.State.RESUMED), paused, still)
+    // While animating, the hosting View asks for a normal (~60 Hz) frame rate; see FrameRateVotes for why.
+    val host = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(host, running) {
+        if (!running || !FrameRateVotes.applies(android.os.Build.VERSION.SDK_INT)) return@DisposableEffect onDispose { }
+        val votes = hostVotes.getOrPut(host) { FrameRateVotes() }
+        votes.start(host.requestedFrameRate)?.let { host.requestedFrameRate = it }
+        onDispose { votes.stop()?.let { host.requestedFrameRate = it } }
+    }
     val frame = remember { mutableLongStateOf(0L) }
     LaunchedEffect(running, engine) {
         if (!running) return@LaunchedEffect
@@ -92,3 +100,6 @@ private fun OrbCanvas(
         },
     )
 }
+
+/** Each host View's frame-rate requests from the orbs on it (main thread only; weak, so a destroyed View is not kept). */
+private val hostVotes = java.util.WeakHashMap<android.view.View, FrameRateVotes>()
