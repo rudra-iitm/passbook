@@ -84,10 +84,11 @@ object Brands {
 
 /**
  * A square logo tile. Shows the brand's icon when one is known and loads; otherwise a monogram
- * of [fallback] on a neutral tile, so every row has the same shape whether or not a logo exists.
+ * of [fallback] on a neutral tile, so every row has the same shape whether or not a logo exists. [tint], when given, is the
+ * monogram's colour in place of the one [fallback]'s name gives (a brand's own colour); on the light page it is deepened to read.
  */
 @Composable
-fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier = Modifier) {
+fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier = Modifier, tint: Color? = null) {
     val c = LocalPb.current
     if (brand?.res != null) {
         androidx.compose.foundation.Image(
@@ -99,7 +100,7 @@ fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier =
     var loaded by remember(brand) { mutableStateOf(false) }
     // A name with no logo gets a colour of its own, always the same one, so a list of payees is told apart at a glance.
     val known = fallback.any { it.isLetterOrDigit() }
-    val hue = PbData.hueFor(fallback, c)
+    val hue = tint?.let { if (c === InkColors) it else androidx.compose.ui.graphics.lerp(it, Color.Black, 0.3f) } ?: PbData.hueFor(fallback, c)
     Box(modifier.size(size).clip(RoundedCornerShape(size / 4)).background(if (loaded) Color.White else if (known) hue.copy(alpha = 0.18f) else c.surfaceRaised), contentAlignment = Alignment.Center) {
         if (!loaded) {
             val letters = fallback.trim().split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "?" }

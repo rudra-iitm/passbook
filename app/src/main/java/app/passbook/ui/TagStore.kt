@@ -52,6 +52,21 @@ object TagStore {
 
     fun limit(tag: String): Long? = limits.value[tag.lowercase()]
 
+    /**
+     * What the style sheet saves for [tag]: null when everything is as the name gives it (no style kept). A logo choice that is what the
+     * name already gives is not stored, nor is "no logo" for a name that names no brand. Pure.
+     */
+    fun saved(tag: String, glyph: Glyph, hue: Int?, logo: String?): Style? {
+        val auto = BrandFromLabel.of(tag)
+        val l = when {
+            logo == null -> null
+            logo == Style.NO_LOGO -> if (auto == null) null else Style.NO_LOGO
+            auto != null && logo.equals(auto.name, ignoreCase = true) -> null
+            else -> MerchantBrands.byName(logo)?.name
+        }
+        return if (glyph == Glyph.Tag && hue == null && l == null) null else Style(glyph, hue, l)
+    }
+
     /** The brand whose logo [tag] shows, given its [style]: the owner's choice, none if they chose the glyph, else the one its name names. Pure. */
     fun brandOf(tag: String, style: Style?): Brand? = when (val l = style?.logo) {
         null -> BrandFromLabel.of(tag)

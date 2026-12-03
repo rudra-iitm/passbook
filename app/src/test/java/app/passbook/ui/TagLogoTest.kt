@@ -160,6 +160,22 @@ class TagLogoTest {
         assertEquals(mapOf("tagstyle.office travel" to null, "tagstyle.commute" to "Clock|3|Uber"), TagStore.moved(TagStore.read(mapOf("tagstyle.office travel" to "Clock|3|Uber")), "Office travel", "Commute"))
     }
 
+    @Test fun theStyleSheetDefaultsToTheNamesBrandAndStoresOnlyAChange() {
+        // Opened on "Rapido" and saved untouched: nothing is stored, and the tag shows Rapido's logo.
+        assertNull(TagStore.saved("Rapido", Glyph.Tag, null, null))
+        assertNull(TagStore.saved("Rapido", Glyph.Tag, null, "Rapido"))
+        assertEquals("Rapido", TagStore.brandOf("Rapido", TagStore.saved("Rapido", Glyph.Tag, null, null))?.name)
+        // Switched back to a glyph: kept, so the name no longer lends its logo.
+        val glyph = TagStore.saved("Rapido", Glyph.Clock, null, TagStore.Style.NO_LOGO)
+        assertEquals(TagStore.Style(Glyph.Clock, null, TagStore.Style.NO_LOGO), glyph)
+        assertNull(TagStore.brandOf("Rapido", glyph))
+        // A tag that names nothing: "no logo" is simply the default; a brand chosen by hand is kept by its name.
+        assertNull(TagStore.saved("Office travel", Glyph.Tag, null, TagStore.Style.NO_LOGO))
+        assertEquals(TagStore.Style(logo = "Uber"), TagStore.saved("Office travel", Glyph.Tag, null, "uber"))
+        assertEquals("Uber", TagStore.brandOf("Office travel", TagStore.saved("Office travel", Glyph.Tag, null, "Uber"))?.name)
+        assertNull(TagStore.saved("Office travel", Glyph.Tag, null, "Nonsense"))
+    }
+
     @Test fun withLogosOffABrandLentByALabelShowsTheBrandsColouredInitial() {
         val rapido = MerchantBrands.byName("Rapido")!!
         val t = RowLabel.Mark.Logo(rapido, own = false).tile("R. Venkat")

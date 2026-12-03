@@ -416,7 +416,7 @@ internal fun RowMarkTile(m: app.passbook.ask.RowMark, size: androidx.compose.ui.
             val id = book.own.firstOrNull { it.name.equals(m.name, true) }?.id ?: app.passbook.data.Seed.categories.firstOrNull { it.name.equals(m.name, true) }?.id
             CategoryMark(id, m.name, size)
         }
-        is app.passbook.ask.RowMark.Tag -> { val hue = tagHue(m.name); Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(tagGlyph(m.name), hue, size * 0.56f) } }
+        is app.passbook.ask.RowMark.Tag -> TagMarkTile(m.name, size)
         is app.passbook.ask.RowMark.Neutral -> IconTile(if (m.key == "since") Glyph.Plus else Glyph.Info, c.inkMuted, size)
         app.passbook.ask.RowMark.None -> {}
     }
