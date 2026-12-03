@@ -84,7 +84,7 @@ internal fun StyledOrb(
         modifier.size(size).then(described).drawBehind {
             val now = frame.longValue
             drawIntoCanvas {
-                engine.render(it.nativeCanvas, this.size.width, this.size.height, density, pal.value, mood.value, inten.value, spd.value, lvl.value(), now, still)
+                engine.render(it.nativeCanvas, this.size.width, this.size.height, density, pal.value, mood.value, inten.value, spd.value, lvl.value, now, still)
             }
         },
     )

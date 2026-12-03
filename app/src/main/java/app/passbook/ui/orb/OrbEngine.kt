@@ -1,7 +1,6 @@
 package app.passbook.ui.orb
 
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
@@ -87,7 +86,6 @@ internal class OrbEngine(val style: OrbStyle) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bodyMatrix = Matrix()
     private var bodyNow: Shader? = null; private var bodyWas: Shader? = null; private var bodyMuted: Shader? = null
     private var bodyMix = 1f; private var bodyMixV = 0f
     private val lobeNow = arrayOfNulls<Shader>(3); private val lobeWas = arrayOfNulls<Shader>(3)
@@ -110,7 +108,7 @@ internal class OrbEngine(val style: OrbStyle) {
      * Advances to [nanos] (ignored when [still]) and draws into [canvas], a [w]×[h] px area, at [density] px per dp. With [still],
      * nothing moves: geometry stays at Idle and the mood shows only in colour and brightness, as a single frame.
      */
-    fun render(canvas: Canvas, w: Float, h: Float, density: Float, p: OrbPalette, requested: OrbMood, intensity: Float, speed: Float, level: Float, nanos: Long, still: Boolean) {
+    fun render(canvas: Canvas, w: Float, h: Float, density: Float, p: OrbPalette, requested: OrbMood, intensity: Float, speed: Float, level: () -> Float, nanos: Long, still: Boolean) {
         val dtMs = if (still || lastNanos == 0L || nanos <= lastNanos) 0.0 else min((nanos - lastNanos) / 1e6, 100.0)
         if (!still) lastNanos = nanos
 
@@ -119,7 +117,8 @@ internal class OrbEngine(val style: OrbStyle) {
         val next = if (shown == OrbMood.Pressed && requested != OrbMood.Pressed && shownMs < OrbMotion.PRESS_HOLD_MS) OrbMood.Pressed else requested
         if (next != shown) { shown = next; shownMs = 0.0 } else shownMs += dtMs
         OrbMotion.targets(shown, shownMs, target)
-        target[OrbMotion.LEVEL] = level.coerceIn(0f, 1f) * target[OrbMotion.LISTEN]
+        // The level is read only while listening matters: a () -> Float call boxes its result, so reading it always would allocate.
+        target[OrbMotion.LEVEL] = if (target[OrbMotion.LISTEN] > 0f || value[OrbMotion.LISTEN] > 0.001f) level().coerceIn(0f, 1f) * target[OrbMotion.LISTEN] else 0f
 
         if (p !== palette) {
             val first = palette == null
@@ -321,7 +320,6 @@ internal class OrbEngine(val style: OrbStyle) {
         val base = style.bodyAlpha * bright * (if (palette?.dark == false) 0.8f else 1f)
         if (base < 0.005f) return
         val sat = value[OrbMotion.SAT].coerceIn(0f, 1f)
-        bodyMatrix.setScale(r, r); bodyMatrix.postTranslate(x, y)
         val mix = bodyMix.coerceIn(0f, 1f)
         bodyPass(canvas, bodyWas, base * sat * (1f - mix), x, y, r)
         bodyPass(canvas, bodyNow, base * sat * mix, x, y, r)
@@ -350,7 +348,6 @@ internal class OrbEngine(val style: OrbStyle) {
             val y2 = y * cp - z1 * sp; val z2 = y * sp + z1 * cp
             val lx = cx + radius * x1; val ly = cy - radius * y2; val lr = radius * (0.78f + 0.12f * z2)
             val front = 0.55f + 0.45f * (z2 / 0.45f + 1f) * 0.5f
-            bodyMatrix.setScale(lr, lr); bodyMatrix.postTranslate(lx, ly)
             bodyPass(canvas, lobeWas[i], base * front * (1f - mix), lx, ly, lr)
             bodyPass(canvas, lobeNow[i], base * front * mix, lx, ly, lr)
         }
@@ -358,9 +355,13 @@ internal class OrbEngine(val style: OrbStyle) {
 
     private fun bodyPass(canvas: Canvas, s: Shader?, a: Float, x: Float, y: Float, r: Float) {
         if (s == null || a < 0.004f) return
-        s.setLocalMatrix(bodyMatrix); bodyPaint.shader = s
+        // The shaders are made at unit size about the origin and never changed; the canvas places them. (Changing a shader's
+        // local matrix makes Android rebuild its native object, which allocates every frame.)
+        if (bodyPaint.shader !== s) bodyPaint.shader = s
         bodyPaint.alpha = (a.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-        canvas.drawCircle(x, y, r, bodyPaint)
+        canvas.save(); canvas.translate(x, y); canvas.scale(r, r)
+        canvas.drawCircle(0f, 0f, 1f, bodyPaint)
+        canvas.restore()
     }
 
     private companion object {
