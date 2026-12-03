@@ -21,11 +21,13 @@ package app.passbook.ui
  * Every domain below was checked to serve an icon of at least 24px from the favicon service.
  */
 object MerchantBrands {
-    private class Entry(val phrase: List<String>, val brand: Brand, val strict: Boolean, val extras: Set<String>)
+    internal class Entry(val phrase: List<String>, val brand: Brand, val strict: Boolean, val extras: Set<String>)
 
     private val entries = ArrayList<Entry>()
+    /** Every phrase, longest first, for [BrandFromLabel], which finds a brand anywhere in a tag or title rather than at the start of a payee. */
+    internal val phrases: List<Entry> get() = entries
 
-    private fun words(s: String) = s.lowercase().replace("'", "").replace("’", "").split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+    internal fun words(s: String) = s.lowercase().replace("'", "").replace("’", "").split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
     private fun open(name: String, domain: String, vararg phrases: String) =
         phrases.forEach { entries += Entry(words(it), Brand(name, domain), false, emptySet()) }
     private fun strict(name: String, domain: String, phrases: List<String>, extras: String = "") =
@@ -35,7 +37,7 @@ object MerchantBrands {
     private val gateway = setOf("www", "http", "https", "payu", "pay", "razorpay", "rzp", "ccavenue", "cca", "billdesk", "cashfree", "pos", "ecom", "upi", "the", "m", "s", "ms")
 
     /** Company boilerplate that may follow a strict brand without making it someone else. */
-    private val corporate = setOf(
+    internal val corporate = setOf(
         "india", "indian", "pvt", "private", "ltd", "limited", "llp", "inc", "llc", "co", "com", "in", "www",
         "technologies", "technology", "tech", "services", "service", "retail", "internet", "digital", "online",
         "payments", "payment", "stores", "store", "app", "order", "orders", "marketplace", "ecommerce", "commerce",
@@ -73,6 +75,7 @@ object MerchantBrands {
         open("DMart", "www.dmart.in", "dmart", "d mart", "avenue supermarts", "avenue e commerce")
         open("Country Delight", "countrydelight.in", "country delight", "countrydelight")
         open("Nature's Basket", "naturesbasket.co.in", "natures basket", "naturesbasket")
+        open("BigBasket", "bigbasket.com", "bigbasket", "big basket", "supermarket grocery supplies")
 
         // Shopping
         open("Amazon Pay", "amazonpay.in", "amazon pay", "amazonpay")
@@ -99,6 +102,10 @@ object MerchantBrands {
         open("Uber", "uber.com", "uber")
         open("Rapido", "rapido.bike", "rapido", "roppen transportation")
         open("Namma Yatri", "nammayatri.in", "namma yatri", "nammayatri")
+        // Ola is also a first name, so alone or before a word about rides only. The categoriser places Ola from its own chain list.
+        // olacabs.com itself serves a 16px icon; its booking site serves the mark at 128px.
+        open("Ola", "book.olacabs.com", "olacabs", "ola cabs", "ani technologies")
+        strict("Ola", "book.olacabs.com", listOf("ola"), extras = "cab cabs ride rides auto autos bike bikes mobility money")
 
         // Travel
         open("MakeMyTrip", "makemytrip.com", "makemytrip", "make my trip")
@@ -117,6 +124,8 @@ object MerchantBrands {
         open("Airbnb", "airbnb.co.in", "airbnb")
         open("Agoda", "agoda.com", "agoda")
         strict("Booking.com", "booking.com", listOf("booking com", "bookingcom"))
+        // irctc.co.in serves a 16px icon; IRCTC's tourism site serves the same mark at 128px.
+        open("IRCTC", "irctctourism.com", "irctc")
 
         // Telecom and broadband
         open("Airtel", "airtel.in", "airtel", "bharti airtel")
@@ -184,8 +193,23 @@ object MerchantBrands {
         open("ACKO", "acko.com", "acko")
         open("Policybazaar", "policybazaar.com", "policybazaar")
         open("Tata Power", "tatapower.com", "tata power")
+        open("BSES", "bsesdelhi.com", "bses")
 
         entries.sortByDescending { it.phrase.size }   // stable: longer phrases are tried first
+    }
+
+    /** Every brand once, by name, for choosing a tag's logo by hand. */
+    val all: List<Brand> by lazy { (entries.map { it.brand } + BrandFromLabel.labelOnly.map { it.brand }).distinctBy { it.name }.sortedBy { it.name.lowercase() } }
+    private val named: Map<String, Brand> by lazy { all.associateBy { it.name.lowercase() } }
+    fun byName(name: String?): Brand? = name?.let { named[it.trim().lowercase()] }
+
+    /** Brands with a word that begins with what was typed ("rapi" is Rapido): those whose name begins with it first. */
+    fun search(typed: String): List<Brand> {
+        val q = words(typed)
+        if (q.isEmpty()) return all
+        val joined = q.joinToString("")
+        val hits = all.filter { b -> val w = words(b.name); w.joinToString("").startsWith(joined) || (q.size == 1 && w.any { it.startsWith(joined) }) }
+        return hits.sortedBy { if (words(it.name).joinToString("").startsWith(joined)) 0 else 1 }
     }
 
     private val openSingles: Map<String, Brand> by lazy { entries.filter { !it.strict && it.phrase.size == 1 }.associate { it.phrase[0] to it.brand } }

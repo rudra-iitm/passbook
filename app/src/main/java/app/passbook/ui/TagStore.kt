@@ -19,11 +19,18 @@ object TagStore {
     /** A tag's own mark and colour, by tag name in lower case. A tag with none set gets [Glyph.Tag] and its name's hue. */
     val styles = MutableStateFlow<Map<String, Style>>(emptyMap())
 
-    /** [hue] indexes [PbData.hues]; null keeps the hue the name gives. */
-    data class Style(val glyph: Glyph = Glyph.Tag, val hue: Int? = null) {
-        val text: String get() = glyph.name + "|" + (hue?.toString() ?: "")
+    /**
+     * [hue] indexes [PbData.hues]; null keeps the hue the name gives. [logo]: null shows the logo of the brand the tag's name names, if
+     * any ([BrandFromLabel]); [NO_LOGO] keeps the glyph even then; otherwise the name of a brand in [MerchantBrands] the owner chose.
+     */
+    data class Style(val glyph: Glyph = Glyph.Tag, val hue: Int? = null, val logo: String? = null) {
+        /** Without a logo choice the text is exactly what it always was, so an older copy of the app reads it. */
+        val text: String get() = glyph.name + "|" + (hue?.toString() ?: "") + (logo?.let { "|$it" } ?: "")
         companion object {
-            fun parse(text: String?): Style? = text?.split("|")?.takeIf { it.size == 2 }?.let { p -> runCatching { Style(Glyph.valueOf(p[0]), p[1].toIntOrNull()) }.getOrNull() }
+            const val NO_LOGO = "-"
+            fun parse(text: String?): Style? = text?.split("|")?.takeIf { it.size == 2 || it.size == 3 }?.let { p ->
+                runCatching { Style(Glyph.valueOf(p[0]), p[1].toIntOrNull(), p.getOrNull(2)?.takeIf { it.isNotBlank() }) }.getOrNull()
+            }
             /** The marks offered for a tag: the app's own glyphs that read as a purpose. */
             val glyphs = listOf(Glyph.Tag, Glyph.Clock, Glyph.Home, Glyph.Store, Glyph.Receipt, Glyph.Wallet, Glyph.CardIcon, Glyph.Bank, Glyph.Person, Glyph.Calendar, Glyph.Target, Glyph.Doc, Glyph.Image, Glyph.Chart, Glyph.Bell, Glyph.Archive)
         }
@@ -44,6 +51,13 @@ object TagStore {
     private fun reload(context: Context) = load(prefs(context).all)
 
     fun limit(tag: String): Long? = limits.value[tag.lowercase()]
+
+    /** The brand whose logo [tag] shows, given its [style]: the owner's choice, none if they chose the glyph, else the one its name names. Pure. */
+    fun brandOf(tag: String, style: Style?): Brand? = when (val l = style?.logo) {
+        null -> BrandFromLabel.of(tag)
+        Style.NO_LOGO -> null
+        else -> MerchantBrands.byName(l)
+    }
 
     /** A null or zero [minor] removes the limit. Kept as text, as the category limits are, so it travels in a backup. */
     fun setLimit(context: Context, tag: String, minor: Long?) {

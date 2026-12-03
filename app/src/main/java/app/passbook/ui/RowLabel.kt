@@ -41,6 +41,39 @@ object RowLabel {
      */
     fun avatar(label: Label?): Avatar = if (label != null && label.source != Source.Payee) Avatar.Purpose else Avatar.Payee
 
+    /** A row's leading mark, as drawn: a brand's logo (the payee's [own], or one the owner's words lend it), the purpose glyph, or the payee's monogram. */
+    sealed interface Mark {
+        data class Logo(val brand: Brand, val own: Boolean) : Mark {
+            /**
+             * What the tile is given. The payee's own brand keeps the payee's letters as its fallback, as always. A lent brand falls back to
+             * the brand's own initials in its colour ("R" in Rapido's yellow), never the stranger's initials, when its logo cannot be shown.
+             */
+            fun tile(payee: String): Tile = if (own) Tile(brand, payee, null) else Tile(brand, brand.name, BrandLook.colour(brand))
+        }
+        data object Purpose : Mark
+        data object Monogram : Mark
+    }
+
+    /** What [Logo] is handed: the brand, the text its monogram is made from, and that monogram's colour (null: the text's own hue). */
+    data class Tile(val brand: Brand?, val fallback: String, val tint: Long?)
+
+    /**
+     * Which mark a row gets, in both "By purpose" and "By payee". In order: the payee's own logo; else the logo of the brand named by the
+     * owner's title, then by the first of its tags that names one ([tagBrand], which honours the tag's own choice), then by its
+     * subcategory; else, by purpose ([label] not null) and named by the owner, the purpose glyph; else the payee's monogram.
+     */
+    fun mark(payeeBrand: Brand?, title: String?, tags: List<String>, subcategory: String?, label: Label?, tagBrand: (String) -> Brand? = BrandFromLabel::of): Mark {
+        if (payeeBrand != null) return Mark.Logo(payeeBrand, own = true)
+        val lent = BrandFromLabel.of(title)
+            ?: tags.asSequence().filter { it != TxnExtras.BOOKMARK }.firstNotNullOfOrNull(tagBrand)
+            ?: BrandFromLabel.of(subcategory)
+        return when {
+            lent != null -> Mark.Logo(lent, own = false)
+            avatar(label) == Avatar.Purpose -> Mark.Purpose
+            else -> Mark.Monogram
+        }
+    }
+
     /** "Yes" once the owner has given anything a title or a tag: only then does the list open by purpose, so a new owner sees no change. */
     fun purposeByDefault(extras: Map<Long, TxnExtras.Extra>): Boolean = extras.values.any { x -> x.title.isNotEmpty() || x.tags.any { it != TxnExtras.BOOKMARK } }
 }
