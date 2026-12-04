@@ -517,6 +517,7 @@ private fun CategoryManySheet(picked: List<TxnRow>, onDone: (Boolean) -> Unit) {
     val out = remember(picked) { ManyScope.outgoing(picked) }
     var forAll by remember { mutableStateOf(false) }
     val n = picked.size
+    val current = remember(picked) { picked.map { it.categoryId }.distinct().singleOrNull() }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
@@ -531,7 +532,7 @@ private fun CategoryManySheet(picked: List<TxnRow>, onDone: (Boolean) -> Unit) {
                 T(if (forAll) "Past and future payments ${if (out) "to" else "from"} this payee follow your choice." else "Other payments ${if (out) "to" else "from"} this payee keep their category.", PbType.caption, c.inkMuted)
             } else T("Only these $n are changed; other payments to the same payees keep their category.", PbType.caption, c.inkMuted)
             Rule()
-            CategoryPicker(picked.map { it.categoryId }.distinct().singleOrNull(), { id ->
+            CategoryPicker(current, { id ->
                 val all = forAll && shared != null
                 app.passbook.data.Decisions.scope.launch {
                     db.withTransaction { if (all) db.dao().decide(shared!!, id, applyToSimilar = true) else picked.forEach { db.dao().decide(it, id, applyToSimilar = false) } }
