@@ -644,15 +644,26 @@ fun DetailAmount(label: String, minor: Long) {
     }
 }
 
+/**
+ * Copies [text] marked as sensitive: from Android 13 the system's copy preview and keyboards' clipboard suggestions do not show it.
+ * Everything Passbook lets the owner copy (references, account details, answers about their money) is theirs alone.
+ */
+fun copySensitive(context: android.content.Context, label: String, text: String) {
+    val clip = android.content.ClipData.newPlainText(label, text).apply {
+        description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+}
+
 @Composable
 fun DetailLine(label: String, value: String, copy: String? = null, valueColor: Color? = null) {
     val c = LocalPb.current
-    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
         // A long label wraps under itself rather than being cut off; the value beside it stays on one line.
         T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 3)
         T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), valueColor ?: c.ink, maxLines = 1)
-        if (copy != null) androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copy)) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.inkMuted, 18.dp) }
+        if (copy != null) androidx.compose.material3.IconButton(onClick = { copySensitive(context, label, copy) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.inkMuted, 18.dp) }
     }
 }
 
