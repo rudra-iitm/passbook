@@ -15,6 +15,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 object AskSettings {
     private const val PREFS = "passbook-ask"
+    /**
+     * Full context's consent for the sample ledger, kept apart as routines, categories and payee aliases are: a "yes" given while trying
+     * invented data never sends the real ledger anywhere.
+     */
+    const val SAMPLE_PREFS = "passbook-ask-sample"
     private const val CLOUD = "cloudQuestions"
     const val TITLE = "Use Gemini cloud for questions"
     const val CONSENT = "Only the words of your question and today's date are sent to Google. Your transactions, balances, payee names and routines are not."
@@ -49,16 +54,21 @@ object AskSettings {
     /** When the owner agreed, in milliseconds; null if never or since turned off. */
     val fullContextAt = MutableStateFlow<Long?>(null)
 
-    fun loadFull(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /** Whether this run is on the sample ledger ([app.passbook.PassbookApp.demo]), which lasts for the life of the process. */
+    private fun onSample(context: Context): Boolean = (context.applicationContext as? app.passbook.PassbookApp)?.demo == true
+    /** Where full context's consent is kept, for the sample ledger or the real one. */
+    fun fullPrefsName(sample: Boolean): String = if (sample) SAMPLE_PREFS else PREFS
+
+    fun loadFull(context: Context, sample: Boolean = onSample(context)) {
+        val p = context.getSharedPreferences(fullPrefsName(sample), Context.MODE_PRIVATE)
         fullContext.value = p.getBoolean(FULL, false)
         fullContextAt.value = p.getLong(FULL_AT, 0L).takeIf { it > 0 }
     }
 
     /** Only the consent screen turns it on, with [now] recorded as the moment of consent. Off clears the time. */
-    fun setFullContext(context: Context, on: Boolean, now: Long = System.currentTimeMillis()) {
+    fun setFullContext(context: Context, on: Boolean, now: Long = System.currentTimeMillis(), sample: Boolean = onSample(context)) {
         // Written at once: a question asked a moment later reads the flow, and a background process the disk.
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(FULL, on).also { e -> if (on) e.putLong(FULL_AT, now) else e.remove(FULL_AT) }.commit()
+        context.getSharedPreferences(fullPrefsName(sample), Context.MODE_PRIVATE).edit().putBoolean(FULL, on).also { e -> if (on) e.putLong(FULL_AT, now) else e.remove(FULL_AT) }.commit()
         fullContext.value = on; fullContextAt.value = if (on) now else null
     }
 
