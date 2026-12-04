@@ -98,7 +98,7 @@ object AskPipeline {
     private suspend fun kotlinx.coroutines.flow.FlowCollector<AskEvent>.answer(q: AskQuery, ledger: Ledger, known: Rules.Known) {
         match(q, ledger)?.let { emit(AskEvent.Stage(Step(StepKind.Match, MATCH, it, live = false))) }
         emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), null, live = true)))
-        val outcome = Executor.run(q, ledger)
+        val outcome = Executor.ask(q, ledger)
         emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), "With the same rules as every page", live = false)))
         check((outcome as? Outcome.Answered)?.answer)?.let { emit(AskEvent.Stage(Step(StepKind.Check, CHECK, it, live = false))) }
         emit(AskEvent.Finished(outcome, Source.Rules, blocks(outcome, ledger, known)))

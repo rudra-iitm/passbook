@@ -79,14 +79,33 @@ object Measures {
 object Executor {
     fun rs(minor: Long): String = Money.plain(minor, paise = minor % 100 != 0L)
 
-    fun run(q0: AskQuery, ledger: Ledger): Outcome {
+    private val dayMonth = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
+    /** "1 Dec": the day a row was posted, in the ledger's time. */
+    fun day(t: TxnRow, ledger: Ledger): String = Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalDate().format(dayMonth)
+
+    /**
+     * A question the owner asked (typed, read by a model, or a tool call): as [run], except that a payment it names to leave out (a payee
+     * with an amount, or ids) that is not among its rows is asked back, never answered as though something had been left out.
+     */
+    fun ask(q0: AskQuery, ledger: Ledger): Outcome = run(q0, ledger, strict = true)
+
+    fun run(q0: AskQuery, ledger: Ledger): Outcome = run(q0, ledger, strict = false)
+
+    private fun run(q0: AskQuery, ledger: Ledger, strict: Boolean): Outcome {
         val q = q0.copy(period = q0.period ?: Periods.default(q0), compareTo = q0.compareTo ?: if (q0.intent == Intent.Compare) Period.Named(NamedPeriod.LastMonth) else null)
         val resolved = when (val r = Resolver.resolve(q, ledger) { Suggest.near(q) }) {
             is Resolver.Ok -> r.r
             is Resolver.Ask -> return r.outcome
             is Resolver.Missing -> return r.outcome
         }
-        val ctx = Ctx(q, ledger, resolved)
+        val ctx = Ctx(resolved.exclude?.let { q.copy(exclude = it) } ?: q, ledger, resolved)
+        if (strict) unmatched(ctx)?.let { return it }
+        val out = answer(ctx)
+        return if (ctx.q.exclude.empty) out else excluding(out, ctx)
+    }
+
+    private fun answer(ctx: Ctx): Outcome {
+        val q = ctx.q
         return when (q.intent) {
             Intent.Total -> total(ctx)
             Intent.List -> list(ctx)
@@ -114,7 +133,7 @@ object Executor {
         if (extra.isEmpty()) return emptyList()
         val q = q0.copy(period = q0.period ?: Periods.default(q0))
         val r = (Resolver.resolve(q, ledger) { emptyList() } as? Resolver.Ok)?.r ?: return emptyList()
-        val c = Ctx(q, ledger, r)
+        val c = Ctx(r.exclude?.let { q.copy(exclude = it) } ?: q, ledger, r)
         return Measures.rows(q.measure, c.inSpan(c.filtered(extra)), ledger)
     }
 
@@ -123,8 +142,38 @@ object Executor {
         fun day(t: TxnRow): LocalDate = Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalDate()
         private val text = q.filters.text?.let { LedgerQuery(it) }
 
-        /** Every row-level filter except the period. */
-        fun filtered(rows: List<TxnRow> = ledger.rows): List<TxnRow> {
+        /** Every row-level filter except the period, with what the query leaves out taken away. */
+        fun filtered(rows: List<TxnRow> = ledger.rows): List<TxnRow> = picked(rows).let { p -> if (q.exclude.empty) p else p.filter { part(it) == null } }
+
+        /**
+         * Which part of [AskQuery.exclude] leaves [t] out, or null when none does: 0 ids, 1 payees (with their amount), 2 categories (with
+         * their subcategories), 3 tags, 4 titles. A payee's amount narrows to payments out, or money in when money in is what is counted.
+         */
+        fun part(t: TxnRow): Int? {
+            val x = q.exclude
+            if (x.empty) return null
+            fun sized(): Boolean {
+                if (!x.sized) return true
+                val a = kotlin.math.abs(t.amountMinor)
+                val way = when (q.measure) { Measure.Income -> t.amountMinor > 0; Measure.Exchange -> true; else -> t.amountMinor < 0 }
+                return way && (x.minMinor == null || a >= x.minMinor) && (x.maxMinor == null || a <= x.maxMinor)
+            }
+            return when {
+                t.id in x.ids -> 0
+                r.exKeys != null && Resolver.payeeKey(t) in r.exKeys && sized() -> 1
+                x.categories.any { ledger.inCategory(t, it) } -> 2
+                r.exTags != null && ledger.tags[t.id].orEmpty().any { it.lowercase() in r.exTags } -> 3
+                x.titles.any { w -> ledger.titles[t.id]?.contains(w.trim(), ignoreCase = true) == true } -> 4
+                else -> null
+            }
+        }
+
+        /** The rows the question would count over [spans] had it left nothing out, that its exclusion leaves out. */
+        fun leftOut(spans: List<Periods.Span?>): List<TxnRow> =
+            spans.flatMap { s -> Measures.rows(q.measure, inSpan(picked(), s), ledger).filter { part(it) != null } }.distinctBy { it.id }.sortedBy { it.postedAt }
+
+        /** Every row-level filter except the period, before anything is left out. */
+        fun picked(rows: List<TxnRow> = ledger.rows): List<TxnRow> {
             val f = q.filters
             val accountKeys = r.accounts?.map { it.name to it.masked }?.toSet()
             return rows.filter { t ->
@@ -149,6 +198,84 @@ object Executor {
         val chosen: List<TxnRow> by lazy { Measures.rows(q.measure, inSpan(filtered()), ledger).sortedByDescending { it.postedAt } }
 
         fun restate(prefix: String = Measures.title(q.measure), s: Periods.Span? = span, scope: Boolean = true): String = Restate.of(q, r, prefix, s, scope)
+    }
+
+    /**
+     * An answer with what was left out said in its sentence and its restatement: "…, excluding ₹30,000 to Mammy on 1 Dec (1 payment)".
+     * Each part is what it took away from this answer's own rows; a part that took nothing away is said in the note instead.
+     */
+    private fun excluding(o: Outcome, c0: Ctx): Outcome {
+        val a = (o as? Outcome.Answered)?.answer ?: return o
+        val c = Ctx(a.query, c0.ledger, c0.r)
+        val spans = listOf(c.span) + listOfNotNull(a.query.compareTo?.takeIf { a.query.intent == Intent.Compare }?.let { Periods.resolve(it, c.ledger.today) })
+        val (words, none) = exclusionWords(c, c.leftOut(spans))
+        val sentence = if (words == null) a.sentence else a.sentence.trimEnd().removeSuffix(".") + ", " + words + "."
+        val restatement = if (words == null) a.restatement else a.restatement + " · " + words
+        return Outcome.Answered(a.copy(sentence = sentence, restatement = restatement, note = listOfNotNull(a.note, none).joinToString(" ").ifEmpty { null }))
+    }
+
+    /** The words for what [left] holds, part by part, and a note for the parts that left nothing out. */
+    private fun exclusionWords(c: Ctx, left: List<TxnRow>): Pair<String?, String?> {
+        val x = c.q.exclude; val m = c.q.measure
+        val byPart = left.groupBy { c.part(it)!! }
+        val period = c.span?.label ?: "all time"
+        fun who(part: Int, rows: List<TxnRow>): String = when (part) {
+            0 -> rows.mapNotNull { it.payee }.distinct().singleOrNull()?.let { "${if (rows.all { it.amountMinor > 0 }) "from" else "to"} $it" } ?: "in the payments picked"
+            1 -> "${if (m == Measure.Income) "from" else "to"} ${c.r.exPerson ?: x.payees.joinToString(" or ")}"
+            2 -> "in " + x.categories.joinToString(" or ")
+            3 -> "tagged " + c.r.exTagNames.joinToString(" or ")
+            else -> "for " + x.titles.joinToString(" or ") { "“$it”" }
+        }
+        val present = listOfNotNull(0.takeIf { x.ids.isNotEmpty() }, 1.takeIf { x.payees.isNotEmpty() }, 2.takeIf { x.categories.isNotEmpty() }, 3.takeIf { x.tags.isNotEmpty() }, 4.takeIf { x.titles.isNotEmpty() })
+        val phrases = present.mapNotNull { p ->
+            val rows = byPart[p] ?: return@mapNotNull null
+            val n = Measures.counted(m, rows).size.takeIf { it > 0 } ?: rows.size
+            val one = Measures.counted(m, rows).singleOrNull() ?: rows.singleOrNull()
+            val each = if (p == 1 && n > 1 && x.minMinor != null && x.minMinor == x.maxMinor) ", ${rs(x.minMinor)} each" else ""
+            "${rs(kotlin.math.abs(Measures.total(m, rows)))} ${who(p, rows)}" + (if (n == 1 && one != null) " on ${day(one, c.ledger)}" else each)
+        }
+        val gone = present.filter { it !in byPart }.map { p ->
+            when (p) {
+                0 -> "the payments picked"; 1 -> who(1, emptyList()) + (if (x.sized) " of " + (if (x.minMinor == x.maxMinor) rs(x.minMinor!!) else "${x.minMinor?.let(::rs) ?: "any amount"} to ${x.maxMinor?.let(::rs) ?: "any amount"}") else "")
+                else -> who(p, emptyList())
+            }
+        }
+        val n = Measures.counted(m, left).size.takeIf { it > 0 } ?: left.size
+        val words = if (phrases.isEmpty()) null else "excluding " + phrases.joinToString(" and ") + " ($n ${Measures.noun(m ?: Measure.Spending, n).let { if (m == null) (if (n == 1) "transaction" else "transactions") else it }})"
+        val note = if (gone.isEmpty()) null else "Nothing ${gone.joinToString(" or ")} in $period, so nothing was left out for ${if (gone.size == 1) "it" else "them"}."
+        return words to note
+    }
+
+    /**
+     * A payment the owner named to leave out that is not among the question's rows: "30000 sent to Mammy" when no ₹30,000 went to Mammy
+     * this month, or ids from another period. Asked back with what is there, never answered as though it had been left out.
+     */
+    private fun unmatched(c: Ctx): Outcome.Clarify? {
+        val x = c.q.exclude
+        if (x.empty) return null
+        val spans = listOf(c.span) + listOfNotNull(c.q.compareTo?.takeIf { c.q.intent == Intent.Compare }?.let { Periods.resolve(it, c.ledger.today) })
+        val left = c.leftOut(spans)
+        val period = c.span?.label ?: "all time"
+        fun keep(e: Exclude) = c.q.copy(exclude = e)
+        if (x.sized && c.r.exKeys != null && left.none { c.part(it) == 1 }) {
+            val size = if (x.minMinor == x.maxMinor) rs(x.minMinor!!) else "${x.minMinor?.let(::rs) ?: "any amount"} to ${x.maxMinor?.let(::rs) ?: "any amount"}"
+            val who = c.r.exPerson ?: x.payees.joinToString(" or ")
+            val theirs = spans.flatMap { s -> Measures.rows(c.q.measure, c.inSpan(c.picked(), s), c.ledger) }.filter { Resolver.payeeKey(it) in c.r.exKeys && it.amountMinor < 0 }.distinctBy { it.id }
+            val target = x.minMinor ?: x.maxMinor ?: 0L
+            val plain = x.copy(payees = emptyList(), payeeExact = false, minMinor = null, maxMinor = null)
+            val choices = theirs.sortedBy { kotlin.math.abs(-it.amountMinor - target) }.take(3).map { t ->
+                Choice("Leave out ${rs(-t.amountMinor)} on ${day(t, c.ledger)}", keep(plain.copy(ids = (plain.ids + t.id).distinct())))
+            } + listOfNotNull(
+                if (theirs.size > 1) Choice("Leave out all ${theirs.size} to $who", keep(x.copy(minMinor = null, maxMinor = null))) else null,
+                Choice(if (plain.empty) "Leave nothing out" else "Leave out only the rest", keep(plain)),
+            )
+            return Outcome.Clarify("No $size payment to $who in $period to leave out." + if (theirs.isEmpty()) "" else " Did you mean one of these?", choices)
+        }
+        if (x.ids.isNotEmpty() && left.none { c.part(it) == 0 }) {
+            val rest = x.copy(ids = emptyList())
+            return Outcome.Clarify("The payments picked to leave out are not in $period.", listOf(Choice(if (rest.empty) "Leave nothing out" else "Leave out only the rest", keep(rest))))
+        }
+        return null
     }
 
     private fun Ctx.empty(): String? = if (chosen.isEmpty()) "Nothing in your records matches this." else null

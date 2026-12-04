@@ -346,6 +346,7 @@ object Sources {
  */
 object FollowUps {
     const val MAX = 6
+    const val INCLUDE = "Include it"
 
     /** Words the parser reads for [p], or null when it has none to offer. */
     fun words(p: Period?): String? = when (p) {
@@ -422,10 +423,12 @@ object FollowUps {
             Intent.Holdings -> add("Net worth", "What's my net worth?") { it.intent == Intent.Balance && it.balance == BalanceOf.NetWorth }
             else -> add("Spending this month", "How much did I spend this month?") { it.intent == Intent.Total }
         }
-        return cands.mapNotNull { (label, question, ok) ->
+        // A question that left something out offers it back first: the same question with nothing left out.
+        val include = if (q.exclude.empty) emptyList() else listOf(FollowUp(INCLUDE, "Include what was left out", q.copy(exclude = Exclude())))
+        return (include + cands.mapNotNull { (label, question, ok) ->
             val parsed = read(question, q, today, known) ?: return@mapNotNull null
             if (!ok(parsed) || parsed == q) null else FollowUp(label, question, parsed)
-        }.distinctBy { it.query }.take(MAX)
+        }).distinctBy { it.query }.take(MAX)
     }
 }
 
@@ -451,6 +454,7 @@ object QueryWords {
             f.weekdays.takeIf { it.isNotEmpty() }?.let { "Days" to it.sortedBy { d -> d.value }.joinToString(", ") { d -> d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) } },
             f.inStatement?.let { "Statement" to if (it) "in a statement" else "not in a statement yet" },
             f.text?.let { "Matching" to it },
+            q.exclude.takeIf { !it.empty }?.let { "Leaving out" to leaving(it) },
             q.by?.let { "Grouped by" to it.key },
             q.rank?.let { "Ranked by" to it.key },
             q.n?.let { "How many" to "$it" },
@@ -461,6 +465,19 @@ object QueryWords {
         )
     }
 }
+
+/** What [x] leaves out, in a few words: "payments to mammy of ₹30,000 · category Rent". */
+private fun leaving(x: Exclude): String = listOfNotNull(
+    x.payees.takeIf { it.isNotEmpty() }?.let { p -> "payments to " + p.joinToString(" or ") + when {
+        x.minMinor != null && x.minMinor == x.maxMinor -> " of ${Executor.rs(x.minMinor)}"
+        x.sized -> " of " + listOfNotNull(x.minMinor?.let { "from ${Executor.rs(it)}" }, x.maxMinor?.let { "up to ${Executor.rs(it)}" }).joinToString(" ")
+        else -> ""
+    } },
+    x.ids.takeIf { it.isNotEmpty() }?.let { "${it.size} picked payment${if (it.size == 1) "" else "s"}" },
+    x.categories.takeIf { it.isNotEmpty() }?.let { "category " + it.joinToString(", ") },
+    x.tags.takeIf { it.isNotEmpty() }?.let { "tag " + it.joinToString(", ") },
+    x.titles.takeIf { it.isNotEmpty() }?.let { "title " + it.joinToString(", ") { t -> "“$t”" } },
+).joinToString(" · ")
 
 /** An answer as plain text, for Copy and Share: the question, the sentence with its figure, what was counted, and how it was read. */
 object AnswerText {

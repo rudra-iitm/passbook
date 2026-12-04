@@ -29,7 +29,7 @@ object AskFlow {
 
     /** What a reading of the question comes to, run on [ledger]. [offerFullContext]: a refusal offers [FULL_CONTEXT] ([chips]). */
     fun outcome(r: Interpreter.Result, ledger: Ledger, previous: AskQuery?, offerFullContext: Boolean = false): Outcome = when (r) {
-        is Interpreter.Read -> Executor.run(r.query, ledger)
+        is Interpreter.Read -> Executor.ask(r.query, ledger)
         is Interpreter.AdviceAsked -> when (r.topic) {
             Rules.AdviceTopic.Investing -> Outcome.Advice(NO_ADVICE, (Executor.run(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), ledger) as? Outcome.Answered)?.answer)
             Rules.AdviceTopic.Tax -> Outcome.Advice(NO_TAX_ADVICE)

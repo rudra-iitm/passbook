@@ -17,7 +17,11 @@ object Resolver {
     data class Resolved(val payeeKeys: Set<String>? = null, val payeeNames: List<String> = emptyList(), val tags: Set<String>? = null, val tagNames: List<String> = emptyList(),
         val accounts: List<Account>? = null, val accountWords: String? = null, val routineName: String? = null, val routineIds: Set<Long>? = null,
         /** One person under several spellings: the name they are said by and how many spellings were counted ([Spellings]). */
-        val person: String? = null, val spellings: Int = 1)
+        val person: String? = null, val spellings: Int = 1,
+        /** What the query leaves out ([Exclude]), matched as the filters are: payee keys (one person's spellings and aliases together) and tags. */
+        val exKeys: Set<String>? = null, val exPerson: String? = null, val exTags: Set<String>? = null, val exTagNames: List<String> = emptyList(),
+        /** The exclusion as it was read, when a word given as a payee turned out to name a category or a tag; the query runs with it. */
+        val exclude: Exclude? = null)
 
     sealed interface Result
     data class Ok(val r: Resolved) : Result
@@ -161,7 +165,92 @@ object Resolver {
                 })
             }
         }
+        return exclusions(q, ledger, r)
+    }
+
+    /**
+     * The names [AskQuery.exclude] leaves out, matched on the phone. A payee fitting several people is asked back; one fitting nothing
+     * (nor a tag or a category of that name) is asked back too, with the way to leave nothing out, never quietly ignored.
+     */
+    private fun exclusions(q: AskQuery, ledger: Ledger, r0: Resolved): Result {
+        val x = q.exclude
+        if (x.empty) return Ok(r0)
+        var r = r0
+        /** The question with [part] no longer left out. */
+        fun dropping(part: Exclude): Choice {
+            val rest = part.let { if (it.payees.isEmpty()) it.copy(payeeExact = false, minMinor = null, maxMinor = null) else it }.let { if (it.tags.isEmpty()) it.copy(tagExact = false) else it }
+            return Choice(if (rest.empty) "Leave nothing out" else "Leave out only the rest", q.copy(exclude = rest))
+        }
+        if (x.payees.isNotEmpty()) {
+            val all = payees(ledger.rows)
+            val found = mutableListOf<Payee>()
+            if (x.payeeExact) {
+                found += all.filter { it.key in x.payees.toSet() }
+                if (found.isEmpty()) return Ask(Outcome.Clarify("I can't find ${quote(x.payees.joinToString(" or "))} among your payees any more, so nothing can be left out for them.", listOf(dropping(x.copy(payees = emptyList())))))
+            } else for (text in x.payees) {
+                val m = matchPayees(text, all)
+                when {
+                    m.size == 1 -> found += m
+                    m.size > 1 -> {
+                        val groups = Spellings.group(m, ledger.aliases(), ledger.apart())
+                        if (groups.size == 1) found += m
+                        else {
+                            fun label(g: List<Payee>) = Spellings.nameOf(g) + if (g.size > 1) " (${g.size} spellings)" else ""
+                            val others = x.payees - text
+                            val choices = groups.take(4).map { g -> Choice("Leave out ${label(g)}", q.copy(exclude = x.copy(payees = g.map { it.key }, payeeExact = true)), samePerson = g.map { it.key }.toSet().takeIf { it.size > 1 }) } +
+                                Choice("Leave out all ${m.size} · same person", q.copy(exclude = x.copy(payees = m.map { it.key }, payeeExact = true)), samePerson = m.map { it.key }.toSet())
+                            return Ask(Outcome.Clarify("Leave out which: " + orList(groups.take(4).map(::label), groups.size) + "?", if (others.isEmpty()) choices else choices.take(4)))
+                        }
+                    }
+                    else -> {
+                        // Not a payee: the owner may have named a tag or a category ("without hill trip", "excluding rent").
+                        val t = matchTags(text, ledger.tags.values.flatten().distinctBy { it.lowercase() })
+                        val c = Vocab.category(text) ?: ledger.categories.own.firstOrNull { it.name.equals(text.trim(), ignoreCase = true) }?.name
+                        val rest = x.copy(payees = x.payees - text)
+                        fun again(e: Exclude): Result = when (val inner = resolve(q.copy(exclude = e), ledger) { emptyList() }) { is Ok -> Ok(inner.r.copy(exclude = inner.r.exclude ?: e)); else -> inner }
+                        if (!x.sized && c != null) return again(rest.copy(categories = (rest.categories + c).distinct()))
+                        if (!x.sized && t.size == 1) return again(rest.copy(tags = (rest.tags + t).distinct(), tagExact = true))
+                        return Ask(Outcome.Clarify("I can't find ${quote(text)} among your payees, so I can't leave it out.", sizedPayments(q, ledger) + dropping(rest)))
+                    }
+                }
+            }
+            // The owner said these spellings are one person: leaving one out leaves out all of them.
+            val keys = found.map { it.key }.toMutableSet()
+            for (set in ledger.aliases()) if (set.any { it in keys }) keys += set
+            val everyone = all.filter { it.key in keys }
+            r = r.copy(exKeys = keys, exPerson = if (Spellings.group(everyone, ledger.aliases(), ledger.apart()).size == 1) Spellings.nameOf(everyone) else everyone.joinToString(" or ") { it.name })
+        }
+        if (x.tags.isNotEmpty()) {
+            val all = ledger.tags.values.flatten().distinctBy { it.lowercase() }
+            val chosen = mutableListOf<String>()
+            for (text in x.tags) {
+                val m = if (x.tagExact) all.filter { it.equals(text, ignoreCase = true) } else matchTags(text, all)
+                when {
+                    m.size == 1 -> chosen += m[0]
+                    m.size > 1 -> return Ask(Outcome.Clarify("Leave out which tag: " + orList(m.take(4), m.size) + "?", m.take(4).map { Choice("Leave out $it", q.copy(exclude = x.copy(tags = listOf(it), tagExact = true))) }))
+                    else -> return Ask(Outcome.Clarify("I can't find a tag called ${quote(text)}, so I can't leave it out.", listOf(dropping(x.copy(tags = x.tags - text)))))
+                }
+            }
+            r = r.copy(exTags = chosen.map { it.lowercase() }.toSet(), exTagNames = chosen)
+        }
+        for (t in x.titles) if (ledger.titles.values.none { it.contains(t.trim(), ignoreCase = true) })
+            return Ask(Outcome.Clarify("No payment has a title like ${quote(t)}, so I can't leave it out.", listOf(dropping(x.copy(titles = x.titles - t)))))
         return Ok(r)
+    }
+
+    /** For an amount left out with a payee that fits nothing: the payments of that size in the question's period, each a way to leave out just it. */
+    private fun sizedPayments(q: AskQuery, ledger: Ledger): List<Choice> {
+        val x = q.exclude
+        if (!x.sized) return emptyList()
+        val span = (q.period ?: Periods.default(q))?.let { Periods.resolve(it, ledger.today) }
+        return ledger.rows.filter { t ->
+            val a = kotlin.math.abs(t.amountMinor)
+            t.amountMinor < 0 && (x.minMinor == null || a >= x.minMinor) && (x.maxMinor == null || a <= x.maxMinor) &&
+                (span == null || span.holds(t.cashflowMonth, java.time.Instant.ofEpochMilli(t.postedAt).atZone(ledger.zone).toLocalDate()))
+        }.sortedByDescending { it.postedAt }.take(3).map { t ->
+            Choice("Leave out ${Executor.rs(-t.amountMinor)} to ${t.payee ?: "an unknown payee"} on ${Executor.day(t, ledger)}",
+                q.copy(exclude = x.copy(payees = emptyList(), payeeExact = false, minMinor = null, maxMinor = null, ids = (x.ids + t.id).distinct())))
+        }
     }
 
     private fun quote(s: String) = "“$s”"
