@@ -247,6 +247,9 @@ $part
 
     private fun canara(doc: StatementDoc) = Institutions.of(doc.sender) == "Canara Bank" || (doc.sender == ADDED && doc.institution == "Canara Bank")
 
+    /** Banks whose statements are read on the phone by Passbook's own rules. Every other bank's statements need Gemini cloud. */
+    val onPhoneBanks: List<String> = listOf("Canara Bank")
+
     /** A statement Passbook reads on the phone by its own rules: a Canara Bank pass sheet, from Canara's own address or added as Canara's. */
     fun readsOnPhone(doc: StatementDoc): Boolean = doc.accountKind != HOLDINGS && doc.text != null && canara(doc) && CanaraPassSheet.parse(doc.text) != null
 

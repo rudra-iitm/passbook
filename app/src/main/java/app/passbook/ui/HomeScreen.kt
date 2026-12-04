@@ -476,6 +476,12 @@ private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Un
         Gap(PbSpace.s2)
         T("Read-only, and only mail from your banks. Nothing is sent, moved or deleted, and there is no server.", PbType.caption, c.inkMuted,
             Modifier.fillMaxWidth().padding(horizontal = PbSpace.s2))
+        Gap(PbSpace.s3)
+        // Which banks work is said before Gmail access is asked for, so nobody connects a bank Passbook cannot read and finds out after.
+        Row(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+            T(WelcomeBanks.line(), PbType.caption, c.inkMuted, Modifier.weight(1f))
+            InfoButton("Which banks work", WelcomeBanks.lines())
+        }
         Gap(PbSpace.s2)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             QuietButton("Look around with sample data", onSample)

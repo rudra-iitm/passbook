@@ -34,6 +34,12 @@ object Institutions {
         "canarabank" to "Canara Bank", "canara" to "Canara Bank", "idbibank" to "IDBI Bank", "idbi" to "IDBI Bank", "bankofindia" to "Bank of India",
         "indianbank" to "Indian Bank", "aubank" to "AU Small Finance Bank", "rblbank" to "RBL Bank", "rbl" to "RBL Bank", "hsbc" to "HSBC", "sc" to "Standard Chartered",
     )
+    /** Institutions whose alerts are read by a reader written for their own wording ([Readers.exact]). */
+    val exactly: List<String> = listOf("HDFC Bank", "Axis Bank", "Canara Bank", "Groww")
+
+    /** Every other bank and card issuer whose alerts are read, by the cautious general reader (and Gemini, when the owner adds a key). */
+    val generally: List<String> = (known.map { it.second } + more.map { it.second }).distinct().filter { it !in exactly }
+
     /** What Gmail is asked for: one word of each sender's address. */
     val hints: List<String> = listOf("sbi.co.in", "onlinesbi", "sbicard", "kotak", "yesbank", "idfcfirstbank", "indusind", "pnb.co.in", "federalbank", "unionbankofindia",
         "canarabank", "idbi", "bankofindia", "indianbank", "aubank", "rblbank", "hsbc.co.in", "sc.com", "americanexpress", "aexp")
@@ -87,7 +93,7 @@ object Readers {
     }
 
     /** True when a reader written for this sender's own wording reads its mail; false when only the cautious [general] reader does. */
-    fun exact(sender: String): Boolean = Institutions.of(sender).let { it == "Axis Bank" || it == "HDFC Bank" || it == "Groww" || it == "Canara Bank" }
+    fun exact(sender: String): Boolean = Institutions.of(sender).let { it != null && it in Institutions.exactly }
 
     /**
      * The balance an alert states alongside its payment (Canara prints "Total Available Balance" on every one), as of that alert and
