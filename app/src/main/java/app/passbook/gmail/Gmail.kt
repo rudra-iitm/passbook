@@ -75,7 +75,7 @@ object Gmail {
             // Two at a time: quick enough to finish in a short background window, gentle on Gmail's limits.
             for (group in fresh.chunked(2)) {
                 // A message in a shape this app cannot take apart is skipped; it must not end the sync for every other email.
-                val emails = coroutineScope { group.map { id -> async { val m = get(token, "/messages/$id?format=full"); try { toEmail(m) } catch (e: org.json.JSONException) { null } } }.awaitAll() }
+                val emails = coroutineScope { group.map { id -> async { val m = get(token, "/messages/$id?format=full"); try { toEmail(m).let { e -> if (authentic(m, e)) e else refused(e) } } catch (e: org.json.JSONException) { null } } }.awaitAll() }
                 // Gmail's search matches fragments of an address. Only mail whose full sender domain is a known institution's is kept.
                 // The id is kept so the message is not downloaded again on every sync; its text is not, so it can never be read as anything.
                 dao.insertEmails(emails.filterNotNull().map { if (Institutions.of(it.sender) != null) it else it.copy(subject = "", body = "", kind = "other", amountMinor = null, accountLast4 = null, hasAttachment = false) })
@@ -119,8 +119,8 @@ object Gmail {
             }
             walk(m.getJSONObject("payload"))
             val e = toEmail(m)
-            StatementMail(e, emptyList(), Links.statement(html.toString(), e.sender), Links.hosts(html.toString()))
-        }.filter { Institutions.of(it.email.sender) != null }
+            StatementMail(e, emptyList(), Links.statement(html.toString(), e.sender), Links.hosts(html.toString())).takeIf { authentic(m, e) }
+        }.filterNotNull().filter { Institutions.of(it.email.sender) != null }
     }
 
     /**
@@ -179,8 +179,9 @@ object Gmail {
                 part.optJSONArray("parts")?.let { for (i in 0 until it.length()) walk(it.getJSONObject(i)) }
             }
             walk(m.getJSONObject("payload"))
-            StatementMail(toEmail(m), pdfs)
-        }.filter { Institutions.of(it.email.sender) != null }
+            val e = toEmail(m)
+            StatementMail(e, pdfs).takeIf { authentic(m, e) }
+        }.filterNotNull().filter { Institutions.of(it.email.sender) != null }
     }
 
     suspend fun attachment(token: String, messageId: String, attachmentId: String): ByteArray = withContext(Dispatchers.IO) {
@@ -188,6 +189,22 @@ object Gmail {
         if (data.length > MAX_PDF_BYTES * 4 / 3 + 16) throw java.io.IOException("The attachment is too large to be a statement.")
         Base64.decode(data, Base64.URL_SAFE or Base64.NO_WRAP)
     }
+
+    /** Every value of the header [name] in [m], in the order the message carries them. */
+    private fun headers(m: JSONObject, name: String): List<String> {
+        val all = m.optJSONObject("payload")?.optJSONArray("headers") ?: return emptyList()
+        return (0 until all.length()).map { all.getJSONObject(it) }.filter { it.optString("name").equals(name, ignoreCase = true) }.map { it.optString("value") }
+    }
+
+    /** Gmail's own verdict lets [e] be read as from its sender ([Senders.authentic]). A bank's mail that fails it is noted in the activity log. */
+    private fun authentic(m: JSONObject, e: Email): Boolean {
+        val ok = Senders.authentic(headers(m, "Authentication-Results"), e.sender)
+        if (!ok && Institutions.of(e.sender) != null) app.passbook.ErrorLog.note("Mail claiming to be from ${Institutions.of(e.sender)} failed Gmail's sender check and was not read")
+        return ok
+    }
+
+    /** Kept by id only, so it is not downloaded again, with nothing in it that could be read as a payment. */
+    private fun refused(e: Email): Email = e.copy(sender = "unverified", subject = "", body = "", kind = "other", amountMinor = null, accountLast4 = null, hasAttachment = false)
 
     private fun toEmail(m: JSONObject): Email {
         val payload = m.getJSONObject("payload")
@@ -200,8 +217,8 @@ object Gmail {
             return ""
         }
         val from = header("From")
-        val address = Regex("<([^>]+)>").find(from)?.groupValues?.get(1) ?: from.trim()
-        val name = from.substringBefore("<").trim().trim('"').ifEmpty { address }
+        val address = Senders.address(from)
+        val name = Senders.name(from)
         val plain = StringBuilder(); val html = StringBuilder(); var attachment = false
         fun walk(part: JSONObject) {
             val mime = part.optString("mimeType")
