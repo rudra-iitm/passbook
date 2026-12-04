@@ -84,9 +84,10 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
         const val UNKNOWN_WHY = "Your bank's alerts did not state a balance. Enter it once, or add a statement."
         /** What cards say is owed. A card's balance is kept negative while money is owed on it. */
         fun owedMinor(accounts: List<Account>): Long = owedParts(accounts).sum()
-        private fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map { maxOf(0L, -it) }
+        /** What each card whose balance is known owes ([CardBalance.owedMinor]): the rows every "owed on cards" figure adds up. */
+        fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map(CardBalance::owedMinor)
         /** A card in credit is not debt: what it holds for you is counted with what you have. */
-        fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { maxOf(0L, it) }
+        fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf(CardBalance::heldMinor)
 
         fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>): NetWorth {
             val banks = accounts.filter { it.kind == "bank" }
@@ -96,6 +97,19 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
                 accounts.count { it.kind == "card" && it.balanceMinor == null }, accounts.firstOrNull { (it.kind == "bank" || it.kind == "card") && it.balanceMinor == null }?.id)
         }
     }
+}
+
+/**
+ * What a card's balance means for its owner: one rule for the Cards page, Home, net worth and Ask, so no two of them can say a
+ * different amount is owed. The ledger keeps a card's balance negative while money is owed on it. A positive balance (after a
+ * refund or a payment of more than was due) is money the card holds for the owner: it is never shown or added up as an amount
+ * outstanding, and it is counted with what the owner has.
+ */
+object CardBalance {
+    /** What is owed on a card whose balance is [balanceMinor]: nothing when the card is in credit. */
+    fun owedMinor(balanceMinor: Long): Long = maxOf(0L, -balanceMinor)
+    /** What a card in credit holds for the owner: nothing while money is owed on it. */
+    fun heldMinor(balanceMinor: Long): Long = maxOf(0L, balanceMinor)
 }
 
 /**

@@ -47,7 +47,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 private val dm = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
@@ -64,7 +63,10 @@ class CardView(
 ) {
     val latest: CardFacts? = statements.firstOrNull()?.second
     val name: String = latest?.product ?: (bankOf(account) + " card")
-    val owedMinor: Long? = account.balanceMinor?.let(::abs)
+    /** What is owed on the card ([CardBalance.owedMinor]): nothing when it is in credit. Null when its balance is not known. */
+    val owedMinor: Long? = account.balanceMinor?.let(CardBalance::owedMinor)
+    /** What the card holds for the owner when it is in credit, shown in place of an amount outstanding; null otherwise. */
+    val heldMinor: Long? = account.balanceMinor?.let(CardBalance::heldMinor)?.takeIf { it > 0 }
     private fun after(day: LocalDate?) = if (day == null) emptyList() else rows.filter { it.postedAt >= day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }
     /** Spending since the last statement closed, less refunds: on the card but not yet on a statement. */
     val unbilledMinor: Long = after(latest?.to).filter { !(it.amountMinor > 0 && it.isOwnTransfer) && it.categoryName != "Card payment" }.sumOf { -it.amountMinor }.coerceAtLeast(0)
@@ -90,6 +92,14 @@ class CardView(
     }
     /** Share of the credit limit in use, 0..1, when the statement prints a limit. */
     val utilisation: Float? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> ((owedMinor ?: 0L).toFloat() / limit).coerceAtLeast(0f) }   // can pass 1: over the limit is said as it is
+
+    companion object {
+        /**
+         * The Cards page's "Total outstanding": what each card below owes, as it is shown. A card in credit adds nothing, so this is
+         * the figure net worth takes off ([NetWorth.owedShownMinor]) and Home's cards widget shows ([cardsOwedMinor]).
+         */
+        fun outstandingMinor(cards: List<CardView>): Long = Rounded.total(cards.mapNotNull { it.owedMinor })
+    }
 }
 
 @Composable
@@ -120,7 +130,7 @@ private fun CardsSummary(cards: List<CardView>) {
     // What is due and what is unbilled are known only from a statement: until one is read they are unknown, not zero.
     val read = cards.any { it.latest?.to != null }
     val pages = listOf<Pair<String, Long?>>(
-        "Total outstanding" to Rounded.total(cards.map { it.owedMinor ?: 0L }),   // the cards below as they are shown
+        "Total outstanding" to CardView.outstandingMinor(cards),
         "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor }.takeIf { read },
         "Unbilled" to cards.sumOf { it.unbilledMinor }.takeIf { read },
     )
@@ -158,7 +168,9 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
             val v = cards[i]
             Card(padded = false, onClick = { openCard(v.account.id) }) {
                 ValueRow(v.name, Masked.digits(v.account.masked), leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
-                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
+                    // A card in credit owes nothing: what it holds for the owner is shown instead, and said to be that.
+                    if (v.heldMinor != null) Amount(v.heldMinor, PbType.rowAmount, showPaise = false, tint = c.gain, suffix = " in credit")
+                    else if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
                 Row(Modifier.fillMaxWidth().background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
@@ -216,8 +228,9 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                 }
                 T(Masked.digits(v.account.masked), PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
                 Column(Modifier.align(Alignment.BottomStart)) {
-                    T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
-                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
+                    T((if (v.heldMinor != null) "Held for you" else "Outstanding") + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
+                    val shown = v.heldMinor ?: v.owedMinor
+                    if (shown != null) Amount(shown, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
                 }
             }
         }
