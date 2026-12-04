@@ -40,8 +40,7 @@ class AgentFlowTest {
     private val before = spent(NamedPeriod.LastMonth)
 
     @Test fun aPersonUnderSeveralSpellingsThenAllAreSame() {
-        val remembered = mutableListOf<Set<String>>()
-        val memory = AgentMemory { remembered += it }
+        val memory = AgentMemory()
         val first = Scripted(
             call("query_total", JSONObject().put("period", month).put("filters", JSONObject().put("payee", JSONArray().put("arjun")))),
             text("Did you mean Arjun S, Arjun Sharma or Arjun Sethi?"),
@@ -63,7 +62,8 @@ class AgentFlowTest {
         assertEquals("You paid Arjun ₹2,000 this month, across 3 payments.", o2.text)
         // Not the whole month's spending: the three Arjuns only.
         assertEquals(2_000_00L, (o2.answer!!.figure as Figure.Money).minor)
-        assertEquals(1, remembered.size); assertEquals(3, remembered[0].size)
+        // Not remembered by the model's pick: offered under the answer, kept only if the owner taps it.
+        assertEquals(3, o2.clarify!!.choices.single().samePerson!!.size)
     }
 
     @Test fun whatCanYouDoIsAnsweredInWords() {

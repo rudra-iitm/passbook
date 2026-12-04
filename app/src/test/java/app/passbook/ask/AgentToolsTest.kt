@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
@@ -74,8 +75,7 @@ class AgentToolsTest {
     }
 
     @Test fun aNameThatFitsSeveralPeopleOffersOptionsAndChoosingOneRunsIt() {
-        val remembered = mutableListOf<Set<String>>()
-        val state = AgentTools.State { remembered += it }
+        val state = AgentTools.State()
         val r = run("query_total", JSONObject().put("period", nov).put("filters", JSONObject().put("payee", JSONArray().put("arjun"))), state)
         assertFalse(r.ok)
         assertNotNull(r.clarify)
@@ -85,7 +85,14 @@ class AgentToolsTest {
         val chosen = run("choose_option", JSONObject().put("option", all.getString("id")), state)
         assertTrue(chosen.ok)
         assertEquals(rupees(500_00 + 1_200_00 + 300_00), figure(chosen))
-        assertEquals(1, remembered.size)
+        // The model's pick answers this question only: that they are one person is offered to the owner to tap, never kept by the pick.
+        val offered = chosen.offer!!.choices.single()
+        assertEquals(setOf("arjun s", "arjun sharma", "arjun sethi"), offered.samePerson)
+        assertEquals(chosen.answer!!.figure, ((Executor.run(offered.query, ledger) as Outcome.Answered).answer.figure))
+        // An option that is one spelling offers nothing.
+        val one = run("query_total", JSONObject().put("period", nov).put("filters", JSONObject().put("payee", JSONArray().put("arjun"))), state).json.getJSONArray("options")
+        val single = (0 until one.length()).map { one.getJSONObject(it) }.first { it.getString("label") == "Arjun Sethi" }
+        assertNull(run("choose_option", JSONObject().put("option", single.getString("id")), state).offer)
     }
 
     @Test fun compareSaysWhichCategoriesChanged() {
@@ -94,6 +101,56 @@ class AgentToolsTest {
         val changes = r.json.getJSONArray("changes_by_category")
         val rent = (0 until changes.length()).map { changes.getJSONObject(it) }.first { it.getString("category") == "Rent" }
         assertEquals(BigDecimal(25000), BigDecimal(rent.get("change").toString()))
+    }
+
+    @Test fun theSumsAResultsWordsStateComeAsFiguresSinceWordsAreNeverReadForThem() {
+        // A comparison's difference is in its sentence only: it comes as a figure too, so the model may write it.
+        val cmp = run("query_compare", JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10")))
+        val items = cmp.json.getJSONArray("items")
+        val d = BigDecimal(items.getJSONObject(0).get("rupees").toString()) - BigDecimal(items.getJSONObject(1).get("rupees").toString())
+        val said = Executor.rs(d.abs().movePointRight(2).toLong())
+        assertTrue(cmp.json.getString("said"), cmp.json.getString("said").contains(said))
+        assertEquals(emptyList<String>(), Grounding.ungrounded("November was $said more than October.", Grounding.facts(cmp.json)))
+        // What a question left out, and how many payments it was.
+        val ex = run("query_total", JSONObject().put("period", nov).put("exclude", JSONObject().put("category", JSONArray().put("Rent"))))
+        assertTrue(ex.json.getString("said"), ex.json.getString("said").contains("excluding ₹25,000 in Rent on 2 Nov (1 payment)"))
+        assertEquals(emptyList<String>(), Grounding.ungrounded("That leaves out the ₹25,000 rent, 1 payment.", Grounding.facts(ex.json)))
+    }
+
+    @Test fun everyResultsOwnSentenceIsGroundedByItsOwnFigures() {
+        // Quoting the app's own sentence back is always allowed: each figure in it comes as a figure too, not only as words.
+        val rent = JSONObject().put("category", JSONArray().put("Rent"))
+        val calls = listOf(
+            "query_total" to JSONObject().put("period", nov),
+            "query_total" to JSONObject().put("period", nov).put("exclude", rent),
+            "query_list" to JSONObject().put("period", nov),
+            "query_breakdown" to JSONObject().put("period", nov).put("by", "categories"),
+            "query_breakdown" to JSONObject().put("period", nov).put("by", "payees").put("rank", "count"),
+            "query_trend" to JSONObject(),
+            "query_compare" to JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10")),
+            "query_compare" to JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10")).put("exclude", rent),
+            "query_average" to JSONObject().put("period", nov),
+            "query_average" to JSONObject().put("period", JSONObject().put("last_months", 3)).put("per", "month"),
+            "query_exchange" to JSONObject().put("payee", JSONArray().put("Arjun Sharma")),
+            "get_balance" to JSONObject(),
+            "get_recurring" to JSONObject(),
+        )
+        for ((name, args) in calls) {
+            val r = run(name, args)
+            assertTrue("$name $args", r.ok)
+            val said = r.json.getString("said")
+            assertEquals("$name: $said", emptyList<String>(), Grounding.ungrounded(said, Grounding.facts(r.json)))
+        }
+    }
+
+    @Test fun compareLeavingOutACategoryLeavesItOutOfTheChangesToo() {
+        // "Why is November higher, leaving out rent": the changes are worked out on the same question, so Rent is not among them.
+        val r = run("query_compare", JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10"))
+            .put("exclude", JSONObject().put("category", JSONArray().put("Rent"))))
+        assertTrue(r.ok)
+        val changes = r.json.optJSONArray("changes_by_category") ?: JSONArray()
+        val categories = (0 until changes.length()).map { changes.getJSONObject(it).getString("category") }
+        assertFalse(categories.toString(), "Rent" in categories)
     }
 
     @Test fun exchangeSearchAndBalances() {

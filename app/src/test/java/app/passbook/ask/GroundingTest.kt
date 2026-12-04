@@ -34,6 +34,8 @@ class GroundingTest {
         bad("That is 7 payments.", "7 payments")
         bad("Rent went up 14% from October.", "14%")
         bad("You paid ₹4,999 to them.", "₹4,999")
+        // A figure followed by a comma is read like any other.
+        bad("You spent ₹1,20,000, mostly on rent.", "₹1,20,000")
     }
 
     @Test fun roundingIsAllowedOnlyToThePrecisionWritten() {
@@ -57,8 +59,47 @@ class GroundingTest {
     }
 
     @Test fun moneyAsAWholeLakhOrCroreReads() {
-        val f = Grounding.facts(JSONObject().put("a", 250000).put("b", 12500000))
+        val f = Grounding.facts(JSONObject().put("total", 250000).put("value", 12500000))
         assertEquals(emptyList<String>(), Grounding.ungrounded("₹2.5 lakh, then ₹1.25 crore and 1.25 Cr.", f))
         assertEquals(listOf("₹4 lakh"), Grounding.ungrounded("₹4 lakh", f))
+    }
+
+    // ---- only figures the app worked out, never digits that happen to be in a name, an id, an account number or a time ----
+
+    /** A pack and two results as the app sends them: an account ending 4821, a payee whose name holds 499999, ids and times. */
+    private val pack = JSONObject().put("today", "2026-11-20")
+        .put("accounts", JSONArray().put(JSONObject().put("name", "Kaveri Savings").put("kind", "bank").put("last4", "4821").put("balance", 10000).put("as_of", "2026-11-19")))
+        .put("top_payees_last_6_months", JSONArray().put(JSONObject().put("name", "Shop 499999").put("payments", 2).put("spent", 750)))
+    private val balance = JSONObject().put("ok", true).put("said", "Kaveri Savings ••4821: ₹10,000, as of 19 Nov, 9:30 pm.").put("figure", JSONObject().put("rupees", 10000))
+        .put("items", JSONArray().put(JSONObject().put("label", "Kaveri Savings ••4821").put("rupees", 10000).put("detail", "as of 19 Nov, 9:30 pm")))
+    private val shop = JSONObject().put("ok", true).put("id", "r7").put("said", "You spent ₹750 at Shop 499999, all time.").put("figure", JSONObject().put("rupees", 750)).put("count", 2)
+        .put("rows", JSONArray().put(JSONObject().put("id", 7123).put("when", "2026-11-08 21:45").put("payee", "Shop 499999").put("rupees", -500).put("account", "Kaveri Savings ••4821").put("title", "order 66120"))
+            .put(JSONObject().put("id", 7124).put("when", "2026-11-09 10:15").put("payee", "Shop 499999").put("rupees", -250).put("account", "Kaveri Savings ••4821")))
+    private val many = Grounding.facts(shop, Grounding.facts(balance, Grounding.facts(pack)))
+
+    @Test fun anAccountsLastFourDigitsAreNotASumOfMoney() {
+        assertEquals(listOf("₹4,821"), Grounding.ungrounded("You spent ₹4,821 from Kaveri Savings.", many))
+        assertEquals(listOf("4821 rupees"), Grounding.ungrounded("That is 4821 rupees.", many))
+        assertEquals(listOf("4821"), Grounding.ungrounded("You spent 4821 on rent.", many))
+        // Written as the account's digits, they are the account's.
+        assertEquals(emptyList<String>(), Grounding.ungrounded("Kaveri Savings (ending 4821) has ₹10,000; Kaveri Savings ••4821 is the only bank account.", many))
+    }
+
+    @Test fun digitsInsideAPayeesNameOrATitleAreNotASumOfMoney() {
+        assertEquals(listOf("₹4,99,999"), Grounding.ungrounded("You spent ₹4,99,999 at that shop.", many))
+        assertEquals(listOf("₹5 lakh"), Grounding.ungrounded("You spent about ₹5 lakh at that shop.", many))
+        assertEquals(listOf("₹66,120"), Grounding.ungrounded("The order was ₹66,120.", many))
+    }
+
+    @Test fun idsTimesAndCountsAreNotSumsOfMoney() {
+        // A row's id, the year and the hour in its time, and a count of payments are not money.
+        assertEquals(listOf("₹7,123", "₹2,026", "₹2"), Grounding.ungrounded("₹7,123, then ₹2,026, then ₹2.", many))
+        // Nor is a sum of money a count.
+        assertEquals(listOf("750 payments"), Grounding.ungrounded("That is 750 payments.", many))
+    }
+
+    @Test fun theFiguresTheAppWorkedOutStillPass() {
+        assertEquals(emptyList<String>(), Grounding.ungrounded("Kaveri Savings has ₹10,000 as of 19 November. You spent ₹750 at Shop 499999 in 2 payments: ₹500 on 8 Nov and ₹250 on 9 Nov.", many))
+        assertEquals(emptyList<String>(), Grounding.ungrounded("About ₹10k is in Kaveri Savings.", many))
     }
 }

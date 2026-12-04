@@ -45,6 +45,22 @@ class PrivateModeTest {
         for (a in ledger.accounts) assertFalse(p.contains(a.masked))
     }
 
+    @Test fun geminiCloudInPrivateModeIsSentNoShapeOfTheRecords() = runBlocking {
+        // Asked with no on-device model, the cloud reads the question: its consent says only the words and today's date go, so the
+        // records' days, account kinds and payment counts stay on the phone. Asked on the device, the same question carries them.
+        val q = "what did office travel come to over the last 2 weeks in the evenings"
+        val answer = """{"v":1,"intent":"total","measure":"spending","period":{"last_days":14},"filters":{"tag":"TAG_1","time":["17:00-21:00"]}}"""
+        val cloud = FakeModel(Source.Cloud, mutableListOf(answer))
+        assertTrue(Interpreter(listOf(cloud)).interpret(q, null, ledger.today, known) is Interpreter.Read)
+        val sent = cloud.prompts.single()
+        assertTrue(sent, sent.contains("TAG_1"))
+        assertFalse(sent, sent.contains("records run from") || sent.contains("Their accounts") || sent.contains("payments."))
+        assertFalse(sent, sent.contains("2026-03-28") || sent.contains("on 3 payment"))
+        val nano = FakeModel(Source.Nano, mutableListOf(answer))
+        assertTrue(Interpreter(listOf(nano)).interpret(q, null, ledger.today, known) is Interpreter.Read)
+        assertTrue(nano.prompts.single(), nano.prompts.single().contains("TAG_1 is one of their tags, on 3 payments."))
+    }
+
     @Test fun aRefusalOffersFullContextOnceAndOnlyWhenAsked() {
         val notRead = Interpreter.NotRead(listOf("On-device Gemini is busy."))
         val offered = AskFlow.outcome(notRead, ledger, null, offerFullContext = true) as Outcome.CantAnswer

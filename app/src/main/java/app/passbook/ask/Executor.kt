@@ -148,6 +148,8 @@ object Executor {
         /**
          * Which part of [AskQuery.exclude] leaves [t] out, or null when none does: 0 ids, 1 payees (with their amount), 2 categories (with
          * their subcategories), 3 tags, 4 titles. A payee's amount narrows to payments out, or money in when money in is what is counted.
+         * A matched refund goes with the payment it returns ([Ledger.paymentOf]): a payment left out takes its refund with it, or the
+         * refund would be taken off the rest of its category and month.
          */
         fun part(t: TxnRow): Int? {
             val x = q.exclude
@@ -164,7 +166,7 @@ object Executor {
                 x.categories.any { ledger.inCategory(t, it) } -> 2
                 r.exTags != null && ledger.tags[t.id].orEmpty().any { it.lowercase() in r.exTags } -> 3
                 x.titles.any { w -> ledger.titles[t.id]?.contains(w.trim(), ignoreCase = true) == true } -> 4
-                else -> null
+                else -> ledger.paymentOf[t.id]?.let { part(it) }
             }
         }
 
@@ -208,10 +210,18 @@ object Executor {
         val a = (o as? Outcome.Answered)?.answer ?: return o
         val c = Ctx(a.query, c0.ledger, c0.r)
         val spans = listOf(c.span) + listOfNotNull(a.query.compareTo?.takeIf { a.query.intent == Intent.Compare }?.let { Periods.resolve(it, c.ledger.today) })
-        val (words, none) = exclusionWords(c, c.leftOut(spans))
+        val left = c.leftOut(spans)
+        val (words, none) = exclusionWords(c, left)
         val sentence = if (words == null) a.sentence else a.sentence.trimEnd().removeSuffix(".") + ", " + words + "."
         val restatement = if (words == null) a.restatement else a.restatement + " · " + words
-        return Outcome.Answered(a.copy(sentence = sentence, restatement = restatement, note = listOfNotNull(a.note, none).joinToString(" ").ifEmpty { null }))
+        // The same sums as figures: each part, each payment's amount where the words say "each", and all of it when there are several parts.
+        val m = c.q.measure
+        fun stated(rows: List<TxnRow>) = Stated(kotlin.math.abs(Measures.total(m, rows)), Measures.counted(m, rows).size.takeIf { it > 0 } ?: rows.size)
+        val parts = left.groupBy { c.part(it)!! }.values.flatMap { rows ->
+            listOf(stated(rows)) + listOfNotNull(Measures.counted(m, rows).takeIf { it.size > 1 }?.map { kotlin.math.abs(it.amountMinor) }?.distinct()?.singleOrNull()?.let { Stated(it) })
+        }
+        val whole = if (left.groupBy { c.part(it) }.size > 1) listOf(stated(left)) else emptyList()
+        return Outcome.Answered(a.copy(sentence = sentence, restatement = restatement, note = listOfNotNull(a.note, none).joinToString(" ").ifEmpty { null }, stated = a.stated + parts + whole))
     }
 
     /** The words for what [left] holds, part by part, and a note for the parts that left nothing out. */
@@ -336,7 +346,7 @@ object Executor {
         val sum = if (c.q.measure != null && c.q.limit == null) Measures.total(c.q.measure, c.chosen) else null
         val sentence = if (n == 0) "No ${Measures.noun(c.q.measure, 2)}${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}."
             else "$n $noun${Restate.subject(c.q, c.r)}, ${c.span?.label ?: "all time"}" + (if (sum != null) ", ${rs(kotlin.math.abs(sum))} in all." else ".")
-        return Outcome.Answered(Answer(c.q, Figure.Count(n, noun), sentence, c.restate(), rows = rows, note = c.empty()))
+        return Outcome.Answered(Answer(c.q, Figure.Count(n, noun), sentence, c.restate(), rows = rows, note = c.empty(), stated = listOfNotNull(sum?.let { Stated(kotlin.math.abs(it), n) })))
     }
 
     private fun count(c: Ctx): Outcome {
@@ -382,7 +392,7 @@ object Executor {
         val sentence = "${first.first.label} comes first with $lead, ${ctx.span?.label ?: "all time"}" +
             (if (ranked.size > 1) ". Then " + ranked.drop(1).joinToString(", ") { (g, v, n) -> "${g.label} ${if (rank == Rank.Total) rs(v) else "$n"}" } + "." else ".")
         return Outcome.Answered(Answer(ctx.q, if (rank == Rank.Total) Figure.Money(first.second) else Figure.Count(first.third, Measures.noun(m, first.third)), sentence, ctx.restate(head),
-            heroLabel = first.first.label, items = items))
+            heroLabel = first.first.label, items = items, stated = ranked.map { (_, v, n) -> Stated(v, n) }))
     }
 
     private fun compare(c: Ctx): Outcome {
@@ -401,7 +411,8 @@ object Executor {
         return Outcome.Answered(Answer(ctx.q, Figure.Money(ta), sentence, ctx.restate("${Measures.title(m)}, ${a.label} compared with ${b.label}", s = null),
             items = listOf(Item(a.label, ta, "${Measures.counted(m, ra).size} ${Measures.noun(m, 2)}"), Item(b.label, tb, "${Measures.counted(m, rb).size} ${Measures.noun(m, 2)}")),
             bars = listOf(Bar(short(a), ta), Bar(short(b), tb)), rows = (ra + rb).sortedByDescending { it.postedAt },
-            note = if (open) "The first period is not over yet." else null))
+            note = if (open) "The first period is not over yet." else null,
+            stated = listOf(Stated(kotlin.math.abs(d)), Stated(ta, Measures.counted(m, ra).size), Stated(tb, Measures.counted(m, rb).size))))
     }
 
     private fun short(s: Periods.Span): String = s.months?.singleOrNull()?.let { Periods.monthLong(it) } ?: s.label.substringBefore(",")
@@ -423,7 +434,8 @@ object Executor {
                 val over = "${a.months} whole month${if (a.months == 1) "" else "s"} since ${Periods.monthLong(a.since)}"
                 return Outcome.Answered(Answer(ctx.q, Figure.Money(a.perMonth), "${rs(a.perMonth)} a month on average, ${rs(sum)} over the $over; this month so far is left out.",
                     ctx.restate("${Measures.title(m)} per month") + " · ${rs(sum)} over $over", rows = ctx.chosen,
-                    note = if (a.activeMonths < a.months) "Months with nothing tagged count as nothing. Over only the ${a.activeMonths} month${if (a.activeMonths == 1) "" else "s"} with spending it is ${rs(a.perActiveMonth ?: 0)} a month." else null))
+                    note = if (a.activeMonths < a.months) "Months with nothing tagged count as nothing. Over only the ${a.activeMonths} month${if (a.activeMonths == 1) "" else "s"} with spending it is ${rs(a.perActiveMonth ?: 0)} a month." else null,
+                    stated = listOfNotNull(Stated(sum), a.perActiveMonth?.let { Stated(it) })))
             }
         }
         // Days before the ledger begins, and after today, hold nothing because nothing was read for them, not because nothing was spent.
@@ -442,7 +454,7 @@ object Executor {
         val clipped = span.from != null && span.from.isBefore(first)
         val sentence = "${rs(avg)} a ${per.key} on average, ${rs(total)} over $over, ${span.label}."
         return Outcome.Answered(Answer(ctx.q, Figure.Money(avg), sentence, ctx.restate("${Measures.title(m)} per ${per.key}") + " · ${rs(total)} over $over",
-            rows = ctx.chosen, note = if (clipped) "Your records begin on ${Periods.range(first, first)}, so days before that are not counted." else null))
+            rows = ctx.chosen, note = if (clipped) "Your records begin on ${Periods.range(first, first)}, so days before that are not counted." else null, stated = listOf(Stated(total))))
     }
 
     /** Paise divided and rounded half up, once. */
@@ -552,12 +564,12 @@ object Executor {
                 Outcome.Answered(Answer(c.q, Figure.Money(first.bill.expectedAmountMinor), "Next: ${first.bill.name}, ${rs(first.bill.expectedAmountMinor)}, $due." +
                     (if (b.dueSoon.size > 1) " ${b.dueSoon.size} bills come to ${rs(b.dueSoonMinor)} in the next ${BillsUi_HORIZON} days." else ""),
                     "Bills due next, from the bills you have set up", heroLabel = first.bill.name, items = next.map(::item),
-                    note = if (b.overdue.isNotEmpty()) "${b.overdue.size} overdue as well." else null))
+                    note = if (b.overdue.isNotEmpty()) "${b.overdue.size} overdue as well." else null, stated = listOf(Stated(b.dueSoonMinor, b.dueSoon.size))))
             }
             BillsShow.Paid -> Outcome.Answered(Answer(c.q, Figure.Money(b.paidMinor), if (b.paid.isEmpty()) "No bill has been paid this cycle yet." else "${b.paid.size} bill${if (b.paid.size == 1) "" else "s"} paid this cycle, ${rs(b.paidMinor)} in all.",
-                "Bills paid in their current cycle", items = b.paid.map(::item), rows = rowsOf(b.paid)))
+                "Bills paid in their current cycle", items = b.paid.map(::item), rows = rowsOf(b.paid), stated = listOf(Stated(b.paidMinor, b.paid.size))))
             BillsShow.Overdue -> Outcome.Answered(Answer(c.q, if (b.overdue.isEmpty()) Figure.Words("Nothing overdue") else Figure.Money(b.overdueMinor),
-                if (b.overdue.isEmpty()) "No bill is overdue." else "${b.overdue.size} bill${if (b.overdue.size == 1) " is" else "s are"} overdue, ${rs(b.overdueMinor)} in all.", "Bills past their due date and not paid", items = b.overdue.map(::item)))
+                if (b.overdue.isEmpty()) "No bill is overdue." else "${b.overdue.size} bill${if (b.overdue.size == 1) " is" else "s are"} overdue, ${rs(b.overdueMinor)} in all.", "Bills past their due date and not paid", items = b.overdue.map(::item), stated = listOf(Stated(b.overdueMinor, b.overdue.size))))
         }
     }
 
@@ -572,14 +584,16 @@ object Executor {
         return when (c.q.holdings ?: HoldingsShow.Value) {
             HoldingsShow.Value, HoldingsShow.ByFund -> Outcome.Answered(Answer(c.q, Figure.Money(value), "Your investments are worth ${rs(value)} across ${lines.size} holding${if (lines.size == 1) "" else "s"}" +
                 (items.firstOrNull()?.let { ", the largest ${it.label} at ${it.minor?.let(::rs) ?: "not valued"}." } ?: "."),
-                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = n?.priceNote()?.removePrefix(" · ")?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }))
+                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = n?.priceNote()?.removePrefix(" · ")?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() },
+                stated = listOf(Stated(value, lines.size)) + lines.mapNotNull { it.investedMinor?.let { p -> Stated(p) } }))
             HoldingsShow.Gain -> {
                 val both = lines.filter { it.valueMinor != null && it.investedMinor != null }
                 if (both.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("Not known"), "What was paid for these holdings is not in your records, so the gain is not known.", "Gain on investments", items = items))
                 val paid = both.sumOf { it.investedMinor!! }; val worth = both.sumOf { it.valueMinor!! }; val gain = worth - paid
                 Outcome.Answered(Answer(c.q, Figure.Money(gain, signed = true), "You paid ${rs(paid)} for holdings now worth ${rs(worth)}: ${if (gain >= 0) "up" else "down"} ${rs(kotlin.math.abs(gain))}.",
                     "Gain on the ${both.size} holding${if (both.size == 1) "" else "s"} whose cost is known", items = both.map { Item(it.name, it.valueMinor!! - it.investedMinor!!, "${rs(it.investedMinor)} paid, worth ${rs(it.valueMinor)}") },
-                    note = if (both.size < lines.size) "${lines.size - both.size} holding${if (lines.size - both.size == 1) "" else "s"} left out: cost or value not known." else null))
+                    note = if (both.size < lines.size) "${lines.size - both.size} holding${if (lines.size - both.size == 1) "" else "s"} left out: cost or value not known." else null,
+                    stated = listOf(Stated(paid, both.size), Stated(worth)) + both.flatMap { listOf(Stated(it.investedMinor!!), Stated(it.valueMinor!!)) }))
             }
         }
     }
@@ -621,10 +635,10 @@ object Executor {
             val year = Recurring.yearlyTotal(series)
             return Outcome.Answered(Answer(c.q, if (series.isEmpty()) Figure.Words("None found") else Figure.Money(year),
                 if (series.isEmpty()) "No regular payments found yet." else "${series.size} regular payment${if (series.size == 1) "" else "s"}, about ${rs(year)} a year at their usual amounts.",
-                "Payments to the same payee at a steady gap and amount, as the Regular money page finds them", items = items))
+                "Payments to the same payee at a steady gap and amount, as the Regular money page finds them", items = items, stated = listOf(Stated(year, series.size)) + series.map { Stated(it.typicalMinor, it.count) }))
         }
         return Outcome.Answered(Answer(c.q, Figure.Count(series.size, if (series.size == 1) "regular income" else "regular incomes"),
             if (series.isEmpty()) "No regular income found yet." else "${series.size} regular income${if (series.size == 1) "" else "s"}: " + series.joinToString(", ") { "${it.name} ${rs(it.typicalMinor)} ${Recurring.rhythm(it.everyDays)}" } + ".",
-            "Money coming in from the same payer at a steady gap and amount", items = items))
+            "Money coming in from the same payer at a steady gap and amount", items = items, stated = series.map { Stated(it.typicalMinor, it.count) }))
     }
 }

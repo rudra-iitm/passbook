@@ -112,7 +112,7 @@ A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
     fun build(question: String, today: LocalDate, previous: AskQuery?, routines: List<String> = emptyList(), tags: List<String> = emptyList(), titles: List<String> = emptyList(),
         /** The owner's own category and subcategory names: each becomes CATEGORY_n, after routines and before tags, as the rules parser reads them. */
         categories: List<String> = emptyList(),
-        /** The shape of the records, with no name or amount ([Rules.Hints]), so a model maps more questions right. */
+        /** The shape of the records, with no name or amount ([Rules.Hints]), so a model maps more questions right. Only for the on-device model. */
         hints: Rules.Hints = Rules.Hints()): Built {
         var q = question.trim().take(300)
         val (prev, scrubbed) = previous?.let { scrub(it) } ?: (null to emptyMap())
@@ -229,7 +229,9 @@ class Interpreter(private val models: List<QueryModel>) {
     } catch (e: CancellationException) { throw e } catch (e: ModelFailed) { null to e.message } catch (e: Exception) { null to "${name(m.source)} could not be reached." }
 
     private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>, tags: List<String> = emptyList(), titles: List<String> = emptyList(), categories: List<String> = emptyList(), known: Rules.Known = Rules.Known()): Result {
-        val built = Prompt.build(text, today, previous, routines, tags, titles, categories, known.hints)
+        // The shape of the records goes only to the model on this phone. Gemini cloud's consent says the words of the question and today's
+        // date are all it is sent, so it gets neither the days the records cover, nor the kinds of account, nor how many payments carry a name.
+        val built = Prompt.build(text, today, previous, routines, tags, titles, categories, if (m.source == Source.Nano) known.hints else Rules.Hints())
         val (first, fail) = call(m, built.text)
         if (first == null) return NotRead(listOfNotNull(fail))
         when (val d = guarded(check(first, built), text, previous, known)) {
