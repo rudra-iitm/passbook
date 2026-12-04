@@ -210,7 +210,7 @@ class MainActivity : ComponentActivity() {
             }
             val shut by app.passbook.ui.AppLock.shut.collectAsState()
             val lockOn by app.passbook.ui.Profile.lock.collectAsState()
-            val unlock = { app.passbook.ui.AppLock.ask(this) { ok -> if (ok) app.passbook.ui.AppLock.shut.value = false } }
+            val unlock = { app.passbook.ui.AppLock.unlock(this) }
             // With the lock on, screenshots and screen recording are refused too. With it off they are allowed; the recent-apps picture
             // is blank either way from Android 13 (set in onCreate).
             androidx.compose.runtime.LaunchedEffect(lockOn) { if (lockOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
@@ -342,6 +342,9 @@ fun AppRoot(
     // tab was tapped. The tab underneath keeps its own state, saved as the bottom bar saves it, and the tab jumped to has its saved
     // state restored as usual unless [restore] is false. The bottom bar does not use this: it is shown only on a tab, where nothing is pushed.
     fun toTab(t: Tab, restore: Boolean = true) {
+        // currentBackStack is marked for the navigation library's own use, but it is the only public view of the whole stack in
+        // navigation 2.8; the tab beneath pushed pages cannot be found from the visible entries alone. Recheck on upgrading navigation.
+        @android.annotation.SuppressLint("RestrictedApi")
         val under = app.passbook.ui.tabUnder(nav.currentBackStack.value.map { it.destination.route })
         if (t == under && !restore) {
             // A fresh copy of the tab underneath, for a request it reads as it opens.

@@ -54,10 +54,32 @@ object AppLock {
         val builder = BiometricPrompt.Builder(activity).setTitle(title)
         if (Build.VERSION.SDK_INT >= 30) builder.setAllowedAuthenticators(ALLOWED)
         else @Suppress("DEPRECATION") builder.setDeviceCredentialAllowed(true)
-        builder.build().authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(true)
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = done(false)
-        })
+        // The system refuses the sheet outright on some phones (a vendor's biometric service, a policy). That is a "no", never a crash:
+        // a crash here would happen on every launch while the lock is on, and the owner could not get back in.
+        try {
+            builder.build().authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(true)
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = done(false)
+            })
+        } catch (e: RuntimeException) {
+            app.passbook.ErrorLog.note("The unlock sheet could not be shown", e)
+            done(false)
+        }
+    }
+
+    /**
+     * Opens a shut app. When the phone no longer has any screen lock (the owner removed it after turning this on), there is nothing
+     * the system can ask for, and asking would keep the owner out of their own ledger for good. A phone without a screen lock is
+     * open to whoever holds it anyway, so the app lock is switched off and the owner told why.
+     */
+    fun unlock(activity: Activity) {
+        if (!possible(activity)) {
+            Profile.setLock(activity, false)
+            shut.value = false
+            android.widget.Toast.makeText(activity, "App lock is off: this phone has no screen lock. Set one, then turn app lock on again in Settings.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        ask(activity) { ok -> if (ok) shut.value = false }
     }
 }
 
