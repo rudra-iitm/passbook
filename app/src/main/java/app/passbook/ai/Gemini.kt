@@ -112,14 +112,19 @@ object GeminiCloud {
             }
             val answer = envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
             val array = runCatching { JSONArray(answer.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }.getOrNull() ?: throw Failed(502, false, "Gemini sent an unreadable answer")   // retried like a busy server, rather than counted as an answer for each email
-            val out = arrayOfNulls<Extracted>(emails.size)
-            for (j in 0 until array.length()) {
-                val o = array.optJSONObject(j) ?: continue
-                val i = o.optInt("i", j)
-                if (i in emails.indices) out[i] = toExtracted(o)
-            }
-            out.toList()
+            byEmail(array, emails.size).map { o -> o?.let(::toExtracted) }
         } finally { c.disconnect() }
+    }
+
+    /**
+     * Each answer in a batch, put with the email it names (its place in the array when it names none). Answers naming an email not in
+     * the batch are ignored, and when two name the same email neither is used: which is right cannot be told, and a reading given to
+     * the wrong email could be a "nothing here" on a real payment. An email left without an answer is read on the phone instead.
+     */
+    internal fun byEmail(array: JSONArray, n: Int): List<JSONObject?> {
+        val claimed = (0 until array.length()).mapNotNull { j -> array.optJSONObject(j)?.let { it.optInt("i", j) to it } }.filter { it.first in 0 until n }
+        val once = claimed.groupBy({ it.first }, { it.second }).filterValues { it.size == 1 }
+        return (0 until n).map { once[it]?.single() }
     }
 }
 
