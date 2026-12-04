@@ -142,6 +142,25 @@ object Reconcile {
         return out
     }
 
+    /** Words in a bank's name that do not say which bank it is. */
+    private val bankWords = setOf("bank", "card", "credit", "of", "the", "india", "first", "small", "finance", "ltd", "limited")
+    private fun issuerWords(name: String): Set<String> = name.lowercase().split(Regex("[^a-z]+")).filter { it.length >= 3 && it !in bankWords }.toSet()
+
+    /**
+     * Which of the owner's cards a bill paid from a bank account went into, where no statement's total says ([billPayments]).
+     * First the bank the payee names, when it is one of the owner's cards' banks and has one card there: "ICICI Bank Credit Card"
+     * paid from an HDFC account is the ICICI card, not the HDFC one. Failing that, the one card of the bank the money left, or the
+     * only card there is. Null when none of these settles it, and then no card is said to have been paid. [bank] is the name of the
+     * account the money left ("HDFC Bank"); [cards] are the owner's cards, by id, with their account names ("ICICI Bank Card").
+     */
+    fun cardPaid(bank: String, payee: String?, cards: Map<Long, String>): Long? {
+        fun issuer(card: String) = card.removeSuffix(" Card")
+        val said = payee?.let(::issuerWords).orEmpty()
+        val named = cards.values.map(::issuer).distinct().filter { issuerWords(it).any { w -> w in said } }
+        if (named.size == 1) return cards.filterValues { issuer(it) == named.single() }.keys.singleOrNull()
+        return cards.filterValues { issuer(it) == bank }.keys.singleOrNull() ?: cards.keys.singleOrNull()
+    }
+
     private val standing = Regex("""(?i)\b(mandate\w*|autopay|auto[- ]?debit|standing instruction|e-?nach|nach|si[- ]debit|recurring)\b""")
     /** True when the bank's own wording says a payment was taken under a standing instruction: an autopay, a mandate, a NACH debit. */
     fun isStanding(text: String?): Boolean = text != null && standing.containsMatchIn(text)
