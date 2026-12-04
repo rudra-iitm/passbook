@@ -440,9 +440,8 @@ class LedgerEndToEndTest {
     private val iciciCard = cardStatement(18_500, last4 = "2222", institution = "ICICI Bank")
     private suspend fun cardBalances() = db.dao().accounts().first().filter { it.kind == "card" }.associate { it.name to it.balanceMinor }
 
-    /** The Cards page as it is drawn on 15 March, from the ledger just built and the two statements, by card name. */
-    private suspend fun cardsPage(): Map<String, app.passbook.ui.CardView> {
-        val statements = listOf(hdfcCard, iciciCard)
+    /** The Cards page as it is drawn on 15 March, from the ledger just built and [statements] (each due on 21 March), by card name. */
+    private suspend fun cardsPage(statements: List<Ingest.Statement> = listOf(hdfcCard, iciciCard)): Map<String, app.passbook.ui.CardView> {
         val docs = statements.map { s -> app.passbook.statements.StatementDoc(s.docId, "e-${s.docId}", "statements@example.com", "Statement", "", s.receivedAt, null, app.passbook.statements.StatementDoc.READ,
             institution = s.institution, accountKind = "card", last4 = s.last4) }
         val facts = statements.associate { s -> s.docId to app.passbook.statements.CardFacts(null, -s.closingMinor!!, -s.closingMinor!! / 20, s.from, s.to, LocalDate.of(2026, 3, 21), s.to, null, null) }
@@ -470,6 +469,34 @@ class LedgerEndToEndTest {
         val page = cardsPage()
         assertEquals(1_000_000L, page.getValue("ICICI Bank Card").paidSinceMinor)
         assertEquals(0L, page.getValue("HDFC Bank Card").paidSinceMinor)
+    }
+
+    @Test fun aCardBillPaidThroughAGatewayWhoseCardCreditArrivesDaysLaterIsCountedOnce() = runBlocking {
+        // The statement closed on 1 March owing ₹40,000. The bank paid it to BillDesk at 22:00 on the 10th; the card's own credit
+        // arrived at 11:00 on the 13th, 61 hours later.
+        alert(10, -40_000, "BillDesk", null, last4 = "4821", hour = 22)
+        alert(13, 40_000, null, null, last4 = "7788", kind = "card", hour = 11)
+        val bill = cardStatement(40_000)
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals(mapOf("Axis Bank Card" to 0L), cardBalances())             // paid in full, once
+        // Both sides are the card bill moving between the owner's accounts: the card's credit is not money coming in.
+        for (r in rows()) { assertEquals("Card payment", r.categoryName); assertEquals("transfer", r.categoryKind) }
+        assertEquals(4_000_000L, cardsPage(listOf(bill)).getValue("Axis Bank Card").paidSinceMinor)
+    }
+
+    @Test fun anEqualDebitAndCardCreditDaysApartArePairedOnlyWhenTheDebitIsKnownToBeACardBill() = runBlocking {
+        // No statement total and no card in the payee: nothing says the ₹7,000 was a card bill, so a credit of ₹7,000 on the card
+        // three days later is not taken to be its other side.
+        alert(10, -7_000, "BillDesk", null, last4 = "4821", hour = 22)
+        alert(13, 7_000, null, null, last4 = "7788", kind = "card", hour = 11)
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+        // A statement's total paid, and the card's credit six days later: too late to be sure it is that bill's.
+        db.clearAllTables(); n = 0
+        alert(10, -40_000, "BillDesk", null, last4 = "4821", hour = 22)
+        alert(16, 40_000, null, null, last4 = "7788", kind = "card", hour = 23)
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000)))
+        assertEquals(listOf(-4_000_000L), transfers().map { it.amountMinor })   // the debit is still the bill, by its amount; the credit is not paired
     }
 
     @Test fun aBalanceTheOwnerEntersIsUsedAndWhatIsReadLaterIsAddedOnTop() = runBlocking {
