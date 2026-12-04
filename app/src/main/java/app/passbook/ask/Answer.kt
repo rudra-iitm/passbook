@@ -117,7 +117,10 @@ sealed interface Outcome {
      * Full context ([AskAgent]): Gemini's own words, every figure in them checked against what the app worked out ([Grounding]), set out
      * above the blocks of the result they rest on ([answer]). [tools] says each tool call made, in plain words. [grounded] false: the
      * model's words could not be checked, so [text] is the app's own sentence instead and [note] says so. [clarify]: a tool found a name
-     * fitting several things; its choices are offered as chips.
+     * fitting several things; its choices are offered as chips. [answer] is only ever the one result Gemini named as the answer
+     * (final_answer) whose figure its words state; a figure it did not give as the answer is never made the headline.
      */
-    data class Composed(val text: String, val answer: Answer?, val tools: List<String>, val note: String? = null, val clarify: Clarify? = null, val grounded: Boolean = true) : Outcome
+    data class Composed(val text: String, val answer: Answer?, val tools: List<String>, val note: String? = null, val clarify: Clarify? = null, val grounded: Boolean = true,
+        /** Every result worked out for it, in words: listed quietly under the words when no one result is the answer ([answer] null). */
+        val used: List<String> = emptyList()) : Outcome
 }

@@ -2,6 +2,7 @@ package app.passbook.ask
 
 import app.passbook.ask.AgentFixture.Scripted
 import app.passbook.ask.AgentFixture.call
+import app.passbook.ask.AgentFixture.done
 import app.passbook.ask.AgentFixture.text
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
@@ -54,7 +55,7 @@ class AgentFlowTest {
         val second = Scripted(listOf(
             { c -> picked = Regex("(o\\d+) = All 3").find(c.toString())!!.groupValues[1]; call("choose_option", JSONObject().put("option", picked)) },
             { c -> val r = JSONObject(c.getJSONObject(c.length() - 1).getJSONArray("parts").getJSONObject(0).getJSONObject("functionResponse").getJSONObject("response").toString())
-                text("You paid Arjun ${inr(rupees(r))} this month, across ${r.getInt("count")} payments.") },
+                done("You paid Arjun ${inr(rupees(r))} this month, across ${r.getInt("count")} payments.", r.getString("id")) },
         ))
         val o2 = ask(agent(second), "All are same", memory) as Outcome.Composed
         assertNotNull(picked)
@@ -76,7 +77,7 @@ class AgentFlowTest {
     @Test fun officeTravelIsATag() {
         val m = Scripted(
             call("query_total", JSONObject().put("period", month).put("filters", JSONObject().put("tag", JSONArray().put("Office travel")))),
-            text("You spent ₹380 on office travel this month, over 2 payments."),
+            done("You spent ₹380 on office travel this month, over 2 payments.", "r1"),
         )
         val steps = mutableListOf<Step>()
         val o = runBlocking { agent(m).answer("how much did I spend on office travel this month", ledger, known, AgentMemory(), null) { steps += it } } as Outcome.Composed
@@ -98,8 +99,8 @@ class AgentFlowTest {
             { _ -> call("query_compare", JSONObject().put("period", JSONObject().put("month", "2026-11")).put("compare_to", JSONObject().put("month", "2026-10"))) },
             { c -> val r = c.getJSONObject(c.length() - 1).getJSONArray("parts").getJSONObject(0).getJSONObject("functionResponse").getJSONObject("response")
                 val items = r.getJSONArray("items"); val change = r.getJSONArray("changes_by_category").getJSONObject(0)
-                text("Comparing November with October: you spent ${inr(BigDecimal(items.getJSONObject(0).get("rupees").toString()))} against ${inr(BigDecimal(items.getJSONObject(1).get("rupees").toString()))}. " +
-                    "The biggest change is ${change.getString("category")}, up ${inr(BigDecimal(change.get("change").toString()))}.") },
+                done("Comparing November with October: you spent ${inr(BigDecimal(items.getJSONObject(0).get("rupees").toString()))} against ${inr(BigDecimal(items.getJSONObject(1).get("rupees").toString()))}. " +
+                    "The biggest change is ${change.getString("category")}, up ${inr(BigDecimal(change.get("change").toString()))}.", r.getString("id")) },
         ))
         val o = ask(agent(m), "Why is November higher than October?") as Outcome.Composed
         assertTrue(o.text, o.grounded)

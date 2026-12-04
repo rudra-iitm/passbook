@@ -30,6 +30,8 @@ sealed interface Block {
     data class SamePerson(val text: String, val keys: Set<String>, val split: AskQuery) : Block
     data class Sources(val chips: List<SourceChip>) : Block
     data class FollowUps(val chips: List<FollowUp>) : Block
+    /** Under a full-context answer that names no one result as the answer: what was worked out for it, in words, quietly. */
+    data class Used(val lines: List<String>) : Block
 }
 
 enum class CalloutKind { VsLast, Large, Share, NotCounted, Statements }

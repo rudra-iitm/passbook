@@ -93,6 +93,7 @@ internal fun AnswerBlock(b: Block, allRows: List<TxnRow>, act: AskActions, first
         is Block.Txns -> TxnsBlock(b, allRows, act)
         is Block.Sources -> SourcesBlock(b.chips, allRows, act)
         is Block.FollowUps -> FollowUpsBlock(b.chips, act)
+        is Block.Used -> UsedBlock(b.lines)
     }
 }
 
@@ -365,6 +366,16 @@ private fun SourcesBlock(chips: List<SourceChip>, allRows: List<TxnRow>, act: As
                 else IconChip(s.label, glyph, outlined = true, onClick = onClick)
             }
         }
+    }
+}
+
+/** What was worked out for a full-context answer that names no one result as the answer: a quiet list, no figure put up. */
+@Composable
+private fun UsedBlock(lines: List<String>) {
+    val c = LocalPb.current
+    androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+        T("Sources", PbType.label, c.inkFaint)
+        lines.forEach { T(it, PbType.caption, c.inkMuted, maxLines = 3) }
     }
 }
 

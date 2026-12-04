@@ -33,6 +33,8 @@ object AgentFixture {
 
     fun text(s: String): JSONObject = JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", s)))
     fun call(name: String, args: JSONObject = JSONObject()): JSONObject = calls(name to args)
+    /** The reply that ends a turn, naming the result ([result], like "r1") that is the answer, or none. */
+    fun done(text: String, result: String? = null): JSONObject = call(AgentTools.FINAL, JSONObject().put("text", text).also { if (result != null) it.put("result", result) })
     fun calls(vararg c: Pair<String, JSONObject>): JSONObject = JSONObject().put("role", "model").put("parts", JSONArray().also { a ->
         c.forEach { (n, args) -> a.put(JSONObject().put("functionCall", JSONObject().put("name", n).put("args", args)).put("thoughtSignature", "c2lnLWZvci10ZXN0cw==")) }
     })

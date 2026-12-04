@@ -31,8 +31,9 @@ class AgentToolsTest {
 
     @Test fun theDeclarationsStaySmallSinceEveryRequestCarriesThem() {
         val chars = AgentTools.declarations().toString().length
-        // About 3,500 tokens: the period and filter schemas repeat in each tool; what they mean is said once in the instructions.
-        assertTrue("$chars characters", chars < 14_000)
+        // About 4,000 tokens: the period, filter and exclude schemas repeat in each tool; what they mean is said once in the instructions.
+        // (Was 14,000 before exclude and final_answer, which a question like "except the 30k to Mammy" cannot be answered without.)
+        assertTrue("$chars characters", chars < 16_500)
     }
 
     @Test fun figuresEqualTheExecutorsToThePaisa() {

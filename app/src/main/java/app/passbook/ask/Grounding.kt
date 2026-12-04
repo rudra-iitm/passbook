@@ -150,6 +150,13 @@ object Grounding {
         }
     }
 
+    /** Whether [text] states [f] itself: the figure an answer puts up must be one its words say. */
+    fun states(text: String, f: Figure): Boolean = when (f) {
+        is Figure.Money -> Facts().also { it.numbers += BigDecimal(f.minor).movePointLeft(2).abs().stripTrailingZeros() }.let { one -> claims(text).any { it.kind == Kind.Money && grounded(it, one) } }
+        is Figure.Count -> claims(text).any { it.kind == Kind.Count && it.value.compareTo(BigDecimal(f.n)) == 0 }
+        is Figure.Words -> text.contains(f.text, ignoreCase = true)
+    }
+
     /** The figures in [text] that nothing the app worked out supports, as they were written. Empty: the text may be shown. */
     fun ungrounded(text: String, facts: Facts): List<String> = claims(text).filterNot { grounded(it, facts) }.map { it.said }
 }

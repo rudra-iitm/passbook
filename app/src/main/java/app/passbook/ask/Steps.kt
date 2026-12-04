@@ -110,7 +110,9 @@ object AskPipeline {
         is Outcome.Answered -> Present.blocks(o.answer, ledger, known)
         is Outcome.Advice -> o.facts?.let { Present.blocks(it, ledger, known) }.orEmpty()
         // Gemini's checked words stand above, so the headline keeps its figure and drops the app's own sentence, unless that sentence is the answer.
-        is Outcome.Composed -> o.answer?.let { a -> Present.blocks(a, ledger, known).map { b -> if (b is Block.Headline && o.grounded) b.copy(sentence = "") else b } }.orEmpty()
+        // With no result named as the answer, no figure is put up and no callout drawn: the words stand alone, with what was worked out.
+        is Outcome.Composed -> o.answer?.let { a -> Present.blocks(a, ledger, known).map { b -> if (b is Block.Headline && o.grounded) b.copy(sentence = "") else b } }
+            ?: listOfNotNull(o.used.takeIf { it.isNotEmpty() }?.let { Block.Used(it) })
         else -> emptyList()
     }
 

@@ -42,12 +42,14 @@ Money is Indian rupees (₹), written with Indian grouping (₹1,05,000) or in l
 
 Rules:
 1. Every amount, count or date you state must come from a tool result in this conversation or from the context below. If you do not have a figure from a tool, call a tool, or say you do not know. Never estimate, add up or work out a figure yourself; use query tools for totals, differences and averages.
+   To leave things out ("except the 30000 sent to Mammy", "without rent", "apart from Swiggy"), make ONE query call with them in exclude; never subtract one result from another, and never answer with the parts instead of the answer.
 2. Use the context to understand who and what the owner means: match nicknames and partial names to payees (including other spellings of the same person), words to tags, titles, routines, categories and accounts. Pass names to tools as the context writes them.
 3. When a tool says a name fits several things (needs_choice), ask the owner which they meant, briefly, unless they already said; then call choose_option.
 4. For "why" or "what changed" questions, compare with query_compare and explain from its changes_by_category, saying what you compared.
 5. Facts only: no investment, tax or legal advice, and no predictions. Say what the records show instead.
 6. Answer briefly: one to three short sentences. The app shows the details (charts, rows) under your answer, so do not list every row. Reply in the language the owner used (English or Hinglish).
 7. If the records cannot answer, say so plainly and suggest what can be asked.
+8. Finish every answer by calling final_answer: your words in text, and in result the id of the one tool result whose figure is the answer (that figure must be in your words). The app shows that result's figure and details under your words. Leave result out when no single result is the answer.
 
 ${AgentTools.GUIDE}
 
@@ -124,7 +126,9 @@ class AskAgent(
             val parts = reply.optJSONArray("parts") ?: JSONArray()
             val calls = (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.optJSONObject("functionCall") }
             if (rounds == 1) onStep(Step(StepKind.Read, AskPipeline.READ, AskPipeline.reader(Source.Agent), live = false))
-            if (calls.isNotEmpty()) {
+            // final_answer ends the turn: its words are the reply, and the result it names is the one the answer's blocks are made from.
+            val final = calls.firstOrNull { it.optString("name") == AgentTools.FINAL }
+            if (calls.isNotEmpty() && final == null) {
                 contents.put(JSONObject().put("role", "model").put("parts", parts))
                 val responses = JSONArray()
                 calls.forEachIndexed { i, call ->
@@ -143,14 +147,17 @@ class AskAgent(
                 contents.put(JSONObject().put("role", "user").put("parts", responses))
                 continue
             }
-            val text = (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.takeIf { p -> !p.optBoolean("thought", false) }?.optString("text")?.takeIf { t -> t.isNotBlank() } }.joinToString("").trim()
+            val said = final?.optJSONObject("args")
+            val text = said?.optString("text")?.trim()
+                ?: (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.takeIf { p -> !p.optBoolean("thought", false) }?.optString("text")?.takeIf { t -> t.isNotBlank() } }.joinToString("").trim()
+            val pick = said?.optString("result")?.trim()?.takeIf { it.isNotEmpty() }
             if (text.isEmpty()) return fallback(results, UNCHECKED)
             val missing = Grounding.ungrounded(text, turnFacts)
             if (missing.isEmpty()) {
                 onStep(Step(StepKind.Check, "Checking every figure", checked(text, corrected), live = false))
                 memory.facts.addAll(turnFacts)
                 remember(memory, question, text, results)
-                return composed(text, results)
+                return composed(text, results, pick)
             }
             if (corrected) {
                 onStep(Step(StepKind.Check, "Checking every figure", "${missing.joinToString(", ")} not in your records · showing Passbook's own answer", live = false))
@@ -159,7 +166,13 @@ class AskAgent(
             corrected = true
             onStep(Step(StepKind.Check, "Checking every figure", "${missing.joinToString(", ")} not in your records · asked again", live = true))
             contents.put(JSONObject().put("role", "model").put("parts", parts))
-            contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", AgentPrompt.correction(missing)))))
+            // A call is answered by a function response, every call in the reply; plain words by plain words.
+            contents.put(JSONObject().put("role", "user").put("parts", if (final == null) JSONArray().put(JSONObject().put("text", AgentPrompt.correction(missing))) else JSONArray().also { a ->
+                calls.forEach { c ->
+                    val r = if (c === final) JSONObject().put("ok", false).put("error", AgentPrompt.correction(missing)) else JSONObject().put("ok", false).put("error", "not run: final_answer ended the turn")
+                    a.put(JSONObject().put("functionResponse", JSONObject().put("name", c.optString("name")).put("response", r)))
+                }
+            }))
         }
         return fallback(results, TOO_MANY)
     }
@@ -185,14 +198,24 @@ class AskAgent(
 
     private fun clarify(results: List<AgentTools.Result>): Outcome.Clarify? = results.lastOrNull()?.clarify
 
-    private fun composed(text: String, results: List<AgentTools.Result>) =
-        Outcome.Composed(text, primary(results), results.map { it.words }, clarify = clarify(results))
+    /**
+     * Gemini's checked words, over the blocks of the one result it named as the answer, and only when that result's own figure is in its
+     * words. Named none, or one whose figure it did not say: no figure is put up as the answer, only the words and what was worked out.
+     */
+    private fun composed(text: String, results: List<AgentTools.Result>, pick: String?): Outcome.Composed {
+        val named = pick?.let { id -> results.firstOrNull { it.ok && it.json.optString("id") == id }?.answer }?.takeIf { Grounding.states(text, it.figure) }
+        return Outcome.Composed(text, named, results.map { it.words }, clarify = clarify(results), used = used(results))
+    }
+
+    /** Every result worked out for the answer, in words, for the quiet list under it. */
+    private fun used(results: List<AgentTools.Result>): List<String> = results.filter { it.ok }.map { it.words }
 
     private fun fallback(results: List<AgentTools.Result>, why: String): Outcome {
         val a = primary(results)
         clarify(results)?.let { c -> return Outcome.Composed(c.question, null, results.map { it.words }, null, clarify = c) }
         return if (a == null) Outcome.CantAnswer("I couldn't check an answer against your records, so no figure is given.", listOf(Help.WHAT_CAN_YOU_DO))
-        else Outcome.Composed(a.sentence, a, results.map { it.words }, why, grounded = false)
+        // The app's own sentence is the answer's own, so its figure is the one put up.
+        else Outcome.Composed(a.sentence, a, results.map { it.words }, why, grounded = false, used = used(results))
     }
 
     private fun off(results: List<AgentTools.Result>): Outcome = Outcome.CantAnswer(OFF, emptyList(), results.takeIf { it.isNotEmpty() }?.let { "${it.size} step${if (it.size == 1) "" else "s"} were worked out on this phone before it was turned off." })

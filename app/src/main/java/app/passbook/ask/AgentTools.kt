@@ -59,29 +59,38 @@ object AgentTools {
         "routine" to str(), "weekdays" to arr(str("", listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun"))), "time" to arr(str("HH:MM-HH:MM")),
     ))
 
+    private fun exclude() = obj("", linkedMapOf(
+        "payee" to arr(str()), "amount" to num(), "id" to arr(int()), "category" to arr(str()), "tag" to arr(str()), "title" to arr(str()),
+    ))
+
+    /** The call that ends a turn: the answer's words, and which one result is the answer ([AskAgent]). Never run as a query. */
+    const val FINAL = "final_answer"
+
     /** What the shared arguments mean, said once in the instructions rather than in every tool. */
     const val GUIDE = """Tool arguments:
 - measure: spending (default; payments out with refunds netted, as Home counts it), income (money in), invested, refunds, net (in minus out).
 - period: exactly one of named, last_days (today included), last_months (this month and the N-1 before), month, fy (Indian financial year), year, or from+to. Default: this month (query_trend: the last 6 months; query_exchange and search_transactions: all time).
 - filters: category (built-in or the owner's own; a category includes its subcategories), payee (names or words of them; list every spelling of one person together), tag, account (bank, card, or an account's name or last 4 digits), mode, direction, min and max (rupees, either way), text (words in the payee, the owner's title or note), statement (in: rows a bank statement holds; not_in: not yet), routine (the owner's routine by name), weekdays, time (Indian time windows). Names are matched on the phone, so write them as the context has them.
-- Results are in rupees, with ids; rows carry only the last 4 digits of accounts."""
+- exclude: what to leave out of the figure, in the same call: payee (with amount, to leave out only that payee's payments of that amount: "except 30000 sent to Mammy" is {"payee":["Mammy"],"amount":30000}), id (transaction ids from a result), category, tag, title. To leave things out, pass them in exclude; never call twice and subtract numbers yourself.
+- Results are in rupees, with ids (r1, r2, …); rows carry only the last 4 digits of accounts.
+- Finish with final_answer: your words in text, and in result the id of the one result whose figure your words give as the answer. Leave result out when no single result is the answer."""
 
     /** The tools, as Gemini's functionDeclarations. */
     fun declarations(): JSONArray {
         fun fn(name: String, desc: String, params: JSONObject?) = JSONObject().put("name", name).put("description", desc).also { if (params != null) it.put("parameters", params) }
-        val base = linkedMapOf("measure" to measure(), "period" to period(), "filters" to filters())
+        val base = linkedMapOf("measure" to measure(), "period" to period(), "filters" to filters(), "exclude" to exclude())
         return JSONArray()
-            .put(fn("query_total", "Adds up money over a period: the total and how many payments. Use for 'how much did I spend on X', 'how much came in'.", obj("", base)))
+            .put(fn("query_total", "Adds up money over a period: the total and how many payments. Use for 'how much did I spend on X', 'how much came in', 'how much except X' (X in exclude).", obj("", base)))
             .put(fn("query_list", "Lists the transactions that match, with ids. Use to show or check individual payments.", obj("", base + linkedMapOf(
                 "sort" to str("Order", Sort.entries.map { it.key }), "limit" to int("How many to return, 1-$MAX_ROWS")))))
             .put(fn("query_breakdown", "Ranks totals by payee, category, subcategory or tag: 'where did my money go', 'top shops'.", obj("", base + linkedMapOf(
                 "by" to str("Group by", GroupBy.entries.map { it.key }), "rank" to str("Rank by total or count", Rank.entries.map { it.key }), "n" to int("How many, 1-50")), listOf("by"))))
             .put(fn("query_trend", "Month by month totals over a period (default the last 6 months).", obj("", base)))
             .put(fn("query_compare", "Compares two periods, with the categories that changed most. Use for 'why is this month higher', 'what changed'.", obj("", linkedMapOf(
-                "measure" to measure(), "period" to period("The period asked about"), "compare_to" to period("The period to compare with"), "filters" to filters()), listOf("period", "compare_to"))))
+                "measure" to measure(), "period" to period("The period asked about"), "compare_to" to period("The period to compare with"), "filters" to filters(), "exclude" to exclude()), listOf("period", "compare_to"))))
             .put(fn("query_average", "The average per day, week or month over a period.", obj("", base + linkedMapOf("per" to str("Per", Per.entries.map { it.key })))))
             .put(fn("query_exchange", "Money both ways with one person or shop: sent, received and the net.", obj("", linkedMapOf(
-                "payee" to arr(str(), "The person's names or spellings"), "period" to period()), listOf("payee"))))
+                "payee" to arr(str(), "The person's names or spellings"), "period" to period(), "exclude" to exclude()), listOf("payee"))))
             .put(fn("search_transactions", "Finds transactions by words, amount or dates, newest first.", obj("", linkedMapOf(
                 "text" to str(), "payee" to arr(str()), "min" to num(), "max" to num(),
                 "from" to str("YYYY-MM-DD"), "to" to str("YYYY-MM-DD"), "category" to arr(str()), "account" to str(),
@@ -94,6 +103,8 @@ object AgentTools {
             .put(fn("get_holdings", "Investments: value, by fund, or gain.", obj("", linkedMapOf("show" to str("Which", HoldingsShow.entries.map { it.key })))))
             .put(fn("get_recurring", "Regular payments (subscriptions, rent, SIPs) or regular income, as the Regular money page finds them.", obj("", linkedMapOf("flow" to str("out or in", listOf("out", "in"))))))
             .put(fn("get_coverage", "Which days the bank statements vouch for, account by account, and any gaps.", null))
+            .put(fn(FINAL, "Gives the owner your answer and ends the turn. Always finish with it.", obj("", linkedMapOf(
+                "text" to str("Your answer, one to three short sentences"), "result" to str("The id of the one result (like r2) whose figure your text gives as the answer; leave out if none")), listOf("text"))))
             .put(fn("choose_option", "Picks one of the options a tool offered when a name fitted several things (ids like o1). Use once the owner has said which; 'all are same' means the option that takes them all.", obj("", linkedMapOf(
                 "option" to str("The option id")), listOf("option"))))
     }
@@ -103,13 +114,13 @@ object AgentTools {
     // ---- running ----
 
     private val allowed = mapOf(
-        "query_total" to setOf("measure", "period", "filters"),
-        "query_list" to setOf("measure", "period", "filters", "sort", "limit"),
-        "query_breakdown" to setOf("measure", "period", "filters", "by", "rank", "n"),
-        "query_trend" to setOf("measure", "period", "filters"),
-        "query_compare" to setOf("measure", "period", "compare_to", "filters"),
-        "query_average" to setOf("measure", "period", "filters", "per"),
-        "query_exchange" to setOf("payee", "period"),
+        "query_total" to setOf("measure", "period", "filters", "exclude"),
+        "query_list" to setOf("measure", "period", "filters", "sort", "limit", "exclude"),
+        "query_breakdown" to setOf("measure", "period", "filters", "by", "rank", "n", "exclude"),
+        "query_trend" to setOf("measure", "period", "filters", "exclude"),
+        "query_compare" to setOf("measure", "period", "compare_to", "filters", "exclude"),
+        "query_average" to setOf("measure", "period", "filters", "per", "exclude"),
+        "query_exchange" to setOf("payee", "period", "exclude"),
         "search_transactions" to setOf("text", "payee", "min", "max", "from", "to", "category", "account", "limit"),
         "get_transaction" to setOf("id"),
         "get_balance" to setOf("account", "cards_owed"),
@@ -119,6 +130,7 @@ object AgentTools {
         "get_recurring" to setOf("flow"),
         "get_coverage" to emptySet(),
         "choose_option" to setOf("option"),
+        FINAL to setOf("text", "result"),
     )
 
     private fun error(name: String, args: JSONObject, why: List<String>, state: State) =
@@ -133,13 +145,14 @@ object AgentTools {
             when (name) {
                 "get_transaction" -> transaction(args, ledger, state)
                 "choose_option" -> choose(args, ledger, state)
+                FINAL -> error(name, args, listOf("final_answer ends a reply; it is not run as a query"), state)
                 else -> {
                     val q = when (val d = query(name, args, ledger)) {
                         is QueryJson.Ok -> d.query
                         is QueryJson.Invalid -> return error(name, args, d.errors, state)
                         is QueryJson.Unsupported -> return error(name, args, listOf(d.reason), state)
                     }
-                    result(name, args, q, Executor.run(q, ledger), ledger, state, limitOf(name, args))
+                    result(name, args, q, Executor.ask(q, ledger), ledger, state, limitOf(name, args))
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error(name, args, listOf("could not be run (${e.javaClass.simpleName})"), state) }
@@ -156,17 +169,17 @@ object AgentTools {
         fun copy(vararg k: String) { for (x in k) if (args.has(x) && !args.isNull(x)) o.put(x, args.get(x)) }
         val errors = mutableListOf<String>()
         when (name) {
-            "query_total" -> { o.put("intent", "total"); copy("measure", "period", "filters") }
+            "query_total" -> { o.put("intent", "total"); copy("measure", "period", "filters", "exclude") }
             "query_list" -> {
-                o.put("intent", "list"); copy("measure", "period", "filters", "sort")
+                o.put("intent", "list"); copy("measure", "period", "filters", "sort", "exclude")
                 if (args.has("limit")) { val l = args.optInt("limit", -1); if (l !in 1..MAX_ROWS) errors += "limit: must be 1 to $MAX_ROWS" else o.put("limit", l) }
             }
-            "query_breakdown" -> { o.put("intent", "top"); copy("measure", "period", "filters", "by", "rank", "n"); if (!o.has("n")) o.put("n", 10) }
-            "query_trend" -> { o.put("intent", "trend"); copy("measure", "period", "filters"); if (!o.has("period")) o.put("period", JSONObject().put("last_months", 6)) }
-            "query_compare" -> { o.put("intent", "compare"); copy("measure", "period", "compare_to", "filters") }
-            "query_average" -> { o.put("intent", "average"); copy("measure", "period", "filters", "per") }
+            "query_breakdown" -> { o.put("intent", "top"); copy("measure", "period", "filters", "by", "rank", "n", "exclude"); if (!o.has("n")) o.put("n", 10) }
+            "query_trend" -> { o.put("intent", "trend"); copy("measure", "period", "filters", "exclude"); if (!o.has("period")) o.put("period", JSONObject().put("last_months", 6)) }
+            "query_compare" -> { o.put("intent", "compare"); copy("measure", "period", "compare_to", "filters", "exclude") }
+            "query_average" -> { o.put("intent", "average"); copy("measure", "period", "filters", "per", "exclude") }
             "query_exchange" -> {
-                o.put("intent", "total").put("measure", "exchange"); copy("period")
+                o.put("intent", "total").put("measure", "exchange"); copy("period", "exclude")
                 if (!o.has("period")) o.put("period", JSONObject().put("named", "all"))
                 o.put("filters", JSONObject().put("payee", args.opt("payee") ?: JSONArray()))
             }
@@ -276,7 +289,7 @@ object AgentTools {
         val key = args.optString("option").trim()
         val c = state.options[key] ?: return error("choose_option", args, listOf("no option $key is open; options are ${state.options.keys.joinToString().ifEmpty { "none" }}"), state)
         c.samePerson?.let(state.samePerson)
-        val r = result("choose_option", args, c.query, Executor.run(c.query, ledger), ledger, state, 5)
+        val r = result("choose_option", args, c.query, Executor.ask(c.query, ledger), ledger, state, 5)
         return r.copy(words = "Picked “${c.label}” · " + r.words.substringAfter(" · "))
     }
 
@@ -290,7 +303,7 @@ object AgentTools {
         "query_total" -> "Added up"; "query_list" -> "Listed"; "query_breakdown" -> "Ranked"; "query_trend" -> "Month by month"
         "query_compare" -> "Compared"; "query_average" -> "Averaged"; "query_exchange" -> "Both ways"; "search_transactions" -> "Searched"
         "get_transaction" -> "Opened"; "get_balance" -> "Balances"; "get_net_worth" -> "Net worth"; "get_bills" -> "Bills"; "get_holdings" -> "Investments"
-        "get_recurring" -> "Regular payments"; "get_coverage" -> "Statements"; "choose_option" -> "Picked"; else -> name
+        "get_recurring" -> "Regular payments"; "get_coverage" -> "Statements"; "choose_option" -> "Picked"; FINAL -> "Answered"; else -> name
     }
 
     /** A query in a few plain words, as "How I got this" lists it. */
