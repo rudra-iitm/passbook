@@ -340,6 +340,8 @@ $part
                 if (open != null && onPaper(open + sum)) a = a.copy(closingMinor = open + sum, balanced = true)
                 else if (close != null && onPaper(close - sum)) a = a.copy(openingMinor = close - sum, balanced = true)
             }
+            // A part the reader gave no usable answer for may have held rows. However well the rest adds up, the statement is not proof.
+            if (unreadable > 0 && a.balanced == true) a = a.copy(balanced = false)
             if (reasons.isNotEmpty()) android.util.Log.i("Passbook", "Statement rows left out: $reasons")
             fun day(s: String) = runCatching { LocalDate.parse(s.trim()) }.getOrNull()?.toString()
             val rows = a.rows.mapIndexed { i, s ->

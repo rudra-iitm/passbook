@@ -122,11 +122,14 @@ object StatementCheck {
         if (list.size > 1 && fits(list.reversed()) > fits(list)) list = list.reversed()
 
         val rows = ArrayList<SignedRow>(list.size)
-        // An opening balance that does not lead into the first row was misread; the rows' own balances are trusted instead.
+        // An opening balance that does not lead into the first row is either misread or proof that rows before it were lost. The
+        // rows still sign one another by their own balances, but the check is made against the printed opening: a statement with its
+        // first rows missing must never "add up", because a statement that adds up decides which alerts are not counted.
+        // Only when no opening is printed at all is one worked out from the first row.
         val first = list.firstOrNull()
         val usable = opening?.takeIf { first?.balanceMinor == null || abs(first.balanceMinor - it) == first.amountMinor }
         var previous: Long? = usable
-        var derivedOpening = usable
+        var derivedOpening = opening
         for ((i, r) in list.withIndex()) {
             val b = r.balanceMinor
             val proved = previous != null && b != null && abs(b - previous) == r.amountMinor

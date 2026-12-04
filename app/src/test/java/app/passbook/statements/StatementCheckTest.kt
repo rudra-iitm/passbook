@@ -53,6 +53,22 @@ class StatementCheckTest {
         assertEquals(false, StatementCheck.assemble(false, rows, 1000000, 5775000).balanced)
     }
 
+    /**
+     * Regression: an opening that did not lead into the first row read was set aside and one made up from that row, so a statement
+     * whose first rows were lost (a part the reader could not read) still "added up". Its alerts were then marked Not counted.
+     */
+    @Test fun aDroppedFirstRowShowsAsNotBalanced() {
+        val rows = listOf(row("2026-10-05", "50000.00", "in", "59750.00"), row("2026-10-09", "2000.00", "out", "57750.00")).map { StatementCheck.check(it, text, from, to)!! }
+        val a = StatementCheck.assemble(false, rows, 1000000, 5775000)
+        assertEquals(false, a.balanced)
+        assertEquals(1000000L, a.openingMinor)   // the printed opening is kept, so the gap shown is the ₹250 that is missing
+    }
+
+    @Test fun withNoPrintedOpeningTheRowsOwnBalancesStillProveTheStatement() {
+        val rows = listOf(row("2026-10-05", "50000.00", "in", "59750.00"), row("2026-10-09", "2000.00", "out", "57750.00")).map { StatementCheck.check(it, text, from, to)!! }
+        assertEquals(true, StatementCheck.assemble(false, rows, null, 5775000).balanced)
+    }
+
     @Test fun cardOwedIsNegativeAndTotalsAreChecked() {
         val card = "Previous balance 8,811.34  12/10/2026 MYNTRA 1,499.00 Dr  14/10/2026 PAYMENT RECEIVED 8,811.34 Cr  Total amount due 1,499.00"
         val rows = listOf(ParsedRow("2026-10-12", "MYNTRA", "1499.00", "out"), ParsedRow("2026-10-14", "PAYMENT RECEIVED", "8811.34", "in")).map { StatementCheck.check(it, card, from, to)!! }
