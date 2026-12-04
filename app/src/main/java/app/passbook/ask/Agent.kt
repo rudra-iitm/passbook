@@ -23,13 +23,13 @@ class AgentFailed(message: String) : Exception(message)
  * One full-context conversation, kept in memory while Ask is open and never written anywhere: the context pack (built once), what each
  * earlier question came to, and every figure the app has worked out so far, which later answers may also rest on.
  */
-class AgentMemory(samePerson: (Set<String>) -> Unit = {}) {
+class AgentMemory {
     var pack: JSONObject? = null
     /** One earlier question: the words asked, the answer given, and what the tools worked out for it, briefly. */
     data class Past(val question: String, val answer: String, val worked: String)
     val past = mutableListOf<Past>()
     val facts = Grounding.Facts()
-    val state = AgentTools.State(samePerson)
+    val state = AgentTools.State()
 }
 
 /** The instructions Gemini gets in full-context mode. Pure. */
@@ -198,13 +198,16 @@ class AskAgent(
 
     private fun clarify(results: List<AgentTools.Result>): Outcome.Clarify? = results.lastOrNull()?.clarify
 
+    /** What the owner alone may decide, offered under the answer as a chip to tap ([AgentTools.Result.offer]). */
+    private fun offer(results: List<AgentTools.Result>): Outcome.Clarify? = results.lastOrNull { it.offer != null }?.offer
+
     /**
      * Gemini's checked words, over the blocks of the one result it named as the answer, and only when that result's own figure is in its
      * words. Named none, or one whose figure it did not say: no figure is put up as the answer, only the words and what was worked out.
      */
     private fun composed(text: String, results: List<AgentTools.Result>, pick: String?): Outcome.Composed {
         val named = pick?.let { id -> results.firstOrNull { it.ok && it.json.optString("id") == id }?.answer }?.takeIf { Grounding.states(text, it.figure) }
-        return Outcome.Composed(text, named, results.map { it.words }, clarify = clarify(results), used = used(results))
+        return Outcome.Composed(text, named, results.map { it.words }, clarify = clarify(results) ?: offer(results), used = used(results))
     }
 
     /** Every result worked out for the answer, in words, for the quiet list under it. */
@@ -215,7 +218,7 @@ class AskAgent(
         clarify(results)?.let { c -> return Outcome.Composed(c.question, null, results.map { it.words }, null, clarify = c) }
         return if (a == null) Outcome.CantAnswer("I couldn't check an answer against your records, so no figure is given.", listOf(Help.WHAT_CAN_YOU_DO))
         // The app's own sentence is the answer's own, so its figure is the one put up.
-        else Outcome.Composed(a.sentence, a, results.map { it.words }, why, grounded = false, used = used(results))
+        else Outcome.Composed(a.sentence, a, results.map { it.words }, why, clarify = offer(results), grounded = false, used = used(results))
     }
 
     private fun off(results: List<AgentTools.Result>): Outcome = Outcome.CantAnswer(OFF, emptyList(), results.takeIf { it.isNotEmpty() }?.let { "${it.size} step${if (it.size == 1) "" else "s"} were worked out on this phone before it was turned off." })

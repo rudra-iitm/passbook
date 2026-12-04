@@ -270,7 +270,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         fun onPhone() = AskPipeline.run(q, previous, today, l, interpreter, k, pending, { app.passbook.ask.PayeeAliases.add(context, it) },
             offerFullContext = !fullOn && !AskMemory.offeredFull)
         if (fullReady && pending == null) {
-            val memory = AskMemory.agent ?: app.passbook.ask.AgentMemory { app.passbook.ask.PayeeAliases.add(context, it) }.also { AskMemory.agent = it }
+            // Nothing the model picks is remembered; that several spellings are one person is kept only when the owner taps the chip.
+            val memory = AskMemory.agent ?: app.passbook.ask.AgentMemory().also { AskMemory.agent = it }
             val agent = app.passbook.ask.AskAgent(agentModel, enabled = { AskSettings.fullContext.value },
                 secrets = { listOfNotNull(runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull()) })
             play(Turn(AskMemory.next++, q, null), AskPipeline.agent(q, l, k, agent, memory, owner.ifEmpty { null }) { onPhone() })

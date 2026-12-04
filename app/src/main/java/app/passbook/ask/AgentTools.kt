@@ -18,16 +18,20 @@ object AgentTools {
     const val MAX_ROWS = 25
     const val MAX_ITEMS = 20
 
-    /** One call as the model made it and what came of it. [words] says it in plain words for "How I got this". */
-    data class Result(val name: String, val args: JSONObject, val json: JSONObject, val words: String, val answer: Answer? = null, val clarify: Outcome.Clarify? = null) {
+    /**
+     * One call as the model made it and what came of it. [words] says it in plain words for "How I got this". [offer]: what only the owner
+     * may decide, put in front of them to tap (that several spellings are one person, when the model picked an option that says so).
+     */
+    data class Result(val name: String, val args: JSONObject, val json: JSONObject, val words: String, val answer: Answer? = null, val clarify: Outcome.Clarify? = null,
+        val offer: Outcome.Clarify? = null) {
         val ok: Boolean get() = json.optBoolean("ok", false)
     }
 
-    /** What lasts between calls in one conversation: the options of a question back ("which Sushant?"), by id, so the model can pick one. */
-    class State(
-        /** Told the payee keys an option says are one person, to remember ([PayeeAliases]). */
-        val samePerson: (Set<String>) -> Unit = {},
-    ) {
+    /**
+     * What lasts between calls in one conversation: the options of a question back ("which Sushant?"), by id, so the model can pick one.
+     * Nothing a model picks is remembered: that several spellings are one person ([PayeeAliases]) is kept only when the owner taps it.
+     */
+    class State {
         internal val options = LinkedHashMap<String, Choice>()
         private var next = 1
         internal fun hold(c: Choice): String = "o${next++}".also { options[it] = c }
@@ -293,9 +297,11 @@ object AgentTools {
     private fun choose(args: JSONObject, ledger: Ledger, state: State): Result {
         val key = args.optString("option").trim()
         val c = state.options[key] ?: return error("choose_option", args, listOf("no option $key is open; options are ${state.options.keys.joinToString().ifEmpty { "none" }}"), state)
-        c.samePerson?.let(state.samePerson)
         val r = result("choose_option", args, c.query, Executor.ask(c.query, ledger), ledger, state, 5)
-        return r.copy(words = "Picked “${c.label}” · " + r.words.substringAfter(" · "))
+        // An option that says several spellings are one person answers this question with them together, and nothing more: words the
+        // model read (or were slipped into what it read) never merge someone's payments into a payee for good. The owner is offered it.
+        val offer = c.samePerson?.let { Outcome.Clarify("Remember these as one person?", listOf(Choice("Remember as one person · ${c.label}", c.query, samePerson = it))) }
+        return r.copy(words = "Picked “${c.label}” · " + r.words.substringAfter(" · "), offer = offer)
     }
 
     private fun shortFigure(f: Figure): String = when (f) {

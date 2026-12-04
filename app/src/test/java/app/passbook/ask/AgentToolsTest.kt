@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
@@ -74,8 +75,7 @@ class AgentToolsTest {
     }
 
     @Test fun aNameThatFitsSeveralPeopleOffersOptionsAndChoosingOneRunsIt() {
-        val remembered = mutableListOf<Set<String>>()
-        val state = AgentTools.State { remembered += it }
+        val state = AgentTools.State()
         val r = run("query_total", JSONObject().put("period", nov).put("filters", JSONObject().put("payee", JSONArray().put("arjun"))), state)
         assertFalse(r.ok)
         assertNotNull(r.clarify)
@@ -85,7 +85,14 @@ class AgentToolsTest {
         val chosen = run("choose_option", JSONObject().put("option", all.getString("id")), state)
         assertTrue(chosen.ok)
         assertEquals(rupees(500_00 + 1_200_00 + 300_00), figure(chosen))
-        assertEquals(1, remembered.size)
+        // The model's pick answers this question only: that they are one person is offered to the owner to tap, never kept by the pick.
+        val offered = chosen.offer!!.choices.single()
+        assertEquals(setOf("arjun s", "arjun sharma", "arjun sethi"), offered.samePerson)
+        assertEquals(chosen.answer!!.figure, ((Executor.run(offered.query, ledger) as Outcome.Answered).answer.figure))
+        // An option that is one spelling offers nothing.
+        val one = run("query_total", JSONObject().put("period", nov).put("filters", JSONObject().put("payee", JSONArray().put("arjun"))), state).json.getJSONArray("options")
+        val single = (0 until one.length()).map { one.getJSONObject(it) }.first { it.getString("label") == "Arjun Sethi" }
+        assertNull(run("choose_option", JSONObject().put("option", single.getString("id")), state).offer)
     }
 
     @Test fun compareSaysWhichCategoriesChanged() {
