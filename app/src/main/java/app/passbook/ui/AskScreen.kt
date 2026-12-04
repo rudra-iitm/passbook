@@ -386,7 +386,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     }
 
     if (settings) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = c.surface) {
-        Column(Modifier.padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        // Scrolls, so every switch stays reachable with large text.
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             T("How questions are read", PbType.section)
             T("1. On this phone, by fixed rules. Works offline on every phone.", PbType.body, c.inkMuted)
             T("2. By on-device Gemini, when this phone has it. Nothing leaves the phone.", PbType.body, c.inkMuted)
@@ -543,7 +544,7 @@ private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: 
         else {
             // The stages fold into one line once the answer is in; it opens to them, the plain words and the query itself.
             HowIGotThis(t, how) { how = !how }
-            val rows = (outcome as? Outcome.Answered)?.answer?.rows ?: (outcome as? Outcome.Advice)?.facts?.rows.orEmpty()
+            val rows = (outcome as? Outcome.Answered)?.answer?.rows ?: (outcome as? Outcome.Advice)?.facts?.rows ?: (outcome as? Outcome.Composed)?.answer?.rows.orEmpty()
             when (outcome) {
                 is Outcome.Clarify -> Reveal(shown > 0, reduced) {
                     Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
@@ -572,7 +573,7 @@ private fun AnswerArea(t: Turn, act: AskActions, reduced: Boolean, saveRoutine: 
                 is Outcome.Composed -> Reveal(shown > 0, reduced) { ComposedText(outcome, act) }
             }
             blocks.forEachIndexed { i, b ->
-                Reveal(shown > i + (if (outcome is Outcome.Advice) 1 else 0), reduced) { AnswerBlock(b, rows, act, first) }
+                Reveal(shown > i + (if (outcome is Outcome.Advice || outcome is Outcome.Composed) 1 else 0), reduced) { AnswerBlock(b, rows, act, first) }
             }
             if (outcome is Outcome.Answered) app.passbook.ask.SaveAsRoutine.from(outcome.answer.query)?.let { r ->
                 Reveal(shown > blocks.size, reduced) { IconChip("Save as a routine", Glyph.Clock, outlined = true) { saveRoutine(r) } }
@@ -689,7 +690,7 @@ private fun Stepper(steps: List<Step>, live: Boolean) {
 private fun HowIGotThis(t: Turn, open: Boolean, toggle: () -> Unit) {
     val c = LocalPb.current
     var json by rememberSaveable(t.id) { mutableStateOf(false) }
-    val answer = (t.outcome as? Outcome.Answered)?.answer ?: (t.outcome as? Outcome.Advice)?.facts
+    val answer = (t.outcome as? Outcome.Answered)?.answer ?: (t.outcome as? Outcome.Advice)?.facts ?: (t.outcome as? Outcome.Composed)?.answer?.takeIf { it.restatement != "One transaction" }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.md)).then(if (open) Modifier.background(c.surfaceRaised) else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = if (open) "Hide how" else "Show how", onClick = toggle).padding(horizontal = PbSpace.s2),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {

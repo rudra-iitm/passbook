@@ -29,6 +29,12 @@ class AgentToolsTest {
         for (n in names) assertFalse("$n is refused", run(n, JSONObject().put("bogus", 1)).json.optJSONArray("error")?.toString()?.contains("there is no tool") ?: true)
     }
 
+    @Test fun theDeclarationsStaySmallSinceEveryRequestCarriesThem() {
+        val chars = AgentTools.declarations().toString().length
+        // About 3,500 tokens: the period and filter schemas repeat in each tool; what they mean is said once in the instructions.
+        assertTrue("$chars characters", chars < 14_000)
+    }
+
     @Test fun figuresEqualTheExecutorsToThePaisa() {
         for (m in listOf("spending", "income", "invested", "net")) {
             val r = run("query_total", JSONObject().put("measure", m).put("period", nov))

@@ -37,40 +37,34 @@ object AgentTools {
 
     // ---- declarations ----
 
-    private fun str(desc: String, enum: List<String>? = null) = JSONObject().put("type", "STRING").put("description", desc).also { if (enum != null) it.put("enum", JSONArray(enum)) }
-    private fun int(desc: String) = JSONObject().put("type", "INTEGER").put("description", desc)
-    private fun num(desc: String) = JSONObject().put("type", "NUMBER").put("description", desc)
-    private fun arr(desc: String, items: JSONObject) = JSONObject().put("type", "ARRAY").put("description", desc).put("items", items)
-    private fun obj(desc: String, props: Map<String, JSONObject>, required: List<String> = emptyList()) = JSONObject().put("type", "OBJECT").put("description", desc)
+    // Kept terse: the period and filter schemas are repeated in every tool and sent with every request; what they mean is said once,
+    // in the instructions ([GUIDE]).
+    private fun JSONObject.described(desc: String) = also { if (desc.isNotEmpty()) it.put("description", desc) }
+    private fun str(desc: String = "", enum: List<String>? = null) = JSONObject().put("type", "STRING").described(desc).also { if (enum != null) it.put("enum", JSONArray(enum)) }
+    private fun int(desc: String = "") = JSONObject().put("type", "INTEGER").described(desc)
+    private fun num(desc: String = "") = JSONObject().put("type", "NUMBER").described(desc)
+    private fun arr(items: JSONObject, desc: String = "") = JSONObject().put("type", "ARRAY").described(desc).put("items", items)
+    private fun obj(desc: String, props: Map<String, JSONObject>, required: List<String> = emptyList()) = JSONObject().put("type", "OBJECT").described(desc)
         .put("properties", JSONObject().also { p -> props.forEach { (k, v) -> p.put(k, v) } }).also { if (required.isNotEmpty()) it.put("required", JSONArray(required)) }
 
     private val measures = listOf("spending", "income", "invested", "refunds", "net")
-    private fun measure() = str("What is added up. spending (default): payments out, refunds netted, as Home counts it. income: money in. invested. refunds. net: in minus out.", measures)
-    private fun period(desc: String = "Which days. Give exactly one way. Default: this month.") = obj(desc, linkedMapOf(
-        "named" to str("A named stretch", NamedPeriod.entries.map { it.key }),
-        "last_days" to int("The last N days, today included"),
-        "last_months" to int("This month and the N-1 before it"),
-        "month" to str("One month, YYYY-MM"),
-        "fy" to str("An Indian financial year, e.g. 2025-26"),
-        "year" to int("A calendar year"),
-        "from" to str("First day, YYYY-MM-DD (with to)"),
-        "to" to str("Last day, YYYY-MM-DD (with from)"),
+    private fun measure() = str("", measures)
+    private fun period(desc: String = "") = obj(desc, linkedMapOf(
+        "named" to str("", NamedPeriod.entries.map { it.key }), "last_days" to int(), "last_months" to int(), "month" to str("YYYY-MM"),
+        "fy" to str("2025-26"), "year" to int(), "from" to str("YYYY-MM-DD"), "to" to str("YYYY-MM-DD"),
     ))
-    private fun filters() = obj("Narrows the rows. Names are matched on the phone against the owner's records, so write them as the context pack has them.", linkedMapOf(
-        "category" to arr("Category names: built-in or the owner's own (a category includes its subcategories)", str("Category")),
-        "payee" to arr("Payee names or words of them; several spellings of one person may be listed together", str("Payee")),
-        "tag" to arr("The owner's tags", str("Tag")),
-        "account" to str("bank, card, or an account's name or last 4 digits"),
-        "mode" to arr("How it was paid", str("Mode", Vocab.modes)),
-        "direction" to str("in or out", listOf("in", "out")),
-        "min" to num("Smallest amount, rupees"),
-        "max" to num("Largest amount, rupees"),
-        "text" to str("Words to find in the payee, the owner's title for a payment, or its note"),
-        "statement" to str("in: only rows a bank statement holds; not_in: only rows no statement holds yet", listOf("in", "not_in")),
-        "routine" to str("One of the owner's routines, by name"),
-        "weekdays" to arr("Days of the week", str("Day", listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun"))),
-        "time" to arr("Times of day in Indian time, HH:MM-HH:MM", str("Window")),
+    private fun filters() = obj("", linkedMapOf(
+        "category" to arr(str()), "payee" to arr(str()), "tag" to arr(str()), "account" to str(), "mode" to arr(str("", Vocab.modes)),
+        "direction" to str("", listOf("in", "out")), "min" to num(), "max" to num(), "text" to str(), "statement" to str("", listOf("in", "not_in")),
+        "routine" to str(), "weekdays" to arr(str("", listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun"))), "time" to arr(str("HH:MM-HH:MM")),
     ))
+
+    /** What the shared arguments mean, said once in the instructions rather than in every tool. */
+    const val GUIDE = """Tool arguments:
+- measure: spending (default; payments out with refunds netted, as Home counts it), income (money in), invested, refunds, net (in minus out).
+- period: exactly one of named, last_days (today included), last_months (this month and the N-1 before), month, fy (Indian financial year), year, or from+to. Default: this month (query_trend: the last 6 months; query_exchange and search_transactions: all time).
+- filters: category (built-in or the owner's own; a category includes its subcategories), payee (names or words of them; list every spelling of one person together), tag, account (bank, card, or an account's name or last 4 digits), mode, direction, min and max (rupees, either way), text (words in the payee, the owner's title or note), statement (in: rows a bank statement holds; not_in: not yet), routine (the owner's routine by name), weekdays, time (Indian time windows). Names are matched on the phone, so write them as the context has them.
+- Results are in rupees, with ids; rows carry only the last 4 digits of accounts."""
 
     /** The tools, as Gemini's functionDeclarations. */
     fun declarations(): JSONArray {
@@ -87,11 +81,11 @@ object AgentTools {
                 "measure" to measure(), "period" to period("The period asked about"), "compare_to" to period("The period to compare with"), "filters" to filters()), listOf("period", "compare_to"))))
             .put(fn("query_average", "The average per day, week or month over a period.", obj("", base + linkedMapOf("per" to str("Per", Per.entries.map { it.key })))))
             .put(fn("query_exchange", "Money both ways with one person or shop: sent, received and the net.", obj("", linkedMapOf(
-                "payee" to arr("The person's names or spellings", str("Payee")), "period" to period("Which days. Default: all time.")), listOf("payee"))))
+                "payee" to arr(str(), "The person's names or spellings"), "period" to period()), listOf("payee"))))
             .put(fn("search_transactions", "Finds transactions by words, amount or dates, newest first.", obj("", linkedMapOf(
-                "text" to str("Words to find"), "payee" to arr("Payee names", str("Payee")), "min" to num("Smallest amount, rupees"), "max" to num("Largest amount, rupees"),
-                "from" to str("First day, YYYY-MM-DD"), "to" to str("Last day, YYYY-MM-DD"), "category" to arr("Categories", str("Category")), "account" to str("Account"),
-                "limit" to int("How many, 1-$MAX_ROWS")))))
+                "text" to str(), "payee" to arr(str()), "min" to num(), "max" to num(),
+                "from" to str("YYYY-MM-DD"), "to" to str("YYYY-MM-DD"), "category" to arr(str()), "account" to str(),
+                "limit" to int("1-$MAX_ROWS")))))
             .put(fn("get_transaction", "One transaction in full, by its id from another result.", obj("", linkedMapOf("id" to int("The transaction id")), listOf("id"))))
             .put(fn("get_balance", "Account balances as the app knows them: all accounts, one account, or what the cards owe.", obj("", linkedMapOf(
                 "account" to str("An account's name or last 4 digits; leave out for all"), "cards_owed" to JSONObject().put("type", "BOOLEAN").put("description", "true for what credit cards owe")))))

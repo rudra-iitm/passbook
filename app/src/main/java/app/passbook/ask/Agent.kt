@@ -49,6 +49,8 @@ Rules:
 6. Answer briefly: one to three short sentences. The app shows the details (charts, rows) under your answer, so do not list every row. Reply in the language the owner used (English or Hinglish).
 7. If the records cannot answer, say so plainly and suggest what can be asked.
 
+${AgentTools.GUIDE}
+
 Context: what Passbook knows about the owner's money (rupees; account numbers are only their last 4 digits):
 ${pack}
 """.trim()
