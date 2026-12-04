@@ -46,7 +46,7 @@ internal fun backupContents(m: BackupFormat.Manifest): String = listOfNotNull(
 
 /** What went wrong, in words for the owner. Never the raw exception text of something unexpected. */
 private fun reason(e: Exception): String = when (e) {
-    is BackupRunner.Busy, is BackupFormat.BadBackup -> e.message.orEmpty()
+    is BackupRunner.Busy, is BackupRunner.SampleOpen, is BackupFormat.BadBackup -> e.message.orEmpty()
     is java.util.zip.ZipException -> "This file is not a Passbook backup."
     is java.io.IOException -> "The file could not be read or written. Check that it is still there and that there is space."
     else -> "Something unexpected stopped it (${e.javaClass.simpleName})."
@@ -265,6 +265,10 @@ fun BackupScreen(onBack: () -> Unit) {
     }
 
     Screen(c.toneNeutral, "Backup", root = false, onBack = onBack) {
+        if (app.demo) {
+            item(key = "sample") { EmptyState(Glyph.Info, "Sample data is open", "Backups are of your own ledger. Leave sample data from the banner on Home to back up or restore.") }
+            return@Screen
+        }
         item(key = "save") {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {

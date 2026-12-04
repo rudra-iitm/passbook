@@ -33,6 +33,11 @@ object BackupRunner {
     /** A backup bound for Google Drive is never sent unlocked. Not an IOException: trying again cannot help until a password is set. */
     class NoPassword : Exception("Backups sent to Google Drive must be locked with a backup password first.")
     class Busy : Exception("A sync is running. Try again when it has finished.")
+    /**
+     * Backups are of the owner's own ledger. While sample data is open neither is allowed: a backup would carry the real settings
+     * files beside the sample ledger, and a restore would replace the real settings while only the sample databases were set aside.
+     */
+    class SampleOpen : Exception("Backups are of your own ledger. Leave sample data first, from the banner on Home.")
     /** The restore failed after the app's databases were closed, and the earlier data was put back. The app must still be restarted. */
     class RolledBack(cause: Exception) : Exception("The backup could not be put in place (${cause.message ?: cause.javaClass.simpleName}).", cause)
 
@@ -63,6 +68,7 @@ object BackupRunner {
     suspend fun exportTo(app: PassbookApp, file: File): BackupFormat.Manifest = export(app, record = false, mustLock = true) { file.outputStream() }
 
     private suspend fun export(app: PassbookApp, record: Boolean, mustLock: Boolean = false, open: () -> java.io.OutputStream): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+        if (app.demo) throw SampleOpen()
         if (mustLock && Secrets(app).backupPassword == null) throw NoPassword()
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-out").apply { deleteRecursively(); mkdirs() }
@@ -159,6 +165,7 @@ object BackupRunner {
     }
 
     suspend fun restore(app: PassbookApp, uri: Uri, password: String? = null): BackupFormat.Manifest = withContext(Dispatchers.IO) {
+        if (app.demo) throw SampleOpen()
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
         var swapped = false

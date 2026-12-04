@@ -79,7 +79,13 @@ class PassbookApp : Application() {
     val statements: app.passbook.statements.StatementDb by lazy { synchronized(this) { opened = true }; app.passbook.statements.StatementDb.open(this, statementsFile) }
 
     /** Switches to sample data for this run, if no database is open yet. Returns whether sample data is now in use. */
-    @Synchronized fun useDemo(): Boolean { if (!opened) demo = true; return demo }
+    @Synchronized fun useDemo(): Boolean { if (!opened && !demo) { demo = true; loadOwnerAdditions() }; return demo }
+
+    /** The owner's own additions, from the files of the data now open ([app.passbook.data.OwnerPrefs]): read again when that changes. */
+    fun loadOwnerAdditions() {
+        app.passbook.ui.BudgetStore.load(this); app.passbook.ui.HeldValues.load(this)
+        app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
+    }
 
     /**
      * Sample data is entered and left from inside the app: the choice is written down and the process restarted, so it starts on the
@@ -112,11 +118,9 @@ class PassbookApp : Application() {
         // Before any sync is scheduled: settles, once, whether statements go to Gemini cloud (see GeminiConsent.firstStatements).
         app.passbook.ai.GeminiConsent.load(this)
         app.passbook.ui.AppLock.onCreate()
-        app.passbook.ui.BudgetStore.load(this)
-        app.passbook.ui.HeldValues.load(this)
+        loadOwnerAdditions()
         app.passbook.sync.GmailAccounts.load(this)
         app.passbook.ui.DriftStore.load(this)
-        app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
         SyncWork.schedule(this)
         app.passbook.backup.DriveBackup.schedule(this)
         // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept.

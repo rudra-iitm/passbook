@@ -36,14 +36,14 @@ object HeldValues {
     val all = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Entered>>(emptyMap())
 
     fun load(context: android.content.Context) {
-        all.value = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+        all.value = app.passbook.data.OwnerPrefs.of(context, PREFS).all.mapNotNull { (k, v) ->
             val p = (v as? String)?.split("\t") ?: return@mapNotNull null
             runCatching { k to Entered(p[0].toLong(), LocalDate.ofEpochDay(p[1].toLong())) }.getOrNull()
         }.toMap()
     }
     /** A null [minor] goes back to the statement's own value. */
     fun set(context: android.content.Context, isin: String, minor: Long?, today: LocalDate = MoneyTime.today()) {
-        val e = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+        val e = app.passbook.data.OwnerPrefs.of(context, PREFS).edit()
         if (minor == null) e.remove(isin) else e.putString(isin, "$minor\t${today.toEpochDay()}")
         e.commit(); load(context)
     }

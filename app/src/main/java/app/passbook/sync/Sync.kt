@@ -141,13 +141,13 @@ object SyncState {
  */
 object StatedBalances {
     private const val PREFS = "passbook-stated"
-    fun all(context: Context): Map<String, app.passbook.gmail.Reconcile.Stated> = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+    fun all(context: Context): Map<String, app.passbook.gmail.Reconcile.Stated> = app.passbook.data.OwnerPrefs.of(context, PREFS).all.mapNotNull { (k, v) ->
         val p = (v as? String)?.split("\t") ?: return@mapNotNull null
         runCatching { k to app.passbook.gmail.Reconcile.Stated(p[1].toLong(), p[0].toLong()) }.getOrNull()
     }.toMap()
     /** [minor] as the bank's app shows it: a balance for an account, the amount owed for a card. Null removes the entry. */
     fun set(context: Context, account: String, minor: Long?, at: Long = System.currentTimeMillis()) {
-        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val e = app.passbook.data.OwnerPrefs.of(context, PREFS).edit()
         if (minor == null) e.remove(account) else e.putString(account, "$minor\t$at")
         e.commit()
     }

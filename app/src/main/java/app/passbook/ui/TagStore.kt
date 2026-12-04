@@ -47,7 +47,7 @@ object TagStore {
     )
 
     internal fun load(all: Map<String, *>) { val s = read(all); limits.value = s.limits; pinned.value = s.pinned; styles.value = s.styles }
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = app.passbook.data.OwnerPrefs.of(context, PREFS)
     private fun reload(context: Context) = load(prefs(context).all)
 
     fun limit(tag: String): Long? = limits.value[tag.lowercase()]

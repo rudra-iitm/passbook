@@ -136,16 +136,16 @@ object TxnExtras {
 
     private fun write(context: Context, changes: Map<Long, Extra>) {
         if (changes.isEmpty()) return
-        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val e = app.passbook.data.OwnerPrefs.of(context, PREFS).edit()
         changes.forEach { (id, x) -> if (x.empty) e.remove(id.toString()) else e.putString(id.toString(), encode(x)) }
         e.apply(); all.value = all.value.toMutableMap().apply { changes.forEach { (id, x) -> if (x.empty) remove(id) else put(id, x) } }
     }
 
     fun load(context: Context) {
-        all.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> val id = k.toLongOrNull(); val e = (v as? String)?.let(::decode); if (id != null && e != null) id to e else null }.toMap()
+        all.value = app.passbook.data.OwnerPrefs.of(context, PREFS).all.mapNotNull { (k, v) -> val id = k.toLongOrNull(); val e = (v as? String)?.let(::decode); if (id != null && e != null) id to e else null }.toMap()
     }
     fun set(context: Context, id: Long, extra: Extra) {
-        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val e = app.passbook.data.OwnerPrefs.of(context, PREFS).edit()
         if (extra.empty) e.remove(id.toString()) else e.putString(id.toString(), encode(extra))
         e.apply(); load(context)
     }
@@ -163,13 +163,13 @@ object GoalStore {
     val goals = MutableStateFlow<List<Goal>>(emptyList())
 
     fun load(context: Context) {
-        goals.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+        goals.value = app.passbook.data.OwnerPrefs.of(context, PREFS).all.mapNotNull { (k, v) ->
             val p = (v as? String)?.split("\t") ?: return@mapNotNull null
             runCatching { Goal(k.toLong(), p[0], p[1].toLong(), LocalDate.ofEpochDay(p[2].toLong()), p[3].toLong(), p.getOrNull(4)?.toLongOrNull()) }.getOrNull()
         }.sortedBy { it.by }
     }
-    fun save(context: Context, g: Goal) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(g.id.toString(), listOf(g.name.replace("\t", " "), g.targetMinor, g.by.toEpochDay(), g.accountId, g.savedMinor ?: "").joinToString("\t")).apply(); load(context) }
-    fun remove(context: Context, id: Long) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(id.toString()).apply(); load(context) }
+    fun save(context: Context, g: Goal) { app.passbook.data.OwnerPrefs.of(context, PREFS).edit().putString(g.id.toString(), listOf(g.name.replace("\t", " "), g.targetMinor, g.by.toEpochDay(), g.accountId, g.savedMinor ?: "").joinToString("\t")).apply(); load(context) }
+    fun remove(context: Context, id: Long) { app.passbook.data.OwnerPrefs.of(context, PREFS).edit().remove(id.toString()).apply(); load(context) }
 
     /**
      * How much of the money in the bank counts towards each goal. The same rupee is never counted twice: goals are filled in

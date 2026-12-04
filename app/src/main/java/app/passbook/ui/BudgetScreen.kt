@@ -37,14 +37,14 @@ object BudgetStore {
     val limits = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     fun load(context: Context) {
-        val all = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+        val all = app.passbook.data.OwnerPrefs.of(context, PREFS).all
         TagStore.load(all)   // a tag's limit and Home's pinned tag are kept in the same file; never a category's limit
         limits.value = all.filterKeys { !TagStore.ours(it) }.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
     }
     /** A category's limit follows it to its new name ([app.passbook.data.CategoryActions.rename]); one already set on the new name stands. */
     fun rename(context: Context, old: String, new: String) {
         if (old == new) return
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val p = app.passbook.data.OwnerPrefs.of(context, PREFS)
         val was = p.all["limit.$old"]?.toString() ?: return
         val e = p.edit().remove("limit.$old")
         if (!p.contains("limit.$new")) e.putString("limit.$new", was)
@@ -53,7 +53,7 @@ object BudgetStore {
 
     /** A null or zero [minor] removes the limit. */
     fun set(context: Context, key: String, minor: Long?) {
-        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val e = app.passbook.data.OwnerPrefs.of(context, PREFS).edit()
         if (minor == null || minor <= 0) e.remove("limit.$key") else e.putString("limit.$key", minor.toString())   // kept as text, so it travels in a backup with the other settings
         e.commit(); load(context)
         PassbookWidget.refresh(context)
