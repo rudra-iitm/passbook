@@ -17,13 +17,24 @@ import javax.crypto.spec.SecretKeySpec
  * the password (PBKDF2, HMAC-SHA-256). GCM also proves the file has not been altered: a wrong password and a damaged file both
  * fail to open, and nothing is read from either.
  *
- * Layout: the eight bytes [MAGIC], a 16-byte salt, a 12-byte nonce, then the encrypted zip with its 16-byte tag.
+ * Layout: the eight bytes [MAGIC], the PBKDF2 round count (4 bytes, big-endian), a 16-byte salt, a 12-byte nonce, then the
+ * encrypted zip with its 16-byte tag. The magic and the count are bound to the tag, so neither can be changed unnoticed.
+ * Backups made before the count was written ([MAGIC_V1]) have no count and were made with [LEGACY_ROUNDS]; they still open.
  * A backup with no password is a plain zip, exactly as before, and is told apart by the first eight bytes.
  */
 object BackupCrypto {
-    private val MAGIC = "PBKENC1\n".toByteArray(Charsets.US_ASCII)
-    /** Slow on purpose, so guessing passwords against a stolen file is slow too. About half a second on a recent phone. */
-    private const val ROUNDS = 210_000
+    private val MAGIC = "PBKENC2\n".toByteArray(Charsets.US_ASCII)
+    private val MAGIC_V1 = "PBKENC1\n".toByteArray(Charsets.US_ASCII)
+    /**
+     * Slow on purpose, so guessing passwords against a stolen file (one copied off Google Drive, say) is slow too: OWASP's figure for
+     * PBKDF2-HMAC-SHA256. About a second and a half on a recent phone, once per backup or restore. Each file records its own count,
+     * so this can be raised later without making older backups unreadable.
+     */
+    const val ROUNDS = 600_000
+    /** What every backup locked before the count was written in the file was made with. */
+    private const val LEGACY_ROUNDS = 210_000
+    /** More than any count this app has written by far; a file asking for more is not one of ours, and would keep the phone busy for hours. */
+    private const val MAX_ROUNDS = 10_000_000
 
     class NeedsPassword : BackupFormat.BadBackup("This backup is locked with a password.")
     class WrongPassword : BackupFormat.BadBackup("That password does not open this backup.")
@@ -35,26 +46,29 @@ object BackupCrypto {
     fun lock(out: OutputStream, password: String, rounds: Int = ROUNDS): OutputStream {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        out.write(MAGIC); out.write(salt); out.write(nonce)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(password, salt, rounds), GCMParameterSpec(128, nonce)); updateAAD(MAGIC) }
+        val head = MAGIC + java.nio.ByteBuffer.allocate(4).putInt(rounds).array()
+        out.write(head); out.write(salt); out.write(nonce)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(password, salt, rounds), GCMParameterSpec(128, nonce)); updateAAD(head) }
         return CipherOutputStream(out, cipher)
     }
 
     /**
      * The plain zip inside [input]: [input] itself when it was never locked, otherwise its decryption with [password].
      * Throws [NeedsPassword] when it is locked and no password was given. A wrong password shows when the result is first read,
-     * as an IOException that [wrong] recognises.
+     * as an IOException that [wrong] recognises. [legacyRounds] is the count for a file from before counts were written in it.
      */
-    fun open(input: InputStream, password: String?, rounds: Int = ROUNDS): InputStream {
-        val head = ByteArray(MAGIC.size)
+    fun open(input: InputStream, password: String?, legacyRounds: Int = LEGACY_ROUNDS): InputStream {
+        val magic = ByteArray(MAGIC.size)
         val peek = PushbackInputStream(input, MAGIC.size)
-        var n = 0
-        while (n < head.size) { val r = peek.read(head, n, head.size - n); if (r < 0) break; n += r }
-        if (n < head.size || !head.contentEquals(MAGIC)) { peek.unread(head, 0, n); return peek }
+        val n = fill(peek, magic)
+        val v1 = n == magic.size && magic.contentEquals(MAGIC_V1)
+        if (n < magic.size || !(v1 || magic.contentEquals(MAGIC))) { peek.unread(magic, 0, n); return peek }
         if (password.isNullOrEmpty()) { peek.close(); throw NeedsPassword() }
-        val salt = ByteArray(16); val nonce = ByteArray(12)
-        if (fill(peek, salt) != 16 || fill(peek, nonce) != 12) { peek.close(); throw BackupFormat.BadBackup("The backup file is cut short.") }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(password, salt, rounds), GCMParameterSpec(128, nonce)); updateAAD(MAGIC) }
+        val count = ByteArray(if (v1) 0 else 4); val salt = ByteArray(16); val nonce = ByteArray(12)
+        if (fill(peek, count) != count.size || fill(peek, salt) != 16 || fill(peek, nonce) != 12) { peek.close(); throw BackupFormat.BadBackup("The backup file is cut short.") }
+        val rounds = if (v1) legacyRounds else java.nio.ByteBuffer.wrap(count).int
+        if (rounds !in 1..MAX_ROUNDS) { peek.close(); throw BackupFormat.BadBackup("The backup file's header is not valid.") }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(password, salt, rounds), GCMParameterSpec(128, nonce)); updateAAD(magic + count) }
         return CipherInputStream(peek, cipher)
     }
 
