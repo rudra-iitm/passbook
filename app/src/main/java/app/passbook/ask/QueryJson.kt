@@ -22,8 +22,9 @@ object QueryJson {
     data class Unsupported(val reason: String) : Decoded
     data class Invalid(val errors: List<String>) : Decoded
 
-    private val topKeys = setOf("v", "intent", "measure", "period", "compare_to", "filters", "by", "rank", "n", "sort", "limit", "per", "which", "balance", "bills", "holdings", "flow", "unsupported")
+    private val topKeys = setOf("v", "intent", "measure", "period", "compare_to", "filters", "by", "rank", "n", "sort", "limit", "per", "which", "balance", "bills", "holdings", "flow", "exclude", "unsupported")
     private val filterKeys = setOf("category", "payee", "payee_exact", "tag", "tag_exact", "account", "mode", "direction", "min", "max", "text", "statement", "time", "weekdays", "routine", "routine_exact")
+    private val excludeKeys = setOf("payee", "payee_exact", "id", "category", "tag", "tag_exact", "title", "amount", "min", "max")
     private val periodKeys = setOf("named", "last_days", "last_months", "month", "fy", "year", "from", "to")
     private val days = mapOf("mon" to DayOfWeek.MONDAY, "tue" to DayOfWeek.TUESDAY, "wed" to DayOfWeek.WEDNESDAY, "thu" to DayOfWeek.THURSDAY, "fri" to DayOfWeek.FRIDAY, "sat" to DayOfWeek.SATURDAY, "sun" to DayOfWeek.SUNDAY)
     private fun dayKey(d: DayOfWeek) = days.entries.first { it.value == d }.key
@@ -46,6 +47,7 @@ object QueryJson {
         q.per?.let { o.put("per", it.key) }; q.which?.let { o.put("which", it.key) }
         q.balance?.let { o.put("balance", it.key) }; q.bills?.let { o.put("bills", it.key) }
         q.holdings?.let { o.put("holdings", it.key) }; q.flow?.let { o.put("flow", it.key) }
+        if (!q.exclude.empty) o.put("exclude", exclude(q.exclude))
         return o
     }
 
@@ -77,6 +79,20 @@ object QueryJson {
         if (f.weekdays.isNotEmpty()) o.put("weekdays", JSONArray(DayOfWeek.entries.filter { it in f.weekdays }.map(::dayKey)))
         f.routine?.let { o.put("routine", it) }
         if (f.routineExact) o.put("routine_exact", true)
+        return o
+    }
+
+    private fun exclude(x: Exclude): JSONObject {
+        val o = JSONObject()
+        if (x.payees.isNotEmpty()) o.put("payee", if (x.payees.size == 1) x.payees[0] else JSONArray(x.payees))
+        if (x.payeeExact) o.put("payee_exact", true)
+        if (x.ids.isNotEmpty()) o.put("id", JSONArray(x.ids))
+        if (x.categories.isNotEmpty()) o.put("category", JSONArray(x.categories))
+        if (x.tags.isNotEmpty()) o.put("tag", if (x.tags.size == 1) x.tags[0] else JSONArray(x.tags))
+        if (x.tagExact) o.put("tag_exact", true)
+        if (x.titles.isNotEmpty()) o.put("title", if (x.titles.size == 1) x.titles[0] else JSONArray(x.titles))
+        if (x.minMinor != null && x.minMinor == x.maxMinor) o.put("amount", rupees(x.minMinor))
+        else { x.minMinor?.let { o.put("min", rupees(it)) }; x.maxMinor?.let { o.put("max", rupees(it)) } }
         return o
     }
 
@@ -153,8 +169,11 @@ object QueryJson {
         if (balance == BalanceOf.Account && filters.account == null) e += "filters.account: needed for balance of an account"
         if (measure == Measure.Exchange && (filters.payees.isEmpty() || intent !in setOf(Intent.Total, Intent.List))) e += "measure exchange: only with intent total or list, and needs filters.payee"
 
+        val exclude = if (o.has("exclude") && !o.isNull("exclude")) parseExclude(o.opt("exclude"), e, own) else Exclude()
+        if (!exclude.empty && intent !in rowIntents) e += "exclude: not used with intent ${intent.key}"
+
         if (e.isNotEmpty()) return Invalid(e)
-        return Ok(AskQuery(intent, measure, period, compareTo, filters, by, rank, n, sort, limit, per, which, balance, bills, holdings, flow))
+        return Ok(AskQuery(intent, measure, period, compareTo, filters, by, rank, n, sort, limit, per, which, balance, bills, holdings, flow, exclude))
     }
 
     private fun parsePeriod(v: Any?, field: String, e: MutableList<String>): Period? {
@@ -240,6 +259,47 @@ object QueryJson {
         }.toSet()
         return Filters(categories.distinct(), list("payee"), bool("payee_exact"), list("tag"), bool("tag_exact"), account, modes.distinct(), direction, min, max, text, statement, times, weekdays,
             routine, bool("routine_exact"))
+    }
+
+    /** Paise from rupees written as a number or text ("1,000"); null and an error when it is not rupees, 0 or more. */
+    private fun money(raw: Any?, field: String, e: MutableList<String>): Long? {
+        val d = when (raw) { is Number -> BigDecimal(raw.toString()); is String -> raw.replace(",", "").trim().toBigDecimalOrNull(); else -> null }
+        if (d == null || d.signum() < 0 || d.scale() > 2 && d.stripTrailingZeros().scale() > 2 || d > BigDecimal(1_000_000_000)) { e += "$field: must be rupees, 0 or more"; return null }
+        return d.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+    }
+
+    /** `exclude`: what is left out ([Exclude]). Strict as the filters are: an unknown part, a name outside the schema or an amount with no payee is an error. */
+    private fun parseExclude(v: Any?, e: MutableList<String>, own: Collection<String>): Exclude {
+        val o = v as? JSONObject ?: run { e += "exclude: must be an object such as {\"payee\":\"Ravi\",\"amount\":5000}"; return Exclude() }
+        for (k in o.keys()) if (k !in excludeKeys) e += "exclude: unknown field \"$k\""
+        fun list(key: String): List<String> {
+            if (!o.has(key) || o.isNull(key)) return emptyList()
+            val s = strings(o.opt(key)) ?: run { e += "exclude.$key: must be text or a list of text"; return emptyList() }
+            val clean = s.map { it.trim() }.filter { it.isNotEmpty() }
+            if (clean.any { it.length > 60 }) e += "exclude.$key: too long"
+            if (clean.size > 8) e += "exclude.$key: at most 8"
+            return clean
+        }
+        fun bool(key: String): Boolean = if (!o.has(key) || o.isNull(key)) false else (o.opt(key) as? Boolean ?: run { e += "exclude.$key: must be true or false"; false })
+        val ids = if (!o.has("id") || o.isNull("id")) emptyList() else {
+            val raw = o.opt("id").let { if (it is JSONArray) (0 until it.length()).map { i -> it.opt(i) } else listOf(it) }
+            val parsed = raw.map { x -> (x as? Number)?.takeIf { it.toDouble() == it.toLong().toDouble() }?.toLong() ?: (x as? String)?.trim()?.toLongOrNull() }
+            if (parsed.any { it == null || it <= 0 }) { e += "exclude.id: must be transaction ids from a result, whole numbers"; emptyList() }
+            else if (parsed.size > 50) { e += "exclude.id: at most 50"; emptyList() } else parsed.filterNotNull().distinct()
+        }
+        val categories = list("category").mapNotNull { c -> Vocab.category(c) ?: own.firstOrNull { it.equals(c.trim(), ignoreCase = true) } ?: run { e += "exclude.category: \"$c\" is not one of ${Vocab.categories.joinToString()}"; null } }
+        val payees = list("payee")
+        val amount = if (o.has("amount") && !o.isNull("amount")) money(o.opt("amount"), "exclude.amount", e) else null
+        val min = if (o.has("min") && !o.isNull("min")) money(o.opt("min"), "exclude.min", e) else null
+        val max = if (o.has("max") && !o.isNull("max")) money(o.opt("max"), "exclude.max", e) else null
+        if (o.has("amount") && (o.has("min") || o.has("max"))) e += "exclude: give amount or min and max, not both"
+        if (min != null && max != null && max < min) e += "exclude: max is below min"
+        val sized = o.has("amount") || o.has("min") || o.has("max")
+        if (sized && payees.isEmpty()) e += "exclude: an amount narrows a payee, so it needs exclude.payee"
+        val x = Exclude(payees, bool("payee_exact"), ids, categories.distinct(), list("tag"), bool("tag_exact"), list("title"), amount ?: min, amount ?: max)
+        if (x.payees.isEmpty() && x.ids.isEmpty() && x.categories.isEmpty() && x.tags.isEmpty() && x.titles.isEmpty() && !sized && e.none { it.startsWith("exclude") })
+            e += "exclude: name at least one payee, id, category, tag or title to leave out"
+        return x
     }
 
     private val hhmm = Regex("^(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})$")

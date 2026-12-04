@@ -10,7 +10,9 @@ import java.time.YearMonth
  * A model's only job is to produce one of these (as JSON, [QueryJson]); the rules parser builds them directly. The app then runs it
  * on the phone ([Executor]) with the same definitions the screens use. Nothing here holds or names a figure from the ledger.
  *
- * Version 1. A field that changes meaning raises [QueryJson.VERSION]; an old version is refused, never guessed at.
+ * Version 1. A field that changes meaning raises [QueryJson.VERSION]; an old version is refused, never guessed at. A field added
+ * beside the others (routine, subcategories, exclude) leaves every query written before it meaning what it did, so it stays version 1;
+ * a reader that does not know the field refuses it as unknown rather than dropping it.
  */
 enum class Intent(val key: String) {
     Total("total"), List("list"), Count("count"), Top("top"), Compare("compare"), Average("average"), Largest("largest"), Smallest("smallest"),
@@ -93,6 +95,27 @@ data class Filters(
     val empty: Boolean get() = this == Filters()
 }
 
+/**
+ * What a question leaves out ("except the ₹30,000 to Mammy", "excluding rent", "without Swiggy and Zomato"): taken away after the
+ * period and the filters pick the rows and before anything is added up or netted, so a figure never needs a subtraction anywhere else.
+ * A row is left out when it fits any part: one of [payees] (words matched on the phone, one person's spellings together; [payeeExact]
+ * as for [Filters]), one of [ids], in one of [categories] (a category with its subcategories), carrying one of [tags], or titled with
+ * one of [titles]. [minMinor] and [maxMinor] narrow the payees only: "30000 sent to Mammy" is Mammy's payments of exactly ₹30,000.
+ * Rows marked "Not counted" stay out as always.
+ */
+data class Exclude(
+    val payees: List<String> = emptyList(), val payeeExact: Boolean = false,
+    val ids: List<Long> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val tags: List<String> = emptyList(), val tagExact: Boolean = false,
+    val titles: List<String> = emptyList(),
+    val minMinor: Long? = null, val maxMinor: Long? = null,
+) {
+    val empty: Boolean get() = this == Exclude()
+    /** An amount that narrows [payees]. */
+    val sized: Boolean get() = minMinor != null || maxMinor != null
+}
+
 data class AskQuery(
     val intent: Intent,
     val measure: Measure? = null,
@@ -104,6 +127,8 @@ data class AskQuery(
     val sort: Sort? = null, val limit: Int? = null,
     val per: Per? = null, val which: Which? = null,
     val balance: BalanceOf? = null, val bills: BillsShow? = null, val holdings: HoldingsShow? = null, val flow: Flow? = null,
+    /** What is left out of the rows ([Exclude]); empty leaves nothing out. */
+    val exclude: Exclude = Exclude(),
 )
 
 /** The fixed vocabulary a model may be told: category names and account kinds. Never a payee, an amount or an account number. */
