@@ -82,7 +82,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
             Column {
             // Who and how much, centred on the page; the card beneath carries the particulars.
             Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (transfer) TransferTile(64.dp) else Logo(Brands.merchant(t.payee), fallback = t.payee ?: "?", size = 64.dp, modifier = Modifier.shared("txn-logo-${t.id}"))
+                if (transfer) TransferTile(64.dp) else MarkLogo(t, rowMark(t, null), 64.dp, Modifier.shared("txn-logo-${t.id}"))
                 Gap(PbSpace.s3)
                 T(when { transfer -> "Between your accounts"; t.isRefund -> "Refund from"; out -> "Paid to"; else -> "Received from" }, PbType.caption, c.inkMuted)
                 val centred = androidx.compose.ui.text.style.TextAlign.Center

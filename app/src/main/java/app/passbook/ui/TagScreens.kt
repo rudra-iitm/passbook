@@ -268,7 +268,14 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
                 if (month != null) ChoiceChip(month.format(monthLong), true, { monthKey = "" })
             }
         }
-        item(key = "hero") { TagHero(p, i, month, hue, limits[shown.lowercase()], today) { sheet = "limit" } }
+        item(key = "hero") {
+            // A tag that names a brand ("Rapido") wears its logo above what it came to.
+            val brand = if (isBookmark) null else tagBrand(shown)
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (brand != null) LentLogo(brand, 48.dp, Modifier.padding(top = PbSpace.s2))
+                TagHero(p, i, month, hue, limits[shown.lowercase()], today) { sheet = "limit" }
+            }
+        }
         item(key = "actions") {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 if (!isBookmark) Chip("Find more like these", onClick = { open("tagmore/" + android.net.Uri.encode(shown)) })
@@ -276,7 +283,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
                 if (!isBookmark) Chip(if (pinned?.equals(shown, true) == true) "Pinned to Home" else "Pin to Home", selected = pinned?.equals(shown, true) == true,
                     onClick = { TagStore.pin(context, if (pinned?.equals(shown, true) == true) null else shown) })
                 if (!isBookmark && limits[shown.lowercase()] == null) Chip("Set a monthly limit", onClick = { sheet = "limit" })
-                if (!isBookmark) Chip("Colour and mark", onClick = { sheet = "style" })
+                if (!isBookmark) Chip("Colour, mark and logo", onClick = { sheet = "style" })
             }
         }
         if (i.leftOut > 0) item(key = "left-out") {
@@ -794,12 +801,9 @@ internal fun TagChips(t: TxnRow, suggestions: List<String>, dao: PassbookDao? = 
     }
 }
 
-/** A tag's mark on its colour, in a circle: on its card, Home's pinned line and rows by purpose. */
+/** A tag's mark on its colour, in a circle, or the logo of the brand it shows: on its card, Home's pinned line and a budget's tag line. */
 @Composable
-internal fun TagBadge(name: String, size: androidx.compose.ui.unit.Dp = 32.dp) {
-    val hue = tagHue(name)
-    Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(tagGlyph(name), hue, size * 0.56f) }
-}
+internal fun TagBadge(name: String, size: androidx.compose.ui.unit.Dp = 32.dp) = TagMarkTile(name, size)
 
 /** Chooses a tag's mark from the app's own glyphs and its colour from the data hues; "From its name" goes back to the default. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -811,16 +815,40 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
     val now = styles[tag.lowercase()] ?: TagStore.Style()
     var glyph by remember { mutableStateOf(now.glyph) }
     var hue by remember { mutableStateOf(now.hue) }
+    // The logo: null is the one the name gives (if any), NO_LOGO the glyph, otherwise a brand chosen by hand.
+    var logo by remember { mutableStateOf(now.logo) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val auto = remember(tag) { BrandFromLabel.of(tag) }
+    val chosen = when (val l = logo) { null -> auto; TagStore.Style.NO_LOGO -> null; else -> MerchantBrands.byName(l) }
     val hues = PbData.hues(c)
     val shown = hue?.let { hues[Math.floorMod(it, hues.size)] } ?: PbData.hueFor(tag, c)
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         SheetForm(actions = {
-            PrimaryButton("Save", { TagStore.setStyle(context, tag, if (glyph == Glyph.Tag && hue == null) null else TagStore.Style(glyph, hue)); onDone() })
+            PrimaryButton("Save", { TagStore.setStyle(context, tag, TagStore.saved(tag, glyph, hue, logo)); onDone() })
         }) {
-            T("Colour and mark for $tag", PbType.section)
-            T("Shown on its chips, its rows when Transactions is by purpose, and its charts.", PbType.caption, c.inkMuted)
+            T("Colour, mark and logo for $tag", PbType.section)
+            T("Shown on its chips, its rows, its page and its charts. A brand's logo also stands in for a stranger's initials on the payments it tags.", PbType.caption, c.inkMuted)
+            T("Logo", PbType.bodyStrong)
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+                if (auto != null) ChoiceChip("Logo: ${auto.name} (from the tag's name)", logo == null || logo.equals(auto.name, true), { logo = null; searching = false },
+                    leading = { LentLogo(auto, 20.dp) })
+                ChoiceChip(if (auto != null) "Glyph instead" else "No logo, the glyph", chosen == null, { logo = TagStore.Style.NO_LOGO; searching = false })
+                val handPicked = chosen != null && !chosen.name.equals(auto?.name, true)
+                if (handPicked) ChoiceChip("Logo: ${chosen!!.name}", true, { searching = true }, leading = { LentLogo(chosen, 20.dp) })
+                if (!searching) PromptChip("Use a logo…", onClick = { searching = true })
+            }
+            if (searching) {
+                EntryField(query, { query = it.take(24) }, "Search brands, such as Uber", Modifier.fillMaxWidth())
+                val found = remember(query) { MerchantBrands.search(query).take(12) }
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+                    found.forEach { b -> ChoiceChip(b.name, chosen?.name == b.name, { logo = b.name; searching = false; query = "" }, leading = { LentLogo(b, 20.dp) }) }
+                }
+                if (found.isEmpty()) T("No brand by that name. Logos come from the app's own list of well-known brands.", PbType.caption, c.inkMuted)
+            }
             T("Mark", PbType.bodyStrong)
+            if (chosen != null) T("Used in place of the logo once you choose the glyph.", PbType.caption, c.inkMuted)
             FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 TagStore.Style.glyphs.forEach { g ->
                     val on = g == glyph

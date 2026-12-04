@@ -78,12 +78,18 @@ object Transfers {
 
 // ---- Leading tiles ----
 
-/** The merchant's logo, with the paying account's bank as a small badge on its corner. */
+/**
+ * The merchant's logo, with the paying account's bank as a small badge on its corner. A payee with no logo of its own takes the logo
+ * of the brand its title, tags or subcategory name ([RowLabel.mark]).
+ */
 @Composable
-fun MerchantTile(row: TxnRow, size: Dp = 40.dp, badge: Dp = 18.dp) {
+fun MerchantTile(row: TxnRow, size: Dp = 40.dp, badge: Dp = 18.dp) = MarkTile(row, rowMark(row, null), size, badge)
+
+@Composable
+private fun MarkTile(row: TxnRow, mark: RowLabel.Mark, size: Dp = 40.dp, badge: Dp = 18.dp) {
     val c = LocalPb.current
     Box(Modifier.size(size + 6.dp)) {
-        Logo(Brands.merchant(row.payee), fallback = row.payee ?: "?", size = size, modifier = Modifier.shared("txn-logo-${row.id}"))
+        MarkLogo(row, mark, size, Modifier.shared("txn-logo-${row.id}"))
         // The ring separates the badge from the tile beneath it.
         Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
             Logo(Brands.bank(row.accountName), fallback = row.accountName, size = badge)
@@ -170,7 +176,10 @@ fun TxnRowItem(
             .semantics { this.selected = selected; stateDescription = if (selected) "Selected" else "Not selected" },
         onClick = { if (selected == null) TxnPeek.row = row; onClick() },
         subtitleColor = if (row.excluded) c.stale else if (what == null && named == null) c.accent else null,
-        leading = { if (selected != null) SelectMark(selected) else if (transfer) TransferTile() else if (named != null && RowLabel.avatar(named) == RowLabel.Avatar.Purpose) PurposeTile(row, named) else MerchantTile(row) },
+        leading = {
+            if (selected != null) SelectMark(selected) else if (transfer) TransferTile()
+            else { val m = rowMark(row, named); if (m == RowLabel.Mark.Purpose && named != null) PurposeTile(row, named) else MarkTile(row, m) }
+        },
         onLongClick = onLongClick,
         below = if (marks.isEmpty()) null else ({ TagMarks(marks) }),
         trailing = { Amount(row.amountMinor, PbType.rowAmount, showSign = true, showPaise = row.amountMinor % 100 != 0L, tint = if (row.excluded) c.inkFaint else if (!out && !transfer) c.gain else null) },
@@ -197,8 +206,9 @@ private fun PurposeTile(row: TxnRow, named: RowLabel.Label, size: Dp = 40.dp, ba
 }
 
 /**
- * A transaction's mark outside the Transactions list (an Ask answer): the same rule as the list by purpose ([RowLabel.avatar]): the
- * owner's purpose glyph when a title, subcategory or tag of theirs names it, else the payee's logo or monogram; the bank's badge either way.
+ * A transaction's mark outside the Transactions list (an Ask answer): the same rule as the list by purpose ([RowLabel.mark]): the
+ * payee's logo, else the logo of a brand the owner's title, tag or subcategory names, else the owner's purpose glyph when one of
+ * those names it, else the payee's monogram; the bank's badge in every case.
  */
 @Composable
 internal fun RowAvatar(row: TxnRow) {
@@ -208,7 +218,8 @@ internal fun RowAvatar(row: TxnRow) {
     val x = extras[row.id]
     val sub = book.parentOf(row.categoryId)?.let { book.name(row.categoryId) }
     val named = RowLabel.of(row.payee ?: "", x?.title, x?.tags.orEmpty(), row.accountShort, null, subcategory = sub)
-    if (RowLabel.avatar(named) == RowLabel.Avatar.Purpose) PurposeTile(row, named) else MerchantTile(row)
+    val m = rowMark(row, named)
+    if (m == RowLabel.Mark.Purpose) PurposeTile(row, named) else MarkTile(row, m)
 }
 
 /** A row's place in a selection: a filled tick when chosen, an empty ring when not. The size of a logo tile, so nothing moves. */
@@ -230,7 +241,7 @@ internal fun TagMarks(tags: List<String>) {
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         tags.take(2).forEach { t ->
             Row(Modifier.widthIn(max = 150.dp).clip(CircleShape).background(c.surfaceRaised).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                LineIcon(tagGlyph(t), tagHue(t), 12.dp)
+                TagIcon(t, 12.dp)
                 T(t, PbType.caption, c.inkMuted, Modifier.padding(start = 5.dp), maxLines = 1)
             }
         }
