@@ -2,6 +2,7 @@ package app.passbook.ask
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.time.LocalDate
 
@@ -87,5 +88,22 @@ class ExcludeRulesTest {
         assertEquals(prev, Rules.followUp("include it", total(mammy30k), today, known))
         // A follow-up keeps what the question before left out.
         assertEquals(total(mammy30k, LM), Rules.followUp("and last month?", total(mammy30k), today, known))
+    }
+
+    @Test fun aModelReadingInPrivateModeMayLeaveOutButOnlyNamesFromTheQuestion() = runTest {
+        // Words the rules do not read; a model reads them with the tag as a placeholder, and the app puts the name back.
+        val odd = "what went on everything this month bar the hill trip stuff and the 2k mammy thing"
+        val model = FakeModel(Source.Cloud, mutableListOf("""{"v":1,"intent":"total","measure":"spending","period":{"named":"this_month"},"exclude":{"tag":"TAG_1","payee":"mammy","amount":2000}}"""))
+        val r = Interpreter(listOf(model)).interpret(odd, null, today, known) as Interpreter.Read
+        assertEquals(Exclude(payees = listOf("mammy"), tags = listOf("Hill trip"), minMinor = 2_000_00, maxMinor = 2_000_00), r.query.exclude)
+        assertTrue(model.prompts.single().contains("\"exclude\""))
+        assertTrue(!model.prompts.single().contains("Hill trip"))
+        // A name the question never said is refused, twice, and nothing is answered.
+        val liar = FakeModel(Source.Cloud, MutableList(2) { """{"v":1,"intent":"total","exclude":{"payee":"Lakeview"}}""" })
+        assertTrue(Interpreter(listOf(liar)).interpret(odd, null, today, known) is Interpreter.NotRead)
+        // A follow-up a model reads keeps what the question before left out.
+        val prev = total(mammy30k)
+        assertEquals(prev.exclude, Guard.amend(prev, total(Exclude(), LM), "and last month", emptyList())!!.exclude)
+        assertTrue(Guard.amend(prev, total(Exclude()), "include it", emptyList())!!.exclude.empty)
     }
 }

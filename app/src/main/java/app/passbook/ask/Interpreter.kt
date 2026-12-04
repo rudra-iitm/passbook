@@ -55,6 +55,7 @@ Query fields (version 1):
 A routine is one of the user's own named rules; the question names one only as a placeholder such as ROUTINE_1, which goes in "routine" exactly as written.
 A tag is the user's own label for payments; the question names one only as a placeholder such as TAG_1, which goes in "tag" exactly as written.
 A title is the user's own words for what a payment was for; the question names one only as a placeholder such as TITLE_1, which goes in "text" exactly as written.
+"exclude": {"payee": "as written", "amount": rupees, "category": [names], "tag": "as written", "title": "TITLE_1"} — what the question leaves out ("except", "excluding", "without", "apart from", "chhod ke", "ke alawa"); "amount" (or "min" and "max") only with "payee", for just that payee's payments of that size. Never put what is left out in "filters".
 top: "by": payees|categories|subcategories|tags, "rank": total|count, "n": 1-50. list: "sort": newest|oldest|largest|smallest, "limit": 1-500. average: "per": day|week|month. largest, smallest: "n".
 when: "which": first|last, and needs a payee, tag, category or text. balance: "balance": all|net_worth|card_owed|account (account needs filters.account). bills: "bills": next|paid|overdue (filters.payee may name a bill). holdings: "holdings": value|by_fund|gain. recurring: "flow": out|in.
 Categories: ${Vocab.categories.joinToString(", ")}.
@@ -75,6 +76,8 @@ Q: did my money in go up compared with the year before
 A: {"v":1,"intent":"compare","measure":"income","period":{"named":"this_year"},"compare_to":{"named":"last_year"}}
 Q: how much money went between me and Ravi Kumar last month
 A: {"v":1,"intent":"total","measure":"exchange","period":{"named":"last_month"},"filters":{"payee":"Ravi Kumar"}}
+Q: except 3500 sent to Ravi how much did I spend this month, without rent
+A: {"v":1,"intent":"total","measure":"spending","period":{"named":"this_month"},"exclude":{"payee":"Ravi","amount":3500,"category":["Rent"]}}
 Q: what is the price of gold tomorrow
 A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
 """.trim()
@@ -97,7 +100,8 @@ A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
             routine = f.routine?.let { hold("ROUTINE", it) },
             // The owner's own category names; the built-in ones are the schema's own words and stay as they are.
             categories = f.categories.map { if (Vocab.category(it) != null) it else hold("CATEGORY", it) },
-        ))
+        ), exclude = q.exclude.let { x -> x.copy(payees = x.payees.map { hold("PAYEE", it) }, tags = x.tags.map { hold("TAG", it) }, titles = x.titles.map { hold("TEXT", it) },
+            categories = x.categories.map { if (Vocab.category(it) != null) it else hold("CATEGORY", it) }) })
         return scrubbed to map
     }
 
@@ -285,7 +289,16 @@ class Interpreter(private val models: List<QueryModel>) {
         (f.payees.zip(payees) + f.tags.zip(tags)).forEach { (raw, v) -> if (raw !in b.placeholders && !said(v)) errors += "\"$v\" is not a name in the question" }
         restored.account?.let { if (it != "bank" && it != "card" && !said(it)) errors += "account \"$it\" is not in the question" }
         restored.text?.let { if (!said(it)) errors += "text \"$it\" is not in the question" }
+        // What is left out: placeholders put back, and every name must be the question's own, as for the filters.
+        val x0 = d.query.exclude
+        val xTitles = (x0.titles + x0.payees.filter(::titleHolder) + x0.tags.filter(::titleHolder)).map(::back)
+        val xPayees = x0.payees.filterNot { tagHolder(it) || titleHolder(it) }
+        val xTags = (x0.tags + x0.payees.filter(::tagHolder)).filterNot(::titleHolder)
+        (xPayees + xTags).forEach { raw -> if (raw !in b.placeholders && !said(back(raw))) errors += "\"${back(raw)}\" is not a name in the question" }
+        xTitles.forEach { if (it !in b.placeholders.values && !said(it)) errors += "title \"$it\" is not in the question" }
+        val exclude = x0.copy(payees = xPayees.map(::back), payeeExact = x0.payeeExact && xPayees.all { it in b.placeholders }, tags = xTags.map(::back).distinct(),
+            tagExact = x0.tagExact && xTags.all { it in b.placeholders }, titles = xTitles.distinct(), categories = x0.categories.map(::back))
         if (errors.isNotEmpty()) return QueryJson.Invalid(errors)
-        return QueryJson.Ok(d.query.copy(filters = restored))
+        return QueryJson.Ok(d.query.copy(filters = restored, exclude = exclude))
     }
 }

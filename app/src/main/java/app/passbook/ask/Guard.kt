@@ -42,7 +42,9 @@ object Guard {
             times = n.times.ifEmpty { if (anyTime) emptyList() else f.times }, weekdays = n.weekdays.ifEmpty { f.weekdays },
         )
         val measured = next.intent in QueryJson.measured
-        val q = next.copy(filters = filters, period = next.period ?: prev.period.takeIf { next.intent in QueryJson.rowIntents },
+        // What the question before left out stays left out, unless the owner takes it back ("include it", "everything").
+        val include = says("\\b(include|including|everything|count it|add it back)\\b")
+        val q = next.copy(filters = filters, exclude = if (next.exclude.empty && !include) prev.exclude else next.exclude, period = next.period ?: prev.period.takeIf { next.intent in QueryJson.rowIntents },
             measure = next.measure ?: prev.measure.takeIf { measured && it != Measure.Exchange || measured && filters.payees.isNotEmpty() })
         return (QueryJson.decode(QueryJson.encode(q), ownCategories.toList()) as? QueryJson.Ok)?.query
     }
@@ -54,13 +56,15 @@ object Guard {
     fun uncovered(text: String, q: AskQuery, known: Rules.Known): List<String> {
         val norm = Rules.normalise(text)
         val f = q.filters
-        val inQuery = (f.payees + f.tags + f.categories + listOfNotNull(f.text, f.routine, f.account)).map { it.lowercase() }
+        val x = q.exclude
+        // A name the question leaves out is covered by the exclusion: it is not dropped.
+        val inQuery = (f.payees + f.tags + f.categories + listOfNotNull(f.text, f.routine, f.account) + x.payees + x.tags + x.categories + x.titles).map { it.lowercase() }
         fun covered(name: String) = inQuery.any { it.contains(name.lowercase()) || name.lowercase().contains(it) }
         val out = mutableListOf<String>()
         fun named(name: String) = Regex("(?<![\\p{L}\\p{N}_])" + Regex.escape(Rules.normalise(name).trim()) + "(?![\\p{L}\\p{N}_])").containsMatchIn(norm)
         for (n in known.routines + known.tags + known.titles + known.categories) if (n.isNotBlank() && named(n) && !covered(n)) out += "the question names \"$n\" but the query leaves it out"
         // A payee's own word ("sushant") with no payee in the query.
-        if (f.payees.isEmpty()) for (w in norm.trim().split(' ').filter { it in known.payeeWords }.distinct()) {
+        if (f.payees.isEmpty() && x.payees.isEmpty()) for (w in norm.trim().split(' ').filter { it in known.payeeWords }.distinct()) {
             if (!covered(w)) out += "the question names the payee \"$w\" but the query has no payee"
         }
         return out
