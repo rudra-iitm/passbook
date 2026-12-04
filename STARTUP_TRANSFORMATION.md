@@ -2,9 +2,9 @@
 
 Single source of truth for the transformation work. Read this first in a new session; update it after each milestone.
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
-The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`.
+The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`. The startup readiness report (diagnosis, scorecard, roadmap) is `docs/audit/STARTUP_READINESS.md`.
 
-Last updated: 2 Dec 2026, afternoon. See "2 December" below for the day's work.
+Last updated: 5 Dec 2026, early morning. See "4–5 December: startup readiness pass" below.
 
 ## Current phase
 
@@ -20,6 +20,7 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 
 ## Next actions, in order
 
+0. **From the 4–5 December pass, first:** (a) on a real phone with a screen lock, turn app lock on, reopen, turn it off (the emulator has no screen lock, so the lock fixes are unit-tested only); (b) time "Save a backup file" with a password on the slowest phone at hand (600,000 rounds: 4.7 s on the emulator); (c) sync once on the owner's phone and look at Cards and Investments, which `Ingest.RULES` 7 changes (copies of both databases are taken first); (d) on-phone statement reader for HDFC, the top product gap.
 1. Owner to look through Review on the phone (4 items put there by the new rules) and confirm the figures read right.
 2. Baseline profile and a macrobenchmark module; measure startup on a real phone. Debug build on the loaded emulator took 16 s to first frame once; the shrunk build about 2 s.
 3. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
@@ -101,7 +102,7 @@ Round 1 (13 commits, `309cb31`..`a100c6a`) was independently reviewed; the revie
 
 Fixed and merged (23 new tests): S1 Gemini consent (cloud statements off by default for new installs, blocking dialog before a key is saved), S2 lock kept on restore, S3 private notifications, S4 Drive backup requires a password, S7 strong biometrics or device credential and pages not drawn while locked, S8 path containment, S9 PDF parse guarded with a 400-page cap, S11 honest "what leaves the phone" list and web logos off by default, S12 "Delete all my data".
 
-Open: S5 encrypted backups held whole in memory; S6 no database encryption at rest; S10 sender trust rests on the From header.
+Open: S5 encrypted backups held whole in memory; S6 no database encryption at rest. S10 (sender trust on the From header) fixed 4 Dec, see below.
 Fixed since: the home-screen widget is redrawn as "Locked" the moment app lock is turned on; "Delete all my data" is hidden while sample data is open.
 Still open: users with daily Drive backup and no password will see an error until they set one.
 
@@ -218,9 +219,70 @@ Covered every tab and page, number consistency between Home and each detail page
 - A scripted stand-in for Gemini exists in debug builds only (`src/debug/.../AskDebugModel.kt`; null in perf and release), so the feature can be looked at on an emulator with no key and no network.
 - Free-tier keys conflict with Limited Use for Gmail-derived data; before a public release require a paid key or leave these features out (`docs/launch/PLAY_CONSOLE.md`).
 
+## 4–5 December: startup readiness pass
+
+Prompted by "Passbook — From Side Project to Startup-Ready Product". Three audits (financial, security and privacy, market and policy research), fixes with a regression test each (red first where practical), two helpers in worktrees reviewed and merged by the lead. Report: `docs/audit/STARTUP_READINESS.md`.
+
+**Fixed (lead):**
+- **P0, money:** a statement missing its first rows was counted as balanced (an opening was made up from the first row read), so alerts it did not list were "Not counted". The check now uses the printed opening; a statement with an unreadable part is never balanced (`430d679`).
+- **P0, crash:** restoring a locked backup on Android 10–12 (`InputStream.readNBytes` is API 33 and not backported).
+- **P0, crash:** with app lock on, every launch (`USE_BIOMETRIC` missing); a phone whose screen lock was removed could never open the app, and now the lock switches itself off and says why (`8f47bcb`).
+- **P1:** forged bank mail. The sender is the address at the end of From (RFC 5322), and Gmail's own `Authentication-Results` is read: DMARC fail or a misaligned domain is refused (`5dcc641`).
+- **P1:** sample data wrote into the real ledger's notes, tags, titles, goals, limits, held values and typed balances (shared ids), and a restore in sample mode replaced the real files. `data/OwnerPrefs.kt` keeps a separate file per mode; backup and restore refuse to run in sample mode (`be20c4c`).
+- **P2:**
+  - Welcome names the four exact banks and says statements are checked on the phone for Canara only (`8e697a0`).
+  - Widget blanked on "Delete all my data" (`47da7a2`).
+  - Phone lock asked before turning app lock off and before the wipe (`7f1486c`).
+  - Backup password typed twice, and the password keyboard for secrets (`b769ad0`).
+  - Backups: `PBKENC2` header carries the PBKDF2 round count, now 600,000 (OWASP), and `PBKENC1` files still open (`dad5dd2`).
+  - Restore checks each database's Room identity hash against `app/schemas` before swapping (`7446c3a`).
+  - Gemini batch answers naming the same email are set aside (`e64479a`).
+  - Copies marked sensitive on the clipboard (`17eeb51`, Ask's copy button after the merge).
+  - Lint: 0 errors.
+
+**Fixed (helpers, merged `ec2a360`, `0a1eefd`):**
+- **Cards:**
+  - One rule for "owed" (`CardBalance`) on the Cards page, Home, net worth and Ask.
+  - A bill paid from a bank account goes to the card its payee names, decided once in Ingest and stored as a `RawRecord` of kind `card` (`PAID_INTO`).
+  - A gateway bill's debit pairs with the card's credit up to 5 days later.
+  - A fund at an older price is counted everywhere, with its date said.
+  - `Ingest.RULES` 7.
+- **Ask:**
+  - A left-out payment takes its refund with it, and compare's category changes honour exclusions.
+  - The figure check reads money only from money keys and blanks digits inside names and account numbers.
+  - The model's choose_option offers a "same person" chip and never saves it itself.
+  - Every stored secret is redacted (`Secrets.all()`).
+  - Private mode sends record shape to the on-device model only.
+  - Full-context consent is kept per mode.
+
+**What can change on the owner's next sync (`Ingest.RULES` 5 → 7; copies taken first):**
+- Card balances where a bank-side bill names another bank's card, or went through a gateway with the card's credit up to 5 days later.
+- Money in falls by such card credits, now transfers.
+- Investments and Home include funds at older prices, with their date.
+- A fund price with no date is now "not valued" everywhere.
+
+**Measured:**
+- PBKDF2-HMAC-SHA256 on the emulator (Android's BouncyCastle) took 1.85 s at 210k rounds and 4.66 s at 600k. A Mac-based loop through Conscrypt took 3.0 s, not worth custom crypto.
+- A locked-backup save and restore round trip on the emulator worked: the `PBKENC2` header holds 600,000, the shape check passed on a database Room made on the device, and the app restarted on it.
+
+**Open from this pass:**
+- **P1, product:** statements are checked on the phone for Canara only (`Statements.onPhoneBanks`). The first screen's promise needs HDFC, ICICI, SBI, Axis and Kotak.
+- **P2:**
+  - Fund redemptions count as money in.
+  - Unlocked backup files restore without a warning when a password is set, and restored files are not checked for extra triggers or views.
+  - A sync start day after the newest statement drops payments between them from the balance.
+  - `ScreenEqualityTest` misses roll-ups, exclusions, tags, Cards, old prices and day ranges.
+  - A gateway card credit more than 5 days late is still counted separately (by rule F4).
+- **Launch:**
+  - No in-app privacy-policy link or feedback channel.
+  - Gmail verification not started.
+  - The privacy-incident commits still need squashing before any push.
+- **Not exercised at runtime:** app lock (no screen lock on the emulator), the Ask alias chip tap, and `Secrets.all()` (Keystore not in Robolectric).
+
 ## Skills and agents used
 
 - Skills invoked: superpowers (using-superpowers, test-driven-development in agent briefs), gstack `qa` (loaded; pass not yet run).
+- 4–5 Dec: superpowers (using-superpowers, test-driven-development, verification-before-completion), gstack `qa` (loaded; emulator walkthroughs done by the lead). Agents: market and policy research, financial correctness audit, security and privacy audit, card fixes (worktree), Ask fixes (worktree); the lead reviewed both diffs before merging.
 - Agents (Opus unless noted): competitor research, Play policy research, financial audit, security audit, design audit on emulator, financial fixes round 1, security fixes (worktree), design batch 1 (worktree), independent review of the financial fixes, financial fixes round 2, design batch 2 (worktree), refunds/fund buys/widget lock, QA pass on the emulator. The lead reviewed the security branch, both merges and round 2's ledger changes.
 
 ## Verification log
@@ -240,3 +302,6 @@ Covered every tab and page, number consistency between Home and each detail page
 | 1 Dec | After the pass-sheet fixes found on real statements | 534 tests, 2 skipped, 0 failures; builds succeed; on the second phone 19 of 19 statements add up |
 | 1 Dec | After the not-counted rule | 546 tests, 2 skipped, 0 failures; builds succeed; on the second phone 19 of 19 statements add up, 5 alerts not counted, none of them with a statement row |
 | 2 Dec | All of 2 December's work merged | 809 tests, 2 skipped, 0 failures (lead's run); debug and shrunk builds succeed; emulator only, sample data |
+| 4 Dec | Start of the readiness pass, untouched code | Tests pass; `lintDebug` failed: 5 errors, 106 warnings |
+| 5 Dec | Lead's fixes, before the helpers' merge (`e64479a`) | 981 tests, 2 skipped, 0 failures (`--rerun`) |
+| 5 Dec | Both helpers merged, sensitive copy in Ask | 1,001 tests, 2 skipped, 0 failures (`--rerun`); `lintDebug` 0 errors, 106 warnings; debug (67 MB), `perf` (16.9 MB) and unsigned release (15.6 MB) build. Emulator, sample data: Home net worth = bank + invested − cards; Cards ₹23,641 = Home's On cards = Ask's ₹23,640.75; Investments ₹26,191 = its two funds; clipboard preview hides an Ask copy; Backup page refuses in sample mode. Real mode (empty test ledger): new password dialog refuses a mismatch; a locked backup saved (`PBKENC2`, 600,000 in the header) and restored, and the app restarted on it. No crash in the log |
