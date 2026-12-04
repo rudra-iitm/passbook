@@ -138,7 +138,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Logo(Brands.bank(a.name), a.name, size = 44.dp)
                 Gap(PbSpace.s3)
-                T((if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + (held?.at ?: a.balanceAsOf ?: series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
+                T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + (held?.at ?: a.balanceAsOf ?: series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
                 val figure = held?.value ?: a.balanceMinor?.let { if (card) abs(it) else it } ?: series.lastOrNull()?.value
                 if (figure != null) Amount(figure, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showSign = a.balanceMinor == null, showPaise = false)
                 else T("—", PbType.amountDisplay, c.inkFaint)

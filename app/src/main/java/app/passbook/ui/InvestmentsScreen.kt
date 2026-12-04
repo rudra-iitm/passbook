@@ -48,6 +48,23 @@ import java.util.Locale
 // Scope, stated on the screen too: only fund units bought in emails that were read. Prices are AMFI NAVs in rupees.
 
 /**
+ * The figures the Investments page and Home's investments tile draw from fund purchases read by email: each fund row's value as the
+ * row shows it (null where it shows none), and the headline above the rows. One rule decides both ([Valuation.Holding.counted]), the
+ * rule net worth's Invested is made by ([InvestedValue.of]): a fund at an older price is in the rows, the headline and net worth, at
+ * that price, with its date said ([olderNote]).
+ */
+internal object PortfolioFigures {
+    fun rows(p: Valuation.Portfolio): List<Long?> = p.holdings.map { h -> h.valueMinor?.takeIf { h.counted } }
+    /** The sum of the fund rows as they are shown, so the figure and its rows add up to the rupee; null when no fund can be valued. */
+    fun headlineMinor(p: Valuation.Portfolio): Long? = p.valueMinor?.let { Rounded.total(rows(p).filterNotNull()) }
+    /** Said with the figure whenever it includes a price older than today's: how many funds, and the oldest price's date. */
+    fun olderNote(p: Valuation.Portfolio, today: LocalDate): String? {
+        val n = p.older.size; val asOf = p.olderAsOf ?: return null
+        return if (n == 1) "1 fund at its price as of ${day(asOf, today)}" else "$n funds at older prices, the oldest as of ${day(asOf, today)}"
+    }
+}
+
+/**
  * @param onRefreshPrices start a forced price check (the caller launches `Prices.refresh(priceDao, force = true)`).
  *   Progress and the result are read here from [Prices.state] and from the stored prices.
  */
@@ -153,7 +170,8 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
             "What the units bought in the Groww emails read so far are worth at the latest prices.",
             "Only units bought in the Groww emails read so far. Units bought earlier or elsewhere are not here, and units sold are not subtracted.",
             "Prices are AMFI daily NAVs in rupees" + (p.navTo?.let { ", dated ${dayRange(p.navFrom ?: it, it, today)}" } ?: "") + (p.lastAttemptAt?.let { ". Last checked ${Dates.shortDateTime(it)}" } ?: "") + ".",
-            if (p.excluded > 0) "${p.excluded} of $funds fund${plural(funds)} ${if (p.excluded == 1) "has" else "have"} no current price and ${if (p.excluded == 1) "is" else "are"} left out of the value; ${Money.plain(p.investedExcludedMinor, paise = true)} was invested there." else null,
+            if (p.older.isNotEmpty()) "${p.older.size} of $funds fund${plural(funds)} ${if (p.older.size == 1) "is" else "are"} valued at the last price AMFI gave, older than ${Valuation.STALE_AFTER_DAYS} days: counted all the same, here and in net worth, and dated on ${if (p.older.size == 1) "its row" else "their rows"}." else null,
+            if (p.excluded > 0) "${p.excluded} of $funds fund${plural(funds)} ${if (p.excluded == 1) "has" else "have"} no price and ${if (p.excluded == 1) "is" else "are"} left out of the value; ${Money.plain(p.investedExcludedMinor, paise = true)} was invested there." else null,
         ))
     }, below = {
         val g = p.gainMinor
@@ -162,9 +180,11 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
             DeltaPill(if (g > 0) "▲ +${Money.plain(g)}$pct" else if (g < 0) "▼ −${Money.plain(-g)}$pct" else "No gain or loss", if (g != 0L) "on what went in" else null, up = if (g > 0) true else if (g < 0) false else null,
                 modifier = Modifier.padding(top = PbSpace.s3).semantics { contentDescription = (if (g > 0) "Gain of " else if (g < 0) "Loss of " else "No gain or loss, ") + Money.spoken(kotlin.math.abs(g)) })
         } else T(if (!loaded) " " else "No current price yet", PbType.bodyStrong, c.inkMuted, Modifier.padding(top = PbSpace.s3), maxLines = 1)
+        // A figure that includes an older price says so, with the date, so a value that has not moved is never read as today's.
+        PortfolioFigures.olderNote(p, today)?.let { T("Includes $it", PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2), maxLines = 2) }
     }) {
-        // The sum of the fund rows below as they are shown, so the figure and its rows add up to the rupee.
-        if (p.valueMinor != null) Amount(Rounded.total(p.holdings.filter { it.counted }.mapNotNull { it.valueMinor }), PbType.amountDisplay, showPaise = false)
+        val shown = PortfolioFigures.headlineMinor(p)
+        if (shown != null) Amount(shown, PbType.amountDisplay, showPaise = false)
         else T("—", PbType.amountDisplay, c.inkFaint, Modifier.semantics { contentDescription = "No value yet" })
     }
     Card {
@@ -214,16 +234,16 @@ private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
 @Composable
 private fun FundRow(h: Valuation.Holding, today: LocalDate) {
     val c = LocalPb.current
-    val priced = h.valueMinor != null && h.state != Valuation.State.NO_PRICE
     val units = h.units?.stripTrailingZeros()?.toPlainString()?.let { "$it units" } ?: "Units not read"
     val sub = when (h.state) {
         Valuation.State.PRICED -> "$units · NAV ₹${h.nav?.toPlainString()} · ${h.navDate?.let { day(it, today) }}"
-        Valuation.State.STALE -> "$units · NAV is ${h.navAgeDays} days old"
+        // Counted at this price like any other ([PortfolioFigures]); its date is said, in the caution colour, so it is not read as today's.
+        Valuation.State.STALE -> "$units · NAV ₹${h.nav?.toPlainString()} as of ${h.navDate?.let { day(it, today) }}, ${h.navAgeDays} days old"
         Valuation.State.NO_PRICE -> "$units · ${h.reason ?: "no price yet"}"
     }
     ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(Brands.fund(h.scheme), h.scheme) }, trailing = {
         Column(horizontalAlignment = Alignment.End) {
-            if (priced) {
+            if (h.counted && h.valueMinor != null) {
                 Amount(h.valueMinor, PbType.rowAmount, showPaise = false)
                 val pct = h.gainPct
                 if (pct != null && h.gainMinor != null) T((if (h.gainMinor > 0) "+" else if (h.gainMinor < 0) "−" else "") + pct.abs().toPlainString() + "%", PbType.caption, if (h.gainMinor > 0) c.gain else if (h.gainMinor < 0) c.loss else c.inkMuted, maxLines = 1)

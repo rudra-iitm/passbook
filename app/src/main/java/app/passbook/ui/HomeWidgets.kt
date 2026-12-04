@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import app.passbook.bills.BillStatus
 import app.passbook.bills.BillsUi
 import app.passbook.data.Account
-import kotlin.math.abs
 
 /** Every Home widget opens with the same line: what it is, and a chevron saying it leads somewhere. */
 @Composable
@@ -55,18 +54,27 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
     }
 }
 
+/**
+ * The figure at the head of Home's cards widget: what is owed on [cards], or null when no card's balance is known. Each card owes by
+ * the one rule ([CardBalance.owedMinor]), so a card in credit never cancels another's debt, and the figure is net worth's "On cards".
+ */
+internal fun cardsOwedMinor(cards: List<Account>): Long? = NetWorth.owedParts(cards).takeIf { it.isNotEmpty() }?.let(Rounded::total)
+
 /** Credit cards together: one row each with what is owed. Opens the Cards page. */
 @Composable
 fun CardsWidget(cards: List<Account>, onClick: () -> Unit) {
     val c = LocalPb.current
     Card(padded = false, onClick = onClick) {
-        WidgetHeader("Cards", cards.mapNotNull { it.balanceMinor }.takeIf { it.isNotEmpty() }?.let { abs(it.sum()) }, " owed")
+        WidgetHeader("Cards", cardsOwedMinor(cards), " owed")
         cards.forEachIndexed { i, a ->
             if (i > 0) Rule()
             ValueRow(bankOf(a), ("Card " + Masked.digits(a.masked)).trim(), leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
                 Column(horizontalAlignment = Alignment.End) {
-                    if (a.balanceMinor != null) Amount(abs(a.balanceMinor), PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
-                    T(a.balanceAsOf?.let { Dates.dayMonth(it) } ?: "needs a statement", PbType.caption, c.inkMuted, maxLines = 1)
+                    // A card in credit owes nothing: what it holds for the owner is shown, and said to be that.
+                    val held = a.balanceMinor?.let(CardBalance::heldMinor)?.takeIf { it > 0 }
+                    if (held != null) Amount(held, PbType.rowAmount, showPaise = false, tint = c.gain)
+                    else if (a.balanceMinor != null) Amount(CardBalance.owedMinor(a.balanceMinor), PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
+                    T((if (held != null) "in credit · " else "") + (a.balanceAsOf?.let { Dates.dayMonth(it) } ?: "needs a statement"), PbType.caption, c.inkMuted, maxLines = 1)
                 }
             })
         }

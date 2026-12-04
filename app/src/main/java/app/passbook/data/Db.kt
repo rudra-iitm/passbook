@@ -94,6 +94,8 @@ data class EmailReading(
 data class ReaderCount(val readBy: String, val kind: String, val n: Int)
 
 data class EmailTxnId(val txnId: Long, val origin: String, val receivedAt: Long)
+/** A card bill paid from a bank account ([txnId]) and the card it paid, as "name|masked" ([app.passbook.gmail.Ingest.PAID_INTO]). */
+data class PaidInto(val txnId: Long, val card: String)
 
 @Entity
 data class RawRecord(
@@ -312,7 +314,10 @@ interface PassbookDao {
     @Query("SELECT note FROM Txn WHERE id = :id") fun txnNote(id: Long): Flow<String?>
     @Query("$TXN_ROW WHERE t.accountId = :accountId AND t.excluded = 0 ORDER BY t.postedAt DESC") fun accountTxns(accountId: Long): Flow<List<TxnRow>>
     @Query("SELECT * FROM Account WHERE id = :id") fun account(id: Long): Flow<Account?>
-    @Query("SELECT * FROM RawRecord WHERE txnId = :id ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
+    /** Where a transaction was read: its emails and statement rows. Which card a bill paid is not one of them, and is left out. */
+    @Query("SELECT * FROM RawRecord WHERE txnId = :id AND kind != '${app.passbook.gmail.Ingest.PAID_INTO}' ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
+    /** Card bills paid from a bank account, each with the card the ledger gave it to ([app.passbook.gmail.Ingest.PAID_INTO]). */
+    @Query("SELECT txnId, origin AS card FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_INTO}'") fun paidInto(): Flow<List<PaidInto>>
 
     /** The same rule as `TxnRow.needsAttention`: no category, kept for the owner to check, or no payee on anything but an own transfer. Home's count and the filtered list must agree. */
     @Query("SELECT COUNT(*) FROM Txn WHERE excluded = 0 AND (categoryId IS NULL OR categorySource = 'check' OR (payee IS NULL AND COALESCE(categorySource, '') NOT IN ('transfer', 'you', 'routine') AND categoryId != ${Seed.OWN_TRANSFER}))") fun attentionCount(): Flow<Int>

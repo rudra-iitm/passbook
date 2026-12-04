@@ -141,7 +141,7 @@ internal fun askHoldings(held: List<app.passbook.statements.Holding>, heldDoc: a
         return held.map { HoldingLine(app.passbook.statements.HoldingNames.of(it, names), HoldingValue(it, asOn, entered[it.isin]).valueMinor, null) } +
             (if (since.buys.isNotEmpty()) listOf(HoldingLine(app.passbook.ask.Present.SINCE, since.valueMinor, since.paidMinor)) else emptyList())
     }
-    return app.passbook.prices.Valuation.portfolio(buys, prices, today).holdings.map { HoldingLine(it.scheme, it.valueMinor, it.investedMinor) }
+    return app.passbook.prices.Valuation.portfolio(buys, prices, today).holdings.map { h -> HoldingLine(h.scheme, h.valueMinor?.takeIf { h.counted }, h.investedMinor) }
 }
 
 /** Each read statement of each account, as the days it covers: what an answer's statement chips are made from. */

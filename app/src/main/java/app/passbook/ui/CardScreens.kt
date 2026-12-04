@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
 import app.passbook.data.Account
+import app.passbook.data.PaidInto
 import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
 import app.passbook.statements.CardFacts
@@ -47,7 +48,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 private val dm = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
@@ -64,7 +64,10 @@ class CardView(
 ) {
     val latest: CardFacts? = statements.firstOrNull()?.second
     val name: String = latest?.product ?: (bankOf(account) + " card")
-    val owedMinor: Long? = account.balanceMinor?.let(::abs)
+    /** What is owed on the card ([CardBalance.owedMinor]): nothing when it is in credit. Null when its balance is not known. */
+    val owedMinor: Long? = account.balanceMinor?.let(CardBalance::owedMinor)
+    /** What the card holds for the owner when it is in credit, shown in place of an amount outstanding; null otherwise. */
+    val heldMinor: Long? = account.balanceMinor?.let(CardBalance::heldMinor)?.takeIf { it > 0 }
     private fun after(day: LocalDate?) = if (day == null) emptyList() else rows.filter { it.postedAt >= day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }
     /** Spending since the last statement closed, less refunds: on the card but not yet on a statement. */
     val unbilledMinor: Long = after(latest?.to).filter { !(it.amountMinor > 0 && it.isOwnTransfer) && it.categoryName != "Card payment" }.sumOf { -it.amountMinor }.coerceAtLeast(0)
@@ -90,6 +93,14 @@ class CardView(
     }
     /** Share of the credit limit in use, 0..1, when the statement prints a limit. */
     val utilisation: Float? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> ((owedMinor ?: 0L).toFloat() / limit).coerceAtLeast(0f) }   // can pass 1: over the limit is said as it is
+
+    companion object {
+        /**
+         * The Cards page's "Total outstanding": what each card below owes, as it is shown. A card in credit adds nothing, so this is
+         * the figure net worth takes off ([NetWorth.owedShownMinor]) and Home's cards widget shows ([cardsOwedMinor]).
+         */
+        fun outstandingMinor(cards: List<CardView>): Long = Rounded.total(cards.mapNotNull { it.owedMinor })
+    }
 }
 
 @Composable
@@ -97,19 +108,25 @@ fun rememberCards(dao: PassbookDao): List<CardView> {
     val host = LocalContext.current.applicationContext as PassbookApp
     val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
     val all by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    val paid by androidx.compose.runtime.remember(dao) { dao.paidInto() }.collectAsStateWithLifecycle(emptyList())
     val docs by remember(host) { host.statements.dao().docs() }.collectAsStateWithLifecycle(emptyList())
-    return remember(accounts, all, docs) {
-        val cards = accounts.filter { it.kind == "card" }
-        val cardDocs = docs.filter { it.accountKind == "card" && it.status == StatementDoc.READ }
-        val zone = MoneyTime.zone
-        cards.map { a ->
-            val mine = cardDocs.filter { d -> d.last4?.let { a.masked.endsWith(it) || it.endsWith(a.masked) } ?: (cards.size == 1) }
-                .map { it to CardFacts.of(it) }.sortedByDescending { it.second.to ?: LocalDate.MIN }
-            // Same rule as the ledger: a bank-side "Card payment" belongs to this card when it is the bank's only card (or the only card at all).
-            val fromBank = all.filter { r -> r.amountMinor < 0 && r.categoryName == "Card payment" && !r.isOwnTransfer &&
-                (r.accountName == a.name.removeSuffix(" Card") && cards.count { it.name == a.name } == 1 || cards.size == 1) }
-            CardView(a, all.filter { it.accountName == a.name && it.masked == a.masked }, mine, LocalDate.now(zone), zone, fromBank)
-        }
+    return remember(accounts, all, paid, docs) { cardViews(accounts, all, docs, paid, LocalDate.now(MoneyTime.zone), MoneyTime.zone) }
+}
+
+/** Every card as the Cards page shows it, from the ledger as it was built. Pure, so what the page says is tested on its own. */
+internal fun cardViews(accounts: List<Account>, all: List<TxnRow>, docs: List<StatementDoc>, paidInto: List<PaidInto>, today: LocalDate, zone: ZoneId,
+    facts: (StatementDoc) -> CardFacts = CardFacts::of): List<CardView> {
+    val cards = accounts.filter { it.kind == "card" }
+    val cardDocs = docs.filter { it.accountKind == "card" && it.status == StatementDoc.READ }
+    val paid = paidInto.groupBy({ it.card }, { it.txnId })
+    return cards.map { a ->
+        val mine = cardDocs.filter { d -> d.last4?.let { a.masked.endsWith(it) || it.endsWith(a.masked) } ?: (cards.size == 1) }
+            .map { it to facts(it) }.sortedByDescending { it.second.to ?: LocalDate.MIN }
+        // The card bills paid from a bank account that the ledger gave this card when it was built, the same ones its balance took
+        // off: never guessed again here, so a bill paid from one bank's account into another bank's card is not given to the wrong card.
+        val ids = paid["${a.name}|${a.masked}"].orEmpty().toSet()
+        val fromBank = all.filter { it.id in ids && it.amountMinor < 0 }
+        CardView(a, all.filter { it.accountName == a.name && it.masked == a.masked }, mine, today, zone, fromBank)
     }
 }
 
@@ -120,7 +137,7 @@ private fun CardsSummary(cards: List<CardView>) {
     // What is due and what is unbilled are known only from a statement: until one is read they are unknown, not zero.
     val read = cards.any { it.latest?.to != null }
     val pages = listOf<Pair<String, Long?>>(
-        "Total outstanding" to Rounded.total(cards.map { it.owedMinor ?: 0L }),   // the cards below as they are shown
+        "Total outstanding" to CardView.outstandingMinor(cards),
         "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor }.takeIf { read },
         "Unbilled" to cards.sumOf { it.unbilledMinor }.takeIf { read },
     )
@@ -158,7 +175,9 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
             val v = cards[i]
             Card(padded = false, onClick = { openCard(v.account.id) }) {
                 ValueRow(v.name, Masked.digits(v.account.masked), leading = { Logo(Brands.bank(v.account.name), v.account.name) }, trailing = {
-                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
+                    // A card in credit owes nothing: what it holds for the owner is shown instead, and said to be that.
+                    if (v.heldMinor != null) Amount(v.heldMinor, PbType.rowAmount, showPaise = false, tint = c.gain, suffix = " in credit")
+                    else if (v.owedMinor != null) Amount(v.owedMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
                     LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                 })
                 Row(Modifier.fillMaxWidth().background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
@@ -216,8 +235,9 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                 }
                 T(Masked.digits(v.account.masked), PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
                 Column(Modifier.align(Alignment.BottomStart)) {
-                    T("Outstanding" + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
-                    if (v.owedMinor != null) Amount(v.owedMinor, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
+                    T((if (v.heldMinor != null) "Held for you" else "Outstanding") + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
+                    val shown = v.heldMinor ?: v.owedMinor
+                    if (shown != null) Amount(shown, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
                 }
             }
         }

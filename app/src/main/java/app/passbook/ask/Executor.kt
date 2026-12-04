@@ -511,7 +511,7 @@ object Executor {
                 val cards = accounts.filter { it.kind == "card" }
                 val owed = NetWorth.owedMinor(accounts)
                 Outcome.Answered(Answer(c.q, Figure.Money(owed), if (owed == 0L) "Nothing is owed on your cards, as far as they say." else "You owe ${rs(owed)} on your cards.",
-                    "Owed on cards, as the cards last said", items = cards.map { a -> Item(Resolver.label(a), a.balanceMinor?.let { maxOf(0L, -it) }, if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(a.balanceMinor)} held for you" else "owed") }))
+                    "Owed on cards, as the cards last said", items = cards.map { a -> Item(Resolver.label(a), a.balanceMinor?.let(app.passbook.ui.CardBalance::owedMinor), if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(app.passbook.ui.CardBalance.heldMinor(a.balanceMinor))} held for you" else "owed") }))
             }
             BalanceOf.Account -> {
                 val list = c.r.accounts ?: return Outcome.CantAnswer("Which account? Name it, or its last digits.", Suggest.near(c.q))

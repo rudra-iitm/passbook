@@ -90,4 +90,15 @@ class ReconcileTest {
         assertFalse(Readers.saysDirection("Your Credit Card XX1234 has been used for a transaction of INR 13,017.00", outgoing = false))
         assertFalse(Readers.saysDirection("Amount: Rs.23.43. Sent to: Bank account", outgoing = false))
     }
+
+    @Test fun aCardBillGoesToTheCardItsPayeeNamesBeforeTheBanksOwnCard() {
+        val cards = mapOf(2L to "HDFC Bank Card", 3L to "ICICI Bank Card")
+        assertEquals(3L, Reconcile.cardPaid("HDFC Bank", "ICICI Bank Credit Card", cards))
+        assertEquals(3L, Reconcile.cardPaid("HDFC Bank", "ICICI CC PAYMENT", cards))
+        assertEquals(2L, Reconcile.cardPaid("HDFC Bank", "CRED Club", cards))              // names no bank: the paying bank's own card
+        assertEquals(null, Reconcile.cardPaid("Axis Bank", "BillDesk", cards))             // nothing says which card
+        // The payee names a bank with two cards: which one is not known, and it is not given to the paying bank's card either.
+        assertEquals(null, Reconcile.cardPaid("HDFC Bank", "ICICI Bank Credit Card", cards + (4L to "ICICI Bank Card")))
+        assertEquals(2L, Reconcile.cardPaid("Axis Bank", "Credit Card Payment", mapOf(2L to "HDFC Bank Card")))   // the only card there is
+    }
 }

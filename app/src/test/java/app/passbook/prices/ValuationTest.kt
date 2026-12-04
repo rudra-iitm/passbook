@@ -44,7 +44,7 @@ class ValuationTest {
         assertEquals(-5_000L, p.gainMinor); assertEquals(BigDecimal("-5.00"), p.gainPct)
     }
 
-    @Test fun staleAndUnmatchedFundsAreLeftOutOfTotalsAndCounted() {
+    @Test fun staleFundsAreCountedAtTheirOldPriceAndUnpricedOnesLeftOut() {
         val buys = listOf(buy("a", "Fresh Direct Growth", 1000, "10"), buy("b", "Old Direct Growth", 500, "10"), buy("c", "Unknown Direct Growth", 300, "10"), buy("d", "Never Direct Growth", 200, "1"))
         val prices = listOf(
             price("Fresh Direct Growth", "120", "2026-11-10"),      // 4 days old: still current
@@ -52,12 +52,14 @@ class ValuationTest {
             price("Unknown Direct Growth", null, null, FundPrice.UNMATCHED),
         )
         val p = Valuation.portfolio(buys, prices, today)
-        assertEquals(120_000L, p.valueMinor); assertEquals(100_000L, p.investedCountedMinor); assertEquals(20_000L, p.gainMinor)
-        assertEquals(1, p.counted); assertEquals(3, p.excluded); assertEquals(100_000L, p.investedExcludedMinor)
+        // The old price is counted, at that price, and said to be (F13): leaving it out would understate what is held.
+        assertEquals(180_000L, p.valueMinor); assertEquals(150_000L, p.investedCountedMinor); assertEquals(30_000L, p.gainMinor)
+        assertEquals(2, p.counted); assertEquals(2, p.excluded); assertEquals(50_000L, p.investedExcludedMinor)
+        assertEquals(listOf("Old Direct Growth"), p.older.map { it.scheme }); assertEquals(LocalDate.of(2026, 11, 9), p.olderAsOf)
         val by = p.holdings.associateBy { it.scheme }
         assertEquals(Valuation.State.STALE, by.getValue("Old Direct Growth").state)
         assertEquals(5L, by.getValue("Old Direct Growth").navAgeDays)
-        assertEquals(60_000L, by.getValue("Old Direct Growth").valueMinor)   // shown on its card, not in the total
+        assertEquals(60_000L, by.getValue("Old Direct Growth").valueMinor)
         assertEquals(Valuation.State.NO_PRICE, by.getValue("Unknown Direct Growth").state)
         assertEquals("No price source matched this fund name in the AMFI list", by.getValue("Unknown Direct Growth").reason)
         assertEquals("Prices have not been checked yet", by.getValue("Never Direct Growth").reason)

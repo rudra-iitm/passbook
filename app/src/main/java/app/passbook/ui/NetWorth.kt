@@ -84,9 +84,10 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
         const val UNKNOWN_WHY = "Your bank's alerts did not state a balance. Enter it once, or add a statement."
         /** What cards say is owed. A card's balance is kept negative while money is owed on it. */
         fun owedMinor(accounts: List<Account>): Long = owedParts(accounts).sum()
-        private fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map { maxOf(0L, -it) }
+        /** What each card whose balance is known owes ([CardBalance.owedMinor]): the rows every "owed on cards" figure adds up. */
+        fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map(CardBalance::owedMinor)
         /** A card in credit is not debt: what it holds for you is counted with what you have. */
-        fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf { maxOf(0L, it) }
+        fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf(CardBalance::heldMinor)
 
         fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>): NetWorth {
             val banks = accounts.filter { it.kind == "bank" }
@@ -99,15 +100,30 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
 }
 
 /**
+ * What a card's balance means for its owner: one rule for the Cards page, Home, net worth and Ask, so no two of them can say a
+ * different amount is owed. The ledger keeps a card's balance negative while money is owed on it. A positive balance (after a
+ * refund or a payment of more than was due) is money the card holds for the owner: it is never shown or added up as an amount
+ * outstanding, and it is counted with what the owner has.
+ */
+object CardBalance {
+    /** What is owed on a card whose balance is [balanceMinor]: nothing when the card is in credit. */
+    fun owedMinor(balanceMinor: Long): Long = maxOf(0L, -balanceMinor)
+    /** What a card in credit holds for the owner: nothing while money is owed on it. */
+    fun heldMinor(balanceMinor: Long): Long = maxOf(0L, balanceMinor)
+}
+
+/**
  * What investments are worth, and how many of them are not at today's price: [olderPrice] are in the figure at a price older than today's; [notValued] are not in it.
  * [parts] are the figures the Investments page lists, which add up to [valueMinor].
  */
 class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: Int, val parts: List<Long> = listOf(valueMinor)) {
     companion object {
-        /** Purchases read from email. A fund whose price is old is valued at that last price and counted as such, never left out unsaid. */
-        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = InvestedValue(p.holdings.sumOf { it.valueMinor ?: 0L },
-            p.holdings.count { it.valueMinor != null && it.state != app.passbook.prices.Valuation.State.PRICED }, p.holdings.count { it.valueMinor == null },
-            p.holdings.mapNotNull { it.valueMinor })
+        /**
+         * Purchases read from email, counted as the Investments page counts them ([app.passbook.prices.Valuation.Holding.counted]): a
+         * fund whose price is old is valued at that last price and said to be, never left out unsaid.
+         */
+        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = p.holdings.filter { it.counted }.let { counted ->
+            InvestedValue(counted.sumOf { it.valueMinor!! }, p.older.size, p.holdings.size - counted.size, counted.map { it.valueMinor!! }) }
     }
 }
 

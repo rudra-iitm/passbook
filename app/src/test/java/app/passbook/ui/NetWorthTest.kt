@@ -5,6 +5,7 @@ import app.passbook.data.FundBuy
 import app.passbook.prices.FundPrice
 import app.passbook.prices.Valuation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 
@@ -34,6 +35,19 @@ class NetWorthTest {
         assertEquals(1, v.olderPrice); assertEquals(1, v.notValued)
     }
 
+    @Test fun theInvestmentsHeadlineIsItsRowsAddedUpAndNetWorthsInvested() {
+        // Zenith at yesterday's price, Orbit at a price six weeks old, Nova with no price at all.
+        val buys = listOf(buy("a", "Zenith Flexi Cap Fund Direct Growth", 1_000, "10"), buy("b", "Orbit Small Cap Fund Direct Growth", 2_000, "20"), buy("c", "Nova Index Fund Direct Growth", 500, "5"))
+        val prices = listOf(price("Zenith Flexi Cap Fund Direct Growth", "110", "2026-11-13"), price("Orbit Small Cap Fund Direct Growth", "105", "2026-10-01"))
+        val p = Valuation.portfolio(buys, prices, today)
+        val headline = PortfolioFigures.headlineMinor(p)                 // the Investments page and Home's investments tile
+        assertEquals("the rows under it", Rounded.total(PortfolioFigures.rows(p).filterNotNull()), headline)
+        assertEquals("net worth's Invested", InvestedValue.of(p).valueMinor, headline)
+        assertEquals(110_000L + 210_000L, headline)                         // the old price counted, not dropped
+        assertEquals("1 fund at its price as of 1 Oct", PortfolioFigures.olderNote(p, today))   // and said, with its date
+        assertEquals(1, InvestedValue.of(p).olderPrice); assertEquals(1, InvestedValue.of(p).notValued)
+    }
+
     @Test fun withNoBalanceKnownNothingIsShownAsNothing() {
         // One bank account whose alerts never stated a balance, and nothing invested.
         val n = NetWorth.of(listOf(account(1, "bank", null)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
@@ -48,6 +62,25 @@ class NetWorthTest {
         val n = NetWorth.of(listOf(account(1, "bank", null), account(2, "bank", 5_000)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
         assertEquals(false, n.balanceUnknown)
         assertEquals(500_000L, n.tiles().first().second)
+    }
+
+    @Test fun theCardsPageHomeAndNetWorthSayTheSameIsOwed() {
+        // Card A owes ₹10,000; card B is ₹2,000 in credit after a refund, with a ₹1,00,000 limit printed on its statement.
+        // Only A's ₹10,000 is owed, and the Cards page, Home's cards widget and net worth must all say so.
+        val a = account(2, "card", -10_000); val b = account(3, "card", 2_000)
+        val accounts = listOf(account(1, "bank", 50_000), a, b)
+        val zone = java.time.ZoneId.of("Asia/Kolkata"); val day = LocalDate.of(2026, 3, 20)
+        val doc = app.passbook.statements.StatementDoc("d1", "e1", "cards@axisbank.com", "Statement", "", 0L, null, app.passbook.statements.StatementDoc.READ)
+        val facts = app.passbook.statements.CardFacts(null, 0L, 0L, LocalDate.of(2026, 2, 2), LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 21), LocalDate.of(2026, 3, 1), 10_000_000L, null)
+        val views = listOf(CardView(a, emptyList(), emptyList(), day, zone), CardView(b, emptyList(), listOf(doc to facts), day, zone))
+        val n = NetWorth.of(accounts, InvestedValue(0, 0, 0), "purchases read from email", emptyList())
+        assertEquals(1_000_000L, n.owedShownMinor)
+        assertEquals("Cards page, Total outstanding", n.owedShownMinor, CardView.outstandingMinor(views))
+        assertEquals("Home, cards widget", n.owedShownMinor, cardsOwedMinor(listOf(a, b)))
+        // Card B owes nothing and uses none of its limit; what it holds for the owner is shown in its place. Card A holds nothing.
+        assertEquals(0L, views[1].owedMinor); assertEquals(0f, views[1].utilisation); assertEquals(200_000L, views[1].heldMinor)
+        assertEquals(1_000_000L, views[0].owedMinor); assertNull(views[0].heldMinor)
+        assertEquals(200_000L, n.cardCreditMinor)
     }
 
     @Test fun aCardWhoseDebtIsUnknownShowsNoFigure() {

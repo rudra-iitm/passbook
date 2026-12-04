@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 5   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted
+    const val RULES = 7   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -31,6 +31,8 @@ object Ingest {
     private val dayMonth = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
     /** How many days after an alert a statement can post its payment. */
     private const val POSTING_DAYS = 3L
+    /** How many days after a card bill left the bank the card's own credit for it can arrive, when the bill went through a gateway. */
+    private const val LATE_CARD_CREDIT_DAYS = 5L
     private val debitCard = Regex("debit\\s+card", RegexOption.IGNORE_CASE)
 
     /** [matched]: statement rows that confirmed an alert, per statement. [added]: rows no alert had announced. */
@@ -78,6 +80,13 @@ object Ingest {
 
     /** The category source of a transaction kept as filed but waiting in the review queue for the owner to confirm it. */
     const val CHECK = "check"
+
+    /**
+     * The kind of [RawRecord] that says which card a card bill paid from a bank account went into; its origin is the card's
+     * "name|masked". The Cards page reads it ([PassbookDao.paidInto]) rather than guess again. It is not a source of the payment,
+     * so the payment's own page does not list it ([PassbookDao.records]).
+     */
+    const val PAID_INTO = "card"
 
     private val umrn = Regex("(?i)\\bUMRN\\b")
     /** The reference is a standing mandate's (its UMRN), the same on every debit it takes, not one payment's own. */
@@ -300,6 +309,23 @@ object Ingest {
             }
         }
 
+        // A card bill paid through a gateway can reach the card days after it left the bank: the bank's debit to BillDesk at 22:00
+        // on the 10th, the card's own credit at 11:00 on the 13th, too late for the day and a half above. A debit already known to be
+        // a card bill (it paid a statement's total exactly, or its payee is a credit card the reader also called a card payment) is
+        // that credit's other side when the card it paid shows exactly the same amount arriving within five days after it. Only such
+        // a debit: an equal debit and credit days apart prove nothing about anything else, and the day and a half stays the rule for
+        // every other pair. Then the bill is counted once, as the card's credit, and the bank's debit pays nothing on top of it.
+        val cardIds = accounts.values.filter { it.kind == "card" }.associate { it.id to it.name }
+        for (out in pending.filter { p -> p.reading.amountMinor < 0 && !p.absent && p.source != "transfer" && p.categoryId != INVESTMENT && accounts.getValue(p.accountId).kind == "bank" &&
+                (p in billPaidFor || p.voted == "Card payment" && Reconcile.isCardBill(p.reading.payee)) }.sortedBy { it.postedAt }) {
+            val card = billPaidFor[out] ?: Reconcile.cardPaid(accounts.getValue(out.accountId).name, out.reading.payee, cardIds) ?: continue
+            val match = incoming.filter { it.accountId == card && it.source != "transfer" && it.reading.amountMinor == -out.reading.amountMinor &&
+                it.postedAt >= out.postedAt && it.postedAt - out.postedAt <= LATE_CARD_CREDIT_DAYS * 86_400_000L && !shop(it.reading.payee) && !Reconcile.isSomeoneElse(it.reading.payee, owners) }
+                .minByOrNull { it.postedAt } ?: continue
+            out.categoryId = CARD_PAYMENT; match.categoryId = CARD_PAYMENT; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
+            billPaidFor.remove(out)
+        }
+
         // Categories, decided per payee from everything known about it (see [Categoriser]). What the money itself settled above
         // (own transfers, card payments, fund purchases) is left alone.
         val settledBy = setOf("transfer", "match", "rule")
@@ -399,6 +425,18 @@ object Ingest {
             if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) { accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email"); alertAt[id] = e.receivedAt; alertDay[id] = r.day }
         }
 
+        // A card bill paid from a bank account is often announced only by the bank. Such a payment, not paired with a credit on the
+        // card, still pays a card: the one whose statement total it paid, else the one its payee or its bank points to
+        // ([Reconcile.cardPaid]). Decided once, here: the card's balance below takes it off, and the Cards page reads the same answer
+        // from the ledger ([PAID_INTO]), so the two can never give one payment to different cards. A payment the statements prove
+        // never happened pays nothing.
+        val paidInto = LinkedHashMap<Pending, Long>()
+        for (p in pending) {
+            val from = accounts.getValue(p.accountId)
+            if (from.kind != "bank" || p.categoryId != CARD_PAYMENT || p.source == "transfer" || p.reading.amountMinor >= 0 || p.absent) continue
+            (billPaidFor[p] ?: Reconcile.cardPaid(from.name, p.reading.payee, cardIds))?.let { paidInto[p] = it }
+        }
+
         // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
         // up confirms it (reconciledTo). One with no totals to check, or whose totals do not add up, still gives its closing balance,
         // which may be the only one known, and says which it is.
@@ -407,18 +445,8 @@ object Ingest {
             val a = accounts.getValue(accountId)
             val end = s.to!!.plusDays(1).atStartOfDay(IST).toInstant().toEpochMilli() - 1
             val since = pending.filter { it.accountId == accountId && !it.absent && it.reading.day > s.to }
-            // A card bill paid from a bank account is often announced only by the bank. Such a payment, made after the statement
-            // closed and not already paired with a credit on the card, still reduces what the card is owed.
-            val paid = if (a.kind != "card") 0L else {
-                val cardsOfBank = accounts.values.count { it.kind == "card" && it.name == a.name }
-                pending.filter { p ->
-                    val from = accounts.getValue(p.accountId)
-                    // A payment matched to a statement's total belongs to that statement's card and no other.
-                    val known = billPaidFor[p]
-                    from.kind == "bank" && p.categoryId == CARD_PAYMENT && p.source != "transfer" && p.reading.amountMinor < 0 && p.reading.day > s.to &&
-                        (if (known != null) known == accountId else (from.name == a.name.removeSuffix(" Card") && cardsOfBank == 1 || accounts.values.count { it.kind == "card" } == 1))
-                }.sumOf { -it.reading.amountMinor }
-            }
+            // Card bills paid from a bank account into this card after the statement closed reduce what it is owed.
+            val paid = if (a.kind != "card") 0L else paidInto.filter { (p, card) -> card == accountId && p.reading.day > s.to }.keys.sumOf { -it.reading.amountMinor }
             val checked = s.balanced == true
             val from = when (s.balanced) { true -> "statement"; false -> "statement that does not add up"; null -> "statement (not checked)" }
             accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { checked })
@@ -490,6 +518,9 @@ object Ingest {
             val s = p.statement; val line = p.line
             if (s != null && line != null) records += RawRecord(txnId = id, kind = "statement", origin = s.origin, receivedAt = s.receivedAt, locator = "${s.label} · row ${line.number}",
                 rawText = line.description + " · " + app.passbook.ui.Money.plain(line.amountMinor, true) + (line.balanceMinor?.let { " · balance " + app.passbook.ui.Money.plain(it, true) } ?: ""))
+            paidInto[p]?.let { accounts.getValue(it) }?.let { card ->
+                records += RawRecord(txnId = id, kind = PAID_INTO, origin = "${card.name}|${card.masked}", receivedAt = p.receivedAt, locator = null, rawText = "Paid into ${card.name} ${card.masked}")
+            }
             dao.insertRecords(records)
         }
         // Dated by the allotment day the email gives, else by its arrival (app.passbook.statements.HoldingsTopUp.at).
