@@ -27,8 +27,9 @@ object BackupCrypto {
     private val MAGIC_V1 = "PBKENC1\n".toByteArray(Charsets.US_ASCII)
     /**
      * Slow on purpose, so guessing passwords against a stolen file (one copied off Google Drive, say) is slow too: OWASP's figure for
-     * PBKDF2-HMAC-SHA256. About a second and a half on a recent phone, once per backup or restore. Each file records its own count,
-     * so this can be raised later without making older backups unreadable.
+     * PBKDF2-HMAC-SHA256. Measured at 4.7 s on an arm64 Android 16 emulator on a recent Mac (Android's PBKDF2 is BouncyCastle's, in
+     * Java), once per backup and twice per restore (look, then restore); slower phones take longer. Each file records its own count,
+     * so this can be changed later without making older backups unreadable.
      */
     const val ROUNDS = 600_000
     /** What every backup locked before the count was written in the file was made with. */
