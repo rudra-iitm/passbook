@@ -191,6 +191,7 @@ fun BackupScreen(onBack: () -> Unit) {
     }
     if (settingPassword) {
         var draft by remember { mutableStateOf("") }
+        var again by remember { mutableStateOf("") }
         val close = { settingPassword = false; afterPassword = null }
         androidx.compose.material3.AlertDialog(onDismissRequest = close, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("Backup password", style = PbType.heading) },
@@ -199,9 +200,11 @@ fun BackupScreen(onBack: () -> Unit) {
                 androidx.compose.material3.Text("Every backup made from now on, to a file or to Google Drive, is locked with it. If you forget it, those backups cannot be opened by anyone. It is kept on this phone, so daily backups need no typing; another phone will ask for it.", style = PbType.body)
                 if (hasPassword && driveAuto) { Gap(PbSpace.s2); androidx.compose.material3.Text("Removing it also stops the daily Google Drive backup.", style = PbType.caption) }
                 Gap(PbSpace.s3); EntryField(draft, { draft = it }, if (hasPassword) "New password" else "Password", secret = true)
-                if (draft.isNotEmpty() && draft.length < 8) { Gap(PbSpace.s1); androidx.compose.material3.Text("Use at least 8 characters.", style = PbType.caption.copy(color = c.stale)) }
+                // Typed twice: it is hidden while typed and never asked for again on this phone, so a slip would go unnoticed until a restore.
+                Gap(PbSpace.s2); EntryField(again, { again = it }, "Type it again", secret = true)
+                NewPassword.problem(draft, again)?.let { Gap(PbSpace.s1); androidx.compose.material3.Text(it, style = PbType.caption.copy(color = c.stale)) }
             } },
-            confirmButton = { QuietButton(if (afterPassword != null) "Save and continue" else "Save", enabled = draft.length >= 8, onClick = {
+            confirmButton = { QuietButton(if (afterPassword != null) "Save and continue" else "Save", enabled = NewPassword.ok(draft, again), onClick = {
                 secrets.backupPassword = draft; hasPassword = true; settingPassword = false
                 val next = afterPassword; afterPassword = null; next?.invoke()
             }) },
@@ -359,5 +362,16 @@ fun BackupScreen(onBack: () -> Unit) {
         item(key = "note") {
             T("Before the app updates its database, and before any restore, it also keeps a copy of the data it is about to change in its own storage.", PbType.caption, c.inkMuted)
         }
+    }
+}
+
+/** The rule for a new backup password, apart from the dialog so it is tested. */
+internal object NewPassword {
+    fun ok(password: String, again: String): Boolean = password.length >= 8 && password == again
+    /** What to say under the fields, or null while there is nothing wrong yet (the second one may still be being typed). */
+    fun problem(password: String, again: String): String? = when {
+        password.isNotEmpty() && password.length < 8 -> "Use at least 8 characters."
+        again.isNotEmpty() && !password.startsWith(again) -> "The two do not match."
+        else -> null
     }
 }
