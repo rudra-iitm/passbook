@@ -22,6 +22,20 @@ class SchemaGuardTest {
         assertTrue("$name: FIRST_KEPT cannot be after VERSION", firstKept <= version)
     }
 
+    /** A restore checks each database's Room identity hash against these, so a version missing from the list could never be restored. */
+    private fun hashes(name: String, firstKept: Int, version: Int, known: Map<Int, String>) {
+        val recorded = (firstKept..version).associateWith { v ->
+            Regex("\"identityHash\"\\s*:\\s*\"([0-9a-f]+)\"").find(File("schemas/$name/$v.json").readText())!!.groupValues[1]
+        }
+        assertEquals("$name: DbFiles' list of identity hashes must match schemas/$name", recorded, known)
+    }
+
+    @Test fun `a restore knows the shape of every ledger version that is kept`() =
+        hashes("app.passbook.data.PassbookDb", PassbookDb.FIRST_KEPT, PassbookDb.VERSION, app.passbook.backup.DbFiles.LEDGER_SCHEMAS)
+
+    @Test fun `a restore knows the shape of every statements version that is kept`() =
+        hashes("app.passbook.statements.StatementDb", StatementDb.FIRST_KEPT, StatementDb.VERSION, app.passbook.backup.DbFiles.STATEMENT_SCHEMAS)
+
     @Test fun `the ledger database can be upgraded from every version that is kept`() =
         check("app.passbook.data.PassbookDb", PassbookDb.VERSION, PassbookDb.FIRST_KEPT, PassbookDb.MIGRATIONS)
 

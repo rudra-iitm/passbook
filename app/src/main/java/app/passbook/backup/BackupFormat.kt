@@ -187,6 +187,27 @@ object DbFiles {
         return ((head[60].toInt() and 0xFF) shl 24) or ((head[61].toInt() and 0xFF) shl 16) or ((head[62].toInt() and 0xFF) shl 8) or (head[63].toInt() and 0xFF)
     }
 
+    /**
+     * The identity hash Room writes into each database for every schema version this app still opens, as recorded in
+     * `app/schemas/<database>/<version>.json`. `SchemaGuardTest` fails until a new version's hash is added here.
+     */
+    val LEDGER_SCHEMAS = mapOf(6 to "6d45f3e948c7d864a88097e16bda2070", 7 to "ec9f9cc0a65b9ff44c4b533cabd88a11", 8 to "e3972224810a04f01bdb1e52b0f205aa")
+    val STATEMENT_SCHEMAS = mapOf(5 to "1fa2362c4750956c77d3071d789635fa")
+
+    /** The identity hash Room wrote into the database, or null when there is none (not a Room database, or not one at all). */
+    fun identityHash(file: File): String? = try {
+        android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT identity_hash FROM room_master_table WHERE id = 42", null).use { if (it.moveToFirst()) it.getString(0) else null }
+        }
+    } catch (e: android.database.sqlite.SQLiteException) { null }
+
+    /**
+     * Whether a database file at [version] has the shape Room expects of that version, so a restore never puts in place a file the
+     * app then cannot open, on every launch. A version with no recorded hash (older than any kept) is rebuilt by Room on opening,
+     * whatever it holds, and passes.
+     */
+    fun shapeMatches(file: File, version: Int, known: Map<Int, String>): Boolean = known[version]?.let { identityHash(file) == it } ?: true
+
     /** The database file and the two files SQLite keeps beside it. */
     fun family(db: File): List<File> = listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))
 

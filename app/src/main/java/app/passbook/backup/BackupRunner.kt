@@ -175,6 +175,9 @@ object BackupRunner {
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
             // The files must be what the description says they are: real databases, at the versions it names.
             if (DbFiles.userVersion(ledger) != m.ledgerVersion || DbFiles.userVersion(statements) != m.statementsVersion) throw BackupFormat.BadBackup("The backup's data files are damaged.")
+            // And of the shape those versions have: a file Room refuses to open would stop the app opening at all, after the swap.
+            if (!DbFiles.shapeMatches(ledger, m.ledgerVersion, DbFiles.LEDGER_SCHEMAS) || !DbFiles.shapeMatches(statements, m.statementsVersion, DbFiles.STATEMENT_SCHEMAS))
+                throw BackupFormat.BadBackup("The backup's data files are damaged or were changed.")
             forgetOddDocumentNames(ledger)
 
             val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)
