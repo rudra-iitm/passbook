@@ -39,4 +39,23 @@ class WidgetLockTest {
         assertEquals("Locked", shown.findViewById<TextView>(R.id.widget_figure).text.toString())
         assertEquals("Passbook", shown.findViewById<TextView>(R.id.widget_label).text.toString())
     }
+
+    /** Regression: "Delete all my data" ended the app without redrawing the widget, so the deleted figures stayed on the home screen. */
+    @Test fun afterEverythingIsDeletedThePlacedWidgetShowsNoFigure() {
+        val manager = AppWidgetManager.getInstance(context)
+        val id = shadowOf(manager).createWidget(PassbookWidget::class.java, R.layout.widget)
+        manager.updateAppWidget(id, android.widget.RemoteViews(context.packageName, R.layout.widget).apply { setTextViewText(R.id.widget_figure, "₹12,000") })
+        PassbookWidget.blank(context)
+        val shown = shadowOf(manager).getViewFor(id)
+        val all = listOf(R.id.widget_label, R.id.widget_figure, R.id.widget_line).joinToString(" ") { shown.findViewById<TextView>(it).text.toString() }
+        assertEquals(WidgetText.empty.figure, shown.findViewById<TextView>(R.id.widget_figure).text.toString())
+        assertFalse(all, all.any(Char::isDigit))
+    }
+
+    @Test fun wipeBlanksTheWidgetBeforeTheAppRestarts() {
+        val text = java.io.File("src/main/java/app/passbook/ui/Wipe.kt").readText()
+        val blank = text.indexOf("PassbookWidget.blank(app)")
+        assertFalse("Wipe does not blank the widget", blank < 0)
+        assertFalse("the widget is blanked after the restart", blank > text.indexOf("Runtime.getRuntime().exit(0)"))
+    }
 }

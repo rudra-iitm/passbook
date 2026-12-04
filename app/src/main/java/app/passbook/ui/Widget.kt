@@ -24,6 +24,8 @@ object WidgetText {
     data class Shown(val label: String, val figure: String, val line: String)
     /** With the app lock on: the app's name and how to see the figures, and no figure at all. */
     val locked = Shown("Passbook", "Locked", "Open Passbook to see your figures")
+    /** After "Delete all my data": nothing is left to show, and the figures drawn before must not stay on the home screen. */
+    val empty = Shown("Passbook", "No data", "Open Passbook to start")
 
     /**
      * With a monthly limit: what is left of it and what that is per day. Without one: what has been spent this month.
@@ -61,6 +63,13 @@ class PassbookWidget : AppWidgetProvider() {
             // Locked, the figures come off the home screen now, on this thread: nothing is read from the ledger for it.
             if (context.getSharedPreferences("passbook-profile", Context.MODE_PRIVATE).getBoolean("lock", false)) { show(context, manager, ids, WidgetText.locked); return }
             CoroutineScope(Dispatchers.IO).launch { try { draw(context, manager, ids) } catch (e: Exception) { android.util.Log.w("Passbook", "Widget not drawn: ${e.javaClass.simpleName}") } }
+        }
+
+        /** Draws [WidgetText.empty] on every placed widget now, on this thread, reading nothing. Used once everything is deleted. */
+        fun blank(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, PassbookWidget::class.java))
+            if (ids.isNotEmpty()) show(context, manager, ids, WidgetText.empty)
         }
 
         private suspend fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {

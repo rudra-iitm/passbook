@@ -61,6 +61,8 @@ object Wipe {
             // The databases (with the copies kept before restores and upgrades, under files/backups), statements, documents and caches.
             emptyFolders(listOf(app.getDatabasePath("passbook.db").parentFile!!, app.filesDir, app.cacheDir, app.noBackupFilesDir, prefsDir))
         }
+        // The home screen keeps the last figures drawn until told otherwise, and the app is about to end.
+        runCatching { PassbookWidget.blank(app) }
         val restart = app.packageManager.getLaunchIntentForPackage(app.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         app.startActivity(restart)
         Runtime.getRuntime().exit(0)
