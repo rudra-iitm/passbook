@@ -727,11 +727,11 @@ private fun Modifier.graphicsRotate(deg: Float): Modifier = this.graphicsLayer {
 @Composable
 private fun ActionRow(t: Turn, copyText: String, again: () -> Unit, share: (String) -> Unit) {
     val c = LocalPb.current
-    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var copied by remember(t.id) { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.IconButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(copyText)); copied = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = if (copied) "Copied" else "Copy answer" }) {
+        androidx.compose.material3.IconButton(onClick = { copySensitive(context, "Passbook answer", copyText); copied = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = if (copied) "Copied" else "Copy answer" }) {
             LineIcon(if (copied) Glyph.Check else Glyph.Copy, if (copied) c.gain else c.inkMuted, 20.dp)
         }
         androidx.compose.material3.IconButton(onClick = { share(copyText) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Share answer" }) { LineIcon(Glyph.Share, c.inkMuted, 20.dp) }

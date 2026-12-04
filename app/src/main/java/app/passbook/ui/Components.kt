@@ -648,6 +648,8 @@ fun DetailAmount(label: String, minor: Long) {
  * Copies [text] marked as sensitive: from Android 13 the system's copy preview and keyboards' clipboard suggestions do not show it.
  * Everything Passbook lets the owner copy (references, account details, answers about their money) is theirs alone.
  */
+// EXTRA_IS_SENSITIVE is a string constant copied in at build time; before Android 13 the system does not look for it, and the copy is a plain one.
+@android.annotation.SuppressLint("InlinedApi")
 fun copySensitive(context: android.content.Context, label: String, text: String) {
     val clip = android.content.ClipData.newPlainText(label, text).apply {
         description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }

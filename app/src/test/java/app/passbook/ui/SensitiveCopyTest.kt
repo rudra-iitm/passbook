@@ -29,6 +29,6 @@ class SensitiveCopyTest {
 
     @Test fun noScreenCopiesThroughThePlainClipboard() {
         val plain = java.io.File("src/main/java/app/passbook").walkTopDown().filter { it.extension == "kt" && it.readText().contains("LocalClipboardManager") }.map { it.name }.toList()
-        assertFalse("still copying without the sensitive mark: $plain", plain.any { it != "AskScreen.kt" })
+        assertTrue("still copying without the sensitive mark: $plain", plain.isEmpty())
     }
 }
