@@ -68,6 +68,16 @@ object AppLock {
     }
 
     /**
+     * Runs [action] once the owner proves it is them, when the lock is on: turning the lock off or deleting everything must not be
+     * open to whoever picks up a phone with Passbook already open. With the lock off, or no screen lock left to ask for (see
+     * [unlock]), it runs at once.
+     */
+    fun confirm(activity: Activity, title: String, action: () -> Unit) {
+        if (!Profile.lock.value || !possible(activity)) { action(); return }
+        ask(activity, title) { ok -> if (ok) action() }
+    }
+
+    /**
      * Opens a shut app. When the phone no longer has any screen lock (the owner removed it after turning this on), there is nothing
      * the system can ask for, and asking would keep the owner out of their own ledger for good. A phone without a screen lock is
      * open to whoever holds it anyway, so the app lock is switched off and the owner told why.

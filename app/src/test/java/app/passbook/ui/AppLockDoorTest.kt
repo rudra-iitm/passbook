@@ -43,4 +43,35 @@ class AppLockDoorTest {
         assertFalse(AppLock.shut.value)
         assertFalse(Profile.lock.value)
     }
+
+    /**
+     * Regression: with the lock on, anyone holding the phone while Passbook was open could switch the lock off, or delete every
+     * record, without the phone's lock. Those now wait for it; with the lock off, or no screen lock to ask for, they go ahead.
+     */
+    @Test fun withTheLockOnASensitiveChangeWaitsForTheOwner() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val keyguard = shadowOf(activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager)
+        keyguard.setIsDeviceSecure(true)
+        Profile.setLock(activity, true)
+        var ran = false
+        AppLock.confirm(activity, "Turn off app lock") { ran = true }
+        // No unlock sheet was passed here, so nothing happened.
+        assertFalse(ran)
+
+        Profile.setLock(activity, false)
+        AppLock.confirm(activity, "Delete all my data") { ran = true }
+        assertTrue("with the lock off it goes ahead", ran)
+
+        ran = false
+        Profile.setLock(activity, true); keyguard.setIsDeviceSecure(false)
+        AppLock.confirm(activity, "Turn off app lock") { ran = true }
+        assertTrue("with no screen lock there is nothing to ask for", ran)
+    }
+
+    @Test fun settingsAsksBeforeTurningTheLockOffAndBeforeDeletingEverything() {
+        val text = java.io.File("src/main/java/app/passbook/ui/SettingsScreen.kt").readText()
+        assertTrue(text.contains("AppLock.confirm(activity, \"Turn off app lock\")"))
+        assertTrue(text.contains("AppLock.confirm(activity, \"Delete all my data\")"))
+        assertFalse(text.contains("!on -> Profile.setLock(context, false)"))
+    }
 }

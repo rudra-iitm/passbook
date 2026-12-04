@@ -81,7 +81,8 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                         Place.Lock -> SwitchRow(p, if (lockOn) "Asks for the phone's lock when the app opens" else "Opens without asking", lockOn, last) { on ->
                             val activity = context as? android.app.Activity
                             when {
-                                !on -> Profile.setLock(context, false)
+                                // Turning it off asks too, so it is not open to whoever holds a phone with Passbook already open.
+                                !on -> if (activity == null) Profile.setLock(context, false) else AppLock.confirm(activity, "Turn off app lock") { Profile.setLock(context, false) }
                                 activity == null || !AppLock.possible(context) -> sheet = "nolock"
                                 // Turning it on asks once now, so nobody is locked out by a lock they cannot pass.
                                 else -> AppLock.ask(activity, "Turn on app lock") { ok -> if (ok) Profile.setLock(context, true) }
@@ -133,10 +134,16 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                     T("This cannot be undone. Backup files you saved elsewhere or in Google Drive are not touched; delete those yourself if you want them gone.", PbType.body, c.inkMuted)
                     EntryField(typed, { typed = it }, "Type DELETE to confirm")
                     QuietButton(if (wiping) "Deleting…" else "Delete everything", danger = true, enabled = !wiping && typed.trim() == "DELETE", onClick = {
-                        wiping = true
-                        // Not tied to this screen: once begun it runs to the restart.
-                        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-                        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) { Wipe.everything(host) }
+                        val go = {
+                            wiping = true
+                            // Not tied to this screen: once begun it runs to the restart.
+                            @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) { Wipe.everything(host) }
+                            Unit
+                        }
+                        // With the app lock on, the phone's lock is asked for first.
+                        val activity = context as? android.app.Activity
+                        if (activity == null) go() else AppLock.confirm(activity, "Delete all my data") { go() }
                     })
                 }
                 else -> {
