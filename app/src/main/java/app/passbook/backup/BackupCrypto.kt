@@ -53,9 +53,19 @@ object BackupCrypto {
         if (n < head.size || !head.contentEquals(MAGIC)) { peek.unread(head, 0, n); return peek }
         if (password.isNullOrEmpty()) { peek.close(); throw NeedsPassword() }
         val salt = ByteArray(16); val nonce = ByteArray(12)
-        if (peek.readNBytes(salt, 0, 16) != 16 || peek.readNBytes(nonce, 0, 12) != 12) { peek.close(); throw BackupFormat.BadBackup("The backup file is cut short.") }
+        if (fill(peek, salt) != 16 || fill(peek, nonce) != 12) { peek.close(); throw BackupFormat.BadBackup("The backup file is cut short.") }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(password, salt, rounds), GCMParameterSpec(128, nonce)); updateAAD(MAGIC) }
         return CipherInputStream(peek, cipher)
+    }
+
+    /**
+     * Reads until [into] is full or the stream ends; returns how many bytes were read. InputStream.readNBytes does the same but exists
+     * only from Android 13, and calling it on Android 10–12 ends a restore with NoSuchMethodError.
+     */
+    internal fun fill(input: InputStream, into: ByteArray): Int {
+        var n = 0
+        while (n < into.size) { val r = input.read(into, n, into.size - n); if (r < 0) break; n += r }
+        return n
     }
 
     /** True when [e], thrown while reading what [open] returned, means the password was wrong or the file was altered. */

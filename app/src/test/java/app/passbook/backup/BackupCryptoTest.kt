@@ -40,6 +40,26 @@ class BackupCryptoTest {
         BackupCrypto.open(ByteArrayInputStream(locked("correct horse")), null, rounds)
     }
 
+    /** A download hands bytes over a few at a time. The salt and nonce must still be read whole (no Android 13-only readNBytes). */
+    @Test fun aLockedFileArrivingAFewBytesAtATimeStillOpens() {
+        val file = locked("correct horse")
+        val trickle = object : java.io.InputStream() {
+            var i = 0
+            override fun read(): Int = if (i < file.size) file[i++].toInt() and 0xFF else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (i >= file.size) return -1
+                val n = minOf(len, 5, file.size - i); System.arraycopy(file, i, b, off, n); i += n; return n
+            }
+        }
+        assertArrayEquals(plain, BackupCrypto.open(trickle, "correct horse", rounds).readBytes())
+    }
+
+    @Test fun aLockedFileCutShortInsideItsHeaderIsRefusedPlainly() {
+        val head = locked("correct horse").copyOf(10)   // the magic, then a few bytes of salt
+        try { BackupCrypto.open(ByteArrayInputStream(head), "correct horse", rounds); fail("opened") }
+        catch (e: BackupFormat.BadBackup) { assertTrue(e.message!!.contains("cut short")) }
+    }
+
     @Test fun aPlainBackupPassesThroughUntouchedWhateverPasswordIsOffered() {
         assertArrayEquals(plain, BackupCrypto.open(ByteArrayInputStream(plain), null, rounds).readBytes())
         assertArrayEquals(plain, BackupCrypto.open(ByteArrayInputStream(plain), "anything", rounds).readBytes())
