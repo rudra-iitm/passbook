@@ -273,7 +273,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
             // Nothing the model picks is remembered; that several spellings are one person is kept only when the owner taps the chip.
             val memory = AskMemory.agent ?: app.passbook.ask.AgentMemory().also { AskMemory.agent = it }
             val agent = app.passbook.ask.AskAgent(agentModel, enabled = { AskSettings.fullContext.value },
-                secrets = { listOfNotNull(runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull()) })
+                // The key, every statement password and the backup password are removed wherever they appear in what is sent.
+                secrets = { runCatching { app.passbook.ai.Secrets(context).all() }.getOrDefault(emptyList()) })
             play(Turn(AskMemory.next++, q, null), AskPipeline.agent(q, l, k, agent, memory, owner.ifEmpty { null }) { onPhone() })
         } else play(Turn(AskMemory.next++, q, null), onPhone())
     }

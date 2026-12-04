@@ -40,7 +40,8 @@ class Secrets(context: Context) {
         set(value) = write("gemini", value)
 
     /** The password that opens statement PDFs from one sender. Stored the same way as the Gemini key; used only on this phone. */
-    fun statementPasswords(sender: String): List<String> = read("pdf:$sender")?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+    fun statementPasswords(sender: String): List<String> = passwordsAt("pdf:$sender")
+    private fun passwordsAt(name: String): List<String> = read(name)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
     /** Adds to the passwords known for this sender; the newest is tried first. */
     fun addStatementPassword(sender: String, value: String) {
         val v = value.trim()
@@ -51,6 +52,12 @@ class Secrets(context: Context) {
     var backupPassword: String?
         get() = read("backup")
         set(value) = write("backup", value?.takeIf { it.isNotEmpty() })
+
+    /**
+     * Every secret held here: the Gemini key, the statement passwords of every sender and the backup password. For Ask's full context to
+     * remove wherever it appears in what it sends ([app.passbook.ask.AskPrivacy.redact]); read afresh each time, so one saved since counts.
+     */
+    fun all(): List<String> = listOfNotNull(geminiKey, backupPassword) + prefs.all.keys.filter { it.startsWith("pdf:") }.sorted().flatMap(::passwordsAt)
 
     var model: String
         get() = prefs.getString("model", null) ?: GeminiCloud.DEFAULT_MODEL
