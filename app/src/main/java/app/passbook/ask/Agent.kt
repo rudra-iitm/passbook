@@ -154,7 +154,7 @@ class AskAgent(
             if (text.isEmpty()) return fallback(results, UNCHECKED)
             val missing = Grounding.ungrounded(text, turnFacts)
             if (missing.isEmpty()) {
-                onStep(Step(StepKind.Check, "Checking every figure", checked(text, corrected), live = false))
+                onStep(Step(StepKind.Check, "Checking every figure", checked(text, turnFacts, corrected), live = false))
                 memory.facts.addAll(turnFacts)
                 remember(memory, question, text, results)
                 return composed(text, results, pick)
@@ -177,8 +177,8 @@ class AskAgent(
         return fallback(results, TOO_MANY)
     }
 
-    private fun checked(text: String, corrected: Boolean): String {
-        val n = Grounding.claims(text).size
+    private fun checked(text: String, facts: Grounding.Facts, corrected: Boolean): String {
+        val n = Grounding.figures(text, facts).size
         val base = when (n) { 0 -> "No figures to check"; 1 -> "1 figure, from your records"; else -> "$n figures, all from your records" }
         return if (corrected) "$base · after one correction" else base
     }

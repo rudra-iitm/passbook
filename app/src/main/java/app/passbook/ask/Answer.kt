@@ -119,6 +119,13 @@ data class Item(val label: String, val minor: Long?, val detail: String? = null,
 data class Bar(val label: String, val minor: Long)
 
 /**
+ * A sum of money an answer's words state beside its figure and its items' (a difference, a sum, what was left out), with the count of
+ * payments it is made of where the words say one. Always worked out from the ledger, never a number taken from the question. Full
+ * context hands these to the model as figures it may write ([AgentTools]), since the check never reads a figure out of the words.
+ */
+data class Stated(val minor: Long, val count: Int? = null)
+
+/**
  * An answer, made only from the ledger by fixed rules. [sentence] is written by a template, never by a model, and says the figure,
  * so a screen reader reads the whole answer as one sentence. [restatement] says in plain words what was counted.
  */
@@ -132,6 +139,7 @@ data class Answer(
     val items: List<Item> = emptyList(),
     val bars: List<Bar> = emptyList(),
     val note: String? = null,
+    val stated: List<Stated> = emptyList(),
 )
 
 /** [samePerson]: picking it says these payee keys are one person, which Ask remembers ([PayeeAliases]). */

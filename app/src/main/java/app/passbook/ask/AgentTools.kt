@@ -250,6 +250,8 @@ object AgentTools {
                     if (a.rows.size > limit) j.put("rows_left_out", a.rows.size - limit)
                 }
                 a.note?.let { j.put("note", it) }
+                // The other sums its words state (a difference, a sum, what was left out), as figures: the check reads no figure out of words.
+                if (a.stated.isNotEmpty()) j.put("also_stated", JSONArray().also { arr -> a.stated.forEach { s -> arr.put(JSONObject().put("rupees", ContextPack.rupees(kotlin.math.abs(s.minor))).also { o -> s.count?.let { o.put("count", it) } }) } })
                 if (q.intent == Intent.Compare && (q.measure ?: Measure.Spending) == Measure.Spending) changes(q, ledger)?.let { j.put("changes_by_category", it) }
                 Result(name, args, j, "$words → ${shortFigure(a.figure)}", answer = a)
             }

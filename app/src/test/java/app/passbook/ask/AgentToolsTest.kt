@@ -96,6 +96,46 @@ class AgentToolsTest {
         assertEquals(BigDecimal(25000), BigDecimal(rent.get("change").toString()))
     }
 
+    @Test fun theSumsAResultsWordsStateComeAsFiguresSinceWordsAreNeverReadForThem() {
+        // A comparison's difference is in its sentence only: it comes as a figure too, so the model may write it.
+        val cmp = run("query_compare", JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10")))
+        val items = cmp.json.getJSONArray("items")
+        val d = BigDecimal(items.getJSONObject(0).get("rupees").toString()) - BigDecimal(items.getJSONObject(1).get("rupees").toString())
+        val said = Executor.rs(d.abs().movePointRight(2).toLong())
+        assertTrue(cmp.json.getString("said"), cmp.json.getString("said").contains(said))
+        assertEquals(emptyList<String>(), Grounding.ungrounded("November was $said more than October.", Grounding.facts(cmp.json)))
+        // What a question left out, and how many payments it was.
+        val ex = run("query_total", JSONObject().put("period", nov).put("exclude", JSONObject().put("category", JSONArray().put("Rent"))))
+        assertTrue(ex.json.getString("said"), ex.json.getString("said").contains("excluding ₹25,000 in Rent on 2 Nov (1 payment)"))
+        assertEquals(emptyList<String>(), Grounding.ungrounded("That leaves out the ₹25,000 rent, 1 payment.", Grounding.facts(ex.json)))
+    }
+
+    @Test fun everyResultsOwnSentenceIsGroundedByItsOwnFigures() {
+        // Quoting the app's own sentence back is always allowed: each figure in it comes as a figure too, not only as words.
+        val rent = JSONObject().put("category", JSONArray().put("Rent"))
+        val calls = listOf(
+            "query_total" to JSONObject().put("period", nov),
+            "query_total" to JSONObject().put("period", nov).put("exclude", rent),
+            "query_list" to JSONObject().put("period", nov),
+            "query_breakdown" to JSONObject().put("period", nov).put("by", "categories"),
+            "query_breakdown" to JSONObject().put("period", nov).put("by", "payees").put("rank", "count"),
+            "query_trend" to JSONObject(),
+            "query_compare" to JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10")),
+            "query_compare" to JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10")).put("exclude", rent),
+            "query_average" to JSONObject().put("period", nov),
+            "query_average" to JSONObject().put("period", JSONObject().put("last_months", 3)).put("per", "month"),
+            "query_exchange" to JSONObject().put("payee", JSONArray().put("Arjun Sharma")),
+            "get_balance" to JSONObject(),
+            "get_recurring" to JSONObject(),
+        )
+        for ((name, args) in calls) {
+            val r = run(name, args)
+            assertTrue("$name $args", r.ok)
+            val said = r.json.getString("said")
+            assertEquals("$name: $said", emptyList<String>(), Grounding.ungrounded(said, Grounding.facts(r.json)))
+        }
+    }
+
     @Test fun compareLeavingOutACategoryLeavesItOutOfTheChangesToo() {
         // "Why is November higher, leaving out rent": the changes are worked out on the same question, so Rent is not among them.
         val r = run("query_compare", JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10"))
