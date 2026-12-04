@@ -5,13 +5,14 @@ import kotlinx.coroutines.flow.flow
 import java.time.LocalDate
 
 /** The stages a question really goes through, in order. Only the ones that happen are shown. */
-enum class StepKind { Read, Match, Run, Check }
+enum class StepKind { Read, Match, Tool, Run, Compose, Check }
 
 /**
  * One stage as the page shows it. [live] is true while it is still going on (a model reading the question, the ledger being run),
- * false once [detail] says what came of it.
+ * false once [detail] says what came of it. A later step with the same [key] replaces it: one per kind, except a full-context answer's
+ * tool calls, which are each their own.
  */
-data class Step(val kind: StepKind, val title: String, val detail: String?, val live: Boolean)
+data class Step(val kind: StepKind, val title: String, val detail: String?, val live: Boolean, val key: String = kind.name)
 
 sealed interface AskEvent {
     /** A stage began or ended; a later event for the same [Step.kind] replaces the earlier one. */
@@ -36,13 +37,16 @@ object AskPipeline {
         Source.Rules -> "On this phone"
         Source.Nano -> "On-device model"
         Source.Cloud -> "Cloud model · only the words are sent"
+        Source.Agent -> "Gemini · full context"
     }
 
     fun run(text: String, previous: AskQuery?, today: LocalDate, ledger: Ledger, interpreter: Interpreter, known: Rules.Known = Rules.Known.of(ledger),
         /** The clarifying question still open, if the last turn asked one: a typed reply belongs to it first. */
         pending: Outcome.Clarify? = null,
         /** Told the payee keys a reply said are one person, to remember ([PayeeAliases]). */
-        samePerson: (Set<String>) -> Unit = { PayeeAliases.add(null, it) }): Flow<AskEvent> = flow {
+        samePerson: (Set<String>) -> Unit = { PayeeAliases.add(null, it) },
+        /** A refusal may offer to turn on full context ([AskFlow.FULL_CONTEXT]); the page offers it once a session. */
+        offerFullContext: Boolean = false): Flow<AskEvent> = flow {
         if (pending != null) {
             // Matched here, against the question's own choices; never sent to a model as a fresh question.
             when (val reply = ClarifyReply.of(text, pending) { Rules.parse(it, today, known) is Rules.Understood }) {
@@ -74,7 +78,7 @@ object AskPipeline {
             match(r.query, ledger)?.let { emit(AskEvent.Stage(Step(StepKind.Match, MATCH, it, live = false))) }
             emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), null, live = true)))
         }
-        val outcome = AskFlow.outcome(r, ledger, previous)
+        val outcome = AskFlow.outcome(r, ledger, previous, offerFullContext)
         if (r is Interpreter.Read) emit(AskEvent.Stage(Step(StepKind.Run, runTitle(ledger.rows.size), "With the same rules as every page", live = false)))
         val answer = (outcome as? Outcome.Answered)?.answer ?: (outcome as? Outcome.Advice)?.facts
         check(answer)?.let { emit(AskEvent.Stage(Step(StepKind.Check, CHECK, it, live = false))) }
@@ -104,7 +108,23 @@ object AskPipeline {
     fun blocks(o: Outcome, ledger: Ledger, known: Rules.Known): List<Block> = when (o) {
         is Outcome.Answered -> Present.blocks(o.answer, ledger, known)
         is Outcome.Advice -> o.facts?.let { Present.blocks(it, ledger, known) }.orEmpty()
+        // Gemini's checked words stand above, so the headline keeps its figure and drops the app's own sentence, unless that sentence is the answer.
+        is Outcome.Composed -> o.answer?.let { a -> Present.blocks(a, ledger, known).map { b -> if (b is Block.Headline && o.grounded) b.copy(sentence = "") else b } }.orEmpty()
         else -> emptyList()
+    }
+
+    /**
+     * A question in full-context mode: Gemini with the owner's context and the app's tools ([AskAgent]). When Gemini cannot be asked at
+     * all (no connection, the key refused, a limit), the question is read on this phone instead by [onPhone], and the page says why.
+     */
+    fun agent(text: String, ledger: Ledger, known: Rules.Known, agent: AskAgent, memory: AgentMemory, owner: String?, onPhone: () -> Flow<AskEvent>): Flow<AskEvent> = flow {
+        val outcome = try { agent.answer(text, ledger, known, memory, owner) { emit(AskEvent.Stage(it)) } }
+        catch (e: AgentFailed) {
+            emit(AskEvent.Stage(Step(StepKind.Compose, "Gemini could not answer", (e.message ?: "") + " Read on this phone instead.", live = false)))
+            onPhone().collect { ev -> emit(ev) }
+            return@flow
+        }
+        emit(AskEvent.Finished(outcome, Source.Agent, blocks(outcome, ledger, known)))
     }
 
     /** What the question's words were matched to on the phone, or null when it named no payee, tag, routine or title. */

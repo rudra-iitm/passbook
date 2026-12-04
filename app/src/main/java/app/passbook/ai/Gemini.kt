@@ -61,6 +61,33 @@ object GeminiCloud {
         } finally { c.disconnect() }
     }
 
+    /**
+     * One turn of a conversation with tools (function calling): [system] as the system instruction, [contents] as the conversation so far,
+     * [tools] as the request's `tools`. Returns the reply's `content` ({"role":"model","parts":[…]}) exactly as it came, so a
+     * `functionCall` part and any `thoughtSignature` with it can be handed back on the next turn. Same time limits and errors as [ask].
+     */
+    suspend fun generate(key: String, model: String, system: String, contents: JSONArray, tools: JSONArray, maxOutputTokens: Int = 2048): JSONObject = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put("contents", contents)
+            .put("tools", tools)
+            .put("toolConfig", JSONObject().put("functionCallingConfig", JSONObject().put("mode", "AUTO")))
+            .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", maxOutputTokens))
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/${java.net.URLEncoder.encode(model, "UTF-8")}:generateContent").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20000; c.readTimeout = 60000
+            c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-goog-api-key", key)
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull().orEmpty().take(120)
+                throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
+            }
+            envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content") ?: throw Failed(502, false, "Gemini sent no answer")
+        } finally { c.disconnect() }
+    }
+
     /** Reads several emails in one request. The result has one entry per email, null where the model gave nothing usable. */
     suspend fun extract(key: String, model: String, emails: List<Email>): List<Extracted?> = withContext(Dispatchers.IO) {
         val prompt = buildString {

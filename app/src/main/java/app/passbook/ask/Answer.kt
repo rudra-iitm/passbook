@@ -113,4 +113,11 @@ sealed interface Outcome {
     data class Said(val text: String, val chips: List<String>) : Outcome
     /** Asked for advice or a prediction. The facts that bear on it, when there are some. */
     data class Advice(val message: String, val facts: Answer? = null) : Outcome
+    /**
+     * Full context ([AskAgent]): Gemini's own words, every figure in them checked against what the app worked out ([Grounding]), set out
+     * above the blocks of the result they rest on ([answer]). [tools] says each tool call made, in plain words. [grounded] false: the
+     * model's words could not be checked, so [text] is the app's own sentence instead and [note] says so. [clarify]: a tool found a name
+     * fitting several things; its choices are offered as chips.
+     */
+    data class Composed(val text: String, val answer: Answer?, val tools: List<String>, val note: String? = null, val clarify: Clarify? = null, val grounded: Boolean = true) : Outcome
 }

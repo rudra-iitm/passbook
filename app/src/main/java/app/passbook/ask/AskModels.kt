@@ -31,6 +31,68 @@ object AskSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(CLOUD, on).apply()
         cloud.value = on; loaded = true
     }
+
+    // ---- Full context ----
+
+    private const val FULL = "fullContext"
+    private const val FULL_AT = "fullContextConsentAt"
+    const val FULL_TITLE = "Full context"
+    const val FULL_LABEL = "Full context · Gemini"
+    /** Exactly what is sent and to whom, as the consent screen says it. */
+    const val FULL_SENT = "Your questions, and the parts of your records needed to answer them — payees, amounts, dates, categories, tags, titles, notes, account names (last digits only), balances and holdings — are sent to Google's Gemini API using your own key. Nothing is sent until you ask a question."
+    /** The same words as the statement-reading consent ([app.passbook.ui.SourcesScreen]). */
+    const val FULL_TIER = "With a free-tier key, Google may use that text to improve its products, and people may review it. With a paid key, it does not."
+    const val FULL_NEVER = "Never sent: full account or card numbers, statement or email text, your Gmail sign-in, your Gemini key or statement passwords. Figures are still worked out on this phone, and every figure in an answer is checked against your records."
+    const val FULL_OFF = "Turning it off stops sending at once; questions are then read on this phone again."
+    /** Off unless the owner agreed on the consent screen. A missing key also keeps it from sending ([fullContextReady]). */
+    val fullContext = MutableStateFlow(false)
+    /** When the owner agreed, in milliseconds; null if never or since turned off. */
+    val fullContextAt = MutableStateFlow<Long?>(null)
+
+    fun loadFull(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        fullContext.value = p.getBoolean(FULL, false)
+        fullContextAt.value = p.getLong(FULL_AT, 0L).takeIf { it > 0 }
+    }
+
+    /** Only the consent screen turns it on, with [now] recorded as the moment of consent. Off clears the time. */
+    fun setFullContext(context: Context, on: Boolean, now: Long = System.currentTimeMillis()) {
+        // Written at once: a question asked a moment later reads the flow, and a background process the disk.
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(FULL, on).also { e -> if (on) e.putLong(FULL_AT, now) else e.remove(FULL_AT) }.commit()
+        fullContext.value = on; fullContextAt.value = if (on) now else null
+    }
+
+    /** Debug builds only ([askDebugModel]): full context answered by a scripted stand-in on the phone, with no key and nothing sent. Never saved. */
+    val debugModel = MutableStateFlow(false)
+    /** The scripted stand-in, when this build has one. */
+    val debugStandIn: AgentModel? get() = askDebugModel
+
+    /** Whether a question may go to Gemini with context now: the owner agreed and a key is saved. Pure. */
+    fun fullContextReady(consented: Boolean, hasKey: Boolean): Boolean = consented && hasKey
+}
+
+/**
+ * Gemini over the network with tools, for full context ([AskAgent]): the owner's own key and model, the reader's fallbacks when a model
+ * is busy or gone. A cancel returns at once and the late answer is dropped, as [CloudQueryModel] does.
+ */
+class CloudAgentModel(private val key: () -> String?, private val model: () -> String) : AgentModel {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override suspend fun generate(system: String, contents: org.json.JSONArray, tools: org.json.JSONArray): org.json.JSONObject {
+        val k = key() ?: throw AgentFailed("Full context needs your Gemini key, saved under Reader.")
+        var last: GeminiCloud.Failed? = null
+        for (m in (listOf(model()) + GeminiCloud.FALLBACK_MODELS).distinct()) {
+            val call = scope.async { GeminiCloud.generate(k, m, system, contents, tools) }
+            try { return call.await() }
+            catch (e: GeminiCloud.Failed) {
+                last = e
+                // Only a busy or unknown model is worth another; a refused key or a spent quota is the same on every model.
+                if (e.code !in setOf(404, 500, 502, 503, 504)) break
+            } catch (e: java.io.IOException) { throw AgentFailed("Gemini could not be reached. Check the connection.") }
+            finally { call.cancel() }
+        }
+        throw AgentFailed(when { last == null -> "Gemini could not answer."; last.quota -> "Gemini is over its limit for now."; last.code == 400 || last.code == 403 -> "Gemini refused the key (${last.code})."; else -> "Gemini could not answer (${last.code})." })
+    }
 }
 
 /** Gemini Nano on the phone, through the app's one door to it ([OnDevice]): foreground only, one small prompt, a short answer. */

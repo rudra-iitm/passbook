@@ -101,7 +101,8 @@ internal fun AnswerBlock(b: Block, allRows: List<TxnRow>, act: AskActions, first
 private fun Headline(b: Block.Headline, first: Boolean) {
     val c = LocalPb.current
     val still = reducedMotion()
-    Column(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = b.sentence; liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+    val said = b.sentence.ifBlank { listOfNotNull(b.label, when (val f = b.figure) { is Figure.Money -> Money.plain(f.minor, paise = f.minor % 100 != 0L); is Figure.Count -> "${f.n} ${f.noun}"; is Figure.Words -> f.text }).joinToString(": ") }
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = said; liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
         b.label?.let { T(it, PbType.cardTitle, c.inkMuted, maxLines = 2) }
         when (val f = b.figure) {
             is Figure.Money -> {
@@ -117,7 +118,8 @@ private fun Headline(b: Block.Headline, first: Boolean) {
             }
             is Figure.Words -> T(f.text, PbType.title)
         }
-        T(b.sentence, PbType.lead, c.ink, Modifier.padding(top = PbSpace.s1))
+        // Blank under a full-context answer: Gemini's checked words say it just above.
+        if (b.sentence.isNotBlank()) T(b.sentence, PbType.lead, c.ink, Modifier.padding(top = PbSpace.s1))
     }
 }
 

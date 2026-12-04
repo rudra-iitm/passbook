@@ -472,6 +472,7 @@ object AnswerText {
             is Outcome.Advice -> listOfNotNull(outcome.message, outcome.facts?.sentence)
             is Outcome.Help -> listOf(outcome.lead) + outcome.groups.map { g -> g.title + ": " + g.chips.joinToString(" · ") } + outcome.limits
             is Outcome.Said -> listOf(outcome.text)
+            is Outcome.Composed -> listOf(outcome.text) + listOfNotNull(outcome.answer?.restatement, outcome.note)
         }
         val foot = (source?.footer ?: Source.Rules.footer) + ", worked out by Passbook from my own records."
         return (listOf("Q: ${question.trim()}", "") + body + listOf("", foot)).joinToString("\n")

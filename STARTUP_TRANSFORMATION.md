@@ -118,6 +118,7 @@ Checked and clean: no cleartext traffic, only the launcher activity exported, Fi
 | Merchant/bank domains | google.com/s2/favicons | only with web logos on (off by default) | Yes |
 | NAV file download (IP only) | portal.amfiindia.com | after sync | Listed in Profile |
 | Statement link | HDFC hosts | sync | Listed in Profile |
+| Ask "Full context": the question, a context pack (accounts with last 4, categories, tags, titles, routines, top payees, bills, holdings, last 3 months' totals) and tool results (rows a question needs) | generativelanguage.googleapis.com | only with "Full context" on (off by default, own consent screen, key needed), only when a question is asked | Yes |
 
 ## Design
 
@@ -202,6 +203,20 @@ Covered every tab and page, number consistency between Home and each detail page
 - Before the first rebuild under changed ledger rules, both databases are copied (`Ingest.RULES`).
 - Cloud reading of statements is opt-in; on-device and rules are the default.
 - Material3 stays on 1.5.0-alpha18 until the build tools move to AGP 9.
+
+### Ask Passbook full context (4 Dec)
+
+- A second mode, "Full context", off by default and turned on only through its own consent screen (Ask's settings sheet, Settings → Privacy, or once per session from a refusal's chip). It needs a saved Gemini key; the consent time is recorded; turning it off stops the next request. Without it, Ask behaves exactly as before.
+- Gemini answers with function calling; every number comes from a tool that wraps the existing query engine (`Executor`), so tool figures equal the screens' (tested against Room the way `ScreenEqualityTest` does). Tool arguments go through the same strict `QueryJson.decode` a model's query JSON did.
+- Grounding: every amount, count and dated day in Gemini's reply must match a value from this conversation's tool results or the context pack (also app-computed), with free formatting and rounding only to the precision written. One correction round; then the app's own template sentence is shown with a quiet note. Earlier answers' figures in the same conversation also count, so follow-ups can refer back.
+- The context pack and previous figures count as grounded sources, not just this turn's tools: both are worked out by the app, and refusing them would make the model call tools for figures the owner can already see.
+- In full context every question goes to Gemini (no rules-first shortcut), because the owner asked for context-aware answers; if Gemini cannot be reached the question is answered on the phone instead, and the page says so. A reply to a clarification the phone itself asked stays on the phone.
+- Redaction in one place (`AskPrivacy.redact`) on every request: long numbers cut to last 4, API keys, OAuth tokens and the key itself removed, short fields cut to 160 characters so no email or statement text can ride along. Gemini's `thoughtSignature` is passed back untouched.
+- The headline figure stays under Gemini's words but loses the app's own sentence when Gemini's is shown; the rows, chart, sources and follow-ups are the tool result's.
+- At most 6 model requests per question, 5 tool calls per reply, 45 s per request, the reader's fallback models on 404/5xx.
+- Private mode: more rule phrasings, and the on-device model is told the records' shape (date range, account kinds, payments per placeholder) with no names or amounts.
+- A scripted stand-in for Gemini exists in debug builds only (`src/debug/.../AskDebugModel.kt`; null in perf and release), so the feature can be looked at on an emulator with no key and no network.
+- Free-tier keys conflict with Limited Use for Gmail-derived data; before a public release require a paid key or leave these features out (`docs/launch/PLAY_CONSOLE.md`).
 
 ## Skills and agents used
 

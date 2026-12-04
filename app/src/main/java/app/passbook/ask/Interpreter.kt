@@ -13,6 +13,8 @@ enum class Source(val footer: String) {
     Rules("Understood on this phone"),
     Nano("Understood by on-device Gemini"),
     Cloud("Understood by Gemini cloud — only your question was sent"),
+    /** Full context: Gemini answered with the parts of the records it asked for; every figure was worked out and checked on this phone. */
+    Agent("Answered by Gemini with full context — figures worked out on this phone"),
 }
 
 /**
@@ -105,7 +107,9 @@ A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
      */
     fun build(question: String, today: LocalDate, previous: AskQuery?, routines: List<String> = emptyList(), tags: List<String> = emptyList(), titles: List<String> = emptyList(),
         /** The owner's own category and subcategory names: each becomes CATEGORY_n, after routines and before tags, as the rules parser reads them. */
-        categories: List<String> = emptyList()): Built {
+        categories: List<String> = emptyList(),
+        /** The shape of the records, with no name or amount ([Rules.Hints]), so a model maps more questions right. */
+        hints: Rules.Hints = Rules.Hints()): Built {
         var q = question.trim().take(300)
         val (prev, scrubbed) = previous?.let { scrub(it) } ?: (null to emptyMap())
         val map = LinkedHashMap(scrubbed)
@@ -121,10 +125,29 @@ A: {"v":1,"unsupported":"a prediction about prices, not the user's records"}
         }
         val text = buildString {
             append(schema(today)).append("\n\n")
+            about(hints, map)?.let { append(it).append("\n") }
             if (prev != null) append("The question may follow on from this earlier query; keep what it does not change (placeholders stand for names, keep them as they are):\n").append(QueryJson.encode(prev)).append("\n")
             append("Q: ").append(q).append("\nA:")
         }
         return Built(text, map, q)
+    }
+
+    /**
+     * A few lines on the shape of the records, none naming or adding up anything: the days they cover, the kinds of account, and for
+     * each placeholder in the question what it stands for and how many payments carry it. Null when nothing is known.
+     */
+    fun about(h: Rules.Hints, placeholders: Map<String, String>): String? {
+        if (h.empty && placeholders.isEmpty()) return null
+        val lines = mutableListOf<String>()
+        if (h.firstDay != null && h.lastDay != null) lines += "The user's records run from ${h.firstDay} to ${h.lastDay}; a question about another time has nothing to count."
+        if (h.accountKinds.isNotEmpty()) lines += "Their accounts: " + h.accountKinds.entries.sortedBy { it.key }.joinToString(", ") { (k, n) -> "$n $k" } + "."
+        val kinds = mapOf("TAG" to "one of their tags", "TITLE" to "one of their titles for a payment (search it as text)", "ROUTINE" to "one of their routines", "CATEGORY" to "one of their own categories")
+        for ((ph, name) in placeholders) {
+            val kind = kinds[ph.substringBefore('_')] ?: continue
+            val n = h.counts[name.lowercase()]
+            lines += "$ph is $kind" + (n?.let { ", on $it payment${if (it == 1) "" else "s"}" } ?: "") + "."
+        }
+        return if (lines.isEmpty()) null else "About the user's records (no names or amounts):\n" + lines.joinToString("\n")
     }
 
     fun repair(b: Built, answer: String, errors: List<String>): String =
@@ -199,7 +222,7 @@ class Interpreter(private val models: List<QueryModel>) {
     } catch (e: CancellationException) { throw e } catch (e: ModelFailed) { null to e.message } catch (e: Exception) { null to "${name(m.source)} could not be reached." }
 
     private suspend fun ask(m: QueryModel, text: String, previous: AskQuery?, today: LocalDate, routines: List<String>, tags: List<String> = emptyList(), titles: List<String> = emptyList(), categories: List<String> = emptyList(), known: Rules.Known = Rules.Known()): Result {
-        val built = Prompt.build(text, today, previous, routines, tags, titles, categories)
+        val built = Prompt.build(text, today, previous, routines, tags, titles, categories, known.hints)
         val (first, fail) = call(m, built.text)
         if (first == null) return NotRead(listOfNotNull(fail))
         when (val d = guarded(check(first, built), text, previous, known)) {
