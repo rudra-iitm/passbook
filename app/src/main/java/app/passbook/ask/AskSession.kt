@@ -42,6 +42,7 @@ object AskFlow {
             Help.Kind.Identity -> Outcome.Said(Help.WHO, listOf(Help.WHAT_CAN_YOU_DO))
         }
         is Interpreter.Unsupported -> Outcome.CantAnswer(CANT, chips(listOf(Help.WHAT_CAN_YOU_DO) + Suggest.near(previous), offerFullContext), "${if (r.source == Source.Nano) "On-device Gemini" else "Gemini cloud"} read it as something your records do not hold.")
+        is Interpreter.AskedBack -> Outcome.CantAnswer(r.message, listOfNotNull(r.plain, Help.WHAT_CAN_YOU_DO))
         is Interpreter.NotRead -> Outcome.CantAnswer(CANT, chips(listOf(Help.WHAT_CAN_YOU_DO) + if (previous != null) Suggest.near(previous) else Suggest.general, offerFullContext), r.notes.distinct().joinToString(" ").ifEmpty { null })
     }
 

@@ -66,12 +66,13 @@ object AskPipeline {
         }
         emit(AskEvent.Stage(Step(StepKind.Read, READ, reader(Source.Rules), live = true)))
         val r = interpreter.interpret(text, previous, today, known) { s -> emit(AskEvent.Stage(Step(StepKind.Read, READ, reader(s), live = true))) }
-        val source = (r as? Interpreter.Read)?.source ?: (r as? Interpreter.Unsupported)?.source ?: Source.Rules.takeIf { r is Interpreter.Talk }
+        val source = (r as? Interpreter.Read)?.source ?: (r as? Interpreter.Unsupported)?.source ?: Source.Rules.takeIf { r is Interpreter.Talk || r is Interpreter.AskedBack }
         emit(AskEvent.Stage(Step(StepKind.Read, READ, when (r) {
             is Interpreter.Read -> reader(r.source)
             is Interpreter.Unsupported -> reader(r.source) + " · not something your records hold"
             is Interpreter.AdviceAsked -> reader(Source.Rules) + " · asks for advice"
             is Interpreter.Talk -> reader(Source.Rules) + " · a question about Ask"
+            is Interpreter.AskedBack -> reader(Source.Rules) + " · leaves out something it does not name"
             is Interpreter.NotRead -> "Could not be read"
         }, live = false)))
         if (r is Interpreter.Read) {

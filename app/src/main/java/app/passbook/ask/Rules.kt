@@ -17,6 +17,12 @@ object Rules {
     /** A request for advice or a prediction; [topic] says which facts might bear on it. */
     data class Advice(val topic: AdviceTopic) : Parsed
     data object NotUnderstood : Parsed
+    /**
+     * The question leaves something out but names nothing to leave out ("except for that, …", "excluding" at the end, an amount with no
+     * payee): asked back, never answered as though nothing had been said. [without] is the rest of the question when it is understood,
+     * and [plain] its words, offered as the way to ask it leaving nothing out.
+     */
+    data class AskBack(val message: String, val without: AskQuery?, val plain: String?) : Parsed
 
     enum class AdviceTopic { Investing, Tax, Other }
 
@@ -96,6 +102,8 @@ object Rules {
         var s = " " + text.lowercase().replace('’', '\'').replace('‘', '\'').replace("₹", " rs ") + " "
         s = s.replace(Regex("(\\d),(\\d)"), "$1$2").replace(Regex("(\\d),(\\d)"), "$1$2")
         s = s.replace(Regex("[?!,;\"“”]"), " ").replace(Regex("\\.(\\s|$)"), " ")
+        // "This month's spend" is this month's.
+        s = s.replace(Regex("\\b(month|week|year|today|yesterday)'s\\b"), "$1")
         s = s.replace("what's", "what is").replace("whats", "what is").replace("how's", "how is").replace("where's", "where is").replace("i've", "i have").replace("didn't", "did not")
         s = s.replace(Regex("\\brs\\.\\s*"), "rs ").replace(Regex("\\binr\\b"), "rs").replace(Regex("\\b(rs)(\\d)"), "$1 $2")
         for ((a, b) in hinglish) s = s.replace(Regex("\\b$a\\b"), b)
@@ -412,10 +420,89 @@ object Rules {
 
     // ---- the question as a whole ----
 
+    // ---- leaving things out ----
+
+    /** Where the owner put a comma, question mark or semicolon: what a question leaves out ends there. */
+    private const val BREAK = "¦"
+    /** Punctuation kept as [BREAK] for reading what is left out; a comma inside a number ("30,000") is not one. */
+    private fun breaks(text: String): String = text.replace(Regex(",(?!\\d)|[?;!]+"), " $BREAK ")
+
+    /** Words before what is left out. "Without a statement" and "without a category" are filters, not this. */
+    private val leaveOut = Regex("\\b(except for|except|excluding|exclude|without|apart from|other than|leaving out|leave out|not counting|not including|minus)\\b(?! (?:a |any |the |my )?(?:bank )?(?:statements?|category|categories)\\b)")
+    /** Hinglish words after it: "Mammy ko 30000 chhod ke", "rent ke alawa" (ko and ke are already dropped). */
+    private val leaveOutAfter = Regex("\\b(chhod(?:ke|kar|kr)?|chod(?:ke|kar|kr)?|alawa|alava|ilawa|elawa)\\b")
+    /** Where what is left out stops and the question goes on: a break, a question word, a period, or spending said on its own. */
+    private val goesOn = Regex("$BREAK|\\b(?:how|much|many|what|which|show|list|tell|give|total|did|do|does|was|were|this|last|previous|past|current|today|yesterday|since|during|so far|till|until|overall|top|compare|by month|month by month|each month)\\b|\\b(?:spend|spent|spending|expenses?|expenditure)\\b(?! (?:to|on|at|for)\\b)|\\b(?:in|for|during) $MONTH\\b")
+
+    /** A question split into the rest of it ([main]) and what it leaves out ([left]). */
+    private data class Split(val main: String, val left: String)
+
+    private fun split(s: String): Split? {
+        leaveOut.find(s)?.let { m ->
+            val after = s.substring(m.range.last + 1)
+            val stop = goesOn.find(after)?.range?.first ?: after.length
+            return Split(s.substring(0, m.range.first) + " " + after.substring(stop), after.substring(0, stop))
+        }
+        leaveOutAfter.find(s)?.let { m ->
+            val before = s.substring(0, m.range.first)
+            val from = goesOn.findAll(before).lastOrNull()?.range?.last?.plus(1) ?: 0
+            return Split(before.substring(0, from) + " " + s.substring(m.range.last + 1), before.substring(from))
+        }
+        return null
+    }
+
+    private sealed interface Left
+    private data class Named(val x: Exclude) : Left
+    private data class Unnamed(val message: String) : Left
+
+    const val LEAVE_OUT_WHAT = "Leave out what? Name a payee, a category, a tag or a payment, as in “excluding rent”."
+
+    /** Words a part of what is left out may carry without naming anything: "the 30k sent to", "jo bheje". */
+    private val leftFiller = setOf("sent", "send", "given", "gave", "give", "transferred", "transfer", "bheje", "bheja", "bheji", "diye", "diya", "jo", "wala", "wale", "waale", "one", "ones", "plus", "also", "too")
+
+    /** What [text] names to leave out: payees (an amount narrowing them), categories, tags, titles. Each part is read as a whole. */
+    private fun leftOut(text: String, known: Known): Left {
+        var t = " " + text.replace(BREAK, " ") + " "
+        val amounts = Regex("(?<![a-z0-9.])(?:rs ?)?(\\d+(?:\\.\\d+)?) ?(k|thousand|lakhs?|lacs?|crores?|cr)?(?: ?(?:rs|rupees|/-))?(?![a-z0-9])").findAll(t).toList()
+        if (amounts.size > 1) return Unnamed("Leave out which payment? Name one amount at a time, with whom it went to.")
+        val amount = amounts.firstOrNull()?.let { m -> amount(m.groupValues[1], m.groupValues[2].ifEmpty { null }) }
+        amounts.firstOrNull()?.let { m -> t = t.replaceRange(m.range, " ".repeat(m.value.length)) }
+        val payees = mutableListOf<String>(); val categories = mutableListOf<String>(); val tags = mutableListOf<String>(); val titles = mutableListOf<String>()
+        for (piece in t.split(Regex("\\b(?:and|or|&)\\b"))) {
+            val words = piece.trim().split(Regex("\\s+")).filter { it.isNotEmpty() && it !in filler && it !in leftFiller && it != MARK }
+            if (words.isEmpty()) continue
+            val phrase = words.joinToString(" ")
+            fun same(name: String) = normalise(name).trim() == phrase || normalise(name).trim() == piece.trim()
+            known.categories.firstOrNull(::same)?.let { categories += it; continue }
+            categoryOf(phrase)?.let { categories += it; continue }
+            known.tags.firstOrNull(::same)?.let { tags += it; continue }
+            known.titles.firstOrNull(::same)?.let { titles += it; continue }
+            payees += phrase.replace('_', ' ')
+        }
+        if (amount != null && payees.isEmpty()) return Unnamed("Leave out ${Executor.rs(amount)} paid to whom? Add the payee's name after the amount.")
+        if (payees.isEmpty() && categories.isEmpty() && tags.isEmpty() && titles.isEmpty()) return Unnamed(LEAVE_OUT_WHAT)
+        return Named(Exclude(payees = payees.distinct(), categories = categories.distinct(), tags = tags.distinct(), tagExact = tags.isNotEmpty(), titles = titles.distinct(), minMinor = amount, maxMinor = amount))
+    }
+
+    /** A question that leaves something out, or null when it says no such thing. */
+    private fun excluding(text: String, today: LocalDate, known: Known): Parsed? {
+        val sp = split(normalise(breaks(text))) ?: return null
+        val main = sp.main.replace(BREAK, " ").replace(Regex("\\s+"), " ").let { " ${it.trim()} " }
+        val rest = if (main.isBlank()) null else build(Scan(main, today, known))
+        return when (val l = leftOut(sp.left, known)) {
+            is Unnamed -> AskBack(l.message, rest, main.trim().takeIf { rest != null }?.replaceFirstChar { it.uppercase() }?.let { "$it?" })
+            is Named -> {
+                val q = rest ?: return NotUnderstood
+                (QueryJson.decode(QueryJson.encode(q.copy(exclude = l.x)), known.categories) as? QueryJson.Ok)?.query?.let { Understood(it) } ?: NotUnderstood
+            }
+        }
+    }
+
     fun parse(text: String, today: LocalDate, known: Known = Known()): Parsed {
         val norm = normalise(text)
         if (norm.isBlank()) return NotUnderstood
         adviceTopic(norm)?.let { return Advice(it) }
+        excluding(text, today, known)?.let { return it }
         val x = Scan(norm, today, known)
         val q = build(x) ?: return NotUnderstood
         return Understood(q)
@@ -578,11 +665,30 @@ object Rules {
         norm = norm.replace(lead, " ")
         val words = norm.trim().split(' ').filter { it.isNotEmpty() }
         if (words.isEmpty()) return null
+        // "Include it": the question before, leaving nothing out.
+        if (Regex("^ (?:include|including|count|add|add back) (?:it|that|them|those|this|that one|what was left out|everything)(?: (?:back|too|in|again|as well))* ?$").matches(norm))
+            return if (!previous.exclude.empty) previous.copy(exclude = Exclude()) else null
         if (Regex("^ (?:show|list|see|which are|what are) (?:me )?(?:them|those|these|the transactions|the payments|the rows|which ones)? ?$").matches(norm) || norm.trim() in setOf("which ones", "show them", "list them"))
             return if (previous.intent in QueryJson.rowIntents) AskQuery(Intent.List, previous.measure, previous.period, filters = previous.filters) else null
         if (norm.trim() in setOf("how many", "how many of them", "how many times", "count them")) return if (previous.intent in QueryJson.rowIntents) AskQuery(Intent.Count, previous.measure, previous.period, filters = previous.filters) else null
         // A full question of its own is not a follow-up.
         if (!marked && parse(text, today, known) is Understood) return null
+        // "And without rent?", "except the 30k to Mammy", "last month excluding Swiggy": the question before, leaving that out too.
+        split(norm)?.let { sp ->
+            if (previous.intent !in QueryJson.rowIntents) return null
+            val l = leftOut(sp.left, known) as? Named ?: return null
+            val y = Scan(sp.main, today, known); periods(y)
+            if (y.words.any { it !in filler } || y.periods.size > 1) return null
+            val p = y.periods.firstOrNull()?.second
+            val e = previous.exclude; val n = l.x
+            val merged = if (e.empty) n else Exclude(
+                payees = n.payees.ifEmpty { e.payees }, payeeExact = if (n.payees.isNotEmpty()) false else e.payeeExact, ids = e.ids,
+                categories = (e.categories + n.categories).distinct(), tags = (e.tags + n.tags).distinct(), tagExact = e.tagExact || n.tagExact,
+                titles = (e.titles + n.titles).distinct(), minMinor = if (n.payees.isNotEmpty()) n.minMinor else e.minMinor, maxMinor = if (n.payees.isNotEmpty()) n.maxMinor else e.maxMinor)
+            val q = if (previous.intent == Intent.Compare && p != null) previous.copy(period = p, compareTo = previousOf(p, today) ?: previous.compareTo, exclude = merged)
+                else previous.copy(period = p ?: previous.period, exclude = merged)
+            return (QueryJson.decode(QueryJson.encode(q), known.categories) as? QueryJson.Ok)?.query
+        }
         if (!marked && words.size > 5) return null
         if (previous.intent !in QueryJson.rowIntents && previous.intent != Intent.Balance) return null
         val x = Scan(norm, today, known)

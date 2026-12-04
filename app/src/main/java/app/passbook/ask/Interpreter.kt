@@ -181,6 +181,8 @@ class Interpreter(private val models: List<QueryModel>) {
     /** A question about Ask itself, answered by fixed rules ([Help]). */
     data class Talk(val kind: Help.Kind) : Result
     data class Unsupported(val reason: String, val source: Source) : Result
+    /** The question leaves something out but names nothing to leave out: asked back on the phone ([Rules.AskBack]). [plain] asks the rest of it. */
+    data class AskedBack(val message: String, val plain: String?) : Result
     /** Nothing could read it. [notes] says plainly why the models were not used or failed. */
     data class NotRead(val notes: List<String>) : Result
 
@@ -195,6 +197,7 @@ class Interpreter(private val models: List<QueryModel>) {
         when (val p = Rules.parse(text, today, known)) {
             is Rules.Understood -> return Read(p.query, Source.Rules)
             is Rules.Advice -> return AdviceAsked(p.topic)
+            is Rules.AskBack -> return AskedBack(p.message, p.plain)
             Rules.NotUnderstood -> {}
         }
         if (text.isBlank()) return NotRead(emptyList())
@@ -208,7 +211,7 @@ class Interpreter(private val models: List<QueryModel>) {
             when (val r = ask(m, text, previous, today, routines, known.tags, known.titles, known.categories, known)) {
                 is Read, is Unsupported -> return r
                 is NotRead -> notes += r.notes
-                is AdviceAsked, is Talk -> return r
+                is AdviceAsked, is Talk, is AskedBack -> return r
             }
         }
         return NotRead(notes)
