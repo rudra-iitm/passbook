@@ -264,9 +264,12 @@ object AgentTools {
         }
     }
 
-    /** For a comparison of spending: each category's total in both periods and the change, biggest change first. Worked out by the executor. */
+    /**
+     * For a comparison of spending: each category's total in both periods and the change, biggest change first. Worked out by the executor
+     * on the same question, what it leaves out included, so a category left out of the comparison is never among its changes.
+     */
     private fun changes(q: AskQuery, ledger: Ledger): JSONArray? {
-        fun by(p: Period?) = (Executor.run(AskQuery(Intent.Top, Measure.Spending, p, filters = q.filters, by = GroupBy.Category, n = 50), ledger) as? Outcome.Answered)?.answer?.items.orEmpty().associate { it.label to (it.minor ?: 0L) }
+        fun by(p: Period?) = (Executor.run(AskQuery(Intent.Top, Measure.Spending, p, filters = q.filters, by = GroupBy.Category, n = 50, exclude = q.exclude), ledger) as? Outcome.Answered)?.answer?.items.orEmpty().associate { it.label to (it.minor ?: 0L) }
         val now = by(q.period); val before = by(q.compareTo)
         val lines = (now.keys + before.keys).map { k -> Triple(k, now[k] ?: 0L, before[k] ?: 0L) }.filter { it.second != it.third }.sortedByDescending { kotlin.math.abs(it.second - it.third) }.take(8)
         if (lines.isEmpty()) return null

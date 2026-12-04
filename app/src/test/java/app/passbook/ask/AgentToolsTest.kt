@@ -96,6 +96,16 @@ class AgentToolsTest {
         assertEquals(BigDecimal(25000), BigDecimal(rent.get("change").toString()))
     }
 
+    @Test fun compareLeavingOutACategoryLeavesItOutOfTheChangesToo() {
+        // "Why is November higher, leaving out rent": the changes are worked out on the same question, so Rent is not among them.
+        val r = run("query_compare", JSONObject().put("period", nov).put("compare_to", JSONObject().put("month", "2026-10"))
+            .put("exclude", JSONObject().put("category", JSONArray().put("Rent"))))
+        assertTrue(r.ok)
+        val changes = r.json.optJSONArray("changes_by_category") ?: JSONArray()
+        val categories = (0 until changes.length()).map { changes.getJSONObject(it).getString("category") }
+        assertFalse(categories.toString(), "Rent" in categories)
+    }
+
     @Test fun exchangeSearchAndBalances() {
         val ex = run("query_exchange", JSONObject().put("payee", JSONArray().put("Arjun Sharma")))
         assertTrue(ex.ok)
