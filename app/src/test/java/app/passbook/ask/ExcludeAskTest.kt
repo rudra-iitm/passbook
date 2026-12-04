@@ -99,7 +99,8 @@ class ExcludeAskTest {
 
     @Test fun aTagATitleAndIdsAreLeftOut() {
         assertEquals(money(total()) - 1_200_00, money(total(Exclude(tags = listOf("weekly shop")))))
-        assertEquals(money(total()) - 450_00, money(total(Exclude(titles = listOf("team lunch")))))
+        // The Swiggy lunch was ₹450, ₹100 of it refunded: leaving it out takes away the ₹350 it cost, its refund with it.
+        assertEquals(money(total()) - 350_00, money(total(Exclude(titles = listOf("team lunch")))))
         assertEquals(money(total()) - 25_300_00, money(total(Exclude(ids = listOf(rent.id, cab.id)))))
         assertTrue(answer(total(Exclude(tags = listOf("weekly shop")))).sentence.endsWith("excluding ₹1,200 tagged Weekly shop on 3 Dec (1 payment)."))
     }
@@ -111,6 +112,19 @@ class ExcludeAskTest {
         val q = AskQuery(Intent.Total, S, TM, filters = Filters(payees = listOf("mammy")), exclude = Exclude(ids = listOf(mammy.id)))
         assertEquals(2_000_00L, money(q))
         assertEquals(1, Executor.matching(q, ledger(), ledger().notCounted).size)
+    }
+
+    @Test fun aPaymentLeftOutTakesItsRefundWithIt() {
+        // Eating out is Swiggy ₹450 less its ₹100 refund, and Zomato ₹380. Leaving out the Swiggy order leaves only Zomato's ₹380: the
+        // refund of a payment no longer counted must not be taken off what is left.
+        val eating = Filters(categories = listOf("Eating out"))
+        assertEquals(380_00L, money(total(Exclude(titles = listOf("team lunch")), f = eating)))
+        assertEquals(380_00L, money(total(Exclude(ids = listOf(swiggy.id)), f = eating)))
+        assertEquals(380_00L, money(total(Exclude(payees = listOf("swiggy"), minMinor = 450_00, maxMinor = 450_00), f = eating)))
+        // What was left out is the order less what came back, said as one payment.
+        assertTrue(answer(total(Exclude(ids = listOf(swiggy.id)), f = eating)).sentence.endsWith("excluding ₹350 to Swiggy on 2 Dec (1 payment)."))
+        // Across everything, leaving out the order takes away what it cost net of its refund.
+        assertEquals(money(total()) - 350_00, money(total(Exclude(ids = listOf(swiggy.id)))))
     }
 
     @Test fun everyIntentLeavesItOut() {

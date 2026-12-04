@@ -148,6 +148,8 @@ object Executor {
         /**
          * Which part of [AskQuery.exclude] leaves [t] out, or null when none does: 0 ids, 1 payees (with their amount), 2 categories (with
          * their subcategories), 3 tags, 4 titles. A payee's amount narrows to payments out, or money in when money in is what is counted.
+         * A matched refund goes with the payment it returns ([Ledger.paymentOf]): a payment left out takes its refund with it, or the
+         * refund would be taken off the rest of its category and month.
          */
         fun part(t: TxnRow): Int? {
             val x = q.exclude
@@ -164,7 +166,7 @@ object Executor {
                 x.categories.any { ledger.inCategory(t, it) } -> 2
                 r.exTags != null && ledger.tags[t.id].orEmpty().any { it.lowercase() in r.exTags } -> 3
                 x.titles.any { w -> ledger.titles[t.id]?.contains(w.trim(), ignoreCase = true) == true } -> 4
-                else -> null
+                else -> ledger.paymentOf[t.id]?.let { part(it) }
             }
         }
 

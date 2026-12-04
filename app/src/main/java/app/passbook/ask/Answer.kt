@@ -3,7 +3,10 @@ package app.passbook.ask
 import app.passbook.bills.BillsUi
 import app.passbook.data.Account
 import app.passbook.data.MoneyTime
+import app.passbook.data.Spending
 import app.passbook.data.TxnRow
+import app.passbook.gmail.PayeeKey
+import app.passbook.gmail.Reconcile
 import app.passbook.ui.Coverage
 import app.passbook.ui.NetWorth
 import java.time.LocalDate
@@ -69,6 +72,39 @@ class Ledger(
     /** The account is one whose money counts towards spending and cash flow (Home's `a.countInSpend = 1`). */
     fun counts(r: TxnRow): Boolean = (r.accountName to r.masked) !in outOfSpend
     val firstDay: LocalDate? by lazy { this.rows.minOfOrNull { it.postedAt }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } }
+
+    /**
+     * The payment each matched refund returns, by the refund's id, so that a payment left out of a question takes its refund with it
+     * ([Executor]). The ledger keeps no link between the two, so they are paired again here the way the ledger build paired them
+     * (app.passbook.gmail.Ingest), among only the rows it marked as matched refunds: [Reconcile.refunds] for the whole amount back,
+     * [Reconcile.partRefunds] for part of it, [Reconcile.reversals] for a bank's credit that names nobody. A refund that nets was filed
+     * under its payment's category and cash-flow month ([app.passbook.data.PassbookDao.settleRefund]), so only a payment of that category
+     * and month can be its own; one still unpaired (filed under Refund because its payment was not spending) is paired by payee alone, after.
+     */
+    val paymentOf: Map<Long, TxnRow> by lazy {
+        val all = this.rows.filter { it.amountMinor < 0 || it.amountMinor > 0 && it.categorySource == Spending.REFUND_SOURCE }
+        if (all.none { it.amountMinor > 0 }) return@lazy emptyMap()
+        val final = PayeeKey.merge(all.mapNotNull(Resolver::payeeKey).toSet())
+        fun key(t: TxnRow) = Resolver.payeeKey(t)?.let(final::getValue)
+        fun day(t: TxnRow) = java.time.Instant.ofEpochMilli(t.postedAt).atZone(zone).toLocalDate()
+        val out = LinkedHashMap<Long, TxnRow>()
+        fun pair(moves: List<Reconcile.Move>) {
+            val exact = Reconcile.refunds(moves)
+            for ((back, paid) in exact + Reconcile.partRefunds(moves, exact)) out[all[back].id] = all[paid]
+        }
+        pair(all.mapIndexedNotNull { i, t ->
+            if (t.amountMinor > 0 && !Spending.nets(t)) null
+            else Reconcile.Move(i, key(t)?.let { "$it|${t.categoryId}|${t.cashflowMonth}" }, t.amountMinor, day(t), free = true)
+        })
+        var paired = out.keys + out.values.map { it.id }
+        pair(all.mapIndexed { i, t -> Reconcile.Move(i, key(t), t.amountMinor, day(t), free = t.id !in paired) })
+        // A reversal: its wording was read when the ledger was built, and marking it a refund is what that reading said.
+        paired = out.keys + out.values.map { it.id }
+        val account = this.accounts.map { it.name to it.masked }.withIndex().associate { it.value to it.index.toLong() }
+        val raws = all.mapIndexed { i, t -> Reconcile.Raw(i, account[t.accountName to t.masked] ?: -1L, t.amountMinor, day(t), named = key(t) != null, text = Spending.REFUND_SOURCE, free = t.id !in paired) }
+        for ((back, paid) in Reconcile.reversals(raws)) out[all[back].id] = all[paid]
+        out
+    }
 }
 
 sealed interface Figure {
