@@ -118,10 +118,12 @@ object CardBalance {
  */
 class InvestedValue(val valueMinor: Long, val olderPrice: Int, val notValued: Int, val parts: List<Long> = listOf(valueMinor)) {
     companion object {
-        /** Purchases read from email. A fund whose price is old is valued at that last price and counted as such, never left out unsaid. */
-        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = InvestedValue(p.holdings.sumOf { it.valueMinor ?: 0L },
-            p.holdings.count { it.valueMinor != null && it.state != app.passbook.prices.Valuation.State.PRICED }, p.holdings.count { it.valueMinor == null },
-            p.holdings.mapNotNull { it.valueMinor })
+        /**
+         * Purchases read from email, counted as the Investments page counts them ([app.passbook.prices.Valuation.Holding.counted]): a
+         * fund whose price is old is valued at that last price and said to be, never left out unsaid.
+         */
+        fun of(p: app.passbook.prices.Valuation.Portfolio): InvestedValue = p.holdings.filter { it.counted }.let { counted ->
+            InvestedValue(counted.sumOf { it.valueMinor!! }, p.older.size, p.holdings.size - counted.size, counted.map { it.valueMinor!! }) }
     }
 }
 

@@ -35,6 +35,19 @@ class NetWorthTest {
         assertEquals(1, v.olderPrice); assertEquals(1, v.notValued)
     }
 
+    @Test fun theInvestmentsHeadlineIsItsRowsAddedUpAndNetWorthsInvested() {
+        // Zenith at yesterday's price, Orbit at a price six weeks old, Nova with no price at all.
+        val buys = listOf(buy("a", "Zenith Flexi Cap Fund Direct Growth", 1_000, "10"), buy("b", "Orbit Small Cap Fund Direct Growth", 2_000, "20"), buy("c", "Nova Index Fund Direct Growth", 500, "5"))
+        val prices = listOf(price("Zenith Flexi Cap Fund Direct Growth", "110", "2026-11-13"), price("Orbit Small Cap Fund Direct Growth", "105", "2026-10-01"))
+        val p = Valuation.portfolio(buys, prices, today)
+        val headline = PortfolioFigures.headlineMinor(p)                 // the Investments page and Home's investments tile
+        assertEquals("the rows under it", Rounded.total(PortfolioFigures.rows(p).filterNotNull()), headline)
+        assertEquals("net worth's Invested", InvestedValue.of(p).valueMinor, headline)
+        assertEquals(110_000L + 210_000L, headline)                         // the old price counted, not dropped
+        assertEquals("1 fund at its price as of 1 Oct", PortfolioFigures.olderNote(p, today))   // and said, with its date
+        assertEquals(1, InvestedValue.of(p).olderPrice); assertEquals(1, InvestedValue.of(p).notValued)
+    }
+
     @Test fun withNoBalanceKnownNothingIsShownAsNothing() {
         // One bank account whose alerts never stated a balance, and nothing invested.
         val n = NetWorth.of(listOf(account(1, "bank", null)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())

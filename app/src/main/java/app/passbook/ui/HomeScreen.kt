@@ -370,8 +370,9 @@ fun HomeScreen(
                     values.map { InvestLine(app.passbook.statements.HoldingNames.of(it.h, holdingNames), it.valueMinor, null, true) }, openInvest)
             } else {
                 val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, MoneyTime.today())
-                InvestWidget("Purchases read from email", p.valueMinor?.let { Rounded.total(p.holdings.filter { h -> h.counted }.mapNotNull { h -> h.valueMinor }) }, "${Money.plain(p.investedCountedMinor)} invested",
-                    p.holdings.filter { it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
+                // Counted as the Investments page counts them, an older price included and dated.
+                InvestWidget("Purchases read from email", PortfolioFigures.headlineMinor(p), "${Money.plain(p.investedCountedMinor)} invested" + (PortfolioFigures.olderNote(p, MoneyTime.today())?.let { " · includes $it" } ?: ""),
+                    p.holdings.filter { it.counted && it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
     }

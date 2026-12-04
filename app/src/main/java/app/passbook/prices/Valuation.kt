@@ -16,7 +16,10 @@ import java.time.temporal.ChronoUnit
  * Scope: units are only those bought in the emails that were read. This is not the whole holding.
  */
 object Valuation {
-    /** A NAV dated more than this many days before today is called stale and left out of totals. */
+    /**
+     * A NAV dated more than this many days before today is an older price ([State.STALE]). The fund is still counted, at that price,
+     * and every figure that includes it says so with the price's date: leaving it out would understate what the owner has (F13).
+     */
     const val STALE_AFTER_DAYS = 4L
 
     enum class State { PRICED, STALE, NO_PRICE }
@@ -38,14 +41,15 @@ object Valuation {
         val reason: String?,             // why there is no usable price, in plain words
         val price: FundPrice?,
     ) {
-        val counted: Boolean get() = state == State.PRICED
+        /** In every total: valued at today's price or at an older one. The one rule for the Investments page, Home and net worth. */
+        val counted: Boolean get() = valueMinor != null && state != State.NO_PRICE
     }
 
     data class Portfolio(
         val holdings: List<Holding>,
         val counted: Int,
         val excluded: Int,
-        val valueMinor: Long?,           // counted funds only; null when none can be valued
+        val valueMinor: Long?,           // counted funds only, those at an older price included; null when none can be valued
         val investedCountedMinor: Long,  // what was paid for the counted funds, so gain compares like with like
         val investedExcludedMinor: Long,
         val gainMinor: Long?,
@@ -55,7 +59,12 @@ object Valuation {
         val checkedAt: Long?,            // oldest successful fetch among counted funds
         val lastAttemptAt: Long?,
         val lastError: String?,
-    )
+    ) {
+        /** Counted funds valued at a price older than [STALE_AFTER_DAYS]. */
+        val older: List<Holding> get() = holdings.filter { it.counted && it.state == State.STALE }
+        /** The date of the oldest price in [valueMinor], when any is older than [STALE_AFTER_DAYS]. */
+        val olderAsOf: LocalDate? get() = older.mapNotNull { it.navDate }.minOrNull()
+    }
 
     /** units × NAV in paise, rounded half up once. */
     fun valueMinor(units: BigDecimal, nav: BigDecimal): Long =
