@@ -17,10 +17,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.PassbookApp
 import app.passbook.ai.Secrets
 import app.passbook.data.PassbookDao
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -36,7 +38,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
     val host = context.applicationContext as PassbookApp
     val emails by remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(0)
     val hasKey = remember { Secrets(context).geminiKey != null }
-    var sheet by remember { mutableStateOf<String?>(null) }   // "data", "nolock" or "wipe"
+    var sheet by remember { mutableStateOf<String?>(null) }   // "data", "nolock", "wipe" or "coverage"
     // Read each time the page is shown, so it is right on the way back from the Backup page.
     val backupAt = listOfNotNull(app.passbook.backup.BackupRunner.lastBackupAt(context), app.passbook.backup.DriveBackup.lastAt(context)).maxOrNull()
     val theme by Profile.theme.collectAsStateWithLifecycle()
@@ -108,6 +110,16 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                         // Last in its group, in the loss colour. Not offered while sample data is open (see [Places.settings]).
                         Place.Wipe -> SettingRow(p, "", { sheet = "wipe" }, last, danger = true)
                         Place.Version -> SettingRow(p, version, null, last)
+                        Place.Coverage -> SettingRow(p, "", { sheet = "coverage" }, last, caption = "What was read, as counts only")
+                        Place.Feedback -> SettingRow(p, "", {
+                            val subject = Feedback.subject(version)
+                            val text = Feedback.body(version, android.os.Build.VERSION.RELEASE)
+                            Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
+                        }, last)
+                        // Listed only once the policy has a web address (see [Places.settings]).
+                        Place.Policy -> SettingRow(p, "", {
+                            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Support.POLICY_URL.toUri())) }
+                        }, last)
                         Place.Stages -> SettingRow(p, "", openPreview, last)
                         else -> Unit
                     }
@@ -145,6 +157,26 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                         val activity = context as? android.app.Activity
                         if (activity == null) go() else AppLock.confirm(activity, "Delete all my data") { go() }
                     })
+                }
+                "coverage" -> {
+                    // Counted once when the sheet opens, from the files now open: sample data's own while sample data is open.
+                    val report by androidx.compose.runtime.produceState<String?>(null) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val banks = CoverageReport.banks(host.db.sourcesDao().senderSummaries().first(), host.statements.dao().allDocs())
+                            CoverageReport.text(banks, version, android.os.Build.VERSION.RELEASE, java.time.LocalDate.now(), hasKey)
+                        }
+                    }
+                    T("Coverage report", PbType.section)
+                    T("How well Passbook read your bank mail, as counts only. It tells the developer which banks fail without sending your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
+                    val text = report
+                    if (text == null) T("Counting…", PbType.body, c.inkMuted)
+                    else {
+                        SourceBlock("What is shared", text)
+                        PrimaryButton("Share report", {
+                            val subject = "Passbook coverage report ($version)"
+                            Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
+                        })
+                    }
                 }
                 else -> {
                     T("What leaves this phone", PbType.section)

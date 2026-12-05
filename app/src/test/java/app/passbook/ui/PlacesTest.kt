@@ -20,8 +20,10 @@ class PlacesTest {
     @Test fun everyOldRowAppearsExactlyOnceAcrossTheTwoPages() {
         val all = titles(debuggable = true, demo = false)
         old.forEach { assertEquals("$it once", 1, all.count { t -> t == it }) }
-        // What is new: the way to Settings, the version that used to be a footer, Routines, Ask Passbook and its cloud switch.
-        assertEquals(setOf("Settings", "Version", "Routines", "Ask Passbook", "Use Gemini cloud for questions", "Categories"), all.toSet() - old.toSet())
+        // What is new: the way to Settings, the version that used to be a footer, Routines, Ask Passbook and its cloud switch, and what a
+        // beta tester sends back (the privacy policy joins them once it has a web address: FeedbackTest).
+        assertEquals(setOf("Settings", "Version", "Routines", "Ask Passbook", "Use Gemini cloud for questions", "Categories", "Coverage report", "Send feedback"),
+            all.toSet() - old.toSet())
     }
 
     @Test fun theDeveloperRowOnlyInADebuggableBuild() {
