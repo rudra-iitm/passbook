@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 7   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later
+    const val RULES = 8   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -294,6 +294,13 @@ object Ingest {
                 p.categoryId = INVESTMENT; p.source = "match"
                 p.note = "Paid for " + bought.joinToString(" and ") { it.scheme } + " (units allotted ${bought.first().day.format(dayMonth)})."
             } else if (Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }   // whatever a reader called it
+        }
+        // Money back from investments (a fund sold) is the other side of a purchase: it moves out of investments, as a purchase moved
+        // in, and is not income. Into a bank account only, and only by the narrower test, so a salary from a fund house stays income.
+        // Filed by rule, so the owner's own choice for the payee still wins on every rebuild.
+        for (p in pending) if (p.reading.amountMinor > 0 && !p.absent && p.source != "transfer" && accounts.getValue(p.accountId).kind == "bank" && Reconcile.isFromInvestments(p.reading.payee)) {
+            p.categoryId = INVESTMENT; p.source = "rule"
+            p.note = "Money back from investments, such as a fund sold, so it is not counted as money in. If it was income, change its category."
         }
 
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.

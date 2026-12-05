@@ -94,6 +94,20 @@ object Reconcile {
      */
     fun isInvestmentRail(payee: String?): Boolean = payee != null && rail.containsMatchIn(payee)
 
+    /** Who pays money back out of investments: a fund by its fund words, a registrar, a clearing corporation or an investing app. */
+    private val back = Regex("""(?i)\b(?:mutual\s*funds?|mf\s*(?:$|/|-|\d)|redemption|indian\s*clearing\s*corporation|clearing\s*corporation|iccl|nse\s*clearing|nsccl|""" +
+        """bse\s*star\s*mf|zerodha|groww|kuvera|indmoney|cams|kfintech|kfin\s*technologies|et\s*money)\b""")
+    /** Money in that is earned, not returned: a dividend (IDCW) or a salary. */
+    private val earned = Regex("""(?i)\b(?:idcw|dividends?|div\s*payout|sal|salary|payroll)\b""")
+
+    /**
+     * Money back from investments: a fund sold, paid out by the fund house, its registrar, or the clearing corporation an investing
+     * app uses. The other side of [isInvestmentRail], and narrower on purpose: a company called "... Asset Management" also pays its
+     * staff, so for money in only a fund word ("Mutual Fund", "MF"), a registrar, a clearing corporation or an investing app counts,
+     * and a dividend or a salary never does.
+     */
+    fun isFromInvestments(payee: String?): Boolean = payee != null && back.containsMatchIn(payee) && !earned.containsMatchIn(payee)
+
     class Buy(val id: String, val scheme: String, val amountMinor: Long, val day: LocalDate)
     class Debit(val key: Int, val amountMinor: Long, val day: LocalDate)   // amountMinor is positive: what left the account
 

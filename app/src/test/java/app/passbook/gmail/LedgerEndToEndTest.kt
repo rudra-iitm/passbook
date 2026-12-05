@@ -243,6 +243,44 @@ class LedgerEndToEndTest {
         assertEquals(setOf("Investment"), rows().map { it.categoryName }.toSet())
     }
 
+    /** A fund sold pays the money back: it leaves investments, as the purchase went in, and is not money earned. */
+    @Test fun moneyBackFromAFundIsNotMoneyIn() = runBlocking {
+        alert(4, -5_000, "ICICI Prudential MF", "Investment")
+        alert(12, 5_400, "Indian Clearing Corporation Ltd", "Other income")
+        alert(13, 2_000, "Nippon India MF/Redemption", null)
+        rebuild()
+        val back = rows().filter { it.amountMinor > 0 }
+        assertEquals(setOf("Investment"), back.map { it.categoryName }.toSet())
+        back.forEach { assertTrue(db.dao().txnNote(it.id).first()!!.startsWith("Money back from investments")) }
+        // Not money in, and not invested either: Invested counts only what went in.
+        assertEquals(emptyList<Long>(), db.homeDao().flowRows(listOf("2026-03")).first().map { it.amountMinor })
+        assertEquals(500_000L, db.homeDao().invested(listOf("2026-03")).first())
+    }
+
+    @Test fun aSalaryOrADividendFromAFundHouseIsStillIncome() = runBlocking {
+        alert(1, 80_000, "HDFC Asset Management Co Ltd", "Salary")
+        alert(9, 350, "HDFC MF IDCW", "Other income")
+        rebuild()
+        assertEquals(listOf("Salary", "Other income"), rows().sortedBy { it.postedAt }.map { it.categoryName })
+    }
+
+    @Test fun theOwnerCanSayMoneyBackFromAFundWasIncome() = runBlocking {
+        alert(12, 5_400, "Groww", null)
+        rebuild()
+        assertEquals("Investment", rows().single().categoryName)
+        db.dao().decide(rows().single(), 17L)                 // the owner: it was a payout they count as income
+        rebuild()
+        assertEquals("Other income", rows().single().categoryName)
+        assertEquals(listOf(540_000L), db.homeDao().flowRows(listOf("2026-03")).first().map { it.amountMinor })
+    }
+
+    @Test fun moneyBackToACardIsNotAFundSold() = runBlocking {
+        // A card refund from an investing app is the card's business, not a redemption into the bank.
+        alert(12, 199, "Groww", "Refund", last4 = "7788", kind = "card")
+        rebuild()
+        assertNotEquals("Investment", rows().single().categoryName)
+    }
+
     private suspend fun transfers() = rows().filter { it.categoryId == Seed.OWN_TRANSFER || it.categoryName == "Card payment" }
 
     @Test fun aCardPurchaseAndAFriendRepayingTheSameAmountAreNotATransfer() = runBlocking {

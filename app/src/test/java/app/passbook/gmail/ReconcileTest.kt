@@ -59,6 +59,17 @@ class ReconcileTest {
             assertFalse(n, Reconcile.isInvestmentRail(n))
     }
 
+    @Test fun moneyBackFromAFundIsKnownByWhoPaysIt() {
+        for (n in listOf("ICCL", "Indian Clearing Corporation Ltd", "Mutual Funds Iccl", "HDFC Mutual Fund", "HDFC MF", "Nippon India MF/Redemption", "Axis MF Redemption",
+            "NSE Clearing Ltd", "BSE StAR MF", "CAMS", "KFin Technologies", "KFintech", "Groww", "Zerodha Broking", "Kuvera", "INDmoney"))
+            assertTrue(n, Reconcile.isFromInvestments(n))
+        // A fund house that is also an employer, a dividend, and banking or insurance from the same groups: not money back.
+        for (n in listOf("HDFC Asset Management Co Ltd", "SBI Funds Management", "HDFC MF IDCW", "ICICI Prudential MF Dividend", "Groww salary", "NEFT SAL Zerodha",
+            "ICICI Prudential Life", "HDFC Life", "Axis Bank", "Cafe Aroma", "Amcor Stores"))
+            assertFalse(n, Reconcile.isFromInvestments(n))
+        assertFalse(Reconcile.isFromInvestments(null))
+    }
+
     @Test fun investmentRails() {
         assertTrue(Reconcile.isInvestmentRail("Indian Clearing Corporation Ltd"))
         assertTrue(Reconcile.isInvestmentRail("Mutual Funds Iccl"))
