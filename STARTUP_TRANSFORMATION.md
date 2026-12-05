@@ -4,7 +4,7 @@ Single source of truth for the transformation work. Read this first in a new ses
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
 The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`. The startup readiness report (diagnosis, scorecard, roadmap) is `docs/audit/STARTUP_READINESS.md`.
 
-Last updated: 5 Dec 2026, early morning. See "4–5 December: startup readiness pass" below.
+Last updated: 5 Dec 2026, morning. See "5 December: roadmap items built" below.
 
 ## Current phase
 
@@ -20,7 +20,7 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 
 ## Next actions, in order
 
-0. **From the 4–5 December pass, first:** (a) on a real phone with a screen lock, turn app lock on, reopen, turn it off (the emulator has no screen lock, so the lock fixes are unit-tested only); (b) time "Save a backup file" with a password on the slowest phone at hand (600,000 rounds: 4.7 s on the emulator); (c) sync once on the owner's phone and look at Cards and Investments, which `Ingest.RULES` 7 changes (copies of both databases are taken first); (d) on-phone statement reader for HDFC, the top product gap.
+0. **From the 4–5 December pass, first:** (a) on a real phone with a screen lock, turn app lock on, reopen, turn it off (the emulator has no screen lock, so the lock fixes are unit-tested only); (b) time "Save a backup file" with a password on the slowest phone at hand (600,000 rounds: 4.7 s on the emulator); (c) sync once on the owner's phone and look at Cards, Investments and Money in, which `Ingest.RULES` 8 changes (copies of both databases are taken first); (d) on-phone statement reader for HDFC, the top product gap: it needs the text of one real HDFC statement (see below); (e) the owner to set `Support.EMAIL` and `Support.POLICY_URL` (`ui/Feedback.kt`) once the policy is hosted.
 1. Owner to look through Review on the phone (4 items put there by the new rules) and confirm the figures read right.
 2. Baseline profile and a macrobenchmark module; measure startup on a real phone. Debug build on the loaded emulator took 16 s to first frame once; the shrunk build about 2 s.
 3. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
@@ -268,16 +268,32 @@ Prompted by "Passbook — From Side Project to Startup-Ready Product". Three aud
 **Open from this pass:**
 - **P1, product:** statements are checked on the phone for Canara only (`Statements.onPhoneBanks`). The first screen's promise needs HDFC, ICICI, SBI, Axis and Kotak.
 - **P2:**
-  - Fund redemptions count as money in.
-  - Unlocked backup files restore without a warning when a password is set, and restored files are not checked for extra triggers or views.
+  - ~~Fund redemptions count as money in~~ (fixed 5 Dec, `5bbaf88`).
+  - ~~Unlocked backup files restore without a warning; no check for triggers or views~~ (fixed 5 Dec, `0af0e4e`).
   - A sync start day after the newest statement drops payments between them from the balance.
   - `ScreenEqualityTest` misses roll-ups, exclusions, tags, Cards, old prices and day ranges.
   - A gateway card credit more than 5 days late is still counted separately (by rule F4).
 - **Launch:**
-  - No in-app privacy-policy link or feedback channel.
+  - ~~No in-app privacy-policy link or feedback channel~~ (built 5 Dec, `0e0dd2a`; the policy row waits for its web address).
   - Gmail verification not started.
   - The privacy-incident commits still need squashing before any push.
 - **Not exercised at runtime:** app lock (no screen lock on the emulator), the Ask alias chip tap, and `Secrets.all()` (Keystore not in Robolectric).
+
+## 5 December: roadmap items built
+
+Prompted by "Start implementing" after the readiness report. The "Now" items need a real phone or the owner (app lock, backup timing, the owner's sync, squashing commits), so this pass took the buildable items from the roadmap and the open findings.
+
+**Built:**
+- **Coverage report** (`0e0dd2a`, `ui/CoverageReport.kt`): Settings, About, Coverage report. Per bank: alert emails read, read as nothing and not read yet; statements that add up, do not, have no totals, are locked or are not read. Counts and bank names only: a bank is named from the sender's address (or, for a statement added by hand, a bank this build knows), everything else is "Other senders". The text is shown in full before Share. A test checks that names, account numbers, amounts, addresses and email text stay out.
+- **Send feedback** (`0e0dd2a`, `ui/Feedback.kt`): an email to `Support.EMAIL`, or the share sheet while that is empty; the body holds only the version and Android release.
+- **Privacy policy row**: listed only when `Support.POLICY_URL` is set.
+- **Restore** (`0af0e4e`, finding 24): the confirm dialog warns when the file is not locked but this phone locks its backups; a database holding a trigger or a view is refused before anything is swapped. A test checks that no kept schema has either.
+- **Fund redemptions** (`5bbaf88`, finding 23): a credit into a bank account from a fund house by its fund words, a registrar, a clearing corporation or an investing app is filed as Investment by rule, with a note. Dividends (IDCW), salaries and pay from an "Asset Management" company stay income. The owner's choice wins on every rebuild. `Ingest.RULES` 8.
+
+**Not built:**
+- **HDFC statement reader.** The Canara reader was written from the exact text of real statements. No HDFC statement text exists on this machine (the owner's were read by Gemini on the phone, and some come as a SmartStatement link), so a reader written now would only test a guessed layout. What would unblock it: one real HDFC statement's text with names and digits replaced, from the owner, or a redacted layout export built into the app.
+
+**Checked on the emulator (sample data):** Settings, About shows Coverage report and Send feedback; the report lists the sample banks with counts; Send feedback opens the share sheet with only the version and Android release in its text. Not checked at runtime: the restore warning (sample mode refuses restore), the policy row (no URL yet), and redemptions on real mail.
 
 ## Skills and agents used
 
@@ -305,3 +321,4 @@ Prompted by "Passbook — From Side Project to Startup-Ready Product". Three aud
 | 4 Dec | Start of the readiness pass, untouched code | Tests pass; `lintDebug` failed: 5 errors, 106 warnings |
 | 5 Dec | Lead's fixes, before the helpers' merge (`e64479a`) | 981 tests, 2 skipped, 0 failures (`--rerun`) |
 | 5 Dec | Both helpers merged, sensitive copy in Ask | 1,001 tests, 2 skipped, 0 failures (`--rerun`); `lintDebug` 0 errors, 106 warnings; debug (67 MB), `perf` (16.9 MB) and unsigned release (15.6 MB) build. Emulator, sample data: Home net worth = bank + invested − cards; Cards ₹23,641 = Home's On cards = Ask's ₹23,640.75; Investments ₹26,191 = its two funds; clipboard preview hides an Ask copy; Backup page refuses in sample mode. Real mode (empty test ledger): new password dialog refuses a mismatch; a locked backup saved (`PBKENC2`, 600,000 in the header) and restored, and the app restarted on it. No crash in the log |
+| 5 Dec | Coverage report, feedback, restore checks and fund redemptions (`5bbaf88`) | 1,021 tests, 2 skipped, 0 failures; `lintDebug` 0 errors, 106 warnings (none new); debug build succeeds. Emulator, sample data: the About rows, the coverage report, and Send feedback opening the share sheet with only the version and Android release in its text |

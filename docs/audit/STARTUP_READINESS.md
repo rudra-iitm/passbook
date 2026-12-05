@@ -47,8 +47,8 @@ P0 = loses or misstates money, crashes, or exposes data. P1 = wrong figures or a
 | 20 | P2 | Two Gemini answers naming the same email silently overwrote each other | `BatchAnswersTest` | **Fixed** `e64479a` |
 | 21 | P2 | Copies (references, account details) shown in Android's clipboard preview | `SensitiveCopyTest` | **Fixed** `17eeb51` (Ask's copy button after merge) |
 | 22 | P1 | **Statement checking on the phone exists for Canara only** | `Statements.onPhoneBanks` | **Open**: the top product item |
-| 23 | P2 | Fund redemptions count as money in, while purchases are transfers: income is overstated when funds are sold | audit; no redemption handling in code | **Open** |
-| 24 | P2 | Unlocked backup files are restored without a warning even when a backup password is set; restored files are not checked for extra triggers or views | audit | **Open** |
+| 23 | P2 | Fund redemptions count as money in, while purchases are transfers: income is overstated when funds are sold | audit | **Fixed** (`5bbaf88`): money back from a fund house, registrar, clearing corporation or investing app into a bank account is filed as Investment by rule; dividends and salaries stay income; the owner's choice wins |
+| 24 | P2 | Unlocked backup files are restored without a warning even when a backup password is set; restored files are not checked for extra triggers or views | audit | **Fixed** (`0af0e4e`): the restore dialog warns about an unlocked file when this phone locks its backups, and a database holding a trigger or a view is refused |
 | 25 | P2 | If the sync start day is after the newest statement or balance email, payments in between drop out of the balance | audit, `Ingest.kt` | **Open** |
 | 26 | P2 | `ScreenEqualityTest` compares Ask against unrolled spend and skips subcategories, exclusions, tags, Cards, old prices and day ranges, which is how 6, 10 and 12 got through | audit | **Open** |
 
@@ -85,9 +85,9 @@ Helpers (in worktrees, diffs reviewed by the lead, merged as `ec2a360` and `0a1e
   - Cold start: the debug build takes 7–10 s on the emulator and the shrunk build about 2 s. Finish the unmerged startup branch and add a baseline profile.
   - Squash or rewrite the privacy-incident commits (`41ce0d4`..`157f5b2`) before anything is pushed.
 - Product:
-  - An in-app way to send feedback.
-  - A link to the privacy policy (drafted in `docs/launch/PRIVACY_POLICY.md`, not hosted).
-  - A shareable "coverage report" (counts only: banks seen, emails read or not read, statements that add up) so beta users can tell you what fails without sending you their data.
+  - An in-app way to send feedback. **Done** (`0e0dd2a`): Settings, About, Send feedback. It opens the share sheet until a support address is set in `Support.EMAIL`.
+  - A link to the privacy policy (drafted in `docs/launch/PRIVACY_POLICY.md`, not hosted). **Row built** (`0e0dd2a`), shown once `Support.POLICY_URL` holds the hosted address.
+  - A shareable "coverage report" (counts only: banks seen, emails read or not read, statements that add up) so beta users can tell you what fails without sending you their data. **Done** (`0e0dd2a`): Settings, About, Coverage report; shown in full before it is shared.
 - Validation:
   - Recruit 10–30 people with HDFC/ICICI/Axis/SBI/Kotak accounts.
   - Measure, per bank, the share of alerts read and of statements that add up.
@@ -96,8 +96,8 @@ Helpers (in worktrees, diffs reviewed by the lead, merged as `ec2a360` and `0a1e
 **Before public launch:**
 - Engineering:
   - Statement readers on the phone for the top five banks (HDFC, ICICI, SBI, Axis, Kotak). Without them the headline is not true for most users.
-  - Fund redemptions.
-  - Restore warnings (finding 24).
+  - ~~Fund redemptions~~ (done, finding 23).
+  - ~~Restore warnings~~ (done, finding 24).
   - Close the `ScreenEqualityTest` gaps.
   - TalkBack pass.
   - Release signing.
