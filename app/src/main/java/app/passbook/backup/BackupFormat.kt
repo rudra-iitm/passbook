@@ -79,6 +79,14 @@ object BackupFormat {
     }
 
     /** Why this backup cannot be restored by this version of the app, or null when it can. */
+    /**
+     * What the restore dialog says about a file that is not locked when this phone locks its own backups: anyone could have made or
+     * changed such a file, since it is a plain zip. Null when there is nothing to say.
+     */
+    fun unlockedWarning(fileLocked: Boolean, passwordSet: Boolean): String? =
+        if (fileLocked || !passwordSet) null
+        else "This file is not locked with a password, but this phone locks its backups. Anyone could have made or changed an unlocked file. Restore it only if you know where it came from."
+
     fun refusal(m: Manifest, ledgerVersion: Int, statementsVersion: Int): String? = when {
         m.format > FORMAT -> "This backup was made by a newer version of Passbook. Update the app, then restore."
         m.ledgerVersion > ledgerVersion || m.statementsVersion > statementsVersion -> "This backup was made by a newer version of Passbook. Update the app, then restore."
@@ -207,6 +215,18 @@ object DbFiles {
      * whatever it holds, and passes.
      */
     fun shapeMatches(file: File, version: Int, known: Map<Int, String>): Boolean = known[version]?.let { identityHash(file) == it } ?: true
+
+    /**
+     * The triggers and views in a database file, as "trigger <name>" or "view <name>". Passbook's databases have none (`SchemaGuardTest`
+     * checks every kept schema), so any found in a restored file were put there by someone else, and SQL in them would run on the phone
+     * every time the app writes. A file that cannot be opened answers "unreadable", so it is refused too.
+     */
+    fun extras(file: File): List<String> = try {
+        android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY type, name", null)
+                .use { c -> buildList { while (c.moveToNext()) add("${c.getString(0)} ${c.getString(1)}") } }
+        }
+    } catch (e: android.database.sqlite.SQLiteException) { listOf("unreadable") }
 
     /** The database file and the two files SQLite keeps beside it. */
     fun family(db: File): List<File> = listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))

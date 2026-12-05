@@ -68,10 +68,33 @@ class RestoreShapeTest {
         assertTrue(DbFiles.shapeMatches(db(4, null), 4, DbFiles.STATEMENT_SCHEMAS))
     }
 
+    /** Room's hash says nothing of triggers or views; Passbook makes neither, so a restored file holding one is refused. */
+    @Test fun aTriggerOrAViewInABackupIsFound() {
+        val plain = db(8, DbFiles.LEDGER_SCHEMAS[8])
+        assertEquals(emptyList<String>(), DbFiles.extras(plain))
+        val trigger = db(8, DbFiles.LEDGER_SCHEMAS[8])
+        SQLiteDatabase.openDatabase(trigger.path, null, SQLiteDatabase.OPEN_READWRITE).use { it.execSQL("CREATE TRIGGER sneak AFTER INSERT ON t BEGIN DELETE FROM t; END") }
+        assertEquals(listOf("trigger sneak"), DbFiles.extras(trigger))
+        val view = db(8, DbFiles.LEDGER_SCHEMAS[8])
+        SQLiteDatabase.openDatabase(view.path, null, SQLiteDatabase.OPEN_READWRITE).use { it.execSQL("CREATE VIEW peek AS SELECT a FROM t") }
+        assertEquals(listOf("view peek"), DbFiles.extras(view))
+        val junk = File(tmp.root, "junk2.db").apply { writeBytes(ByteArray(4096) { 7 }) }
+        assertEquals(listOf("unreadable"), DbFiles.extras(junk))
+    }
+
+    @Test fun anUnlockedFileIsNamedOnlyWhenThisPhoneLocksItsBackups() {
+        assertNull(BackupFormat.unlockedWarning(fileLocked = true, passwordSet = true))
+        assertNull(BackupFormat.unlockedWarning(fileLocked = false, passwordSet = false))
+        assertTrue(BackupFormat.unlockedWarning(fileLocked = false, passwordSet = true)!!.startsWith("This file is not locked"))
+    }
+
     @Test fun restoreChecksTheShapeBeforeAnythingIsSwapped() {
         val text = File("src/main/java/app/passbook/backup/BackupRunner.kt").readText()
         val check = text.indexOf("DbFiles.shapeMatches(ledger, m.ledgerVersion")
         assertTrue(check > 0)
         assertTrue(check < text.indexOf("swapped = true"))
+        val extras = text.indexOf("DbFiles.extras(ledger).isNotEmpty() || DbFiles.extras(statements).isNotEmpty()")
+        assertTrue(extras > 0)
+        assertTrue(extras < text.indexOf("swapped = true"))
     }
 }

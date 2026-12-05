@@ -58,6 +58,12 @@ object BackupCrypto {
      * Throws [NeedsPassword] when it is locked and no password was given. A wrong password shows when the result is first read,
      * as an IOException that [wrong] recognises. [legacyRounds] is the count for a file from before counts were written in it.
      */
+    /** Whether [input] starts like a locked backup (either header). Reads at most eight bytes; the caller closes [input]. */
+    fun isLocked(input: InputStream): Boolean {
+        val magic = ByteArray(MAGIC.size)
+        return fill(input, magic) == magic.size && (magic.contentEquals(MAGIC) || magic.contentEquals(MAGIC_V1))
+    }
+
     fun open(input: InputStream, password: String?, legacyRounds: Int = LEGACY_ROUNDS): InputStream {
         val magic = ByteArray(MAGIC.size)
         val peek = PushbackInputStream(input, MAGIC.size)

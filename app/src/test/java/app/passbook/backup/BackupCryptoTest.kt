@@ -13,6 +13,14 @@ class BackupCryptoTest {
     private val plain = ByteArray(70_000) { (it * 31).toByte() }
     private fun locked(password: String): ByteArray = ByteArrayOutputStream().also { out -> BackupCrypto.lock(out, password, rounds).use { it.write(plain) } }.toByteArray()
 
+    /** The restore dialog warns about an unlocked file when this phone locks its own, so which is which is read from the header. */
+    @Test fun aLockedFileIsKnownByItsFirstBytes() {
+        assertTrue(BackupCrypto.isLocked(ByteArrayInputStream(locked("correct horse"))))
+        assertTrue("a backup from before counts were written", BackupCrypto.isLocked(ByteArrayInputStream("PBKENC1\n".toByteArray() + ByteArray(40))))
+        assertFalse(BackupCrypto.isLocked(ByteArrayInputStream(plain)))
+        assertFalse(BackupCrypto.isLocked(ByteArrayInputStream("PBK".toByteArray())))
+    }
+
     @Test fun whatIsLockedOpensWithTheSamePassword() {
         val file = locked("correct horse")
         assertArrayEquals(plain, BackupCrypto.open(ByteArrayInputStream(file), "correct horse", rounds).readBytes())

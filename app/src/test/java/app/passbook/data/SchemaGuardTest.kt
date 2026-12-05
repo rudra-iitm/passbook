@@ -30,6 +30,17 @@ class SchemaGuardTest {
         assertEquals("$name: DbFiles' list of identity hashes must match schemas/$name", recorded, known)
     }
 
+    /** A restore refuses any trigger or view ([app.passbook.backup.DbFiles.extras]), which holds only while no schema has one. */
+    @Test fun `no kept schema has a trigger or a view`() {
+        listOf("app.passbook.data.PassbookDb", "app.passbook.statements.StatementDb").forEach { name ->
+            File("schemas/$name").listFiles().orEmpty().filter { it.name.endsWith(".json") }.forEach { f ->
+                val text = f.readText()
+                assertTrue("${f.path} has views", !text.contains("\"views\""))
+                assertTrue("${f.path} has a trigger", !text.contains("TRIGGER", ignoreCase = true))
+            }
+        }
+    }
+
     @Test fun `a restore knows the shape of every ledger version that is kept`() =
         hashes("app.passbook.data.PassbookDb", PassbookDb.FIRST_KEPT, PassbookDb.VERSION, app.passbook.backup.DbFiles.LEDGER_SCHEMAS)
 

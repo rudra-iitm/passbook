@@ -129,6 +129,11 @@ object BackupRunner {
         }
     }
 
+    /** Whether the file at [uri] is locked with a password. Reads its first bytes only; changes nothing. */
+    suspend fun isLocked(app: PassbookApp, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        app.contentResolver.openInputStream(uri)?.use { BackupCrypto.isLocked(it) } ?: false
+    }
+
     /** What a chosen file says about itself, and why it cannot be restored (null when it can). Changes nothing. */
     suspend fun inspect(app: PassbookApp, uri: Uri, password: String? = null): Pair<BackupFormat.Manifest, String?> = withContext(Dispatchers.IO) {
         val m = unlocked(app, uri, password) { BackupFormat.readManifest(it) }
@@ -178,6 +183,9 @@ object BackupRunner {
             // And of the shape those versions have: a file Room refuses to open would stop the app opening at all, after the swap.
             if (!DbFiles.shapeMatches(ledger, m.ledgerVersion, DbFiles.LEDGER_SCHEMAS) || !DbFiles.shapeMatches(statements, m.statementsVersion, DbFiles.STATEMENT_SCHEMAS))
                 throw BackupFormat.BadBackup("The backup's data files are damaged or were changed.")
+            // Room's hash says nothing of triggers and views, and Passbook makes neither: any in the file would run its SQL here.
+            if (DbFiles.extras(ledger).isNotEmpty() || DbFiles.extras(statements).isNotEmpty())
+                throw BackupFormat.BadBackup("The backup's data files were changed: they hold triggers or views that Passbook never makes.")
             forgetOddDocumentNames(ledger)
 
             val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)

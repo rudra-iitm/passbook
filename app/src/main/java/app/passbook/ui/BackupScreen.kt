@@ -82,9 +82,11 @@ fun BackupScreen(onBack: () -> Unit) {
     fun withPassword(action: () -> Unit) { if (hasPassword) action() else { afterPassword = action; settingPassword = true } }
     var locked by remember { mutableStateOf<Uri?>(null) }             // a chosen file that needs a password typed
     var filePassword by remember { mutableStateOf<String?>(null) }    // what was typed for the file now chosen
+    var unlockedNote by remember { mutableStateOf<String?>(null) }    // the file now chosen is unlocked while this phone locks its own
     suspend fun look(uri: Uri, password: String? = null) {
         try {
             val (m, refusal) = BackupRunner.inspect(app, uri, password)
+            unlockedNote = BackupFormat.unlockedWarning(BackupRunner.isLocked(app, uri), passwordSet = secrets.backupPassword != null)
             filePassword = password; locked = null
             if (refusal != null) { restoreError = refusal; DriveBackup.discardDownload(app, uri) } else chosen = uri to m
         } catch (e: BackupCrypto.NeedsPassword) { locked = uri }
@@ -230,6 +232,7 @@ fun BackupScreen(onBack: () -> Unit) {
                         (if (m.demo != app.demo) (if (m.demo) " It was made from demo data." else " It was made from your real data, and this is the demo copy.") else "") +
                         "\n\nEverything now in the app is replaced by it. A copy of the current data is kept on the phone first. Passbook then restarts.",
                     style = PbType.body)
+                unlockedNote?.let { Gap(PbSpace.s3); Banner("Not locked.", it, PillTone.Stale) }
                 // Restoring replaces the databases and restarts the app; while it runs, the dialog shows that work is going on and cannot be dismissed.
                 if (restoring) {
                     Gap(PbSpace.s4)
