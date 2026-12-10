@@ -5,3 +5,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Passbook"
 include(":app")
+// Generates the baseline profile and times cold start on a device; see docs/performance/STARTUP.md.
+include(":baselineprofile")

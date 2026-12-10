@@ -63,7 +63,10 @@ import app.passbook.ui.TransactionScreen
 
 private const val APP_PREFS = "passbook-app"
 
-class PassbookApp : Application() {
+class PassbookApp : Application(), androidx.work.Configuration.Provider {
+    /** WorkManager is set up on first use rather than by androidx.startup before onCreate (see the manifest), with default settings. */
+    override val workManagerConfiguration: androidx.work.Configuration get() = androidx.work.Configuration.Builder().build()
+
     /**
      * Demo mode opens a separate database filled with generated data, leaving the real one untouched.
      * It is chosen at launch (`am start -n app.passbook/.MainActivity --ez demo true`) and lasts for the life of the process.
@@ -99,6 +102,8 @@ class PassbookApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Starts every preferences file read below at once; the loads that follow then wait for the slowest file, not the sum.
+        PrefsPrefetch.start(this)
         ErrorLog.install(this)
         demo = getSharedPreferences(APP_PREFS, MODE_PRIVATE).getBoolean("demo", false)
         // Gemini Nano answers only for the app in front; this is how the rest of the app knows whether that is us.
@@ -121,8 +126,9 @@ class PassbookApp : Application() {
         loadOwnerAdditions()
         app.passbook.sync.GmailAccounts.load(this)
         app.passbook.ui.DriftStore.load(this)
-        SyncWork.schedule(this)
-        app.passbook.backup.DriveBackup.schedule(this)
+        // WorkManager builds itself (its database, its schedulers) on first use. Its first uses are here and in loadSyncState's queue
+        // watcher, both off the main thread, since nothing on screen waits for them. Both jobs keep one already queued, so order is moot.
+        Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this) }, "schedule-work").start()
         // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept.
         app.passbook.backup.DriveBackup.discardDownload(this)
     }
