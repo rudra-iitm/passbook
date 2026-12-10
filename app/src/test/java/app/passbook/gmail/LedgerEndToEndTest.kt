@@ -282,6 +282,38 @@ class LedgerEndToEndTest {
         assertNotEquals("Investment", rows().single().categoryName)
     }
 
+    @Test fun moneyBackFromABrokerIsNotMoneyInEither() = runBlocking {
+        // Money sent to a broker is filed as Investment by the merchant table; what the broker pays back is that money returning.
+        alert(4, -20_000, "Upstox", null)
+        alert(15, 21_500, "Upstox Securities Pvt Ltd", "Other income"); alert(16, 9_000, "Angel One Limited", null); alert(17, 60_000, "Upstox Salary", "Salary")
+        rebuild()
+        assertEquals("Investment", rows().single { it.amountMinor == -2_000_000L }.categoryName)
+        assertEquals(setOf("Investment"), rows().filter { it.amountMinor == 2_150_000L || it.amountMinor == 900_000L }.map { it.categoryName }.toSet())
+        assertEquals("Salary", rows().single { it.amountMinor == 6_000_000L }.categoryName)      // pay from a broker is still pay
+        assertEquals(listOf(6_000_000L), db.homeDao().flowRows(listOf("2026-03")).first().map { it.amountMinor })
+    }
+
+    @Test fun moneyBackFromAFundIsNeverTheOtherHalfOfAnOwnTransfer() = runBlocking {
+        // No names are learned yet, so nothing says the credit is someone else's money. A clearing corporation is still never the
+        // owner's other account: the ₹7,000 paid to a friend the same morning is not that money moving.
+        alert(13, -7_000, "Vikram Nair", "People", last4 = "4821", hour = 10); alert(13, 7_000, "Indian Clearing Corporation Ltd", null, last4 = "0937", hour = 11)
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+        assertEquals("Investment", rows().single { it.amountMinor > 0 }.categoryName)
+        assertEquals("People", rows().single { it.amountMinor < 0 }.categoryName)
+    }
+
+    @Test fun theNoteAboutMoneyBackGoesOnceTheOwnerHasSaidWhatItWas() = runBlocking {
+        alert(12, 5_400, "Groww", null); alert(14, 2_000, "Kuvera", null)
+        rebuild()
+        val (groww, kuvera) = rows().sortedBy { it.postedAt }
+        db.dao().decide(groww, 17L)                               // the owner: whatever Groww pays is income
+        db.dao().decide(kuvera, 17L, applyToSimilar = false)      // and so was this one payment from Kuvera
+        rebuild()
+        // The note said "it is not counted as money in"; on a row the owner has filed as income that would no longer be true.
+        for (r in rows()) { assertEquals("Other income", r.categoryName); assertNull(r.payee, db.dao().txnNote(r.id).first()) }
+    }
+
     private suspend fun transfers() = rows().filter { it.categoryId == Seed.OWN_TRANSFER || it.categoryName == "Card payment" }
 
     @Test fun aCardPurchaseAndAFriendRepayingTheSameAmountAreNotATransfer() = runBlocking {

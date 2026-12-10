@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 9   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set
+    const val RULES = 9   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -79,9 +79,14 @@ object Ingest {
         var absent: Boolean = false
         /** A statement that adds up covers its day but not every day it could have posted on, so nothing is proved yet. */
         var unproved: Statement? = null
+        /** Money back from investments, filed as a transfer by rule ([MONEY_BACK] is its note). */
+        var paidBack: Boolean = false
     }
 
     const val UNCHECKED_ROW = "From a statement that does not add up; this row is unchecked."
+
+    /** The note on money back from investments. It says how the row is counted, so it is left off a row the owner has filed themselves. */
+    const val MONEY_BACK = "Money back from investments, such as a fund sold, so it is not counted as money in. If it was income, change its category."
 
     /** The note on an alert that statements which add up prove never moved money ([app.passbook.data.NotCounted]). */
     const val NOT_IN_STATEMENT = "Not in your bank's statement for these days, ${app.passbook.data.NotCounted.MARK}, so it is not counted. The payment may have failed, or been announced twice."
@@ -298,12 +303,18 @@ object Ingest {
             val p = out.reading.payee ?: return false; val dest = accounts.getValue(into.accountId)
             return dest.masked.filter { it.isDigit() }.let { it.length >= 4 && p.contains(it) } || (dest.kind == "card" && Reconcile.isPaymentRail(p))
         }
+        // Money back from investments into a bank account: paid by a fund, a registrar or a clearing corporation, or by a broker or
+        // investing app that payments to are already filed under Investment by the merchant table. Worked out once, for the two
+        // places below that ask.
+        fun investing(payee: String) = (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) }) == "Investment"
+        val paidBack = pending.filterTo(HashSet()) { p -> p.reading.amountMinor > 0 && accounts.getValue(p.accountId).kind == "bank" && p.reading.payee?.let { Reconcile.isFromInvestments(it, investing(it)) } == true }
         // An alert proved never to have moved money pairs with nothing below: it would take a real payment's place.
         val incoming = pending.filter { it.reading.amountMinor > 0 && !it.absent }.toMutableList()
-        // Cash from a machine went into a pocket, never into another account.
+        // Cash from a machine went into a pocket, never into another account. And a fund or a clearing corporation is never the
+        // owner's other account, whether or not the owner's names are known yet: what it pays in is not the other half of anything.
         for (out in pending.filter { it.reading.amountMinor < 0 && !it.absent && accounts.getValue(it.accountId).kind != "card" && it.reading.mode != "ATM" && !shop(it.reading.payee) }) {
             val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L &&
-                (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
+                it !in paidBack && (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.
             val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
             out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
@@ -326,10 +337,7 @@ object Ingest {
         // Money back from investments (a fund sold) is the other side of a purchase: it moves out of investments, as a purchase moved
         // in, and is not income. Into a bank account only, and only by the narrower test, so a salary from a fund house stays income.
         // Filed by rule, so the owner's own choice for the payee still wins on every rebuild.
-        for (p in pending) if (p.reading.amountMinor > 0 && !p.absent && p.source != "transfer" && accounts.getValue(p.accountId).kind == "bank" && Reconcile.isFromInvestments(p.reading.payee)) {
-            p.categoryId = INVESTMENT; p.source = "rule"
-            p.note = "Money back from investments, such as a fund sold, so it is not counted as money in. If it was income, change its category."
-        }
+        for (p in pending) if (p in paidBack && !p.absent && p.source != "transfer") { p.categoryId = INVESTMENT; p.source = "rule"; p.paidBack = true }
 
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
         val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
@@ -558,6 +566,8 @@ object Ingest {
         val listed = if (from == null) accounts.values.toList() else (shown.map { it.accountId } + statementAccount.values + paidInto.filterKeys { !hidden(it) }.values).toSet()
             .let { live -> accounts.values.filter { it.balanceMinor != null || it.id in live } }
         dao.insertAccounts(listed)
+        // What the owner has decided themselves, by the keys their decisions are kept under ([app.passbook.data.RuleKeys]).
+        val ownerKeys = rules.filter { it.origin == "you" }.mapTo(HashSet()) { it.key }
         // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
         // else has turned up, and an open page, a note or a decision stays with its transaction. Ids are given to every payment,
         // those before the first day too, so a payment has the same id wherever that day is put.
@@ -571,11 +581,15 @@ object Ingest {
             var stable = inherited[p] ?: app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, nth)
             if (p !in inherited) while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
             if (hidden(p)) continue
+            // The owner's own word about this payment or its payee is applied below and replaces the rule's filing; the rule's note,
+            // which says the money is not counted as money in, would then be untrue.
+            val ownerFiled = app.passbook.data.RuleKeys.txnId(stable) in ownerKeys || app.passbook.data.RuleKeys.txn(of.name, of.masked, p.postedAt, r.amountMinor) in ownerKeys ||
+                r.payee?.let { app.passbook.data.RuleKeys.payee(r.amountMinor < 0, it) in ownerKeys } == true
             val id = dao.insertTxn(
                 Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
                     excluded = p.absent,
-                    note = listOfNotNull(p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
+                    note = listOfNotNull(MONEY_BACK.takeIf { p.paidBack && !ownerFiled }, p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
                         p.unproved?.let { "No matching row in the ${it.label}. The payment may have failed or been reversed." }).joinToString(" ").ifEmpty { null })
             )
             idOf[p] = id
