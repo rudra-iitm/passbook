@@ -61,6 +61,62 @@ object Money {
 }
 
 /**
+ * How what is drawn is said aloud. Left to itself a screen reader meets "₹4,29,809" as a symbol and a run of digits, "··4821" as two
+ * dots, and "−" and "▲" as nothing at all; these give it words instead. The one place the spoken form is decided, so a figure is
+ * said the same way on every page. Pure.
+ */
+object Spoken {
+    /** Said in place of a figure the screen is hiding: a figure is never spoken while it cannot be seen. */
+    const val HIDDEN = "Hidden"
+
+    /** Said for the dash drawn where a figure would be and none is known. */
+    const val NOT_KNOWN = "Not known"
+
+    /**
+     * An amount: "4,29,809 rupees"; a negative is "minus 250 rupees"; with [sign], money coming in is "plus", as a figure drawn
+     * with its sign shows it. Paise are said when the figure shows them ([Money.spoken]). A figure [hidden] on screen is [HIDDEN].
+     */
+    fun amount(minor: Long, paise: Boolean = false, sign: Boolean = false, hidden: Boolean = false): String =
+        if (hidden) HIDDEN else (if (sign && minor > 0) "plus " else "") + Money.spoken(minor, paise)
+
+    // A sign counts only at the start of a word ("Oct-₹500" has none); the digits keep their commas but not one that follows them.
+    private val money = Regex("(?:(?<![\\w.])([+−-])\\s?)?₹\\s?([0-9]+(?:,[0-9]+)*)(?:\\.([0-9]+))?(?:(Cr|L|K)(?![A-Za-z]))?")
+    private val masked = Regex("[·•]{2,}\\s?([A-Za-z0-9]+)")
+    private val up = Regex("▲\\s*\\+?\\s*")
+    private val down = Regex("▼\\s*[−-]?\\s*")
+    private val minus = Regex("−\\s?(?=[0-9])")
+    private val dot = Regex("\\s*·+\\s*")
+
+    /**
+     * A line as drawn, as it should be said: "−₹250 · Kaveri ··4821" is "minus 250 rupees, Kaveri ending 4821". A figure becomes an
+     * amount (paise only when there are some; "₹1.4L" is "1.4 lakh rupees"), a masked number becomes "ending" and its last four
+     * digits, an up or down arrow becomes the word, and the dot between two facts becomes a comma. A dash standing alone where a
+     * figure would be is [NOT_KNOWN]. A line with none of these comes back unchanged, so a caller can tell that nothing needs
+     * saying differently.
+     */
+    fun text(shown: String): String {
+        if (shown.trim() == "—") return NOT_KNOWN
+        if (shown.none { it == '₹' || it == '·' || it == '•' || it == '−' || it == '▲' || it == '▼' }) return shown
+        var s = up.replace(shown, "up ")
+        s = down.replace(s, "down ")
+        s = money.replace(s) { m ->
+            val (sign, whole, part, scale) = m.destructured
+            val words = when (scale) { "Cr" -> " crore"; "L" -> " lakh"; "K" -> " thousand"; else -> "" }
+            (when (sign) { "" -> ""; "+" -> "plus "; else -> "minus " }) + when {
+                // Two decimals are paise, said only when there are some; any other fraction (a fund's price, "1.4L") is read as written.
+                part.length == 2 && words.isEmpty() -> whole + " rupees" + (part.toInt().takeIf { it != 0 }?.let { " and $it paise" } ?: "")
+                part.isNotEmpty() -> "$whole.$part$words rupees"
+                else -> "$whole$words rupees"
+            }
+        }
+        s = masked.replace(s) { "ending " + it.groupValues[1].takeLast(4) }
+        s = minus.replace(s, "minus ")
+        s = dot.replace(s, ", ")
+        return s.trim().trim(',').trim()
+    }
+}
+
+/**
  * Totals that are shown beside their parts. Each part is shown rounded to the rupee, so a total rounded on its own can be ₹1 off
  * the parts shown next to it (₹17,077.50 + ₹9,564.50 reads 17,078 + 9,565 = 26,643 beside a total of 26,642). Such a total is the
  * sum of its parts as shown; a total shown alone is the rounded exact sum, as [Amount] already does. Only what is drawn changes:
