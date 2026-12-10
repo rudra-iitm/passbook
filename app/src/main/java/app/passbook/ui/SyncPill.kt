@@ -30,8 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -98,8 +100,10 @@ fun SyncPill(visible: Boolean, dao: PassbookDao, onSync: () -> Unit, modifier: M
 
     AnimatedVisibility(visible && text != null, modifier, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
         Row(
-            Modifier.width(288.dp).height(44.dp).clip(CircleShape).background(c.bar).clickable(role = Role.Button) { panel = true }
-                .padding(horizontal = PbSpace.s4).semantics(mergeDescendants = true) { contentDescription = "Sync status. " + text.orEmpty() },
+            // One button that says the state in words and nothing else (the bank logos are pictures). The state changes on its own
+            // ("Syncing", then "Synced" or "Sync failed"), so a change is spoken once whatever is being read has finished.
+            Modifier.width(288.dp).height(44.dp).clip(CircleShape).background(c.bar).clickable(role = Role.Button, onClickLabel = "open the sync panel") { panel = true }
+                .padding(horizontal = PbSpace.s4).clearAndSetSemantics { contentDescription = "Sync status. " + text.orEmpty(); liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
         ) {
             if (step != SyncStep.Idle) Loader(22.dp, c.gain) else LineIcon(Glyph.Hourglass, if (approval || failed) c.stale else c.gain, 20.dp)
@@ -207,17 +211,21 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
                         mode == SyncCoins.Mode.Running -> SyncCoins.stageLine(hero.stage ?: 0)
                         mode == SyncCoins.Mode.Stopped -> SyncCoins.stoppedCaption(stoppedAt, reason)
                         else -> last?.let { "Last sync ${ago(it, now)}" } ?: "Not synced yet"
-                    }, PbType.body.copy(textAlign = align), if (mode == SyncCoins.Mode.Stopped) c.stale else c.inkMuted)
+                    }, PbType.body.copy(textAlign = align), if (mode == SyncCoins.Mode.Stopped) c.stale else c.inkMuted,
+                        // The stage of a run, and why it stopped, are spoken as they change. "Last sync 4 min ago" is not: it ticks every minute.
+                        if (mode == SyncCoins.Mode.Running || mode == SyncCoins.Mode.Stopped) Modifier.announced() else Modifier)
                     T(when { mode == SyncCoins.Mode.Running -> hero.caption; busy -> "Syncing now"; approval -> "Waiting for your approval"; mode == SyncCoins.Mode.Stopped -> "Sync stopped"; last == null -> "Connect Gmail in Sources"; else -> "Next sync " + (syncPillText(step, last, false, false, now) ?: "soon").replace("~", "about ") },
                         PbType.heading.copy(textAlign = align), modifier = Modifier.padding(top = 2.dp))
                 })
             if (!busy) PrimaryButton(if (approval) "Approve Gmail access" else "Sync now", { tapped = true; if (approval) onSync() else (PretendSources.sync ?: onSync)() })
             accounts.filter { it.kind != app.passbook.data.Manual.KIND_CASH }.forEach { a ->
                 val newest = rows.firstOrNull { it.accountName == a.name && it.masked == a.masked }?.postedAt
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.lg)).background(c.surfaceRaised).padding(PbSpace.s4)) {
+                // One account, one stop: its name, then how old its balance and its newest transaction are.
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.lg)).background(c.surfaceRaised).readAsOne().padding(PbSpace.s4)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                        Logo(Brands.bank(a.name), a.name, size = 28.dp)
-                        T(bankOf(a).uppercase() + "  ··" + a.masked, PbType.bodyStrong.copy(letterSpacing = PbType.label.letterSpacing), maxLines = 1)
+                        Logo(Brands.bank(a.name), a.name, size = 28.dp, modifier = Modifier.unspoken())
+                        T(bankOf(a).uppercase() + "  ··" + a.masked, PbType.bodyStrong.copy(letterSpacing = PbType.label.letterSpacing),
+                            modifier = Modifier.says((bankOf(a) + " " + Masked.spoken(a.masked)).trim()), maxLines = 1)
                     }
                     Gap(PbSpace.s2); Rule(); Gap(PbSpace.s2)
                     Row { T(if (a.kind == "card") "Amount owed" else "Balance", PbType.body, c.inkMuted, Modifier.weight(1f)); T(a.balanceAsOf?.let { ago(it, now) } ?: "not known", PbType.bodyStrong) }

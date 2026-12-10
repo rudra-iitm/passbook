@@ -88,7 +88,8 @@ fun MerchantTile(row: TxnRow, size: Dp = 40.dp, badge: Dp = 18.dp) = MarkTile(ro
 @Composable
 private fun MarkTile(row: TxnRow, mark: RowLabel.Mark, size: Dp = 40.dp, badge: Dp = 18.dp) {
     val c = LocalPb.current
-    Box(Modifier.size(size + 6.dp)) {
+    // A picture of the payee and the paying bank, both of which the row beside it names in words: drawn, not spoken.
+    Box(Modifier.size(size + 6.dp).unspoken()) {
         MarkLogo(row, mark, size, Modifier.shared("txn-logo-${row.id}"))
         // The ring separates the badge from the tile beneath it.
         Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
@@ -197,7 +198,7 @@ private fun PurposeTile(row: TxnRow, named: RowLabel.Label, size: Dp = 40.dp, ba
     val book by app.passbook.data.Categories.book.collectAsStateWithLifecycle()
     val hue = if (named.tag != null) tagHue(named.tag) else CategoryColour.named(c, book, row.categoryId, row.categoryName)
     val glyph = if (named.tag != null) tagGlyph(named.tag) else if (row.categoryId != null && (book.isOwn(row.categoryId) || book.looks.containsKey(row.categoryId))) CategoryColour.glyph(book, row.categoryId, row.categoryName) else CategoryLook.glyph(row.categoryName)
-    Box(Modifier.size(size + 6.dp)) {
+    Box(Modifier.size(size + 6.dp).unspoken()) {
         Box(Modifier.size(size).clip(CircleShape).background(hue.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, size * 0.55f) }
         Box(Modifier.align(Alignment.BottomEnd).size(badge + 4.dp).clip(RoundedCornerShape((badge + 4.dp) / 4)).background(c.surface), contentAlignment = Alignment.Center) {
             Logo(Brands.bank(row.accountName), fallback = row.accountName, size = badge)
@@ -241,11 +242,11 @@ internal fun TagMarks(tags: List<String>) {
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         tags.take(2).forEach { t ->
             Row(Modifier.widthIn(max = 150.dp).clip(CircleShape).background(c.surfaceRaised).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                TagIcon(t, 12.dp)
+                Box(Modifier.unspoken()) { TagIcon(t, 12.dp) }
                 T(t, PbType.caption, c.inkMuted, Modifier.padding(start = 5.dp), maxLines = 1)
             }
         }
-        if (tags.size > 2) T("+${tags.size - 2}", PbType.caption, c.inkMuted, maxLines = 1)
+        if (tags.size > 2) T("+${tags.size - 2}", PbType.caption, c.inkMuted, Modifier.says("and ${tags.size - 2} more ${if (tags.size == 3) "tag" else "tags"}"), maxLines = 1)
     }
 }
 
