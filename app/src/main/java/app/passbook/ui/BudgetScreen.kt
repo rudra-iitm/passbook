@@ -150,7 +150,7 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
         }
         // Nothing spent this month and no limit: a sentence, never a hero-sized ₹0.
         if (spent == 0L && total == null) item(key = "hero") {
-            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().readAsOne().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                 T("Nothing spent in ${Dates.monthName(Dates.currentMonth())} yet", PbType.section)
                 Gap(PbSpace.s1)
                 T("Each category below shows last month beside it.", PbType.body, c.inkMuted)
@@ -181,11 +181,14 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
                     Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3)) {
                         ValueRow(l.name, Budgets.against(l.now, l.byThisDayLast), Modifier.padding(0.dp), onClick = { editing = l.name },
                             trailing = { Amount(l.now, PbType.rowAmount, showPaise = false) })
-                        if (l.limit != null) {
-                            Box(Modifier.padding(horizontal = PbSpace.s4)) { Meter(l.now, l.limit) }
-                            T(if (l.now <= l.limit) "${Money.plain(l.limit - l.now)} left of ${Money.plain(l.limit)}" else "Over ${Money.plain(l.limit)} by ${Money.plain(l.now - l.limit)}", PbType.caption, if (l.now > l.limit) c.stale else c.inkMuted, Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s1))
+                        // What sits under the row (the meter, what is left, last month) is read together, as the second half of the line.
+                        Column(Modifier.fillMaxWidth().readAsOne()) {
+                            if (l.limit != null) {
+                                Box(Modifier.padding(horizontal = PbSpace.s4)) { Meter(l.now, l.limit) }
+                                T(if (l.now <= l.limit) "${Money.plain(l.limit - l.now)} left of ${Money.plain(l.limit)}" else "Over ${Money.plain(l.limit)} by ${Money.plain(l.now - l.limit)}", PbType.caption, if (l.now > l.limit) c.stale else c.inkMuted, Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s1))
+                            }
+                            T("Last month in full: ${Money.plain(l.lastWhole)}", PbType.caption, c.inkFaint, Modifier.padding(horizontal = PbSpace.s4))
                         }
-                        T("Last month in full: ${Money.plain(l.lastWhole)}", PbType.caption, c.inkFaint, Modifier.padding(horizontal = PbSpace.s4))
                     }
                 }
             }
@@ -205,7 +208,7 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
                 PrimaryButton("Save", { BudgetStore.set(context, key, draft.toLongOrNull()?.times(100)); editing = null }, enabled = draft.isNotEmpty())
                 if (limits[key] != null) QuietButton("Remove this limit", { BudgetStore.set(context, key, null); editing = null }, danger = true)
             }) {
-                T(if (key == BudgetStore.TOTAL) "Monthly limit" else "Limit for $key", PbType.section)
+                Heading(if (key == BudgetStore.TOTAL) "Monthly limit" else "Limit for $key")
                 T("In rupees, for each calendar month. It is only a line to measure against; nothing is blocked.", PbType.caption, c.inkMuted)
                 EntryField(draft, { draft = it.filter(Char::isDigit).take(9) }, "Rupees a month", number = true)
             }

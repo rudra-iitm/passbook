@@ -130,6 +130,13 @@ internal fun cardViews(accounts: List<Account>, all: List<TxnRow>, docs: List<St
     }
 }
 
+/** The statement bars in words: "Totals of the last 3 statements, oldest first: 9,800 rupees, 12,400 rupees, 14,000 rupees." */
+internal fun statementBarsSpoken(totals: List<Long>): String = when (totals.size) {
+    0 -> "No statement totals yet"
+    1 -> "The last statement's total: ${Spoken.amount(totals[0])}."
+    else -> "Totals of the last ${totals.size} statements, oldest first: " + totals.joinToString(", ") { Spoken.amount(it) } + "."
+}
+
 /** Three figures to swipe between, with dots: what is owed in all, what is due now, and what is not yet billed. */
 @Composable
 private fun CardsSummary(cards: List<CardView>) {
@@ -144,7 +151,7 @@ private fun CardsSummary(cards: List<CardView>) {
     val state = rememberPagerState { pages.size }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(state, Modifier.fillMaxWidth()) { i ->
-            Column(Modifier.fillMaxWidth().padding(vertical = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().readAsOne().padding(vertical = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
                 T(pages[i].first, PbType.body, c.inkMuted)
                 val v = pages[i].second
                 if (v != null) Amount(v, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showPaise = false)
@@ -189,11 +196,14 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
     }
 }
 
-/** One bar per statement, oldest first, the newest picked out: how the bill has moved from month to month. */
+/**
+ * One bar per statement, oldest first, the newest picked out: how the bill has moved from month to month. Said in one sentence
+ * from the same totals ([statementBarsSpoken]), since a drawing says nothing aloud.
+ */
 @Composable
 private fun StatementBars(totals: List<Long>, modifier: Modifier = Modifier) {
     val c = LocalPb.current
-    Canvas(modifier.size(width = (totals.size.coerceAtLeast(1) * 14).dp, height = 36.dp).clearAndSetSemantics { }) {
+    Canvas(modifier.size(width = (totals.size.coerceAtLeast(1) * 14).dp, height = 36.dp).says(statementBarsSpoken(totals))) {
         val peak = totals.maxOrNull()?.coerceAtLeast(1L)?.toFloat() ?: 1f
         val slot = size.width / totals.size.coerceAtLeast(1)
         totals.forEachIndexed { i, v ->
@@ -228,9 +238,10 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
             // Shaped and proportioned like the card in your wallet, washed in a colour of its own so two cards are told apart.
             val hue = PbData.hueFor(v.account.name, c)
             val face = androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.lerp(c.surface, hue, 0.55f), androidx.compose.ui.graphics.lerp(c.surface, hue, 0.14f)))
-            Box(Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(PbRadius.lg)).background(c.surface).background(face).padding(PbSpace.s5)) {
+            // Read as the card is: its bank, its last digits, then what is outstanding, in one stop.
+            Box(Modifier.fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(PbRadius.lg)).background(c.surface).background(face).readAsOne().padding(PbSpace.s5)) {
                 Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                    Logo(Brands.bank(v.account.name), v.account.name, size = 32.dp)
+                    Logo(Brands.bank(v.account.name), v.account.name, size = 32.dp, modifier = Modifier.unspoken())
                     T(bankOf(v.account), PbType.bodyStrong, c.ink)
                 }
                 T(Masked.digits(v.account.masked), PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
@@ -299,11 +310,11 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
 
     if (history && v != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { history = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
-            T("Statements", PbType.section)
+            Heading("Statements")
             Gap(PbSpace.s3)
             v.statements.forEachIndexed { i, (doc, facts) ->
                 if (i > 0) Rule()
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).readAsOne(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         T(if (facts.from != null && facts.to != null) "${facts.from.format(dm)} – ${facts.to.format(dm)}" else doc.subject, PbType.bodyStrong, maxLines = 1)
                         T((facts.dueDate?.let { "Due ${it.format(dm)}" } ?: "Due date not printed") + if (doc.balanced == true) " · adds up" else if (doc.balanced == false) " · does not add up" else "", PbType.caption, c.inkMuted, maxLines = 1)
