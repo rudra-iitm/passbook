@@ -316,7 +316,7 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
             Card {
                 T("Bank balance over time", PbType.cardTitle, c.inkMuted)
                 T("Investments and cards are not in this line", PbType.caption, c.inkFaint, Modifier.padding(bottom = PbSpace.s3))
-                TrendChart(shown, "Bank balance over time, ${shown.size} points", height = 220.dp, color = c.gain, onSelect = { held = it })
+                TrendChart(shown, "Bank balance over time, ${shown.size} ${if (shown.size == 1) "point" else "points"}", height = 220.dp, color = c.gain, onSelect = { held = it })
             }
         }
         item(key = "range") {
