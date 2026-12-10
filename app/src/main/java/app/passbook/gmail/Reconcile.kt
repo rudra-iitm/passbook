@@ -84,7 +84,7 @@ object Reconcile {
     private const val MUTUAL = """mutual\s*fu(?:n(?:ds?)?)?"""
     /** "Indian Clearing Corporation" is "INDIAN CLEARING CORP" on most statements; NSE's is "NSE Clearing" or "NSCCL". */
     private const val CLEARING = """indian\s*clearing|clearing\s*corp\w*|iccl|nse\s*clearing|nsccl"""
-    /** "MF" as the last word of a name, or before a folio or order number: "HDFC MF", "ICICI Prudential MF/123", "Axis MF 4471". Not "MF Husain". */
+    /** "MF" as the last word of a name, or before a folio or order number: "HDFC MF", "ICICI Prudential MF/123", "Axis MF 4471". Not "MF Traders". */
     private const val MF = """mf(?=\s*(?:$|[/-]|\d))"""
     private val rail = Regex("""(?i)\b(?:(?:""" +
         // Any fund house, by the words it uses for itself.

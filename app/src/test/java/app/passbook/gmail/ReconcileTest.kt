@@ -77,7 +77,7 @@ class ReconcileTest {
             assertTrue(n, Reconcile.isFromInvestments(n))
         // A dividend written short, what a fund pays a distributor or an investing app pays its staff, and points or cashback redeemed.
         for (n in listOf("ICICI Prudential Mutual Fund Div", "HDFC Mutual Fund Brokerage", "CAMS Commission", "Cashback Redemption", "Reward Points Redemption",
-            "Zerodha Broking Reimbursement", "Zerodha Broking Interest", "Groww Stipend", "Mutual Finance Ltd", "Indian Cleaning Co", "MF Husain"))
+            "Zerodha Broking Reimbursement", "Zerodha Broking Interest", "Groww Stipend", "Mutual Finance Ltd", "Indian Cleaning Co", "MF Traders"))
             assertFalse(n, Reconcile.isFromInvestments(n))
         // A broker the merchant table files payments to under Investment is told to this test by the caller; what it earns its staff is still earned.
         assertFalse(Reconcile.isFromInvestments("Upstox Securities Pvt Ltd"))
@@ -89,7 +89,7 @@ class ReconcileTest {
     @Test fun aPaymentToAFundOrClearingCorporationIsAnInvestmentHoweverTheNameIsCut() {
         for (n in listOf("INDIAN CLEARING CORP", "ACH D- INDIAN CLEARING CORP-000123", "Nippon India Mutual Fun", "HDFC MF 12345"))
             assertTrue(n, Reconcile.isInvestmentRail(n))
-        for (n in listOf("Mutual Finance Ltd", "Indian Cleaning Co", "MF Husain")) assertFalse(n, Reconcile.isInvestmentRail(n))
+        for (n in listOf("Mutual Finance Ltd", "Indian Cleaning Co", "MF Traders")) assertFalse(n, Reconcile.isInvestmentRail(n))
     }
 
     @Test fun investmentRails() {
