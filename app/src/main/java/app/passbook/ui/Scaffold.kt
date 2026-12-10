@@ -63,9 +63,7 @@ fun Screen(
             item(key = "top") {
                 if (header != null) header() else Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).padding(bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                     if (onBack != null) {
-                        androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Back" }) {
-                            LineIcon(Glyph.Back, c.accent)
-                        }
+                        IconAction(Glyph.Back, "Back", onBack, tint = c.accent, size = 24.dp)
                     }
                     // Every tab has you at its top-left, where Home has always had you, so Profile and Settings are one tap away anywhere.
                     val withYou = root && LocalProfileNav.current != null
@@ -171,7 +169,8 @@ fun BottomBar(current: String?, onSelect: (Tab) -> Unit, modifier: Modifier = Mo
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LineIcon(tab.glyph, ink)
-                if (on && named) T(tab.label, PbType.control, ink, Modifier.padding(start = PbSpace.s2), maxLines = 1)
+                // The tab already says its name whether or not the name is drawn, so the drawn name is not said a second time.
+                if (on && named) T(tab.label, PbType.control, ink, Modifier.padding(start = PbSpace.s2).unspoken(), maxLines = 1)
             }
         }
     }

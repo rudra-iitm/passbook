@@ -2,6 +2,7 @@ package app.passbook.ui
 
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,9 +43,15 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,13 +74,62 @@ import androidx.compose.ui.focus.onFocusChanged
 
 // ---- Text ----
 
+/**
+ * Every line of text on a page. A line that holds a figure, a masked number or a dot between two facts is said as words
+ * ([Spoken.text]): "₹1,240 · ··4821" is drawn, "1,240 rupees, ending 4821" is spoken. A description the caller sets wins over it.
+ */
 @Composable
 fun T(text: String, style: TextStyle, color: Color = LocalPb.current.ink, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
-    BasicText(text, modifier, style.copy(color = color), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    val said = androidx.compose.runtime.remember(text) { Spoken.text(text) }
+    BasicText(text, if (said == text) modifier else modifier.semantics { contentDescription = said }, style.copy(color = color), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier) = T(text, PbType.cardTitle, LocalPb.current.inkMuted, modifier)
+
+/** The title of a page's section, a sheet or a card: drawn as [T] draws it, and marked as a heading so a screen reader can jump between them. */
+@Composable
+fun Heading(text: String, style: TextStyle = PbType.section, modifier: Modifier = Modifier, color: Color = LocalPb.current.ink, maxLines: Int = Int.MAX_VALUE) =
+    T(text, style, color, modifier.semantics { heading() }, maxLines)
+
+// ---- What a screen reader hears ----
+
+/**
+ * True inside a surface that is one button as a whole (a tappable [Card]). Everything in it is read as part of that button, so a
+ * row there must not make itself a stop of its own: a stop inside a stop splits the button's reading in two.
+ */
+val LocalInButton = androidx.compose.runtime.compositionLocalOf { false }
+
+/**
+ * A label and its value, a title and its figure: read in one stop and one sentence, not piece by piece. Buttons inside stay their
+ * own stops. Inside a surface that is already one button ([LocalInButton]) it does nothing, since that button reads it all.
+ */
+@Composable
+fun Modifier.readAsOne(): Modifier = if (LocalInButton.current) this else semantics(mergeDescendants = true) { }
+
+/** A title with what sits beside it (a count, a subtotal): one stop, and a heading a screen reader can jump to. */
+fun Modifier.readAsHeading(): Modifier = semantics(mergeDescendants = true) { heading() }
+
+/** Drawn but never spoken: a logo beside the name it stands for, a chevron, a dot of colour. */
+fun Modifier.unspoken(): Modifier = clearAndSetSemantics { }
+
+/**
+ * Says [says] in place of what is drawn here, and nothing that is inside it. For words and pictures; on a button use [named],
+ * which leaves the button its press.
+ */
+fun Modifier.says(says: String): Modifier = clearAndSetSemantics { contentDescription = says }
+
+/**
+ * Gives a control the name a screen reader speaks for it, when the label drawn on it is too short to stand alone: an "Add" button
+ * beside a goal is "Add a goal". The control keeps its press, its role and its state.
+ */
+fun Modifier.named(says: String): Modifier = semantics { contentDescription = says }
+
+/**
+ * Words that change on their own while the page is open (a sync's stage, "Saved", an error): spoken when they change, once
+ * whatever is being said has finished. Not for a count that ticks several times a second; that would never stop talking.
+ */
+fun Modifier.announced(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
 
 /**
  * Money. The whole-rupee digits carry the weight: the sign, the rupee symbol and the paise are
@@ -92,7 +148,8 @@ fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSig
         if (suffix != null) withStyle(SpanStyle(color = tint ?: c.inkMuted, fontWeight = style.fontWeight)) { append(suffix) }
     }
     // A figure that does not fit its slot is drawn smaller, never cut: a clipped amount reads as a different, smaller number.
-    BasicText(text, modifier.semantics { contentDescription = Money.spoken(minor, showPaise) + (suffix ?: "") }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
+    // Said as an amount, with the sign the figure is drawn with ([Spoken.amount]): never as a rupee sign and a run of digits.
+    BasicText(text, modifier.semantics { contentDescription = Spoken.amount(minor, showPaise, showSign) + (suffix ?: "") }, style.copy(color = tint ?: c.ink, fontFeatureSettings = if (style.fontSize.value >= 28f) null else "tnum"), maxLines = 1,
         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = style.fontSize * 0.5f, maxFontSize = style.fontSize, stepSize = 1.sp))
 }
 
@@ -123,7 +180,11 @@ fun Card(modifier: Modifier = Modifier, padded: Boolean = true, onClick: (() -> 
     val inner: @Composable ColumnScope.() -> Unit = { Column(if (padded) Modifier.padding(PbSpace.s4) else Modifier, content = content) }
     if (onClick != null) {
         val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source), shape = shape, colors = colors, border = border, interactionSource = source, content = inner)
+        // Material's tappable card takes the tap but does not say what it is; here it is announced as a button, and what it holds
+        // is told it sits inside one ([LocalInButton]), so its rows are read as part of the card, in one stop.
+        androidx.compose.material3.Card(onClick = onClick, modifier = modifier.fillMaxWidth().pressScale(source).semantics { role = Role.Button }, shape = shape, colors = colors, border = border, interactionSource = source) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalInButton provides true) { inner() }
+        }
     } else androidx.compose.material3.Card(modifier = modifier.fillMaxWidth(), shape = shape, colors = colors, border = border, content = inner)
 }
 
@@ -170,7 +231,7 @@ fun Rule(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.d
 
 @Composable
 fun Field(label: String, value: String, modifier: Modifier = Modifier, caption: String? = null) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+    Column(modifier.readAsOne(), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
         Label(label)
         T(value, PbType.bodyStrong)
         if (caption != null) T(caption, PbType.caption, LocalPb.current.inkMuted)
@@ -179,19 +240,22 @@ fun Field(label: String, value: String, modifier: Modifier = Modifier, caption: 
 
 // ---- Chips and pills ----
 
-/** A set value. Sentence case, soft fill. */
+/**
+ * A set value. Sentence case, soft fill. One that can be tapped and is filled in says it is selected, since the fill is the only
+ * other sign of it. It is drawn 36dp tall and takes touches over 48dp, as every tappable thing does.
+ */
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null) {
     val c = LocalPb.current
     Box(
         modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (selected) c.ink else c.surfaceRaised)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick).semantics { if (selected) this.selected = true } else Modifier)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) { T(text, PbType.control, if (selected) c.bg else c.ink, maxLines = 1) }
 }
 
-/** Stands exactly where a missing value will go, so gaps read as a to-do. */
+/** Stands exactly where a missing value will go, so gaps read as a to-do. The plus sign is drawn; what is said is "Add" and the words. */
 @Composable
 fun PromptChip(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val c = LocalPb.current
@@ -201,7 +265,7 @@ fun PromptChip(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
-    ) { T("+ $text", PbType.control, c.inkMuted, maxLines = 1) }
+    ) { T("+ $text", PbType.control, c.inkMuted, Modifier.semantics { contentDescription = "Add: $text" }, maxLines = 1) }
 }
 
 private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawBehind {
@@ -237,11 +301,13 @@ fun Pill(text: String, tone: PillTone = PillTone.Neutral, modifier: Modifier = M
 
 // ---- Rows ----
 
+/** A line in a list: its title, a caption under it, and a value at the trailing edge. Read as one sentence, in one stop. */
 @Composable
 fun ListRow(title: String, modifier: Modifier = Modifier, caption: String? = null, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().heightIn(min = PbSpace.s8)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            // A row that opens something is one button; one that only states a fact is still one stop, its title and value together.
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.readAsOne())
             .padding(horizontal = PbSpace.s4, vertical = PbSpace.s3),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
     ) {
@@ -264,12 +330,17 @@ fun SourceBlock(origin: String, text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** A sentence across the page that something worked, failed or needs a look: the first words strong, the rest plain. */
 @Composable
 fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifier: Modifier = Modifier) {
     val c = LocalPb.current
     val (bg, fg) = when (tone) { PillTone.Ok -> c.gainSoft to c.gain; PillTone.Error -> c.lossSoft to c.loss; else -> c.staleSoft to c.stale }
     val text = buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(strong) }; append(" "); append(rest) }
-    BasicText(text, modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.md)).background(bg).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), PbType.caption.copy(color = fg))
+    // A banner arrives on its own, so it is spoken when it appears or changes, without cutting off what is being read: its colour
+    // is not the only thing that says something happened.
+    val said = androidx.compose.runtime.remember(strong, rest) { Spoken.text("$strong $rest") }
+    BasicText(text, modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.md)).background(bg).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3)
+        .semantics { liveRegion = LiveRegionMode.Polite; if (said != text.text) contentDescription = said }, PbType.caption.copy(color = fg))
 }
 
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
@@ -359,7 +430,7 @@ fun rememberMissing(found: Boolean): Boolean {
 @Composable
 fun GoneCard(what: String) {
     Card {
-        T("This $what is no longer here", PbType.heading)
+        Heading("This $what is no longer here", PbType.heading)
         Gap(PbSpace.s2)
         T("The ledger was rebuilt from your emails and statements since this page was opened. Go back and open it again from the list.", PbType.body, LocalPb.current.inkMuted)
     }
@@ -383,18 +454,22 @@ fun InfoButton(title: String, lines: List<String>, modifier: Modifier = Modifier
     val c = LocalPb.current
     val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val open = state.value
-    androidx.compose.material3.IconButton(onClick = { state.value = true }, modifier = modifier.size(PbSpace.s8).semantics { contentDescription = "About: $title" }) {
-        LineIcon(Glyph.Info, c.inkFaint, 20.dp)
-    }
+    IconAction(Glyph.Info, "About: $title", { state.value = true }, modifier, c.inkFaint)
     if (open) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { state.value = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T(title, PbType.section)
+            Heading(title)
             lines.forEach { T(it, PbType.body, c.inkMuted) }
         }
     }
 }
 
-/** A plain row inside a grouped card: leading tile, two lines of text, and a value at the trailing edge. */
+/**
+ * A plain row inside a grouped card: leading tile, two lines of text, and a value at the trailing edge.
+ *
+ * Heard as one stop: the title, the second line, then the value, in one sentence. A row that opens something is one button; one
+ * that only states a fact is read together all the same. The leading tile is a picture of what the title already names (a bank's
+ * logo, a payee's initials), so it is drawn and not spoken. A button in the trailing slot keeps its own stop.
+ */
 @Composable
 fun ValueRow(
     title: String, subtitle: String?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, subtitleColor: Color? = null,
@@ -407,10 +482,10 @@ fun ValueRow(
         else -> Modifier
     }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 68.dp).then(press).padding(horizontal = PbSpace.s4, vertical = 10.dp),
+        modifier.fillMaxWidth().heightIn(min = 68.dp).then(press).then(if (onClick == null) Modifier.readAsOne() else Modifier).padding(horizontal = PbSpace.s4, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
     ) {
-        if (leading != null) leading()
+        if (leading != null) Box(Modifier.unspoken()) { leading() }
         Column(Modifier.weight(1f)) {
             // Two lines each: at large text sizes a single line cuts fund names and the account a payment came from.
             T(title, PbType.bodyStrong.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
@@ -422,6 +497,33 @@ fun ValueRow(
 }
 
 // ---- Buttons ----
+
+/**
+ * A button that is only an icon. It cannot be made without [says], the few words a screen reader speaks for it ("Back", "Clear
+ * search"): an icon alone is a button with no name. 48dp square whatever the size of the glyph drawn in it.
+ */
+@Composable
+fun IconAction(glyph: Glyph, says: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = LocalPb.current.inkMuted, size: Dp = 20.dp, enabled: Boolean = true) {
+    androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(PbSpace.s8).semantics { contentDescription = says }) { LineIcon(glyph, tint, size) }
+}
+
+/**
+ * A setting that is on or off, as one control: the whole row is the switch, a tap anywhere on it flips it, and it is read in one
+ * stop as its title, its [caption], "switch", and on or off. The switch drawn at its end shows the state; it is not a second
+ * control to find.
+ */
+@Composable
+fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, caption: String? = null, enabled: Boolean = true) {
+    val c = LocalPb.current
+    Row(modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
+            T(title, PbType.body)
+            if (caption != null) T(caption, PbType.caption, c.inkMuted)
+        }
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null, enabled = enabled,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+    }
+}
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -437,7 +539,8 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean, second: Boolean = false) {
     val c = LocalPb.current
     androidx.compose.material3.Button(
-        onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().height(56.dp), shape = CircleShape,
+        // While it works it cannot be pressed, and it says why: "working", not only "disabled".
+        onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().height(56.dp).semantics { if (loading) stateDescription = "Working" }, shape = CircleShape,
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = if (second) c.surfaceRaised else c.ink, contentColor = if (second) c.ink else c.bg, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
     ) {
         if (loading) {
@@ -458,10 +561,15 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
-/** One of a small set of exclusive choices: a Material 3 filter chip, filled when selected. Put the set in a row with selectableGroup(). */
+/**
+ * One of a small set of exclusive choices: a Material 3 filter chip, filled when selected. Put the set in a row with selectableGroup().
+ * It says whether it is selected. [says] is what is spoken when the label is too short to mean anything aloud ("3M" is "Three
+ * months"); without it, a label holding a figure or a masked number is spoken as words ([Spoken.text]). A mark in front is not spoken.
+ */
 @Composable
-fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
+fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null, says: String? = null) {
     val c = LocalPb.current
+    val said = says ?: androidx.compose.runtime.remember(text) { Spoken.text(text) }
     // A light tick under the finger when a chip is chosen. Review files a row with one of these, so filing ticks too.
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val tap: () -> Unit = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onClick() }
@@ -473,13 +581,13 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
             modifier.height(44.dp).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            leading()
-            T(text, PbType.control, if (selected) c.bg else c.ink, maxLines = 1)
+            Box(Modifier.unspoken()) { leading() }
+            T(text, PbType.control, if (selected) c.bg else c.ink, if (says == null) Modifier else Modifier.says(says), maxLines = 1)
         }
         return
     }
     androidx.compose.material3.FilterChip(
-        selected = selected, onClick = tap, modifier = modifier.heightIn(min = 36.dp), shape = CircleShape, border = null,
+        selected = selected, onClick = tap, modifier = modifier.heightIn(min = 36.dp).then(if (said == text) Modifier else Modifier.semantics { contentDescription = said }), shape = CircleShape, border = null,
         label = { androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp)) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             containerColor = c.surfaceRaised, labelColor = c.ink, selectedContainerColor = c.ink, selectedLabelColor = c.bg,
@@ -592,11 +700,15 @@ fun Loader(size: Dp = 24.dp, color: Color = LocalPb.current.accent, modifier: Mo
 fun PageHero(label: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null, below: @Composable ColumnScope.() -> Unit = {}, figure: @Composable () -> Unit) {
     val c = LocalPb.current
     Column(modifier.fillMaxWidth().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            T(label, PbType.control, c.inkMuted, maxLines = 1)
-            if (trailing != null) trailing()
+        // The label and its figure are one statement ("Portfolio value, 4,29,809 rupees") and one stop. The pair takes the full
+        // width, so each of the two sits exactly where it did when it was centred on the page by itself.
+        Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T(label, PbType.control, c.inkMuted, maxLines = 1)
+                if (trailing != null) trailing()
+            }
+            Box(Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2)) { figure() }
         }
-        Box(Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2)) { figure() }
         below()
     }
 }
@@ -606,7 +718,8 @@ fun PageHero(label: String, modifier: Modifier = Modifier, trailing: (@Composabl
 fun DeltaPill(strong: String, rest: String? = null, up: Boolean? = null, modifier: Modifier = Modifier) {
     val c = LocalPb.current
     val (fill, ink) = when (up) { true -> c.gainSoft to c.gain; false -> c.lossSoft to c.loss; null -> c.surfaceRaised to c.ink }
-    Row(modifier.clip(CircleShape).background(fill).padding(horizontal = PbSpace.s3, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // One stop: the change and the words after it. Its arrow is said as "up" or "down" ([Spoken.text]), so the colour is not the only sign.
+    Row(modifier.clip(CircleShape).background(fill).readAsOne().padding(horizontal = PbSpace.s3, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         T(strong, PbType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), ink, maxLines = 1)
         if (rest != null) T("  $rest", PbType.caption, c.ink.copy(alpha = 0.78f), maxLines = 1)
     }
@@ -622,7 +735,8 @@ fun IconTile(glyph: Glyph, hue: Color, size: Dp = 40.dp) {
 @Composable
 fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.current.accent, action: (@Composable () -> Unit)? = null) {
     val c = LocalPb.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s5).padding(top = PbSpace.s8, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
+    // What is missing and why are one statement, read in one stop; the action under it stays a button of its own.
+    Column(Modifier.fillMaxWidth().readAsOne().padding(horizontal = PbSpace.s5).padding(top = PbSpace.s8, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(88.dp).clip(CircleShape).background(hue.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, 36.dp) }
         Gap(PbSpace.s5)
         BasicText(title, style = PbType.section.copy(color = c.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
@@ -632,12 +746,11 @@ fun EmptyState(glyph: Glyph, title: String, text: String, hue: Color = LocalPb.c
     }
 }
 
-/** One fact on a detail page: what it is on the left in plain words, its value on the right, and a copy button when [copy] is given. */
 /** A [DetailLine] whose value is money: whole rupees, set like every other figure. */
 @Composable
 fun DetailAmount(label: String, minor: Long) {
     val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).readAsOne(), verticalAlignment = Alignment.CenterVertically) {
         // A long label wraps under itself rather than being cut off; the value beside it stays on one line.
         T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 3)
         Amount(minor, PbType.figure, showPaise = false)
@@ -657,15 +770,21 @@ fun copySensitive(context: android.content.Context, label: String, text: String)
     (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
 }
 
+/**
+ * One fact on a detail page: what it is on the left in plain words, its value on the right, and a copy button when [copy] is given.
+ * [says] is the value as it is spoken, when the label already says part of what is drawn ("Account ending" beside "··4821" is
+ * said with the digits alone).
+ */
 @Composable
-fun DetailLine(label: String, value: String, copy: String? = null, valueColor: Color? = null) {
+fun DetailLine(label: String, value: String, copy: String? = null, valueColor: Color? = null, says: String? = null) {
     val c = LocalPb.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The label and its value are one fact, read in one stop ("Account number, ending 4821"); the copy button stays its own.
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).readAsOne(), verticalAlignment = Alignment.CenterVertically) {
         // A long label wraps under itself rather than being cut off; the value beside it stays on one line.
         T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 3)
-        T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), valueColor ?: c.ink, maxLines = 1)
-        if (copy != null) androidx.compose.material3.IconButton(onClick = { copySensitive(context, label, copy) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Copy ${label.lowercase()}" }) { LineIcon(Glyph.Copy, c.inkMuted, 18.dp) }
+        T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), valueColor ?: c.ink, if (says == null) Modifier else Modifier.says(says), maxLines = 1)
+        if (copy != null) IconAction(Glyph.Copy, "Copy ${label.lowercase()}", { copySensitive(context, label, copy) }, size = 18.dp)
     }
 }
 
