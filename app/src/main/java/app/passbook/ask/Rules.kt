@@ -612,8 +612,9 @@ object Rules {
             routine = x.routine)
         val i: Intent = intent
         val q = when (i) {
-            // "What do I owe on my cards" names cards twice; it is the cards' debt either way.
-            Intent.Balance -> if (balance == BalanceOf.CardOwed) AskQuery(i, balance = balance).takeIf { filters.copy(account = null).empty && filters.account in setOf(null, "card") && period == null }
+            // "What do I owe on my cards" names cards twice; it is the cards' debt either way. One card named ("on my Larch card", "on 8043") is that card's debt.
+            Intent.Balance -> if (balance == BalanceOf.CardOwed) AskQuery(i, balance = balance, filters = Filters(account = filters.account?.takeIf { it != "card" }))
+                .takeIf { filters.copy(account = null).empty && filters.account != "bank" && period == null }
                 else AskQuery(i, balance = balance ?: if (filters.account != null) BalanceOf.Account else BalanceOf.All, filters = Filters(account = filters.account))
                 .takeIf { filters.copy(account = null).empty && period == null }
             Intent.Bills -> AskQuery(i, bills = bills, filters = Filters(payees = filters.payees)).takeIf { filters.copy(payees = emptyList(), categories = emptyList()).empty && period == null }

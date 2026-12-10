@@ -5,6 +5,7 @@ import app.passbook.data.FlowRow
 import app.passbook.data.Recurring
 import app.passbook.data.Spending
 import app.passbook.data.TxnRow
+import app.passbook.ui.CardBalance
 import app.passbook.ui.Dates
 import app.passbook.ui.LedgerQuery
 import app.passbook.ui.Money
@@ -502,7 +503,47 @@ object Executor {
         val accounts = c.ledger.accounts
         fun has(a: app.passbook.data.Account) = a.balanceMinor?.let { rs(it) } ?: "not known"
         fun accountItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor, if (a.balanceMinor == null) "Balance not known yet" else a.balanceAsOf?.let { "as of " + Dates.shortDateTime(it) })
-        return when (c.q.balance ?: if (c.r.accounts != null) BalanceOf.Account else BalanceOf.All) {
+        fun asOf(a: app.passbook.data.Account) = a.balanceAsOf?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
+        /** A card as its row on the Cards page has it ([CardBalance]): what it owes, what it holds for the owner when it is in credit, or that no balance is known. */
+        fun cardItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor?.let(CardBalance::owedMinor),
+            if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(CardBalance.heldMinor(a.balanceMinor))} held for you" else "owed")
+        /**
+         * What is owed on [cards], by the one rule the Cards page, Home and net worth share: each card owes what its balance says, and a
+         * card in credit owes nothing, so it never cancels another card's debt. With cards but no balance known for any of them there is
+         * no figure to give: it is not known, as Home says, never ₹0.
+         */
+        fun owedOn(cards: List<app.passbook.data.Account>): Outcome {
+            val unknown = cards.count { it.balanceMinor == null }
+            if (cards.isNotEmpty() && unknown == cards.size) return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"),
+                "What is owed on your card${if (cards.size == 1) "" else "s"} is not known yet.", "Owed on cards, as the cards last said", items = cards.map(::cardItem)))
+            val owed = NetWorth.owedMinor(cards)
+            return Outcome.Answered(Answer(c.q, Figure.Money(owed), if (owed == 0L) "Nothing is owed on your cards, as far as they say." else "You owe ${rs(owed)} on your cards.",
+                "Owed on cards, as the cards last said", items = cards.map(::cardItem),
+                note = if (unknown > 0) "$unknown card${if (unknown == 1) " has" else "s have"} no known balance and ${if (unknown == 1) "is" else "are"} left out." else null))
+        }
+        /**
+         * One card the question named, as its row on the Cards page has it. A card's balance is what is owed on it, said as an amount
+         * owed and never as a sum below nothing. A card in credit owes nothing: asked for its balance ([owedAsked] false) the figure is
+         * what it holds for the owner; asked what is owed on it, the figure is nothing and the words say what it holds.
+         */
+        fun oneCard(a: app.passbook.data.Account, owedAsked: Boolean): Outcome {
+            val label = Resolver.label(a); val from = a.balanceSource?.let { ", from the $it" } ?: ""
+            val b = a.balanceMinor ?: return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"), "$label: not known.", "Balance of $label", items = listOf(cardItem(a))))
+            val owed = CardBalance.owedMinor(b); val held = CardBalance.heldMinor(b)
+            return Outcome.Answered(when {
+                owed > 0 -> Answer(c.q, Figure.Money(owed), "You owe ${rs(owed)} on $label${asOf(a)}.", "Owed on $label$from", items = listOf(cardItem(a)))
+                held > 0 && !owedAsked -> Answer(c.q, Figure.Money(held), "$label holds ${rs(held)} for you${asOf(a)}; nothing is owed on it.", "Balance of $label$from", items = listOf(cardItem(a)))
+                held > 0 -> Answer(c.q, Figure.Money(0), "Nothing is owed on $label: it holds ${rs(held)} for you${asOf(a)}.", "Owed on $label$from", items = listOf(cardItem(a)), stated = listOf(Stated(held)))
+                else -> Answer(c.q, Figure.Money(0), "Nothing is owed on $label${asOf(a)}.", "Owed on $label$from", items = listOf(cardItem(a)))
+            })
+        }
+        val named = c.r.accounts
+        val of = c.q.balance ?: if (named != null) BalanceOf.Account else BalanceOf.All
+        // Cards the question named ("my Larch card", "the balance on my cards"): what is owed on them, whether it asked for a balance or for what is owed.
+        if ((of == BalanceOf.Account || of == BalanceOf.CardOwed) && named != null && named.isNotEmpty() && named.all { it.kind == "card" })
+            return if (named.size == 1) oneCard(named[0], of == BalanceOf.CardOwed) else owedOn(named)
+        // What is owed, asked of an account that is not a card, is that account's balance.
+        return when (if (of == BalanceOf.CardOwed && named != null) BalanceOf.Account else of) {
             BalanceOf.All -> {
                 val banks = accounts.filter { it.kind == "bank" }
                 val known = banks.mapNotNull { it.balanceMinor }
@@ -519,14 +560,9 @@ object Executor {
                     "Net worth: bank balances known, plus investments, less what cards say is owed", items = items,
                     note = if (n.unknown > 0) "${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else null))
             }
-            BalanceOf.CardOwed -> {
-                val cards = accounts.filter { it.kind == "card" }
-                val owed = NetWorth.owedMinor(accounts)
-                Outcome.Answered(Answer(c.q, Figure.Money(owed), if (owed == 0L) "Nothing is owed on your cards, as far as they say." else "You owe ${rs(owed)} on your cards.",
-                    "Owed on cards, as the cards last said", items = cards.map { a -> Item(Resolver.label(a), a.balanceMinor?.let(app.passbook.ui.CardBalance::owedMinor), if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(app.passbook.ui.CardBalance.heldMinor(a.balanceMinor))} held for you" else "owed") }))
-            }
+            BalanceOf.CardOwed -> owedOn(accounts.filter { it.kind == "card" })
             BalanceOf.Account -> {
-                val list = c.r.accounts ?: return Outcome.CantAnswer("Which account? Name it, or its last digits.", Suggest.near(c.q))
+                val list = named ?: return Outcome.CantAnswer("Which account? Name it, or its last digits.", Suggest.near(c.q))
                 if (list.size == 1) {
                     val a = list[0]
                     Outcome.Answered(Answer(c.q, a.balanceMinor?.let { Figure.Money(it, signed = it < 0) } ?: Figure.Words("Not known yet"),
