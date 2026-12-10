@@ -278,7 +278,7 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
     val shares = remember(goals, banks) { GoalStore.allocate(goals) { id -> (if (id == 0L) banks else banks.filter { it.id == id }).mapNotNull { it.balanceMinor }.sum() } }
     fun have(g: GoalStore.Goal) = shares[g.id] ?: 0L
 
-    Screen(c.toneHome, "Goals", root = false, onBack = onBack, trailing = { QuietButton("Add", { editing = GoalStore.Goal(System.currentTimeMillis(), "", 0, today.plusMonths(12), 0) }) }) {
+    Screen(c.toneHome, "Goals", root = false, onBack = onBack, trailing = { QuietButton("Add", { editing = GoalStore.Goal(System.currentTimeMillis(), "", 0, today.plusMonths(12), 0) }, Modifier.named("Add a goal")) }) {
         if (goals.isEmpty()) item(key = "none") { EmptyState(Glyph.Target, "No goals yet", "Name an amount and a date. Passbook shares what is in your bank accounts across your goals, earliest first, so there is nothing to keep up to date.", PbData.hues(c)[0]) }
         goals.forEach { g ->
             item(key = "goal-${g.id}") {
@@ -319,7 +319,7 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
                 PrimaryButton("Save", { GoalStore.save(context, g.copy(name = name.trim(), targetMinor = amount.toLong() * 100, by = today.plusMonths(months.toLong()), accountId = account, savedMinor = saved.toLongOrNull()?.times(100))); editing = null }, enabled = ok)
                 if (goals.any { it.id == g.id }) QuietButton("Remove this goal", { GoalStore.remove(context, g.id); editing = null }, danger = true)
             }) {
-                T("Goal", PbType.section)
+                Heading("Goal")
                 EntryField(name, { name = it.take(40) }, "What it is for")
                 EntryField(amount, { amount = it.filter(Char::isDigit).take(10) }, "Amount in rupees", number = true)
                 EntryField(months, { months = it.filter(Char::isDigit).take(3) }, "Months from now", number = true)
@@ -368,7 +368,7 @@ fun TaxScreen(dao: PassbookDao, onBack: () -> Unit) {
             Card(padded = false) {
                 lines.forEachIndexed { i, l ->
                     if (i > 0) Rule()
-                    ValueRow(l.title, l.about + if (l.count > 0) " ${l.count} found." else " None found.", trailing = { if (l.count > 0) Amount(l.totalMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint) })
+                    ValueRow(l.title, l.about + if (l.count > 0) " ${l.count} found." else " None found.", trailing = { if (l.count > 0) Amount(l.totalMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint, Modifier.unspoken()) })
                 }
             }
         }
@@ -377,7 +377,8 @@ fun TaxScreen(dao: PassbookDao, onBack: () -> Unit) {
                 T("Every transaction of this year as a spreadsheet, with your categories, notes and tags.", PbType.body, c.inkMuted)
                 Gap(PbSpace.s3)
                 PrimaryButton("Save as a spreadsheet", { save.launch("passbook-${year}-${year + 1}.csv") })
-                said?.let { Gap(PbSpace.s2); T(it, PbType.caption, c.inkMuted) }
+                // Whether the file was saved is said when it is known, not left to be found.
+                said?.let { Gap(PbSpace.s2); T(it, PbType.caption, c.inkMuted, Modifier.announced()) }
             }
         }
         item(key = "note") { T("These are sums of what Passbook has read, found by name and category. They can miss things and are not tax advice; check them against your own records.", PbType.caption, c.inkMuted) }
@@ -405,7 +406,7 @@ fun OwedScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit) {
                         if (i > 0) Rule()
                         val x = extras.getValue(t.id)
                         ValueRow(t.payee ?: "Unknown payee", "${Money.plain(x.owedMinor)} of ${Money.plain(-t.amountMinor)} · ${Dates.dayMonth(t.postedAt)}", onClick = { openTxn(t.id) },
-                            trailing = { QuietButton("Paid back", { TxnExtras.set(context, t.id, x.copy(settled = true)) }) })
+                            trailing = { QuietButton("Paid back", { TxnExtras.set(context, t.id, x.copy(settled = true)) }, Modifier.named("Mark ${t.payee ?: "this payment"} as paid back")) })
                     }
                 }
             }

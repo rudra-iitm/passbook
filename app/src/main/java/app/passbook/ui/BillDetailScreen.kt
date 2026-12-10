@@ -113,8 +113,9 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
     val c = LocalPb.current
     val last = s.history.firstOrNull()
     Card(Modifier.animateContentSize(), padded = false) {
-        Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Logo(Brands.merchant(s.bill.name), s.bill.name, size = 48.dp)
+        // The bill's name, where it came from and where it stands, in one stop; the logo is a picture of the name.
+        Row(Modifier.fillMaxWidth().readAsOne().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            Logo(Brands.merchant(s.bill.name), s.bill.name, size = 48.dp, modifier = Modifier.unspoken())
             Column(Modifier.weight(1f)) {
                 T(s.bill.name, PbType.heading, maxLines = 2)
                 T(if (s.bill.createdFrom == Bill.SUGGESTED) "From a suggestion, ${Dates.dayMonth(s.bill.createdAt)}" else "Added by you, ${Dates.dayMonth(s.bill.createdAt)}", PbType.caption, c.inkMuted)
@@ -122,7 +123,7 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
             BillStatePill(s)
         }
         Rule()
-        Column(Modifier.padding(PbSpace.s4)) {
+        Column(Modifier.readAsOne().padding(PbSpace.s4)) {
             Label("Expected amount")
             Amount(s.bill.expectedAmountMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
             if (ignored) T("Not treated as recurring.", PbType.body, c.inkMuted)
@@ -190,7 +191,8 @@ private fun BillAdjust(s: BillState, vm: BillsViewModel) {
 private fun Stepper(label: String, value: String, caption: String, onLess: () -> Unit, onMore: () -> Unit) {
     val c = LocalPb.current
     Row(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+        // One stop, and spoken again when a press on − or + changes it, so the new value is heard without going back to look.
+        Column(Modifier.weight(1f).readAsOne().announced(), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
             Label(label)
             T(value, PbType.bodyStrong)
             T(caption, PbType.caption, c.inkMuted)
@@ -206,7 +208,7 @@ private fun StepButton(sign: String, description: String, onClick: () -> Unit) {
     Box(
         Modifier.size(PbSpace.s8).clip(CircleShape).background(c.surfaceRaised).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { T(sign, PbType.section, c.accent) }
+    ) { T(sign, PbType.section, c.accent, Modifier.unspoken()) }
 }
 
 private val longFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
