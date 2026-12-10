@@ -78,8 +78,15 @@ class PassbookApp : Application() {
     /** Statement PDFs and their rows, in a file of their own. */
     val statements: app.passbook.statements.StatementDb by lazy { synchronized(this) { opened = true }; app.passbook.statements.StatementDb.open(this, statementsFile) }
 
-    /** Switches to sample data for this run, if no database is open yet. Returns whether sample data is now in use. */
-    @Synchronized fun useDemo(): Boolean { if (!opened && !demo) { demo = true; loadOwnerAdditions() }; return demo }
+    /**
+     * The launch flag's switch: to sample data, or with [on] false back to your own, if no database is open yet. Returns whether
+     * sample data is now in use. The choice is written down as [restartWithDemo] writes it, so it outlives the process. Kept only
+     * in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
+     */
+    @Synchronized fun useDemo(on: Boolean = true): Boolean {
+        if (!opened && demo != on) { demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions() }
+        return demo
+    }
 
     /** The owner's own additions, from the files of the data now open ([app.passbook.data.OwnerPrefs]): read again when that changes. */
     fun loadOwnerAdditions() {
@@ -180,7 +187,8 @@ class MainActivity : ComponentActivity() {
         // The launch flag is a developer's tool (screenshots, checks). In a build that is not debuggable it is ignored, so no other app
         // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-        if (debuggable && intent?.getBooleanExtra("demo", false) == true) (application as PassbookApp).useDemo()
+        // `--ez demo true` enters sample data and stays there, as the welcome page's button does; `--ez demo false` (or Leave on Home) goes back.
+        if (debuggable && intent?.hasExtra("demo") == true) (application as PassbookApp).useDemo(intent.getBooleanExtra("demo", false))
         // Also a developer's tool, and only on sample data: holds the sync's reported state at one stage so the real screens can be
         // looked at mid-sync. Nothing is fetched or read; the values exist only in memory and go when the app is closed.
         if (debuggable && intent?.getBooleanExtra("demo", false) == true) when (intent?.getStringExtra("pretend")) {
