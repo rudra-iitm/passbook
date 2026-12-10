@@ -20,6 +20,18 @@ import app.passbook.data.CashFlow
 import app.passbook.data.HomeDao
 import java.time.ZoneId
 
+/** The words a net cash flow figure is qualified with, kept apart from the screens so Home and the cash flow page say the same and it is tested. */
+internal object FlowWords {
+    /**
+     * Said under a net cash flow figure when money went into investments in its period ([HomeDao.invested]). Buying into a fund is a
+     * transfer, so it is in neither money in nor money out, and a month in which a lot was put away would otherwise read as money
+     * piling up. Null when nothing was invested, when the amount has not been read yet, or when it is too small to read as a rupee:
+     * then there is nothing to say and no line is drawn.
+     */
+    fun investedNote(investedMinor: Long?): String? =
+        investedMinor?.takeIf { it > 0 && Money.rupees(it) > 0 }?.let { "${Money.plain(it)} moved into investments is not in this." }
+}
+
 /**
  * Cash flow in full, opened from the graph on Home: the running total as a chart you can read with a finger,
  * what came in and went out, each day's net as a bar, and the movements that mattered most.
@@ -35,6 +47,7 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
     val flowRows by remember(months) { homeDao.flowRows(months) }.collectAsStateWithLifecycle(null)
     val top by remember(months) { homeDao.flowTxns(months) }.collectAsStateWithLifecycle(emptyList())
     val flow = remember(flowRows) { flowRows?.let { CashFlow.of(it, zone) } ?: CashFlow.Empty }
+    val investedMinor by remember(months) { homeDao.invested(months) }.collectAsStateWithLifecycle<Long?>(null)
     val points = remember(flow) { flow.days.map { TrendPoint(it.day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), it.runningMinor) } }
     var held by remember(points) { mutableStateOf<TrendPoint?>(null) }
 
@@ -46,7 +59,12 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
         }
         item(key = "hero") {
             Column {
-                PageHero(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}") {
+                PageHero(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}", below = {
+                    // Money put into investments is in neither side, so the net is before it: said under the figure, as on Home.
+                    FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let {
+                        T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
+                    }
+                }) {
                     // Money in less money out as the two figures below read, so the three agree to the rupee.
                     Amount(held?.value ?: Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor), PbType.amountDisplay, showSign = true, showPaise = false)
                 }
