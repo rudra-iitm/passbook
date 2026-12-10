@@ -29,7 +29,7 @@ object WidgetText {
 
     /**
      * With a monthly limit: what is left of it and what that is per day. Without one: what has been spent this month.
-     * [bankMinor] is the sum of the bank balances known, or null when none is. With the app lock on, no figure is shown at all:
+     * [bankMinor] is the bank balances known, as Home's "In bank" reads ([NetWorthShown]), or null when none is. With the app lock on, no figure is shown at all:
      * a home screen is seen by anyone who picks the phone up.
      */
     fun of(locked: Boolean, spentMinor: Long, limitMinor: Long?, bankMinor: Long?, today: LocalDate): Shown {
@@ -81,7 +81,7 @@ class PassbookWidget : AppWidgetProvider() {
             // Spending as Home sums it, each subcategory inside its parent ([app.passbook.data.Categories.rollUp]).
             val spent = app.db.homeDao().rolledSpend(listOf(month), kotlinx.coroutines.flow.flowOf(Categories.load(context))).first()
             val banks = app.db.dao().accounts().first().filter { it.kind == "bank" }.mapNotNull { it.balanceMinor }
-            show(context, manager, ids, WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.sum(), MoneyTime.today()))
+            show(context, manager, ids, WidgetText.of(Profile.lock.value, spent, BudgetStore.limits.value[BudgetStore.TOTAL], banks.takeIf { it.isNotEmpty() }?.let { NetWorthShown.of(bankParts = it).bankMinor }, MoneyTime.today()))
         }
 
         private fun show(context: Context, manager: AppWidgetManager, ids: IntArray, shown: WidgetText.Shown) {

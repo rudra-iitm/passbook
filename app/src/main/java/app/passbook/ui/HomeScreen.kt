@@ -404,6 +404,8 @@ private fun HomeHero(n: NetWorth, line: Proof.Line?, openNetWorth: () -> Unit, o
             T("Net worth", PbType.control, c.inkMuted)
             Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
             if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+            // A card in credit counts with what you have but is none of the three tiles below, so it is said here: figure and tiles add up.
+            n.shown.heldNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
         }
         Gap(PbSpace.s1)
         if (line == null) { Box(Modifier.heightIn(min = PbSpace.s8)); return@Column }
