@@ -34,7 +34,6 @@ import app.passbook.data.PassbookDao
 import app.passbook.data.TxnRow
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
-import kotlin.math.abs
 
 /**
  * What you have, less what you owe, from the figures the app actually holds.
@@ -213,6 +212,21 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
     }
 }
 
+/**
+ * How a change in the bank balance over a period reads in its pill, and how the pill is coloured ([DeltaPill]: true is a gain, null
+ * is neither). More in the bank is a gain. Less is ordinary spending and is never drawn as a loss: it keeps its arrow, in the plain
+ * ink colour. A change that reads as no rupees is neither and has no arrow: it was drawn "▲ ₹0" in the gain colour, a gain where
+ * there was none.
+ */
+internal object BankChange {
+    fun up(changeMinor: Long): Boolean? = if (changeMinor > 0 && Money.rupees(changeMinor) > 0) true else null
+    fun words(changeMinor: Long): String = when {
+        Money.rupees(changeMinor) == 0L -> "No change"
+        changeMinor > 0 -> "▲ " + Money.plain(changeMinor)
+        else -> "▼ " + Money.plain(-changeMinor)
+    }
+}
+
 /** A figure with its label above, for a strip of supporting numbers. A [tint] puts a small dot of that colour before the label. */
 @Composable
 internal fun Stat(value: Long?, label: String, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null, unknown: Boolean = false) {
@@ -245,13 +259,13 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
         Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showPaise = false)
         if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
         if (change != null) {
-            val up = change >= 0
-            // Less in the bank is ordinary spending, never drawn as a loss: a fall keeps its arrow in the plain ink colour.
+            val up = BankChange.up(change) == true
+            // Less in the bank is ordinary spending, never drawn as a loss: a fall, like no change at all, is in the plain ink colour.
             Row(
                 Modifier.padding(top = PbSpace.s3).clip(androidx.compose.foundation.shape.CircleShape).background(if (up) c.gainSoft else c.surfaceRaised).padding(horizontal = PbSpace.s3, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                T((if (up) "▲ " else "▼ ") + Money.plain(abs(change)), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.ink, maxLines = 1)
+                T(BankChange.words(change), PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum"), if (up) c.gain else c.ink, maxLines = 1)
                 T("  in bank since ${Dates.dayMonth(recent.first().at)}", PbType.caption, c.ink.copy(alpha = 0.78f), maxLines = 1)
             }
         }
@@ -334,8 +348,8 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         item(key = "hero") {
             PageHero(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "From the latest balances known", below = {
                 val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
-                // Less in the bank is ordinary spending, never drawn as a loss: a fall keeps its arrow in the plain ink colour.
-                if (first != null && last != null && shown.size > 1) DeltaPill((if (last >= first) "▲ " else "▼ ") + Money.plain(abs(last - first)), "in bank over this period", up = if (last >= first) true else null, modifier = Modifier.padding(top = PbSpace.s3))
+                // Coloured by which way it went ([BankChange]): a rise is a gain, a fall is spending in the plain ink colour, no change is neither.
+                if (first != null && last != null && shown.size > 1) DeltaPill(BankChange.words(last - first), "in bank over this period", up = BankChange.up(last - first), modifier = Modifier.padding(top = PbSpace.s3))
             }) { Amount(held?.value ?: n.totalShownMinor, PbType.amountDisplay, showPaise = false) }
         }
         item(key = "chart") {
