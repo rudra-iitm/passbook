@@ -119,6 +119,7 @@ Checked and clean: no cleartext traffic, only the launcher activity exported, Fi
 | Merchant/bank domains | google.com/s2/favicons | only with web logos on (off by default) | Yes |
 | NAV file download (IP only) | portal.amfiindia.com | after sync | Listed in Profile |
 | Statement link | HDFC hosts | sync | Listed in Profile |
+| Feedback text (the tester's words + app and Android version) and the coverage report (counts per known bank; no amounts, names, numbers, addresses or email text) | whichever app the tester picks in the share sheet, or the support address once set | only on the tester's own tap, after seeing the full text | Yes: shown in full first |
 | Ask "Full context": the question, a context pack (accounts with last 4, categories, tags, titles, routines, top payees, bills, holdings, last 3 months' totals) and tool results (rows a question needs) | generativelanguage.googleapis.com | only with "Full context" on (off by default, own consent screen, key needed), only when a question is asked | Yes |
 
 ## Design

@@ -5,7 +5,7 @@ The consent and deletion behaviour it describes is now in the app (`STARTUP_TRAN
 
 ## The short version
 
-Passbook builds your ledger on your phone. We, the developer, run no server and never receive your emails, transactions, balances, statements or documents. There is no Passbook account, no advertising and no analytics.
+Passbook builds your ledger on your phone. We, the developer, run no server and never receive your emails, transactions, balances, statements or documents. The only things that can reach us are ones you choose to send yourself: feedback in your own words and a counts-only coverage report (see below). There is no Passbook account, no advertising and no analytics.
 
 ## What Passbook reads
 
@@ -31,6 +31,15 @@ Everything is stored in the app's private storage on your phone. Statement passw
 | The website names of merchants and banks shown on screen | Google's icon service | Only if you turn on "Logos from the web" |
 
 Nothing is sent anywhere else. Passbook contains no advertising or analytics code.
+
+## What you may choose to send to the developer
+
+Passbook never sends the developer anything by itself. Two things in Settings → About exist so you can help when something is read wrongly, and each goes only when you tap Share or Send in an app you pick:
+
+- **Send feedback.** Your own words, with the app's version and your Android version added under them. Nothing from your records.
+- **Coverage report.** Counts only, for each bank: how many alert emails were read, read as nothing, or not read yet, and how many statements add up, do not, are locked or could not be read. It names a bank only if this version of Passbook knows that bank; every other sender is counted together as "Other senders". It holds no amount, name, account number, email address or email text. The whole report is shown to you before you can share it.
+
+What you send this way reaches the developer by the app you choose (for example your email), and is used only to fix how Passbook reads that bank.
 
 **About Gemini keys.** With a free-tier Gemini API key, Google's terms allow it to use what is sent to improve its products, and people at Google may read it. With a paid key they do not. Passbook says this before you save a key. Without a key, emails are read on the phone by fixed rules and, on phones that support it, by on-device Gemini Nano; nothing is sent to Gemini cloud.
 
