@@ -199,8 +199,9 @@ class LedgerEndToEndTest {
         assertEquals(-50_000L, r.amountMinor); assertNull(db.dao().txnNote(r.id).first())
     }
 
-    private fun cardStatement(closingRupees: Long, to: LocalDate = LocalDate.of(2026, 3, 1), balanced: Boolean? = true, rows: List<Ingest.StatementLine> = emptyList(), last4: String = "7788", institution: String = "Axis Bank") =
-        Ingest.Statement("s-$last4-$to", institution, "card", last4, to.minusMonths(1).plusDays(1), to, -closingRupees * 100, balanced, "cc.statements@axisbank.com", on(to.plusDays(2)), "March statement", rows)
+    private fun cardStatement(closingRupees: Long, to: LocalDate = LocalDate.of(2026, 3, 1), balanced: Boolean? = true, rows: List<Ingest.StatementLine> = emptyList(), last4: String = "7788", institution: String = "Axis Bank",
+                              received: Long = on(to.plusDays(2))) =
+        Ingest.Statement("s-$last4-$to", institution, "card", last4, to.minusMonths(1).plusDays(1), to, -closingRupees * 100, balanced, "cc.statements@axisbank.com", received, "March statement", rows)
 
     @Test fun aShopPaymentACloudReaderCalledACardPaymentIsStillSpending() = runBlocking {
         alert(10, -15_000, "Sri Lakshmi Silks", "Card payment")   // a sari shop, paid from the bank account
@@ -545,5 +546,174 @@ class LedgerEndToEndTest {
         assertEquals(1_000_000L - 20_000L, a.balanceMinor)   // less the ₹200 paid on the 20th; the payment on the 5th is already in the figure
         assertTrue(a.balanceSource!!.startsWith("the balance you entered"))
         assertTrue(r.drifts.isEmpty())                        // nothing was known before, so there is no difference to report
+    }
+
+    // ---- The start day and the balance. The start day hides the payments before it; it never changes what an account holds. ----
+
+    private fun mar(day: Int) = LocalDate.of(2026, 3, day)
+    private fun nov(day: Int) = LocalDate.of(2026, 11, day)
+    /** A statement of the Axis Bank account 4821 for the month ending on [to], closing at [closingRupees]. Its totals add up. */
+    private fun bankStatement(closingRupees: Long, to: LocalDate, rows: List<Ingest.StatementLine> = emptyList()) =
+        Ingest.Statement("b-$to", "Axis Bank", "bank", "4821", to.minusMonths(1).plusDays(1), to, closingRupees * 100, true, "statements@axisbank.com", on(to.plusDays(2)), "Bank statement", rows)
+    private fun row(day: Int, rupees: Long, text: String, n: Int) = Ingest.StatementLine(mar(day), rupees * 100, text, null, null, "UPI", null, null, n)
+    private suspend fun account(last4: String = "4821") = db.dao().accounts().first().single { it.masked == last4 }
+    private fun dayOf(r: TxnRow) = java.time.Instant.ofEpochMilli(r.postedAt).atZone(zone).toLocalDate()
+    private val hdfcBalance = "The available balance in your account ending XX4321 is Rs. INR %s as of %s. The balance"
+    private val hdfcDebit = "Rs.%s is debited from your account ending 4321 towards VPA %s on %s. UPI transaction reference no.: %s. If you did not"
+
+    @Test fun theBalanceIsTheStatementPlusEveryPaymentSinceWhateverTheStartDay() = runBlocking {
+        // The statement closed on 5 March at ₹50,000. Since then ₹1,000 left on the 7th, ₹2,000 on the 9th and ₹500 on the 20th.
+        alert(2, -300, "Cafe Aroma", "Eating out")              // before it closed, and listed on it
+        alert(7, -1_000, "Corner Depot", "Groceries"); alert(9, -2_000, "Sri Lakshmi Silks", "Shopping"); alert(20, -500, "Cafe Aroma", "Eating out")
+        val statement = bankStatement(50_000, mar(5), listOf(row(2, -300, "UPI/CAFE AROMA", 1)))
+        val paid = mapOf(2 to -30_000L, 7 to -100_000L, 9 to -200_000L, 20 to -50_000L)
+        // No start day; one before the statement closed; the day it closed; the day after; between the payments; after all of them.
+        for (start in listOf(null, mar(1), mar(5), mar(6), mar(8), mar(15), mar(25))) {
+            Ingest.rebuild(db.dao(), statements = listOf(statement), from = start)
+            assertEquals("start $start", 5_000_000L - 100_000L - 200_000L - 50_000L, account().balanceMinor)
+            assertEquals("start $start", paid.filterKeys { start == null || !mar(it).isBefore(start) }.values.sorted(), rows().map { it.amountMinor }.sorted())
+        }
+        // The account says where the figure comes from, and how much of that is not on show.
+        Ingest.rebuild(db.dao(), statements = listOf(statement), from = mar(15))
+        assertEquals("statement plus 3 alerts since, 2 of them before your start day", account().balanceSource)
+        Ingest.rebuild(db.dao(), statements = listOf(statement), from = mar(25))
+        assertEquals("statement plus 3 alerts since, all before your start day", account().balanceSource)
+        Ingest.rebuild(db.dao(), statements = listOf(statement), from = mar(6))
+        assertEquals("statement plus 3 alerts since", account().balanceSource)
+    }
+
+    @Test fun paymentsBetweenABalanceEmailAndTheStartDayAreStillTakenOffThatBalance() = runBlocking {
+        hdfc(on(nov(1), 9), hdfcBalance.format("40,000.00", "01-NOV-26"))
+        hdfc(on(nov(2), 13), hdfcDebit.format("2500.00", "******9@okbank (MEERA K)", "02-11-26", "630177419824"))
+        hdfc(on(nov(3), 19), hdfcDebit.format("640.00", "swiggy@icici (SWIGGY)", "03-11-26", "630177419901"))
+        hdfc(on(nov(12), 19), hdfcDebit.format("900.00", "cornerdepot@okbank (CORNER DEPOT)", "12-11-26", "630177420111"))
+        // Before the balance email, the day of it, the day after, between the payments, and after every payment.
+        for (start in listOf(null, LocalDate.of(2026, 10, 20), nov(1), nov(2), nov(3), nov(10), nov(20))) {
+            rebuild(start)
+            assertEquals("start $start", 4_000_000L - 250_000L - 64_000L - 90_000L, account("4321").balanceMinor)
+        }
+        rebuild(nov(10))
+        assertEquals(listOf(-90_000L), rows().map { it.amountMinor })
+        assertEquals("alert email plus 3 alerts since, 2 of them before your start day", account("4321").balanceSource)
+    }
+
+    @Test fun aPaymentPrintedAsLaterThanTheBalanceEmailIsTakenOffThoughTheStartDayIsTheNextMorning() = runBlocking {
+        // The balance email came at 09:00 on the 2nd; a payment whose alert prints 18:00 that day came after it. The start day is the 3rd.
+        hdfc(on(nov(2), 9), hdfcBalance.format("37,500.00", "02-NOV-26"))
+        val six = on(nov(2), 18)
+        db.dao().insertEmails(listOf(Email(id = "late", sender = "alerts@hdfcbank.bank.in", senderName = "HDFC Bank", subject = "Alert", receivedAt = six + 60_000, body = "INR 900 was debited from your account at 18:00.", hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
+        db.dao().insertReadings(listOf(EmailReading("late", "cloud", "txn", "HDFC Bank", "bank", "4321", -90_000, nov(2).toString(), six, "Corner Depot", "Corner Depot", "UPI", null, "Groceries", source = "INR 900 Corner Depot")))
+        rebuild(nov(3))
+        assertEquals(3_750_000L - 90_000L, account("4321").balanceMinor)
+        assertEquals(emptyList<TxnRow>(), rows())
+    }
+
+    @Test fun anAccountNoBankHasStatedABalanceForHasNoneWhateverTheStartDay() = runBlocking {
+        alert(3, -100, "Cafe Aroma", "Eating out"); alert(20, -200, "Cafe Aroma", "Eating out")
+        alert(4, -700, "Corner Depot", "Groceries", last4 = "0937")   // an account heard from only before the start day
+        for (start in listOf(null, mar(1), mar(10), mar(25))) {
+            rebuild(start)
+            for (a in db.dao().accounts().first()) { assertNull("start $start", a.balanceMinor); assertNull("start $start", a.balanceSource) }
+        }
+        // A start day after every payment shows none of them: the ledger is built again, not left as the last rebuild made it.
+        assertEquals(emptyList<TxnRow>(), rows()); assertEquals(emptyList<app.passbook.data.Account>(), db.dao().accounts().first())
+        // An account with nothing to show (no payment from the start day on, no balance, no statement) is not listed.
+        rebuild(mar(10))
+        assertEquals(listOf("4821"), db.dao().accounts().first().map { it.masked })
+        assertEquals(listOf(-20_000L), rows().map { it.amountMinor })
+    }
+
+    @Test fun whatIsOwedOnACardCountsSpendingAndBillPaymentsBeforeTheStartDay() = runBlocking {
+        // The card's statement closed on 5 March owing ₹40,000. ₹1,500 was spent on it on the 7th, the bill was paid from the bank
+        // account through CRED on the 9th (the card sent no alert of its own for that), and ₹700 was spent on the 20th.
+        alert(2, -250, "Cafe Aroma", "Eating out")              // bank mail from before the statement closed
+        alert(7, -1_500, "Corner Depot", "Groceries", last4 = "7788", kind = "card")
+        alert(9, -40_000, "CRED Club", null)
+        alert(20, -700, "Cafe Aroma", "Eating out", last4 = "7788", kind = "card")
+        val bill = cardStatement(40_000, to = mar(5))
+        for (start in listOf(null, mar(1), mar(5), mar(6), mar(8), mar(15), mar(25))) {
+            Ingest.rebuild(db.dao(), statements = listOf(bill), from = start)
+            assertEquals("start $start", mapOf("Axis Bank Card" to -150_000L - 70_000L), cardBalances())
+        }
+        Ingest.rebuild(db.dao(), statements = listOf(bill), from = mar(15))
+        assertEquals(listOf(-70_000L), rows().map { it.amountMinor })
+        assertEquals("statement plus 2 alerts since, 1 of them before your start day, less payments from your bank", account("7788").balanceSource)
+    }
+
+    @Test fun aBalanceTheOwnerEnteredStillTakesOffPaymentsBeforeTheStartDay() = runBlocking {
+        alert(5, -500, "Cafe Aroma", "Eating out"); alert(12, -200, "Cafe Aroma", "Eating out"); alert(20, -300, "Corner Depot", "Groceries")
+        val said = Reconcile.Stated(at(10), 1_000_000)          // the owner's figure on the 10th: ₹10,000
+        for (start in listOf(null, mar(1), mar(10), mar(11), mar(15), mar(25))) {
+            Ingest.rebuild(db.dao(), stated = mapOf("Axis Bank|4821" to said), from = start)
+            assertEquals("start $start", 1_000_000L - 20_000L - 30_000L, account().balanceMinor)
+        }
+    }
+
+    @Test fun theStartDayOnlyHidesPaymentsAndNeverChangesWhatTheRestAre() = runBlocking {
+        // A place two readers call eating out and one calls shopping; and ₹7,000 that left one of the owner's accounts late on the
+        // 9th and reached the other early on the 10th.
+        alert(3, -450, "Hill Top", "Eating out"); alert(12, -900, "Hill Top", "Eating out"); alert(20, -300, "Hill Top", "Shopping")
+        alert(9, -7_000, null, null, last4 = "4821", hour = 22); alert(10, 7_000, null, null, last4 = "0937", hour = 1)
+        alert(11, -120, "Green Leaf", "Eating out")
+        rebuild()
+        val everything = rows(); val held = db.dao().accounts().first()
+        rebuild(mar(10))
+        // Every row from the 10th on is exactly what it was with no start day: the same id, name, category and reason for it.
+        assertEquals(everything.filter { !dayOf(it).isBefore(mar(10)) }, rows())
+        assertEquals(held, db.dao().accounts().first())
+        // So the credit on the 10th is still the other half of the owner's own transfer, not money in.
+        assertEquals(Seed.OWN_TRANSFER, rows().single { it.amountMinor > 0 }.categoryId)
+        assertEquals(setOf("Eating out"), rows().filter { it.payee == "Hill Top" }.map { it.categoryName }.toSet())
+    }
+
+    @Test fun aRefundOfAPaymentBeforeTheStartDayIsNotMoneyInAndLowersNoSpending() = runBlocking {
+        alert(6, -1_299, "Corner Depot", "Shopping"); alert(14, 1_299, "Corner Depot", "Other income"); alert(16, -400, "Corner Depot", "Shopping")
+        rebuild(mar(10))
+        val back = rows().single { it.amountMinor > 0 }
+        // Still known to be that payment's refund. The payment is not on show, so the refund stays in its own month under Refund.
+        assertEquals("Refund", back.categoryName); assertEquals("refund", back.categorySource); assertEquals("2026-03", back.cashflowMonth)
+        assertEquals(listOf(-40_000L), db.homeDao().flowRows(listOf("2026-03")).first().filter { !it.unmatchedRefund }.map { it.amountMinor })
+        assertEquals(40_000L, db.homeDao().spend(listOf("2026-03")).first())   // the ₹400 spent there since is not lowered by it
+    }
+
+    @Test fun twoBalanceEmailsEitherSideOfTheStartDayDoNotLookLikeMoneyGoneMissing() = runBlocking {
+        hdfc(on(nov(1), 9), hdfcBalance.format("40,000.00", "01-NOV-26"))
+        hdfc(on(nov(2), 13), hdfcDebit.format("2500.00", "******9@okbank (MEERA K)", "02-11-26", "630177419824"))
+        hdfc(on(nov(12), 9), hdfcBalance.format("37,500.00", "12-NOV-26"))
+        val r = rebuild(nov(10))!!
+        assertEquals(emptyMap<String, List<Reconcile.Drift>>(), r.drifts)   // the ₹2,500 between them was read; it is only not on show
+        assertEquals(3_750_000L, account("4321").balanceMinor)
+        assertEquals(0, r.transactions)
+    }
+
+    @Test fun aPaymentTheStatementDatesTheDayBeforeTheStartDayIsStillConfirmedByIt() = runBlocking {
+        // Paid late on the 9th. The bank's alert came after midnight and was read as the 10th, the start day; the statement, which
+        // adds up, lists the payment on the 9th. It also lists ₹100 on the 5th, which is before the start day and stays hidden.
+        alert(10, -450, "Cafe Aroma", "Eating out", hour = 0)
+        val statement = bankStatement(50_000, mar(31), listOf(row(5, -100, "UPI/GREEN LEAF", 1), row(9, -450, "UPI/CAFE AROMA", 2), row(20, -800, "UPI/CORNER DEPOT", 3)))
+        val r = Ingest.rebuild(db.dao(), statements = listOf(statement), from = mar(10))!!
+        val all = db.dao().everyTxn().first()
+        assertEquals(listOf(-80_000L, -45_000L), all.map { it.amountMinor })
+        assertTrue(all.none { it.excluded }); assertTrue(all.all { it.inStatement })   // not "not in your bank's statement"
+        assertEquals(1, r.matched[statement.docId]); assertEquals(1, r.added[statement.docId]); assertEquals(2, r.transactions)
+        assertEquals(5_000_000L, account().balanceMinor)
+    }
+
+    @Test fun anAccountSaysSoWhenMailBetweenItsStatementAndTheStartDayWasNeverRead() = runBlocking {
+        // A first sync with the start day on 1 March: no mail before it was fetched. The card's statement closed on 24 February
+        // and was emailed on 2 March, so what was spent on the card from the 25th to the 28th is not known.
+        alert(1, -100, "Cafe Aroma", "Eating out"); alert(3, -700, "Corner Depot", "Groceries", last4 = "7788", kind = "card")
+        val bill = cardStatement(40_000, to = LocalDate.of(2026, 2, 24), received = on(mar(2)))
+        val r = Ingest.rebuild(db.dao(), statements = listOf(bill), from = mar(1))!!
+        val card = account("7788")
+        assertEquals(-4_000_000L - 70_000L, card.balanceMinor)
+        assertEquals("statement plus 1 alert since. No mail from 25 Feb to 28 Feb has been read, so payments on those days are not in this figure", card.balanceSource)
+        assertEquals(mapOf("Axis Bank Card|7788" to (LocalDate.of(2026, 2, 25) to LocalDate.of(2026, 2, 28))), r.unread)
+        // A start day on the day after the statement closed leaves no day unread, and nothing to say.
+        val whole = Ingest.rebuild(db.dao(), statements = listOf(bill), from = LocalDate.of(2026, 2, 25))!!
+        assertEquals("statement plus 1 alert since", account("7788").balanceSource); assertEquals(emptyMap<String, Pair<LocalDate, LocalDate>>(), whole.unread)
+        // Nor does no start day at all: how far back mail was read is then not known here.
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals("statement plus 1 alert since", account("7788").balanceSource)
     }
 }
