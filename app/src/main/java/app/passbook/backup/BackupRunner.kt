@@ -141,6 +141,23 @@ object BackupRunner {
     internal fun site(app: PassbookApp) = Site(app, app.getDatabasePath(app.ledgerFile), app.getDatabasePath(app.statementsFile), app.demo,
         checkpoint = { checkpoint(app.db); checkpoint(app.statements) }, close = { app.db.close(); app.statements.close() })
 
+    /** The largest file a backup can be: the most a backup's zip may hold, with what locking it adds. */
+    internal val MAX_FILE_BYTES = BackupCrypto.lockedBytes(BackupFormat.MAX_TOTAL_BYTES)
+
+    /**
+     * Copies a picked file as it is, locked or not, a buffer at a time, and stops at [max]. Nothing is opened or held here: a
+     * locked file is opened only by [BackupCrypto], which reads it a chunk at a time.
+     */
+    internal fun copyCapped(input: java.io.InputStream, out: java.io.OutputStream, max: Long = MAX_FILE_BYTES) {
+        val buffer = ByteArray(64 * 1024); var total = 0L
+        while (true) {
+            val n = input.read(buffer); if (n < 0) break
+            total += n
+            if (total > max) throw BackupFormat.BadBackup("The backup is larger than a Passbook backup can be.")
+            out.write(buffer, 0, n)
+        }
+    }
+
     private fun picked(context: Context) = File(context.cacheDir, "backup-picked.zip")
 
     /**
@@ -153,15 +170,7 @@ object BackupRunner {
         val copy = picked(app)
         try {
             (app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")).use { input ->
-                copy.outputStream().use { out ->
-                    val buffer = ByteArray(64 * 1024); var total = 0L
-                    while (true) {
-                        val n = input.read(buffer); if (n < 0) break
-                        total += n
-                        if (total > BackupFormat.MAX_TOTAL_BYTES) throw BackupFormat.BadBackup("The backup is larger than a Passbook backup can be.")
-                        out.write(buffer, 0, n)
-                    }
-                }
+                copy.outputStream().use { out -> copyCapped(input, out) }
             }
         } catch (e: Exception) { copy.delete(); throw e }
         Uri.fromFile(copy)
@@ -187,11 +196,14 @@ object BackupRunner {
     /**
      * Runs [read] over the plain zip in the file at [uri], unlocking it first if it is locked. [password] is what the owner typed
      * for this file; without it the phone's own backup password is tried, which opens backups this phone made.
+     * With [toTheEnd] the file is read to its last byte even if [read] stops sooner ([BackupCrypto.read]).
      */
-    private fun <T> unlocked(app: PassbookApp, uri: Uri, password: String?, read: (java.io.InputStream) -> T): T {
+    private fun <T> unlocked(app: PassbookApp, uri: Uri, password: String?, toTheEnd: Boolean = false, read: (java.io.InputStream) -> T): T {
         val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
-        return try { BackupCrypto.open(input, password ?: Secrets(app).backupPassword).use(read) }
-        catch (e: java.io.IOException) { if (BackupCrypto.wrong(e)) throw BackupCrypto.WrongPassword() else throw e }
+        // Every file looked at or restored is a copy in the app's own storage ([take], or a Drive download), so its size is known.
+        // It decides only whether a backup locked the old way, as one message, can be held in memory at all.
+        val size = uri.path?.takeIf { uri.scheme == "file" }?.let { File(it).length() }?.takeIf { it > 0 }
+        return BackupCrypto.read(input, password ?: Secrets(app).backupPassword, size, toTheEnd, read)
     }
 
     /**
@@ -257,7 +269,8 @@ object BackupRunner {
         val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
         var swapped = false
         try {
-            val m = unlocked(app, uri, password) { BackupFormat.extract(it, work) }
+            // Read to its end, though the zip reader stops sooner: a locked file is known to be whole only once its last chunk has opened.
+            val m = unlocked(app, uri, password, toTheEnd = true) { BackupFormat.extract(it, work) }
             BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)?.let { throw BackupFormat.BadBackup(it) }
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
             // The databases must be ones the app can open and that hold nothing its own do not: a file Room refuses would stop the

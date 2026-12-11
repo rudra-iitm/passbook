@@ -75,7 +75,7 @@ class BackupCryptoTest {
     @Test fun eachFileSaysHowSlowItsKeyIsAndNewOnesMeetOwasp() {
         assertTrue(BackupCrypto.ROUNDS >= 600_000)
         val file = locked("correct horse")
-        assertArrayEquals("PBKENC2\n".toByteArray(), file.copyOf(8))
+        assertArrayEquals("PBKENC3\n".toByteArray(), file.copyOf(8))
         assertTrue(java.nio.ByteBuffer.wrap(file, 8, 4).int == rounds)
         // The count in the file decides, whatever the reader was told to expect of an older file.
         assertArrayEquals(plain, BackupCrypto.open(ByteArrayInputStream(file), "correct horse", legacyRounds = 7).readBytes())
