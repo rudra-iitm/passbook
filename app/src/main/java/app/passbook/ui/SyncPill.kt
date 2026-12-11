@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +45,9 @@ import app.passbook.sync.SyncStep
 import app.passbook.sync.headline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+
+/** The pill as a screen reader says it. Null when the pill has no state to show: then it says nothing, and is not announced. */
+internal fun syncPillSaid(text: String?): String? = text?.takeIf { it.isNotBlank() }?.let { "Sync status. $it" }
 
 /** What the pill says, from what the sync really reports. Null means there is nothing worth saying (Gmail was never connected). */
 internal fun syncPillText(step: SyncStep, lastSyncAt: Long?, needsApproval: Boolean, failed: Boolean, now: Long): String? = when {
@@ -102,8 +106,10 @@ fun SyncPill(visible: Boolean, dao: PassbookDao, onSync: () -> Unit, modifier: M
         Row(
             // One button that says the state in words and nothing else (the bank logos are pictures). The state changes on its own
             // ("Syncing", then "Synced" or "Sync failed"), so a change is spoken once whatever is being read has finished.
-            Modifier.width(288.dp).height(44.dp).clip(CircleShape).background(c.bar).clickable(role = Role.Button, onClickLabel = "open the sync panel") { panel = true }
-                .padding(horizontal = PbSpace.s4).clearAndSetSemantics { contentDescription = "Sync status. " + text.orEmpty(); liveRegion = LiveRegionMode.Polite },
+            Modifier.width(288.dp).heightIn(min = PbSpace.s8).clip(CircleShape).background(c.bar).clickable(role = Role.Button, onClickLabel = "open the sync panel") { panel = true }
+                // Nothing is set once there is no state to say: the pill is then on its way out, and "Sync status." with nothing
+                // after it was announced as it left.
+                .padding(horizontal = PbSpace.s4).clearAndSetSemantics { syncPillSaid(text)?.let { contentDescription = it; liveRegion = LiveRegionMode.Polite } },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
         ) {
             if (step != SyncStep.Idle) Loader(22.dp, c.gain) else LineIcon(Glyph.Hourglass, if (approval || failed) c.stale else c.gain, 20.dp)

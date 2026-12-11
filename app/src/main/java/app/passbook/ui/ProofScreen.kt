@@ -241,7 +241,7 @@ private fun StatementBlock(d: StatementDoc, account: Account?, rows: List<Statem
             }, PbType.bodyStrong, when (tone) { ProofTone.Ok -> c.gain; ProofTone.Off -> c.stale; ProofTone.Unknown -> c.inkMuted })
         }
         Gap(PbSpace.s1)
-        T("${d.matched} ${if (d.matched == 1) "row" else "rows"} matched to alerts · ${d.added} added from the statement · $unmatchedAlerts ${if (unmatchedAlerts == 1) "alert" else "alerts"} with no row", PbType.caption, c.inkMuted)
+        T(ProofWords.counts(d.matched, d.added, unmatchedAlerts), PbType.caption, c.inkMuted)
         if (rows.isNotEmpty()) {
             Gap(PbSpace.s3); Rule()
             val shown = if (expanded) rows else rows.take(4)
@@ -251,9 +251,32 @@ private fun StatementBlock(d: StatementDoc, account: Account?, rows: List<Statem
             }
             if (rows.size > 4) {
                 Rule()
-                QuietButton(if (expanded) "Show fewer rows" else "Show all ${rows.size} rows", { expanded = !expanded }, Modifier.padding(top = PbSpace.s1))
+                QuietButton(if (expanded) "Show fewer" else "Show all ${rows.size} transactions", { expanded = !expanded }, Modifier.padding(top = PbSpace.s1))
             }
         }
+    }
+}
+
+/** What a statement's proof says in words, apart from the screen so it is tested. */
+internal object ProofWords {
+    /**
+     * How a statement compares with the bank's alerts, in sentences: how many of its transactions an alert had already announced,
+     * how many only the statement knew of, and whether any alert from its dates is not in it. It used to read "76 rows matched to
+     * alerts · 12 added from the statement · 0 alerts with no row", which takes knowing how the ledger is built to follow.
+     */
+    fun counts(matched: Int, added: Int, alertsNotInIt: Int): String = listOf(
+        if (matched == 1) "1 transaction matches an alert." else "$matched transactions match an alert.",
+        when (added) { 0 -> "None came from the statement alone."; 1 -> "1 more came from the statement alone."; else -> "$added more came from the statement alone." },
+        when (alertsNotInIt) { 0 -> "No alert is missing from the statement."; 1 -> "1 alert is not in the statement."; else -> "$alertsNotInIt alerts are not in the statement." },
+    ).joinToString(" ")
+
+    /** Under an account's statements: how much of what the account shows a statement has confirmed. Nothing to say for an account with no transactions. */
+    fun inStatements(inStatement: Int, all: Int): String? = when {
+        all == 0 -> null
+        all == 1 -> if (inStatement == 1) "Its 1 transaction is in a statement" else "Its 1 transaction is not in a statement yet"
+        inStatement == all -> "All $all transactions are in a statement"
+        inStatement == 0 -> "None of the $all transactions is in a statement yet"
+        else -> "$inStatement of $all transactions are in a statement"
     }
 }
 

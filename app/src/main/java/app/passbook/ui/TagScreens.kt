@@ -147,7 +147,7 @@ fun TagsScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
                 TagAnalysis.Order.entries.forEach { o -> ChoiceChip(o.label, o == order, { orderKey = o.name }) }
             }
         }
-        TagAnalysis.sort(list, order).forEach { s -> item(key = "tag-${s.name.lowercase()}") { TagCard(s) { open("tag/" + android.net.Uri.encode(s.name)) } } }
+        TagAnalysis.sort(list, order).forEach { s -> item(key = "tag-${s.name.lowercase()}") { TagCard(s, today) { open("tag/" + android.net.Uri.encode(s.name)) } } }
         if (bookmarks > 0) item(key = "bookmarks") {
             Card(padded = false) {
                 ValueRow(TxnExtras.BOOKMARK, plural(bookmarks, "transaction"), onClick = { open("tag/" + android.net.Uri.encode(TxnExtras.BOOKMARK)) },
@@ -159,7 +159,7 @@ fun TagsScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
 }
 
 @Composable
-private fun TagCard(s: TagAnalysis.Summary, onClick: () -> Unit) {
+private fun TagCard(s: TagAnalysis.Summary, today: LocalDate, onClick: () -> Unit) {
     val c = LocalPb.current
     val hue = tagHue(s.name)
     Card(onClick = onClick) {
@@ -175,17 +175,32 @@ private fun TagCard(s: TagAnalysis.Summary, onClick: () -> Unit) {
                 Amount(s.thisMonth, PbType.amountLg, showPaise = false)
                 T("Last month " + Money.plain(s.lastMonth) + " · " + plural(s.count, "transaction"), PbType.caption, c.inkMuted, maxLines = 2)
             }
-            Sparkline(s.spark, hue, Modifier.width(96.dp).height(44.dp))
+            Sparkline(s.spark, hue, Modifier.width(96.dp).height(44.dp), today)
         }
     }
 }
 
-/** Six months as small bars, the month still going drawn lighter. Decorative: the figures beside it say the same. */
+/**
+ * The small bars of a tag's card in one sentence, from the figures they are drawn from: each month by name, oldest first, the last
+ * being the month still going. "Spent by month: Jul 1,200 rupees, Aug 0 rupees, Sep 900 rupees, and Dec so far 400 rupees."
+ */
+internal fun monthBarsSpoken(values: List<Long>, today: LocalDate): String {
+    if (values.isEmpty()) return "No months to show yet"
+    val now = YearMonth.from(today)
+    val said = values.mapIndexed { i, v -> now.minusMonths((values.lastIndex - i).toLong()).format(monthShort) + (if (i == values.lastIndex) " so far " else " ") + Spoken.amount(v) }
+    return "Spent by month: " + (if (said.size == 1) said[0] else said.dropLast(1).joinToString(", ") + ", and " + said.last()) + "."
+}
+
+/**
+ * The last few months as small bars, the month still going drawn lighter. The figures beside it give only this month and last, so
+ * the bars are told in a sentence of their own ([monthBarsSpoken]) and not passed over in silence.
+ */
 @Composable
-private fun Sparkline(values: List<Long>, hue: Color, modifier: Modifier = Modifier) {
+private fun Sparkline(values: List<Long>, hue: Color, modifier: Modifier = Modifier, today: LocalDate = MoneyTime.today()) {
     val c = LocalPb.current
     val peak = (values.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat()
-    Row(modifier.clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+    val said = remember(values, today) { monthBarsSpoken(values, today) }
+    Row(modifier.says(said), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
         values.forEachIndexed { i, v ->
             val share = (v / peak).coerceIn(0f, 1f)
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
@@ -277,7 +292,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
             }
         }
         item(key = "actions") {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                 if (!isBookmark) Chip("Find more like these", onClick = { open("tagmore/" + android.net.Uri.encode(shown)) })
                 Chip("Share as CSV", onClick = { scope.launch { shareCsv(context, shown, i.rows.filter(p.range::holds)) } })
                 if (!isBookmark) Chip(if (pinned?.equals(shown, true) == true) "Pinned to Home" else "Pin to Home", selected = pinned?.equals(shown, true) == true,
@@ -294,7 +309,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
             Card {
                 MonthBars(p.months, month ?: p.range.months?.singleOrNull(), hue) { ym -> monthKey = if (ym.toString() == monthKey) "" else ym.toString() }
                 Gap(PbSpace.s2)
-                T("Tap a month to see it alone. ${YearMonth.from(today).format(monthShort)} is so far.", PbType.caption, c.inkMuted)
+                T("Tap a month to see it alone. ${YearMonth.from(today).format(monthShort)} is not over yet, so its bar is what was spent so far.", PbType.caption, c.inkMuted)
                 if (p.table.isNotEmpty()) { Gap(PbSpace.s3); Rule(); Gap(PbSpace.s2); MonthTable(p.table, month) { ym -> monthKey = ym.toString() } }
             }
         }
@@ -365,7 +380,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
         "style" -> StyleSheet(shown) { sheet = null }
         "remove" -> androidx.compose.material3.AlertDialog(
             onDismissRequest = { sheet = null }, containerColor = c.surface,
-            title = { androidx.compose.material3.Text("Remove the tag $shown?", style = PbType.section) },
+            title = { Heading("Remove the tag $shown?") },
             text = { androidx.compose.material3.Text("It is taken off ${plural(input?.rows?.size?.plus(input?.leftOut ?: 0) ?: 0, "transaction")}. The transactions themselves are not changed, and stay in every total. Its monthly limit goes too.", style = PbType.body) },
             confirmButton = { QuietButton("Remove", { TagActions.remove(context, shown); sheet = null; onBack() }, danger = true) },
             dismissButton = { QuietButton("Keep it", { sheet = null }) },
@@ -610,7 +625,7 @@ private fun AddToTagSheet(all: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>,
     val offered = remember(text, all, extras) { all.filter { q.matches(it, extras[it.id]?.note.orEmpty()) }.take(60) }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("Add to $tag", PbType.section)
+            Heading("Add to $tag")
             SearchField(text, { text = it }, Modifier.keepInViewWhileTyping())
             T("Tap a transaction to add it, or again to take it out. To tag many at once, long-press a row in Transactions.", PbType.caption, c.inkMuted)
             Card(padded = false) {
@@ -640,11 +655,11 @@ private fun RenameSheet(tag: String, extras: Map<Long, TxnExtras.Extra>, onDone:
             PrimaryButton(if (existing != null) "Merge into $existing" else "Rename", { onDone(existing ?: to) }, enabled = to.isNotEmpty() && !to.equals(tag, true))
             T(if (existing != null) "Every transaction tagged $tag will be tagged $existing instead; one carrying both keeps one. The transactions themselves are not changed." else "The transactions themselves are not changed.", PbType.caption, c.inkMuted)
         }) {
-            T("Rename or merge", PbType.section)
+            Heading("Rename or merge")
             EntryField(draft, { draft = it.take(24) }, "Name")
             if (others.isNotEmpty()) {
                 T("Or merge into a tag you already use", PbType.caption, c.inkMuted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                     others.take(12).forEach { o -> Chip(o, selected = o.equals(to, true), onClick = { draft = o }) }
                 }
             }
@@ -663,7 +678,7 @@ private fun LimitSheet(tag: String, limit: Long?, onDone: () -> Unit) {
             PrimaryButton("Save", { TagStore.setLimit(context, tag, draft.toLongOrNull()?.times(100)); onDone() }, enabled = (draft.toLongOrNull() ?: 0) > 0)
             if (limit != null) QuietButton("Remove this limit", { TagStore.setLimit(context, tag, null); onDone() }, danger = true)
         }) {
-            T("Monthly limit for $tag", PbType.section)
+            Heading("Monthly limit for $tag")
             T("In rupees, for each calendar month. It is only a line to measure against: the tag's page shows what is left and what that allows a day. Nothing is blocked and nothing is sent.", PbType.caption, c.inkMuted)
             EntryField(draft, { draft = it.filter(Char::isDigit).take(9) }, "Rupees a month", number = true)
         }
@@ -778,7 +793,7 @@ internal fun TagChips(t: TxnRow, suggestions: List<String>, dao: PassbookDao? = 
             val starred = mine.any { it == TxnExtras.BOOKMARK }
             QuietButton(if (starred) "Bookmarked" else "Bookmark", { TxnExtras.toggle(context, t.id, TxnExtras.BOOKMARK) })
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap), itemVerticalAlignment = Alignment.CenterVertically) {
             // All three kinds are the app's own chip, the same height and on the same line. Material's chip reserves extra room
             // around itself for touch, which set a tag lower than the "New tag" outline beside it.
             mine.filter { it != TxnExtras.BOOKMARK }.forEach { tag -> Chip(tag, selected = true, onClick = { toggle(tag) }) }
@@ -828,10 +843,10 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
         SheetForm(actions = {
             PrimaryButton("Save", { TagStore.setStyle(context, tag, TagStore.saved(tag, glyph, hue, logo)); onDone() })
         }) {
-            T("Colour, mark and logo for $tag", PbType.section)
+            Heading("Colour, mark and logo for $tag")
             T("Shown on its chips, its rows, its page and its charts. A brand's logo also stands in for a stranger's initials on the payments it tags.", PbType.caption, c.inkMuted)
-            T("Logo", PbType.bodyStrong)
-            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+            Heading("Logo", PbType.bodyStrong)
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap), itemVerticalAlignment = Alignment.CenterVertically) {
                 if (auto != null) ChoiceChip("Logo: ${auto.name} (from the tag's name)", logo == null || logo.equals(auto.name, true), { logo = null; searching = false },
                     leading = { LentLogo(auto, 20.dp) })
                 ChoiceChip(if (auto != null) "Glyph instead" else "No logo, the glyph", chosen == null, { logo = TagStore.Style.NO_LOGO; searching = false })
@@ -847,7 +862,7 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
                 }
                 if (found.isEmpty()) T("No brand by that name. Logos come from the app's own list of well-known brands.", PbType.caption, c.inkMuted)
             }
-            T("Mark", PbType.bodyStrong)
+            Heading("Mark", PbType.bodyStrong)
             if (chosen != null) T("Used in place of the logo once you choose the glyph.", PbType.caption, c.inkMuted)
             FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 TagStore.Style.glyphs.forEach { g ->
@@ -858,13 +873,15 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
                     }
                 }
             }
-            T("Colour", PbType.bodyStrong)
+            Heading("Colour", PbType.bodyStrong)
             FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), itemVerticalAlignment = Alignment.CenterVertically) {
                 ChoiceChip("From its name", hue == null, { hue = null })
                 hues.forEachIndexed { i, h ->
                     val on = hue == i
-                    Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent).padding(4.dp).clip(CircleShape).background(h)
-                        .clickable(role = Role.RadioButton, onClick = { hue = i }).semantics { selected = on; contentDescription = "Colour ${i + 1}" })
+                    // Drawn 44dp across with its ring; the cell that takes the touch is 48dp.
+                    Box(Modifier.size(PbSpace.s8).clip(CircleShape).clickable(role = Role.RadioButton, onClick = { hue = i }).semantics { selected = on; contentDescription = "Colour ${i + 1}" }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent).padding(4.dp).clip(CircleShape).background(h))
+                    }
                 }
             }
         }

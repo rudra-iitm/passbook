@@ -257,7 +257,7 @@ private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color, selectAl
 @Composable
 private fun MonthHeaderSkeleton() {
     Column(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
-        Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Bone(120.dp, 14.dp) }
             Bone(96.dp, 10.dp)
         }
@@ -270,7 +270,8 @@ private fun MonthHeaderSkeleton() {
 internal fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search payee, category, amount",
     description: String = "Search transactions", onSearch: (() -> Unit)? = null, focus: androidx.compose.ui.focus.FocusRequester? = null) {
     val c = LocalPb.current
-    Row(modifier.height(PbSpace.s8).clip(androidx.compose.foundation.shape.CircleShape).background(c.surfaceRaised).padding(start = PbSpace.s4, end = PbSpace.s1),
+    // 48dp at the least: at a large text size the line of text is taller than that, and a fixed height cut it top and bottom.
+    Row(modifier.heightIn(min = PbSpace.s8).clip(androidx.compose.foundation.shape.CircleShape).background(c.surfaceRaised).padding(start = PbSpace.s4, end = PbSpace.s1),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         LineIcon(Glyph.Search, c.inkMuted, 20.dp)
         Box(Modifier.weight(1f)) {
@@ -346,7 +347,8 @@ private fun FilterSheet(
             Rule(Modifier.padding(top = PbSpace.s2))
 
             Heading("Only show transactions…", PbType.bodyStrong)
-            @Composable fun toggle(label: String, on: Boolean, set: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().height(PbSpace.s8).toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
+            // 48dp at the least: a label that wraps onto a third line at a large text size makes its row taller, and is not cut.
+            @Composable fun toggle(label: String, on: Boolean, set: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
                 // Drawn as the end of the sentence the heading above begins; said whole, since a switch is landed on by itself.
                 T(label, PbType.body, modifier = Modifier.weight(1f).says("Only show transactions $label"))
                 androidx.compose.material3.Switch(checked = on, onCheckedChange = null, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
@@ -439,7 +441,7 @@ private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, T
             if (adding) {
                 if (tagNames.isNotEmpty()) {
                     T("Tap a tag to put it on all of them.", PbType.caption, c.inkMuted)
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                         tagNames.take(16).forEach { t -> Chip(t, onClick = { apply(t) }) }
                     }
                 }
@@ -449,7 +451,7 @@ private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, T
                 }
             } else {
                 T("Tap a tag to take it off every chosen transaction that has it. The transactions themselves are not changed.", PbType.caption, c.inkMuted)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                     carried.forEach { (t, n) -> Chip("$t · $n", onClick = { apply(t) }) }
                 }
             }
@@ -489,7 +491,7 @@ private fun TitleManySheet(chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>
                 EntryField(draft, { draft = it.take(32) }, "Title", Modifier.weight(1f).keepInViewWhileTyping())
                 QuietButton("Set", { apply(draft) }, Modifier.named("Set this title"), enabled = TxnExtras.title(draft).isNotEmpty())
             }
-            if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                 offered.forEach { t -> Chip(t, onClick = { apply(t) }) }
             }
             if (chosen.any { extras[it]?.title?.isNotEmpty() == true }) QuietButton("Clear their titles", { val n = TxnExtras.setTitle(context, chosen, ""); android.widget.Toast.makeText(context, "Cleared $n title${if (n == 1) "" else "s"}.", android.widget.Toast.LENGTH_SHORT).show(); onDone(true) }, danger = true)

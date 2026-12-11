@@ -64,6 +64,54 @@ class ChartGeometryTest {
         }
     }
 
+    // ---- a balance: held level, then jumped ----
+
+    @Test fun aBalanceIsHeldLevelUntilTheNextReadingAndThenJumps() {
+        // Day 0 ₹1,000, day 1 ₹3,000, day 4 ₹2,000: the line stays at ₹1,000 until day 1 and at ₹3,000 until day 4. No slope between.
+        val plot = TrendPlot.of(listOf(at(0, 1_000), at(1, 3_000), at(4, 2_000)), steps = true)
+        assertEquals(listOf(0f to 0f, 0.25f to 0f, 0.25f to 1f, 1f to 1f, 1f to 0.5f), plot.path)
+        // The readings sit where they do on any chart; only the line between them differs.
+        assertEquals(listOf(0f, 0.25f, 1f), plot.xs); assertEquals(listOf(0f, 1f, 0.5f), plot.ys)
+    }
+
+    @Test fun anyOtherChartIsDrawnFromPointToPoint() {
+        val plot = TrendPlot.of(listOf(at(0, 1_000), at(1, 3_000), at(4, 2_000)))
+        assertEquals(listOf(0f to 0f, 0.25f to 1f, 1f to 0.5f), plot.path)
+    }
+
+    @Test fun aBalanceThatHasNotChangedRunsLevelThroughThatReading() {
+        // ₹500 on day 0 and still ₹500 on day 3, then ₹900 on day 6: one level run and one jump, with no corner said twice.
+        val plot = TrendPlot.of(listOf(at(0, 500), at(3, 500), at(6, 900)), steps = true)
+        assertEquals(listOf(0f to 0f, 0.5f to 0f, 1f to 0f, 1f to 1f), plot.path)
+    }
+
+    @Test fun twoBalancesAtOneInstantStepStraightUp() {
+        assertEquals(listOf(0.5f to 0f, 0.5f to 1f), TrendPlot.of(listOf(at(2, 100), at(2, 900)), steps = true).path)
+    }
+
+    @Test fun oneBalanceOrNoneHasNoStepToDraw() {
+        assertEquals(listOf(0.5f to 1f), TrendPlot.of(listOf(at(0, 48_250)), steps = true).path)
+        assertEquals(emptyList<Pair<Float, Float>>(), TrendPlot.of(emptyList(), steps = true).path)
+    }
+
+    @Test fun noStepIsEverOffThePlot() {
+        val cases = listOf(listOf(at(0, 5), at(0, 5)), listOf(at(0, -90_00_000), at(9, 90_00_000)), listOf(at(0, 7), at(2, -7), at(2, 7), at(30, 0)),
+            listOf(TrendPoint(0L, Long.MIN_VALUE / 4), TrendPoint(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4)))
+        for (points in cases) TrendPlot.of(points, steps = true).path.forEach { (x, y) -> assertTrue("$x, $y for $points", x in 0f..1f && y in 0f..1f) }
+    }
+
+    @Test fun aFingerOnABalanceReadsWhatWasHoldingThatDay() {
+        // Balances on day 0, day 1 and day 10. Nine tenths of the way along is day 9: nearer day 10, but the balance was still day 1's.
+        val points = listOf(at(0, 1_000), at(1, 3_000), at(10, 2_000))
+        assertEquals(1, TrendPlot.pick(points, 0.9f, steps = true))
+        assertEquals(2, TrendPlot.pick(points, 0.9f))            // any other chart reads its nearest point
+        assertEquals(0, TrendPlot.pick(points, 0.05f, steps = true)); assertEquals(0, TrendPlot.pick(points, 0f, steps = true)); assertEquals(2, TrendPlot.pick(points, 1f, steps = true))
+        // A finger past either end reads that end.
+        assertEquals(0, TrendPlot.pick(points, -3f, steps = true)); assertEquals(2, TrendPlot.pick(points, 7f, steps = true))
+        assertEquals(0, TrendPlot.pick(listOf(at(0, 5)), 0.7f, steps = true))
+        assertNull(TrendPlot.pick(emptyList(), 0.5f, steps = true)); assertNull(TrendPlot.pick(emptyList(), 0.5f))
+    }
+
     // ---- the chart measured from ₹0 ----
 
     @Test fun aChartFromZeroPutsOnePointAtItsValueOverTheZeroLine() {

@@ -30,6 +30,17 @@ internal object FlowWords {
      */
     fun investedNote(investedMinor: Long?): String? =
         investedMinor?.takeIf { it > 0 && Money.rupees(it) > 0 }?.let { "${Money.plain(it)} moved into investments is not in this." }
+
+    /**
+     * Home's small cash flow chart in one sentence. It ends at [shownNetMinor], the net figure drawn beside it: that figure is
+     * money in less money out as each of those reads, and the exact net rounded on its own can read a rupee apart from it. A
+     * listener then heard one amount where the screen showed another.
+     */
+    fun homeChart(period: String, firstDay: String?, lastDay: String?, days: Int, shownNetMinor: Long): String = when {
+        days <= 0 || firstDay == null || lastDay == null -> "Net cash flow chart, no transactions in $period"
+        days == 1 -> "Net cash flow chart, $firstDay, the one day with transactions, ending at ${Money.spoken(shownNetMinor)}"
+        else -> "Net cash flow chart, $firstDay to $lastDay, one point for each of $days days with transactions, ending at ${Money.spoken(shownNetMinor)}"
+    }
 }
 
 /**
@@ -69,7 +80,8 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
                     Amount(held?.value ?: Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor), PbType.amountDisplay, showSign = true, showPaise = false)
                 }
                 // With one or two days of transactions a line would be a dot or a stroke over an axis from a day to itself; the figures stand alone.
-                if (flow.chartable) Card { TrendChart(points, "Running net cash flow, ${points.size} days", zeroLine = true, onSelect = { held = it }) }
+                // Told in one sentence from its own points: where the running total starts and ends, and its lowest and highest between.
+                if (flow.chartable) Card { TrendChart(points, remember(points) { Spoken.trend("Running net cash flow", points) }, zeroLine = true, onSelect = { held = it }) }
             }
         }
         item(key = "sides") {
@@ -100,7 +112,9 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
                     T("best ${best.day.short()} · heaviest ${worst.day.short()}", PbType.caption, c.inkMuted, maxLines = 1)
                 }
                 Gap(PbSpace.s3)
-                DayBars(flow.days.map { it.day.toString() to it.netMinor })
+                // Each day goes in under the name it is said by ("1 Dec"), so the bars' sentence names the best and the heaviest day.
+                val days = remember(flow) { flow.days.map { it.day.short() to it.netMinor } }
+                DayBars(days, says = remember(days) { dayBarsSpoken(days) })
                 Row(Modifier.fillMaxWidth().padding(top = PbSpace.s1)) {
                     T(flow.days.first().day.short(), PbType.caption, c.inkMuted, Modifier.weight(1f))
                     T(flow.days.last().day.short(), PbType.caption, c.inkMuted)

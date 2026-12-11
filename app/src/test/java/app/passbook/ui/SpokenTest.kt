@@ -2,6 +2,7 @@ package app.passbook.ui
 
 import app.passbook.data.MoneyTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 import java.time.LocalDate
@@ -95,6 +96,86 @@ class SpokenTest {
             Spoken.trend("Amount owed", listOf(at("2025-12-28 12000"), at("2025-12-31 15000"), at("2026-01-04 9500")), today))
         assertEquals("Balance on 10 Dec: 1,24,000 rupees.", Spoken.trend("Balance", listOf(at("2026-12-10 124000")), today))
         assertEquals("Balance: nothing to show yet.", Spoken.trend("Balance", emptyList(), today))
+    }
+
+    @Test fun `a chart that is not of money is told with its own words for a value`() {
+        // A fund's price: a point holds rupees × 10,000, and said as an amount it would come out a hundred times too large.
+        fun at(day: String, nav: Long) = TrendPoint(LocalDate.parse(day).atTime(12, 0).atZone(MoneyTime.zone).toInstant().toEpochMilli(), nav)
+        val today = LocalDate.of(2026, 12, 10)
+        assertEquals("Price of this fund from 7 Sep to 9 Dec: 50 rupees at the start, 64.25 rupees at the end; lowest 48.5 rupees on 7 Oct.",
+            HoldingDetail.pricesSpoken(listOf(at("2026-09-07", 500_000), at("2026-10-07", 485_000), at("2026-11-07", 625_000), at("2026-12-09", 642_500)), today))
+        assertEquals("Price of this fund on 9 Dec: 64.25 rupees.", HoldingDetail.pricesSpoken(listOf(at("2026-12-09", 642_500)), today))
+        assertEquals("Price of this fund: nothing to show yet.", HoldingDetail.pricesSpoken(emptyList(), today))
+        assertEquals("Units from 7 Sep to 9 Dec: 5 at the start, 9 at the end.", Spoken.trend("Units", listOf(at("2026-09-07", 5), at("2026-12-09", 9)), today) { "$it" })
+    }
+
+    @Test fun `the bars of each day's net are told by how many days ended ahead and behind, with the best and the heaviest`() {
+        assertEquals("Each day's net over 3 days: 1 ended ahead, 2 behind. Best 1 Dec, plus 50,000 rupees. Heaviest 3 Dec, minus 18,000 rupees.",
+            dayBarsSpoken(listOf("1 Dec" to 5_000_000L, "2 Dec" to -240_000L, "3 Dec" to -1_800_000L)))
+        // A day with nothing in or out is counted level, and a run with no day behind names no heaviest day.
+        assertEquals("Each day's net over 3 days: 2 ended ahead, 0 behind, 1 level. Best 2 Dec, plus 900 rupees.", dayBarsSpoken(listOf("1 Dec" to 40_000L, "2 Dec" to 90_000L, "3 Dec" to 0L)))
+        assertEquals("Net on 1 Dec, plus 50,000 rupees.", dayBarsSpoken(listOf("1 Dec" to 5_000_000L)))
+        assertEquals("Each day's net: nothing to show yet.", dayBarsSpoken(emptyList()))
+    }
+
+    @Test fun `a tag's small bars are told month by month, the month still going last`() {
+        val today = LocalDate.of(2026, 12, 10)
+        assertEquals("Spent by month: Sep 1,200 rupees, Oct 0 rupees, Nov 900 rupees, and Dec so far 400 rupees.", monthBarsSpoken(listOf(120_000, 0, 90_000, 40_000), today))
+        assertEquals("Spent by month: Dec so far 400 rupees.", monthBarsSpoken(listOf(40_000), today))
+        assertEquals("Spent by month: Dec 300 rupees, and Jan so far 50 rupees.", monthBarsSpoken(listOf(30_000, 5_000), LocalDate.of(2027, 1, 4)))
+        assertEquals("No months to show yet", monthBarsSpoken(emptyList(), today))
+    }
+
+    @Test fun `an account is named with its last four digits behind two dots, and by its name alone when it has none`() {
+        assertEquals("Kaveri Bank ··4821", Masked.named("Kaveri Bank", "4821"))
+        assertEquals("Kaveri Bank ··4821", Masked.named("Kaveri Bank ", "XXXXXX4821"))
+        assertEquals("Kaveri Bank", Masked.named("Kaveri Bank", ""))
+        assertEquals("Kaveri Bank ending 4821", Spoken.text(Masked.named("Kaveri Bank", "4821")))
+    }
+
+    @Test fun `a hyphen that only sets a name apart from its amount is not a minus`() {
+        assertEquals("Rent - 18,000 rupees; Groceries - 6,200 rupees", Spoken.text("Rent - ₹18,000; Groceries - ₹6,200"))
+        assertEquals("A/c XX4821 debited - 250 rupees on 05-12-26", Spoken.text("A/c XX4821 debited - ₹250.00 on 05-12-26"))
+        // A sign is one only when it touches the figure, as the app writes its own negatives.
+        assertEquals("minus 250 rupees", Spoken.text("−₹250")); assertEquals("minus 250 rupees", Spoken.text("-₹250")); assertEquals("plus 250 rupees", Spoken.text("+₹250"))
+        assertEquals("Paid minus 250 rupees, Kaveri ending 4821", Spoken.text("Paid −₹250 · Kaveri ··4821"))
+    }
+
+    @Test fun `one rupee is a rupee and one paisa is a paisa`() {
+        assertEquals("1 rupee and 5 paise", Spoken.text("₹1.05"))
+        assertEquals("1 rupee", Spoken.text("₹1")); assertEquals("1 rupee", Spoken.text("₹1.00"))
+        assertEquals("0 rupees and 1 paisa", Spoken.text("₹0.01"))
+        // Only the bare figure one: a lakh is rupees, and so is one and a half.
+        assertEquals("1 lakh rupees", Spoken.text("₹1L")); assertEquals("1.5 rupees", Spoken.text("₹1.5")); assertEquals("11 rupees", Spoken.text("₹11"))
+        assertEquals("1 rupee", Spoken.amount(100)); assertEquals("minus 1 rupee", Spoken.amount(-100))
+        assertEquals("plus 1 rupee and 1 paisa", Spoken.amount(101, paise = true, sign = true))
+        assertEquals("1,001 rupees", Spoken.amount(100_100))
+    }
+
+    @Test fun `dots with no digits after them are said as nothing, never as a gap or the tail of a word`() {
+        // An account whose number is not known is drawn as dots alone: there is nothing to say for them, and no second comma.
+        assertEquals("Kaveri, Groceries", Spoken.text("Kaveri ···· · Groceries"))
+        // "ending" is for digits. A word after the dots is that word.
+        assertEquals("Savings", Spoken.text("•• Savings"))
+        assertEquals("Kaveri ending 4821, Groceries", Spoken.text("Kaveri ··4821 · Groceries"))
+        assertEquals("ending X821", Spoken.text("··X821"))
+    }
+
+    @Test fun `a minus sign between two numbers is a range, not a sum`() {
+        assertEquals("3 to 5 days", Spoken.text("3−5 days"))
+        assertEquals("minus 5.2%", Spoken.text("−5.2%")); assertEquals("Down by minus 3", Spoken.text("Down by −3"))
+    }
+
+    @Test fun `the sync pill says its state, and says nothing once it has none`() {
+        assertEquals("Sync status. Syncing", syncPillSaid("Syncing"))
+        // On its way out the pill has no text. "Sync status." with nothing after it was announced as it left.
+        assertNull(syncPillSaid(null)); assertNull(syncPillSaid(""))
+    }
+
+    @Test fun `a price of exactly one is a rupee`() {
+        val day = 86_400_000L
+        val said = HoldingDetail.pricesSpoken(listOf(TrendPoint(1_790_000_000_000L, 10_000), TrendPoint(1_790_000_000_000L + day, 12_500)), LocalDate.of(2026, 12, 10))
+        assertEquals(said, true, said.contains("1 rupee at the start, 1.25 rupees at the end"))
     }
 
     @Test fun `the bars of past statements are told oldest first`() {

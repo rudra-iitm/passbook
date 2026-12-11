@@ -54,7 +54,7 @@ class NetWorthShownTest {
     @Test fun nothingAtAllIsNothing() {
         val none = NetWorthShown.of()
         assertEquals(0L, none.totalMinor)
-        assertEquals(listOf("In bank" to 0L, "Invested" to 0L, "On cards" to 0L), none.lines())
+        assertEquals(listOf("In bank" to 0L, "Investments" to 0L, "On cards" to 0L), none.lines())
         // Parts of exactly nothing, and of less than half a rupee, read ₹0 and count as nothing.
         val dust = NetWorthShown.of(listOf(0L, 49L), listOf(0L), listOf(49L))
         assertEquals(0L, dust.totalMinor)
@@ -65,7 +65,7 @@ class NetWorthShownTest {
         // ₹1,000.50 in bank and a card ₹150.50 in credit after a refund: the headline is 1,001 + 151, and the 151 is said, not hidden.
         val s = NetWorthShown.of(listOf(1_000_50L), heldOnCardsMinor = 150_50L)
         assertEquals(1_152_00L, s.totalMinor)
-        assertEquals(listOf("In bank" to 1_001_00L, "Invested" to 0L, "Held for you on cards" to 151_00L, "On cards" to 0L), s.lines())
+        assertEquals(listOf("In bank" to 1_001_00L, "Investments" to 0L, "Held for you on cards" to 151_00L, "On cards" to 0L), s.lines())
         assertEquals("Includes ₹151 held for you on cards", s.heldNote())
     }
 
@@ -87,5 +87,25 @@ class NetWorthShownTest {
         val n = NetWorth.of(listOf(account(1, "bank", 9_999_50L), account(2, "card", -400_49L)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
         assertNull(n.shown.heldNote())
         assertEquals(10_000_00L - 400_00L, n.totalShownMinor)
+    }
+
+    @Test fun whatTheFigureLeavesOutIsSaidUnderItInTheSameWordsOnEveryPage() {
+        fun worth(older: Int, notValued: Int) = NetWorth.of(listOf(account(1, "bank", 1_000_00L)), InvestedValue(5_000_00L, older, notValued), "purchases read from email", emptyList())
+        // Home and the net worth page both draw this line under the headline, so neither can show the figure with nothing beside it.
+        assertEquals("Investments: 2 holdings not valued", worth(0, 2).headlineNote())
+        assertEquals("Investments: includes 1 holding at an older price; 1 holding not valued", worth(1, 1).headlineNote())
+        assertNull(worth(0, 0).headlineNote())
+    }
+
+    @Test fun twoCardsInCreditAddUpAsTheirOwnRowsRead() {
+        // ₹10.50 and ₹20.50 held on two cards read ₹11 and ₹21 on the Cards page: ₹32. Added first and rounded once they would read ₹31,
+        // and the line here would be a rupee short of the rows it stands for.
+        val n = NetWorth.of(listOf(account(1, "bank", 1_000_00L), account(2, "card", 10_50L), account(3, "card", 20_50L)), InvestedValue(0, 0, 0), "purchases read from email", emptyList())
+        assertEquals(32_00L, n.shown.heldOnCardsMinor)
+        assertEquals(1_032_00L, n.totalShownMinor)
+        assertEquals(n.totalShownMinor, n.shown.lines().sumOf { it.second })
+        assertEquals("Includes ₹32 held for you on cards", n.shown.heldNote())
+        // Only what is drawn is rounded: the exact paise are untouched.
+        assertEquals(31_00L, n.cardCreditMinor)
     }
 }

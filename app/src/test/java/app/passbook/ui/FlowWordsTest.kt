@@ -24,6 +24,16 @@ class FlowWordsTest {
         assertEquals("₹1 moved into investments is not in this.", FlowWords.investedNote(50L))
     }
 
+    @Test fun homesChartEndsAtTheFigureDrawnBesideItToTheRupee() {
+        // In ₹1,000.50 and out ₹400.49 read ₹1,001 and ₹400, so the net drawn is ₹601. The exact net, ₹600.01, said on its own is
+        // "600 rupees": a rupee from the figure on screen.
+        val shown = Rounded.total(1_000_50L, -400_49L)
+        assertEquals(601_00L, shown)
+        assertEquals("Net cash flow chart, 1 Dec to 9 Dec, one point for each of 4 days with transactions, ending at 601 rupees", FlowWords.homeChart("December", "1 Dec", "9 Dec", 4, shown))
+        assertEquals("Net cash flow chart, 4 Dec, the one day with transactions, ending at minus 250 rupees", FlowWords.homeChart("December", "4 Dec", "4 Dec", 1, -250_00L))
+        assertEquals("Net cash flow chart, no transactions in December", FlowWords.homeChart("December", null, null, 0, 0L))
+    }
+
     @Test fun moneyOutOfInvestmentsIsNotThisLinesBusiness() {
         // The figure counts only what went in; if it ever came out below nothing there would be nothing sensible to say.
         assertNull(FlowWords.investedNote(-5_000_00L))

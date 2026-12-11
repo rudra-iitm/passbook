@@ -38,7 +38,7 @@ import java.time.LocalDate
 /**
  * What you have, less what you owe, from the figures the app actually holds.
  *  - Bank: the sum of account balances that are known. Accounts with no balance are left out and counted in [unknown].
- *  - Invested: holdings from the latest Groww statement at current NAVs, or failing that the purchases read from email.
+ *  - Investments: holdings from the latest Groww statement at current NAVs, or failing that the purchases read from email.
  *  - Owed: what cards say is owed.
  * [history] is the bank total over time; investments have no history here, so the line is the bank side only.
  */
@@ -52,7 +52,9 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     /** Cards whose debt is not known, and the first account of any kind with no known balance (where the owner can enter one). */
     val cardsUnknown: Int = 0, val firstUnknownAccount: Long? = null,
     /** Holdings among [notValued] whose price has never been checked: the check made at every start and after a sync has yet to come back. */
-    val unchecked: Int = 0) {
+    val unchecked: Int = 0,
+    /** What each card in credit holds for its owner: the rows the Cards page lists, which [cardCreditMinor] adds up. */
+    val cardCreditParts: List<Long> = listOf(cardCreditMinor)) {
     /**
      * No account has a known balance, so there is no figure to show: a total of ₹0 would be read as having nothing. Home says the
      * balance is not known yet instead, and how to give it one.
@@ -61,7 +63,7 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
 
     /**
      * Home's three tiles, label and figure. A null figure is not known (accounts there, none with a balance; funds held, none
-     * valued), shown as "—", never ₹0; the Invested tile waits instead while its first prices are on their way ([investedPending]).
+     * valued), shown as "—", never ₹0; the Investments tile waits instead while its first prices are on their way ([investedPending]).
      */
     fun tiles(): List<Pair<String, Long?>> = listOf(
         NetWorthShown.IN_BANK to bankShownMinor.takeUnless { bankParts.isEmpty() && unknown > 0 },
@@ -87,7 +89,7 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
 
     /** What is drawn, to the rupee: the headline and every part under it, from the one place that makes them add up ([NetWorthShown]). [totalMinor] stays exact. */
-    val shown: NetWorthShown = NetWorthShown.of(bankParts, investedParts, owedParts, cardCreditMinor)
+    val shown: NetWorthShown = NetWorthShown.of(bankParts, investedParts, owedParts, cardCreditMinor, cardCreditParts)
     val bankShownMinor: Long get() = shown.bankMinor
     val investedShownMinor: Long get() = shown.investedMinor
     val owedShownMinor: Long get() = shown.owedMinor
@@ -97,6 +99,12 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
         if (olderPrice > 0) "includes $olderPrice holding${if (olderPrice == 1) "" else "s"} at an older price" else null,
         if (notValued > 0) "$notValued holding${if (notValued == 1) "" else "s"} not valued" else null,
     ).joinToString("; ").let { if (it.isEmpty()) "" else " · $it" }
+    /**
+     * Said under the headline wherever it is drawn, Home and the net worth page alike: which holdings are in the figure at an older
+     * price and which are not in it at all. Without it a figure short of a fund reads as the whole of what is owned. Null when
+     * every holding is in the figure at today's price.
+     */
+    fun headlineNote(): String? = priceNote().takeIf { it.isNotEmpty() }?.let { "Investments: " + it.removePrefix(" · ") }
 
     companion object {
         const val UNKNOWN_TITLE = "Balance not known yet"
@@ -106,7 +114,9 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
         /** What each card whose balance is known owes ([CardBalance.owedMinor]): the rows every "owed on cards" figure adds up. */
         fun owedParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map(CardBalance::owedMinor)
         /** A card in credit is not debt: what it holds for you is counted with what you have. */
-        fun cardCreditMinor(accounts: List<Account>): Long = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.sumOf(CardBalance::heldMinor)
+        fun cardCreditMinor(accounts: List<Account>): Long = cardCreditParts(accounts).sum()
+        /** What each card in credit holds ([CardBalance.heldMinor]): the rows the "held for you on cards" figure adds up, as the Cards page lists them. */
+        fun cardCreditParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map(CardBalance::heldMinor).filter { it > 0 }
 
         fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>): NetWorth {
             val banks = accounts.filter { it.kind == "bank" }
@@ -114,7 +124,7 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
             return NetWorth(bank.sum(), invested.valueMinor, owedMinor(accounts), banks.count { it.balanceMinor == null }, investedFrom, history,
                 cardCreditMinor(accounts), invested.olderPrice, invested.notValued, bank, invested.parts, owedParts(accounts),
                 accounts.count { it.kind == "card" && it.balanceMinor == null }, accounts.firstOrNull { (it.kind == "bank" || it.kind == "card") && it.balanceMinor == null }?.id,
-                invested.unchecked)
+                invested.unchecked, cardCreditParts(accounts))
         }
     }
 }
@@ -128,7 +138,7 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
  * holds are untouched ([NetWorth.totalMinor]).
  */
 data class NetWorthShown(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long, val heldOnCardsMinor: Long = 0) {
-    /** In bank + Invested − On cards, plus what cards hold for the owner, each as it reads. */
+    /** In bank + Investments − On cards, plus what cards hold for the owner, each as it reads. */
     val totalMinor: Long get() = bankMinor + investedMinor + heldOnCardsMinor - owedMinor
 
     /**
@@ -142,14 +152,19 @@ data class NetWorthShown(val bankMinor: Long, val investedMinor: Long, val owedM
     fun heldNote(): String? = if (heldOnCardsMinor == 0L) null else "Includes ${Money.plain(heldOnCardsMinor)} held for you on cards"
 
     companion object {
-        const val IN_BANK = "In bank"; const val INVESTED = "Invested"; const val ON_CARDS = "On cards"; const val HELD_ON_CARDS = "Held for you on cards"
+        // "Investments" is what they are worth now. "Invested" is not used for it: on the Investments page that word named what was
+        // put in, a different figure, and the two were read as one. What was put in is "Amount invested" or "put in", everywhere.
+        const val IN_BANK = "In bank"; const val INVESTED = "Investments"; const val ON_CARDS = "On cards"; const val HELD_ON_CARDS = "Held for you on cards"
 
         /**
-         * From the exact paise: each known bank balance, each holding's value and each card's debt, as their pages list them, and the
-         * one figure cards hold for the owner. A part with no rows is nothing.
+         * From the exact paise: each known bank balance, each holding's value, each card's debt and what each card in credit holds
+         * for the owner ([heldParts]), as their pages list them. A part with no rows is nothing. Two cards holding ₹10.50 and ₹20.50
+         * read ₹11 and ₹21 on the Cards page, so the line here reads ₹32; the two added first and rounded once read ₹31. Where only
+         * the one figure is to hand ([heldOnCardsMinor]) it stands as a single row.
          */
-        fun of(bankParts: Iterable<Long> = emptyList(), investedParts: Iterable<Long> = emptyList(), owedParts: Iterable<Long> = emptyList(), heldOnCardsMinor: Long = 0): NetWorthShown =
-            NetWorthShown(Rounded.total(bankParts), Rounded.total(investedParts), Rounded.total(owedParts), Rounded.of(heldOnCardsMinor))
+        fun of(bankParts: Iterable<Long> = emptyList(), investedParts: Iterable<Long> = emptyList(), owedParts: Iterable<Long> = emptyList(), heldOnCardsMinor: Long = 0,
+            heldParts: Iterable<Long> = listOf(heldOnCardsMinor)): NetWorthShown =
+            NetWorthShown(Rounded.total(bankParts), Rounded.total(investedParts), Rounded.total(owedParts), Rounded.total(heldParts))
     }
 }
 
@@ -257,7 +272,7 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
     ) {
         T("Net worth", PbType.control, c.inkMuted)
         Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showPaise = false)
-        if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+        n.headlineNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
         if (change != null) {
             val up = BankChange.up(change) == true
             // Less in the bank is ordinary spending, never drawn as a loss: a fall, like no change at all, is in the plain ink colour.
@@ -347,6 +362,10 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         if (loadedAccounts == null || loadedRows == null || !n.ready) { pageSkeleton(); return@Screen }
         item(key = "hero") {
             PageHero(held?.let { "Bank balance · ${Dates.dayMonth(it.at)}" } ?: "From the latest balances known", below = {
+                // Which holdings the figure leaves out or holds at an older price, in Home's words under the same figure: without it
+                // a fund with no price counts as nothing here and nothing says so. Not while a finger is on the chart: the figure is
+                // then the bank balance on that day, and investments are no part of it.
+                if (held == null) n.headlineNote()?.let { T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4), maxLines = 2) }
                 val first = shown.firstOrNull()?.value; val last = shown.lastOrNull()?.value
                 // Coloured by which way it went ([BankChange]): a rise is a gain, a fall is spending in the plain ink colour, no change is neither.
                 if (first != null && last != null && shown.size > 1) DeltaPill(BankChange.words(last - first), "in bank over this period", up = BankChange.up(last - first), modifier = Modifier.padding(top = PbSpace.s3))
@@ -358,7 +377,8 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
             Card {
                 T("Bank balance over time", PbType.cardTitle, c.inkMuted)
                 T("Investments and cards are not in this line", PbType.caption, c.inkFaint, Modifier.padding(bottom = PbSpace.s3))
-                TrendChart(shown, "Bank balance over time, ${shown.size} ${if (shown.size == 1) "point" else "points"}", height = 220.dp, color = c.gain, onSelect = { held = it })
+                // Told in one sentence from its own points. Drawn in steps: a balance holds until the next payment, it does not slide.
+                TrendChart(shown, remember(shown) { Spoken.trend("Bank balance", shown) }, height = 220.dp, color = c.gain, onSelect = { held = it }, steps = true)
             }
         }
         item(key = "range") {

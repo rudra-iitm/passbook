@@ -241,8 +241,15 @@ fun Field(label: String, value: String, modifier: Modifier = Modifier, caption: 
 // ---- Chips and pills ----
 
 /**
+ * The space between two lines of tappable chips ([Chip], [PromptChip]). They are drawn 36dp tall and take touches over 48dp, six
+ * above and six below; at 8dp apart the touch areas of two lines overlapped by 4dp, and a tap between lines could go to either.
+ */
+val ChipRowGap = 12.dp
+
+/**
  * A set value. Sentence case, soft fill. One that can be tapped and is filled in says it is selected, since the fill is the only
- * other sign of it. It is drawn 36dp tall and takes touches over 48dp, as every tappable thing does.
+ * other sign of it. It is drawn 36dp tall and takes touches over 48dp, as every tappable thing does: where tappable chips wrap onto
+ * several lines, set the lines [ChipRowGap] apart, so the touch area of one line ends where the next begins.
  */
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null) {
@@ -368,9 +375,13 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Copy -> { m(9f, 9f); l(19f, 9f); l(19f, 20f); l(9f, 20f); p.close(); m(15f, 9f); l(15f, 4f); l(5f, 4f); l(5f, 15f); l(9f, 15f) }
             Glyph.Clock -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 7.5f); l(12f, 12f); l(15.5f, 14f) }
             Glyph.Person -> { p.addOval(androidx.compose.ui.geometry.Rect(8f * u, 4f * u, 16f * u, 12f * u)); m(4.5f, 20f); p.cubicTo(5f * u, 15f * u, 19f * u, 15f * u, 19.5f * u, 20f * u) }
+            // A cog: six blunt teeth round a wheel, and the hole it turns on. Rays round a dot were read as a sun, and so as brightness.
             Glyph.Gear -> {
-                p.addOval(androidx.compose.ui.geometry.Rect(9f * u, 9f * u, 15f * u, 15f * u))
-                for (k in 0 until 8) { val a = Math.PI / 4 * k; val cx = kotlin.math.cos(a).toFloat(); val sy = kotlin.math.sin(a).toFloat(); m(12f + cx * 6.2f, 12f + sy * 6.2f); l(12f + cx * 8.6f, 12f + sy * 8.6f) }
+                p.addOval(androidx.compose.ui.geometry.Rect(9.2f * u, 9.2f * u, 14.8f * u, 14.8f * u))
+                // Each tooth is wider at its root than at its tip; the first points straight up.
+                fun at(r: Float, a: Double, first: Boolean = false) { val x = 12f + r * kotlin.math.cos(a).toFloat(); val y = 12f + r * kotlin.math.sin(a).toFloat(); if (first) m(x, y) else l(x, y) }
+                for (k in 0 until 6) { val a = Math.PI / 3 * k - Math.PI / 2; at(6.5f, a - 0.36, first = k == 0); at(9.3f, a - 0.2); at(9.3f, a + 0.2); at(6.5f, a + 0.36) }
+                p.close()
             }
             Glyph.Bank -> { m(4f, 9f); l(12f, 4f); l(20f, 9f); p.close(); m(6.5f, 11.5f); l(6.5f, 17f); m(12f, 11.5f); l(12f, 17f); m(17.5f, 11.5f); l(17.5f, 17f); m(4f, 20f); l(20f, 20f) }
             Glyph.CardIcon -> { m(3.5f, 6f); l(20.5f, 6f); l(20.5f, 18f); l(3.5f, 18f); p.close(); m(3.5f, 10f); l(20.5f, 10f); m(7f, 14.5f); l(10.5f, 14.5f) }
@@ -534,20 +545,27 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
  * The main action of a card: a Material 3 filled button. While [loading] it shows an indeterminate circular indicator
  * beside its label and cannot be pressed again; its width and height do not change. A page has one main action; any other
  * button of the same size is [second], drawn tonal so the two do not compete.
+ *
+ * 56dp tall at the least, not at the most: at a large text size, or with a long label on a narrow phone, the label takes a second
+ * line and the button grows to hold it. A fixed height cut the label's top and bottom off.
  */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean, second: Boolean = false) {
     val c = LocalPb.current
     androidx.compose.material3.Button(
         // While it works it cannot be pressed, and it says why: "working", not only "disabled".
-        onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().height(56.dp).semantics { if (loading) stateDescription = "Working" }, shape = CircleShape,
+        onClick = onClick, enabled = enabled && !loading, modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { if (loading) stateDescription = "Working" }, shape = CircleShape,
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = if (second) c.surfaceRaised else c.ink, contentColor = if (second) c.ink else c.bg, disabledContainerColor = c.surfaceRaised, disabledContentColor = c.inkMuted),
     ) {
         if (loading) {
             PulseDots(c.inkMuted)
             GapW(PbSpace.s3)
         }
-        androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1)
+        // Centred only once the label is known to have taken a second line. A centred single line is set a fraction of a pixel
+        // away from an uncentred one, and the one-line button is to stay exactly as it has always been drawn.
+        val wrapped = androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.material3.Text(text, style = PbType.control, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = if (wrapped.value) androidx.compose.ui.text.style.TextAlign.Center else null, onTextLayout = { wrapped.value = it.lineCount > 1 })
     }
 }
 
@@ -576,9 +594,10 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
     if (leading != null) {
         // With a mark in front, the chip is laid out here rather than by Material's chip, whose icon slot is sized for an 18dp glyph
         // and sets a larger mark off-centre. The mark sits a little in from the rounded end and the name is centred on it.
+        // 48dp tall at the least, as every tappable thing is to the finger, and taller when the text size asks for it.
         val fill = androidx.compose.animation.animateColorAsState(if (selected) c.ink else c.surfaceRaised, PbMotion.effects(), label = "chip-fill").value
         Row(
-            modifier.height(44.dp).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
+            modifier.heightIn(min = PbSpace.s8).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.unspoken()) { leading() }

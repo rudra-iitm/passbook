@@ -5,10 +5,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -19,6 +21,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -27,6 +30,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -221,6 +225,44 @@ class SemanticsTest {
     @Test fun `a button that is working says so`() {
         show { PrimaryButton("Connect Gmail", {}, loading = true) }
         assertEquals("Working", stops().single().config.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    // ---- Pictures ----
+
+    @Test fun `a logo beside its name is drawn and not spoken`() {
+        show { Logo(null, fallback = "Corner Depot") }
+        assertEquals(emptyList<String>(), heard())
+    }
+
+    @Test fun `a logo that stands alone says the name it is given, and never its initials`() {
+        show { Logo(null, fallback = "Corner Depot", says = "Corner Depot") }
+        assertEquals(listOf("Corner Depot"), heard())
+    }
+
+    @Test fun `the bars of each day's net are one stop, told in a sentence from their own figures`() {
+        show { DayBars(listOf("1 Dec" to 5_000_000L, "2 Dec" to -240_000L, "3 Dec" to -1_800_000L)) }
+        assertEquals(listOf("Each day's net over 3 days: 1 ended ahead, 2 behind. Best 1 Dec, plus 50,000 rupees. Heaviest 3 Dec, minus 18,000 rupees."), heard())
+    }
+
+    // ---- Heights that give way to large text ----
+
+    private fun showAt(fontScale: Float, content: @Composable () -> Unit) = page.setContent {
+        PassbookTheme(dark = true) { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) { Column(Modifier.testTag("page").width(360.dp)) { content() } } }
+    }
+
+    @Test fun `the main button is 56dp tall while its label fits on one line`() {
+        showAt(1f) { PrimaryButton("Connect Gmail", {}, Modifier.testTag("button")) }
+        page.onNodeWithTag("button").assertHeightIsEqualTo(56.dp)
+    }
+
+    @Test fun `at twice the text size a long label on the main button takes a second line, and the button grows to hold it`() {
+        showAt(2f) { PrimaryButton("Read my statements on this phone", {}, Modifier.testTag("button")) }
+        page.onNodeWithTag("button").assertHeightIsAtLeast(80.dp)
+    }
+
+    @Test fun `a chip with a mark in front is 48dp tall`() {
+        showAt(1f) { ChoiceChip("Kaveri Bank", true, {}, Modifier.testTag("chip"), leading = { Logo(null, "Kaveri Bank", 20.dp) }) }
+        page.onNodeWithTag("chip").assertHeightIsEqualTo(48.dp)
     }
 
     // ---- The tab bar ----
