@@ -12,8 +12,12 @@ import app.passbook.ui.NetWorth
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** One holding as the Investments page values it: a statement line at its live or entered price, or a fund bought by email. */
-data class HoldingLine(val name: String, val valueMinor: Long?, val investedMinor: Long?)
+/**
+ * One holding as the Investments page values it: a statement line at its live or entered price, or a fund bought by email.
+ * [olderPriceAsOf]: the day of the price it is valued at, when that price is older than today's (the page says "at its price as of
+ * 1 Oct"); null for a holding at today's price, one not valued, or one whose price has no day.
+ */
+data class HoldingLine(val name: String, val valueMinor: Long?, val investedMinor: Long?, val olderPriceAsOf: LocalDate? = null)
 
 /** One read statement of the account [accountId]: the days it covers, both included. */
 data class StatementSpan(val accountId: Long, val from: LocalDate, val to: LocalDate)

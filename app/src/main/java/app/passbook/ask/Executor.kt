@@ -623,12 +623,22 @@ object Executor {
         val lines = c.ledger.holdings ?: return Outcome.CantAnswer("Investments are still loading. Ask again in a moment.", emptyList())
         val n = c.ledger.netWorth
         val value = n?.investedMinor ?: lines.sumOf { it.valueMinor ?: 0L }
-        val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else it.investedMinor?.let { p -> "${rs(p)} paid" }) }
+        fun day(d: java.time.LocalDate) = app.passbook.ui.day(d, c.ledger.today)
+        val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else
+            listOfNotNull(it.investedMinor?.let { p -> "${rs(p)} paid" }, it.olderPriceAsOf?.let { d -> "at its price as of ${day(d)}" }).joinToString(" · ").takeIf { s -> s.isNotEmpty() }) }
+        // Said with the figure whenever part of it is at an older price, with that price's day, as the Investments page says it
+        // ([app.passbook.ui.PortfolioFigures.olderNote]). The days come with the holdings; when none was handed over, the note is
+        // the one net worth gives, which can say how many are at an older price and not of which day.
+        val older = lines.filter { it.valueMinor != null && it.olderPriceAsOf != null }
+        val notValued = lines.count { it.valueMinor == null }
+        val dated = if (older.isEmpty()) null else listOfNotNull(
+            older.minOf { it.olderPriceAsOf!! }.let { d -> if (older.size == 1) "includes 1 holding at its price as of ${day(d)}" else "includes ${older.size} holdings at older prices, the oldest as of ${day(d)}" },
+            if (notValued > 0) "$notValued holding${if (notValued == 1) "" else "s"} not valued" else null).joinToString("; ")
         if (lines.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("No holdings"), "No investments are recorded yet.", "Investments"))
         return when (c.q.holdings ?: HoldingsShow.Value) {
             HoldingsShow.Value, HoldingsShow.ByFund -> Outcome.Answered(Answer(c.q, Figure.Money(value), "Your investments are worth ${rs(value)} across ${lines.size} holding${if (lines.size == 1) "" else "s"}" +
                 (items.firstOrNull()?.let { ", the largest ${it.label} at ${it.minor?.let(::rs) ?: "not valued"}." } ?: "."),
-                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = n?.priceNote()?.removePrefix(" · ")?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() },
+                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = (dated ?: n?.priceNote()?.removePrefix(" · "))?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() },
                 stated = listOf(Stated(value, lines.size)) + lines.mapNotNull { it.investedMinor?.let { p -> Stated(p) } }))
             HoldingsShow.Gain -> {
                 val both = lines.filter { it.valueMinor != null && it.investedMinor != null }

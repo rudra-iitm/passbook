@@ -107,6 +107,17 @@ class FundScreenEqualityTest {
         assertEquals(p.gainMinor, (gain.figure as Figure.Money).minor)
         assertEquals(listOf(p.investedCountedMinor, p.valueMinor), gain.stated.take(2).map { it.minor })
 
+        // The day of the older price. The Investments page says "1 fund at its price as of 1 Oct". Handed each fund's older price's
+        // day, as the page has it, Ask says the same day; the Ask screen does not hand it over yet, so above the note has no day.
+        val dated = Ledger(b.rows(), b.accounts(), today, netWorth = n, titles = emptyMap(),
+            holdings = p.holdings.map { h -> HoldingLine(h.scheme, h.valueMinor?.takeIf { h.counted }, h.investedMinor, h.navDate.takeIf { h in p.older }) })
+        val withDay = Executor.ask(AskQuery(Intent.Holdings), dated).answered
+        assertEquals(figure, (withDay.figure as Figure.Money).minor)
+        assertEquals("Includes 1 holding at its price as of 1 Oct; ${p.excluded} holdings not valued", withDay.note)
+        assertTrue(withDay.note!!.contains(PortfolioFigures.olderNote(p, today)!!.substringAfter("fund ")))
+        assertTrue(withDay.items.single { it.label == tern }.detail!!.endsWith("at its price as of 1 Oct"))
+        assertEquals(p.olderAsOf.toString(), ContextPack.build(dated).getJSONObject("holdings").getJSONObject("older_prices").getString("as_of"))
+
         // Full context: the tool and the context pack carry the same figures.
         assertEquals(p.valueMinor, figureOf(tool(l, "get_holdings")))
         assertEquals(p.gainMinor, figureOf(tool(l, "get_holdings", JSONObject().put("show", "gain"))))

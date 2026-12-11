@@ -228,6 +228,28 @@ class ExecutorTest {
         assertEquals(300_00L, money(g)); assertTrue(g.note!!.startsWith("1 holding left out"))
     }
 
+    @Test fun aHoldingAtAnOlderPriceIsSaidWithThatPricesDate() {
+        // Banyan's last price is 1 October's; Dune's is older still, from last year. Cedar has no price. The figure counts the two
+        // at those prices, and the answer says of which day, as the Investments page does.
+        val oct = LocalDate.of(2026, 10, 1); val lastYear = LocalDate.of(2025, 12, 30)
+        val one = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Banyan Index Fund", 4_100_00, 5_000_00, oct), HoldingLine("Cedar Gold Fund", null, 1_000_00))
+        val n = NetWorth.of(f.accounts, InvestedValue(10_300_00, 1, 1), "purchases read from email", emptyList())
+        val v = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n, holdings = one))
+        assertEquals("Includes 1 holding at its price as of 1 Oct; 1 holding not valued", v.note)
+        assertEquals("₹5,000 paid · at its price as of 1 Oct", v.items.single { it.label == "Banyan Index Fund" }.detail)
+        assertEquals("₹5,000 paid", v.items.single { it.label == "Aster Flexi Cap Fund" }.detail)
+        // Several: how many, and the oldest day, with its year when it is not this one. Said the same with net worth still being worked out.
+        val two = one + HoldingLine("Dune Bond Fund", 2_000_00, 2_000_00, lastYear)
+        val w = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), Ledger(f.rows, f.accounts, f.today, f.zone, holdings = two))
+        assertEquals("Includes 2 holdings at older prices, the oldest as of 30 Dec 2025; 1 holding not valued", w.note)
+        // Full context is handed the day as a day, since it never reads one out of words.
+        val pack = ContextPack.build(Ledger(f.rows, f.accounts, f.today, f.zone, holdings = two)).getJSONObject("holdings").getJSONObject("older_prices")
+        assertEquals(2, pack.getInt("count")); assertEquals("2025-12-30", pack.getString("as_of"))
+        // With no day handed over (the Ask screen does not pass one yet), the note is the one net worth already gave.
+        assertEquals("1 holding not valued", answer(AskQuery(Intent.Holdings), Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = NetWorth.of(f.accounts, InvestedValue(10_300_00, 0, 1), "purchases read from email", emptyList()),
+            holdings = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Cedar Gold Fund", null, 1_000_00)))).note)
+    }
+
     @Test fun reviewCountsWhatTheReviewQueueHolds() {
         val a = answer(AskQuery(Intent.Review))
         assertEquals(listOf(f.unknown), a.rows)
