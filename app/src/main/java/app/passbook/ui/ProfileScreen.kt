@@ -104,7 +104,8 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
                 onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
                 else -> Modifier
             })
-            .semantics { contentDescription = if (onClick != null) label else "Your profile picture" },
+            // Said by what it does or is, once: the initials drawn in it are not read out as two letters as well.
+            .clearAndSetSemantics { contentDescription = if (onClick != null) label else "Your profile picture" },
         contentAlignment = Alignment.Center,
     ) {
         if (letters.isEmpty()) LineIcon(Glyph.Person, c.ink, size * 0.55f)
@@ -152,9 +153,7 @@ fun ProfileScreen(
     val taxYear = remember { app.passbook.data.TaxYear.of(app.passbook.data.MoneyTime.today()) }
 
     Screen(c.toneNeutral, "Profile", root = false, onBack = onClose, trailing = {
-        androidx.compose.material3.IconButton(onClick = openSettings, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Settings" }) {
-            LineIcon(Glyph.Gear, c.ink, 22.dp)
-        }
+        IconAction(Glyph.Gear, "Settings", openSettings, tint = c.ink, size = 22.dp)
     }) {
         // Modest: you, then your money. The name is a quiet line to tap, not a call to action.
         item(key = "me") {
@@ -205,7 +204,7 @@ fun ProfileScreen(
         // Ends above the keyboard and scrolls, so the button under the typed word stays reachable.
         Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             var draft by remember { mutableStateOf(name) }
-            T("Your name", PbType.section)
+            Heading("Your name")
             EntryField(draft, { draft = it }, "Name")
             T("Shown here and as your initials at the top of each tab. It stays on this phone.", PbType.caption, c.inkMuted)
             PrimaryButton("Save", { Profile.setName(context, draft); sheet = null })

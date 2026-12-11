@@ -169,7 +169,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                     val net = found.counted().sumOf { it.amountMinor }
                     T("${found.size} transaction${if (found.size == 1) "" else "s"} · net ${Money.plain(net)}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                     QuietButton("Export", { export.launch("passbook-transactions.csv") }, enabled = found.isNotEmpty())
-                    QuietButton("Clear", { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any; tagSel = "" })
+                    QuietButton("Clear", modifier = Modifier.named("Clear search and filters"), onClick = { text = ""; filter = LedgerFilter.All; direction = Direction.Any; span = Span.All; accountSel = ""; categorySel = ""; band = Band.Any; tagSel = "" })
                 }
             }
             if (rows == null) {
@@ -199,7 +199,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                     item(key = "d-$month-$day") {
                         // The day's name and what it came to, as cash flow counts it: counted rows, no transfers between your own accounts.
                         val net = remember(rows) { DayHeader.net(rows) }
-                        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().readAsOne().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
                             T(DayHeader.label(day, java.time.LocalDate.now(zone)), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                             if (rows.any { !it.excluded }) Amount(net, PbType.caption.copy(fontFeatureSettings = "tnum"), showSign = true, showPaise = false, tint = c.inkMuted)
                         }
@@ -238,7 +238,8 @@ private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color, selectAl
                 val end = 600.dp.toPx()
                 drawRect(Brush.verticalGradient(0f to tone, (200f / 600f) to lerp(c.bg, tone, 0.55f), 1f to c.bg, startY = -top, endY = end - top))
             }
-            .semantics { heading() },
+            // The month and its count are one heading and one stop; a heading set on a bare container is never landed on.
+            .readAsHeading(),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = PbSpace.s4), verticalAlignment = Alignment.CenterVertically) {
             // The month is measured first and never cut short; at a large text size the count gives way instead.
@@ -280,7 +281,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mo
                 keyboardActions = if (onSearch != null) androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }) else androidx.compose.foundation.text.KeyboardActions.Default,
                 modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = description })
         }
-        if (value.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onChange("") }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Clear search" }) { LineIcon(Glyph.Close, c.inkMuted, 18.dp) }
+        if (value.isNotEmpty()) IconAction(Glyph.Close, "Clear search", { onChange("") }, size = 18.dp)
     }
 }
 
@@ -312,9 +313,9 @@ private fun FilterSheet(
 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s5).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("Filters", PbType.section)
+            Heading("Filters")
 
-            T("Transaction type", PbType.bodyStrong, modifier = Modifier.padding(top = PbSpace.s2))
+            Heading("Transaction type", PbType.bodyStrong, Modifier.padding(top = PbSpace.s2))
             androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 val order = listOf(Direction.In to "Incoming", Direction.Out to "Outgoing", Direction.Any to "Both")
                 order.forEachIndexed { i, (d, label) ->
@@ -326,10 +327,10 @@ private fun FilterSheet(
             }
             Rule(Modifier.padding(top = PbSpace.s2))
 
-            T("Range", PbType.bodyStrong)
+            Heading("Range", PbType.bodyStrong)
             // The two ends of what will be shown, then the ready-made ranges.
             val covered = hits.takeIf { it.isNotEmpty() }?.let { h -> Dates.dayMonth(h.minOf { it.postedAt }) to Dates.dayMonth(h.maxOf { it.postedAt }) }
-            Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).background(c.surfaceRaised).padding(PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).background(c.surfaceRaised).readAsOne().padding(PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.foundation.layout.Column(Modifier.weight(1f)) { Label("From"); T(covered?.first ?: "—", PbType.bodyStrong) }
                 androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.End) { Label("To"); T(covered?.second ?: "—", PbType.bodyStrong) }
             }
@@ -338,15 +339,16 @@ private fun FilterSheet(
             }
             Rule(Modifier.padding(top = PbSpace.s2))
 
-            T("Amount", PbType.bodyStrong)
+            Heading("Amount", PbType.bodyStrong)
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 Band.entries.forEach { ChoiceChip(it.label, it == dBand, { dBand = it }) }
             }
             Rule(Modifier.padding(top = PbSpace.s2))
 
-            T("Only show transactions…", PbType.bodyStrong)
+            Heading("Only show transactions…", PbType.bodyStrong)
             @Composable fun toggle(label: String, on: Boolean, set: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().height(PbSpace.s8).toggleable(on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
-                T(label, PbType.body, modifier = Modifier.weight(1f))
+                // Drawn as the end of the sentence the heading above begins; said whole, since a switch is landed on by itself.
+                T(label, PbType.body, modifier = Modifier.weight(1f).says("Only show transactions $label"))
                 androidx.compose.material3.Switch(checked = on, onCheckedChange = null, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
             }
             toggle("that still need a category", dShow == LedgerFilter.Attention) { dShow = if (it) LedgerFilter.Attention else LedgerFilter.All }
@@ -354,25 +356,25 @@ private fun FilterSheet(
             if (rows.any { it.excluded }) toggle("that are not counted", dShow == LedgerFilter.NotCounted) { dShow = if (it) LedgerFilter.NotCounted else LedgerFilter.All }
 
             if (allAccounts.size > 1) {
-                Rule(); T("Account", PbType.bodyStrong)
+                Rule(); Heading("Account", PbType.bodyStrong)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     allAccounts.forEach { a -> ChoiceChip(a, a in dAcc, { dAcc = if (a in dAcc) dAcc - a else dAcc + a }) }
                 }
             }
             if (allCategories.isNotEmpty()) {
-                Rule(); T("Category", PbType.bodyStrong)
+                Rule(); Heading("Category", PbType.bodyStrong)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     allCategories.forEach { k -> ChoiceChip(k, k in dCat, { dCat = if (k in dCat) dCat - k else dCat + k }) }
                 }
             }
             if (allTags.isNotEmpty()) {
-                Rule(); T("Tag", PbType.bodyStrong)
+                Rule(); Heading("Tag", PbType.bodyStrong)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     allTags.forEach { t -> val k = t.lowercase(); ChoiceChip(t, k in dTags, { dTags = if (k in dTags) dTags - k else dTags + k }) }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                QuietButton("Reset", { dShow = LedgerFilter.All; dDir = Direction.Any; dSpan = Span.All; dAcc = emptySet(); dCat = emptySet(); dBand = Band.Any; dTags = emptySet() })
+                QuietButton("Reset", modifier = Modifier.named("Reset filters"), onClick = { dShow = LedgerFilter.All; dDir = Direction.Any; dSpan = Span.All; dAcc = emptySet(); dCat = emptySet(); dBand = Band.Any; dTags = emptySet() })
                 PrimaryButton("Show ${hits.size} transaction${if (hits.size == 1) "" else "s"}", { onApply(dShow, dDir, dSpan, dAcc, dCat, dBand, dTags); onDismiss() }, Modifier.weight(1f))
             }
         }
@@ -399,8 +401,9 @@ private fun SelectionBar(chosen: Set<Long>, rows: List<TxnRow>, extras: Map<Long
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.bar).padding(start = PbSpace.s1, end = PbSpace.s2, top = PbSpace.s1, bottom = PbSpace.s1),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.IconButton(onClick = onClose, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Stop choosing" }) { LineIcon(Glyph.Close, c.inkMuted, 20.dp) }
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+            IconAction(Glyph.Close, "Stop choosing", onClose)
+            // How many are chosen and what they come to changes with every row picked, so it is spoken as it changes.
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}.announced()) {
                 T("${chosen.size} chosen", PbType.bodyStrong, maxLines = 1)
                 T(listOfNotNull(if (out > 0) Money.plain(out) + " out" else null, if (inn > 0) Money.plain(inn) + " in" else null).joinToString(" · ").ifEmpty { "Nothing counted" }, PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
             }
@@ -432,7 +435,7 @@ private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, T
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T(if (adding) "Tag ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}" else "Take a tag off", PbType.section)
+            Heading(if (adding) "Tag ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}" else "Take a tag off")
             if (adding) {
                 if (tagNames.isNotEmpty()) {
                     T("Tap a tag to put it on all of them.", PbType.caption, c.inkMuted)
@@ -442,7 +445,7 @@ private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, T
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     EntryField(draft, { draft = it.take(24) }, "New tag, such as Office travel", Modifier.weight(1f).keepInViewWhileTyping())
-                    QuietButton("Add", { apply(draft) }, enabled = TxnExtras.tag(draft).isNotEmpty())
+                    QuietButton("Add", { apply(draft) }, Modifier.named("Add this tag"), enabled = TxnExtras.tag(draft).isNotEmpty())
                 }
             } else {
                 T("Tap a tag to take it off every chosen transaction that has it. The transactions themselves are not changed.", PbType.caption, c.inkMuted)
@@ -480,11 +483,11 @@ private fun TitleManySheet(chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("Title ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}", PbType.section)
+            Heading("Title ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}")
             T("What they were for, in your words: Cab, Flat, Hair oil. The list shows it in place of the payee's name.", PbType.caption, c.inkMuted)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 EntryField(draft, { draft = it.take(32) }, "Title", Modifier.weight(1f).keepInViewWhileTyping())
-                QuietButton("Set", { apply(draft) }, enabled = TxnExtras.title(draft).isNotEmpty())
+                QuietButton("Set", { apply(draft) }, Modifier.named("Set this title"), enabled = TxnExtras.title(draft).isNotEmpty())
             }
             if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 offered.forEach { t -> Chip(t, onClick = { apply(t) }) }
@@ -521,7 +524,7 @@ private fun CategoryManySheet(picked: List<TxnRow>, onDone: (Boolean) -> Unit) {
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("Category for $n transaction${if (n == 1) "" else "s"}", PbType.section)
+            Heading("Category for $n transaction${if (n == 1) "" else "s"}")
             if (out == null) { T("Some of these are money out and some money in, so no one category fits them all. Choose only payments out, or only money in.", PbType.body, c.inkMuted); return@Column }
             if (shared != null) {
                 T("Apply to", PbType.control, c.inkMuted)

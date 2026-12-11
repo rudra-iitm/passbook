@@ -15,8 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,22 +43,36 @@ object DonutMath {
 
     /** A whole-number share, half up; never "0%" for a slice that has something. */
     fun percent(v: Long, total: Long): Int = if (total <= 0 || v <= 0) 0 else maxOf(1, Math.round(v * 100.0 / total).toInt())
+
+    /**
+     * The ring in words, from the figures it is drawn from: what its centre shows (the total under [centreLabel], or the slice
+     * [chosen]), then each slice's name, amount and share. "Chart of shares. In all, 9,000 rupees. Groceries, 6,000 rupees, 67
+     * percent; Travel, 3,000 rupees, 33 percent."
+     */
+    fun spoken(slices: List<Pair<String, Long>>, chosen: Int?, centreLabel: String): String {
+        val total = slices.sumOf { it.second }
+        val on = chosen?.let { slices.getOrNull(it) }
+        val centre = if (on != null) "${on.first} chosen, ${Spoken.amount(on.second)}, ${percent(on.second, total)} percent of ${Spoken.amount(total)}" else "$centreLabel, ${Spoken.amount(total)}"
+        val each = slices.joinToString("; ") { (name, minor) -> "$name, ${Spoken.amount(minor)}, ${percent(minor, total)} percent" }
+        return "Chart of shares. $centre." + if (each.isEmpty()) "" else " $each."
+    }
 }
 
 data class Slice(val label: String, val minor: Long, val color: Color)
 
 /**
  * Shares of a whole as a ring, drawn with the app's own Canvas and colours. Tapping a slice chooses it (tapping it again, or the hole,
- * lets go); the centre says the chosen slice's amount and share, or the total. Read aloud as a list of the slices; the list beside it
- * chooses too, for anyone who cannot aim at a slice.
+ * lets go); the centre says the chosen slice's amount and share, or the total. Read aloud in one stop ([DonutMath.spoken]): what the
+ * centre shows, then every slice with its amount and share. The list beside it chooses too, for anyone who cannot aim at a slice.
  */
 @Composable
 fun Donut(slices: List<Slice>, selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modifier, diameter: Dp = 184.dp, centreLabel: String = "In all") {
     val c = LocalPb.current
     val total = slices.sumOf { it.minor }
     val values = slices.map { it.minor }
-    val words = slices.joinToString("; ") { "${it.label}, ${Money.spoken(it.minor)}, ${DonutMath.percent(it.minor, total)} percent" }
-    Box(modifier.size(diameter).semantics { contentDescription = "Chart of shares: $words" }, contentAlignment = Alignment.Center) {
+    val words = DonutMath.spoken(slices.map { it.label to it.minor }, selected, centreLabel)
+    // The ring is a drawing and the words at its centre are part of it: all of it is said here, once, and none of it piece by piece.
+    Box(modifier.size(diameter).clearAndSetSemantics { contentDescription = words }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(diameter).pointerInput(values) {
             detectTapGestures { p ->
                 val outer = size.width / 2f; val inner = outer - 34.dp.toPx()

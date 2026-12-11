@@ -127,7 +127,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
                 // A yearly rate worked from a few months of holding blows a small change up into a large figure, so it waits for a year.
                 val firstBuy = all.minOfOrNull { it.at }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
                 val tooEarly = firstBuy == null || java.time.temporal.ChronoUnit.DAYS.between(firstBuy, today) < 365
-                Row { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T(if (tooEarly) "Too early for a yearly return" else rate?.let { java.math.BigDecimal(it * 100).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%" } ?: "Not enough yet", PbType.bodyStrong) }
+                Row(Modifier.readAsOne()) { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T(if (tooEarly) "Too early for a yearly return" else rate?.let { java.math.BigDecimal(it * 100).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%" } ?: "Not enough yet", PbType.bodyStrong) }
                 T(when {
                     tooEarly -> "Shown once the first purchase is a year old" + (firstBuy?.let { ", on ${it.plusYears(1).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))}" } ?: "") + ". Before then a yearly rate turns a few months' change into a figure that misleads."
                     rate == null -> "Worked out once every fund has a price."
@@ -135,14 +135,14 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
                 }, PbType.caption, c.inkFaint)
                 if (total > 0) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
-                    kinds.forEach { (kind, value) -> Row { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ", PbType.figure, c.inkMuted); Amount(value, PbType.figure, showPaise = false) } }
+                    kinds.forEach { (kind, value) -> Row(Modifier.readAsOne()) { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ", PbType.figure, c.inkMuted); Amount(value, PbType.figure, showPaise = false) } }
                     T("Sorted by each scheme's name; a fund that mixes kinds is counted under one.", PbType.caption, c.inkFaint)
                 }
                 if (sips.isNotEmpty()) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                     T("Monthly instalments", PbType.body, c.inkMuted)
                     // The name gives way to the amount, and never runs into it.
-                    sips.forEach { (scheme, amount) -> Row { T(scheme, PbType.caption, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1); Amount(amount, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " a month") } }
+                    sips.forEach { (scheme, amount) -> Row(Modifier.readAsOne()) { T(scheme, PbType.caption, modifier = Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 1); Amount(amount, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " a month") } }
                     T("${Money.plain(sips.values.sum())} a month in all, going by purchases made about a month apart for the same amount.", PbType.caption, c.inkFaint)
                 }
             }
@@ -156,7 +156,7 @@ private fun RefreshControl(busy: Boolean, enabled: Boolean, onClick: () -> Unit)
     val active = enabled && !busy
     // Material 3 text button; while a check runs it shows a small circular indicator in place and cannot be pressed again.
     Row(Modifier.widthIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
-        if (busy) { Loader(22.dp, c.inkMuted, Modifier.semantics { contentDescription = "Checking prices" }); GapW(PbSpace.s2) }
+        if (busy) { Loader(22.dp, c.inkMuted); GapW(PbSpace.s2) }
         QuietButton(if (busy) "Checking" else "Refresh", onClick, enabled = active, modifier = Modifier.semantics { contentDescription = if (busy) "Checking prices" else "Refresh prices" })
     }
 }
@@ -178,7 +178,9 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
         if (g != null) {
             val pct = p.gainPct?.let { " (${it.abs().toPlainString()}%)" } ?: ""
             DeltaPill(if (g > 0) "▲ +${Money.plain(g)}$pct" else if (g < 0) "▼ −${Money.plain(-g)}$pct" else "No gain or loss", if (g != 0L) "on what went in" else null, up = if (g > 0) true else if (g < 0) false else null,
-                modifier = Modifier.padding(top = PbSpace.s3).semantics { contentDescription = (if (g > 0) "Gain of " else if (g < 0) "Loss of " else "No gain or loss, ") + Money.spoken(kotlin.math.abs(g)) })
+                modifier = Modifier.padding(top = PbSpace.s3).semantics {
+                    contentDescription = if (g == 0L) "No gain or loss" else (if (g > 0) "Gain of " else "Loss of ") + Spoken.amount(kotlin.math.abs(g)) + (p.gainPct?.let { ", ${it.abs().toPlainString()} percent" } ?: "") + ", on what went in"
+                })
         } else T(if (!loaded) " " else "No current price yet", PbType.bodyStrong, c.inkMuted, Modifier.padding(top = PbSpace.s3), maxLines = 1)
         // A figure that includes an older price says so, with the date, so a value that has not moved is never read as today's.
         PortfolioFigures.olderNote(p, today)?.let { T("Includes $it", PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2), maxLines = 2) }
@@ -188,7 +190,7 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
         else T("—", PbType.amountDisplay, c.inkFaint, Modifier.semantics { contentDescription = "No value yet" })
     }
     Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.readAsOne(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Label("Invested")
                 if (loaded) Amount(p.investedCountedMinor + p.investedExcludedMinor, PbType.amountLg, Modifier.padding(top = 2.dp), showPaise = false)
@@ -200,7 +202,7 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
         val steps = remember(buys) { var run = 0L; buys.sortedBy { it.at }.flatMap { val before = run; run += it.amountMinor; listOf(TrendPoint(it.at - 1, before), TrendPoint(it.at, run)) } }
         if (steps.size > 1) {
             Gap(PbSpace.s3)
-            TrendChart(steps, "Amount invested over ${buys.size} purchases", height = 130.dp, color = c.accent, solid = true)
+            TrendChart(steps, remember(steps) { Spoken.trend("Amount invested over ${buys.size} purchase${plural(buys.size)}", steps) }, height = 130.dp, color = c.accent, solid = true)
         }
         // Shown only when there is something to say: a check in progress, or one that failed.
         if (busy || p.lastError != null) { Gap(PbSpace.s2); StatusLine(p, loaded, busy) }
@@ -225,7 +227,8 @@ private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
             val pulse by rememberInfiniteTransition(label = "checking").animateFloat(0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse")
             Box(Modifier.size(8.dp).alpha(pulse).clip(CircleShape).background(dot))
         } else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-        T(text, PbType.caption, color, Modifier.weight(1f))
+        // Changes on its own (checking, then failed or done), so it is spoken when it does.
+        T(text, PbType.caption, color, Modifier.weight(1f).announced())
     }
 }
 
@@ -246,7 +249,8 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
             if (h.counted && h.valueMinor != null) {
                 Amount(h.valueMinor, PbType.rowAmount, showPaise = false)
                 val pct = h.gainPct
-                if (pct != null && h.gainMinor != null) T((if (h.gainMinor > 0) "+" else if (h.gainMinor < 0) "−" else "") + pct.abs().toPlainString() + "%", PbType.caption, if (h.gainMinor > 0) c.gain else if (h.gainMinor < 0) c.loss else c.inkMuted, maxLines = 1)
+                if (pct != null && h.gainMinor != null) T((if (h.gainMinor > 0) "+" else if (h.gainMinor < 0) "−" else "") + pct.abs().toPlainString() + "%", PbType.caption, if (h.gainMinor > 0) c.gain else if (h.gainMinor < 0) c.loss else c.inkMuted,
+                    Modifier.says((if (h.gainMinor > 0) "up " else if (h.gainMinor < 0) "down " else "") + pct.abs().toPlainString() + " percent"), maxLines = 1)
             } else {
                 T("—", PbType.rowAmount, c.inkFaint)
                 Amount(h.investedMinor, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in")

@@ -4,6 +4,7 @@ import app.passbook.data.MoneyTime
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +85,7 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
                 Card(Modifier.animateItem().animateContentSize(), padded = false) {
                     ListRow(
                         "Ignored · ${ui.ignored.size}",
+                        Modifier.semantics { stateDescription = if (showIgnored) "Expanded" else "Collapsed" },
                         caption = if (showIgnored) "Tap one to restore it as a bill" else "Not treated as recurring. Tap to show.",
                         onClick = { showIgnored = !showIgnored },
                     )
@@ -100,7 +102,7 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
 }
 
 private fun LazyListScope.header(title: String) = item(key = "bills-sec-$title") {
-    T(title, PbType.section, modifier = Modifier.animateItem().padding(top = PbSpace.s3))
+    Heading(title, modifier = Modifier.animateItem().padding(top = PbSpace.s3))
 }
 
 private fun LazyListScope.billSection(title: String, states: List<BillState>, openBill: (Long) -> Unit, today: LocalDate? = null, again: Set<BillState> = emptySet()) {
@@ -114,7 +116,7 @@ private fun LazyListScope.billSection(title: String, states: List<BillState>, op
 private fun BillsSummary(ui: BillsUi?) {
     val c = LocalPb.current
     Card(padded = false) {
-        Column(Modifier.padding(PbSpace.s4)) {
+        Column(Modifier.readAsOne().padding(PbSpace.s4)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("Due in the next ${BillsUi.HORIZON_DAYS} days", Modifier.weight(1f))
                 if (ui != null) InfoButton("Bills", listOf(howFound(ui), coverage(ui), "Suggestions are payments that look recurring. Ignored ones are not suggested again."))
@@ -123,7 +125,7 @@ private fun BillsSummary(ui: BillsUi?) {
             // Suggestions are not bills yet, but saying "nothing due" while they fall due sooner would be wrong.
             val suggestedSoon = ui?.suggestions?.count { !it.nextDue.isAfter(until) } ?: 0
             when {
-                ui == null -> T("—", PbType.amountHero, c.inkFaint, Modifier.padding(vertical = PbSpace.s2))
+                ui == null -> T("—", PbType.amountHero, c.inkFaint, Modifier.padding(vertical = PbSpace.s2).says("Loading"))
                 ui.dueSoon.isEmpty() -> T("No tracked bill due", PbType.section, c.ink, Modifier.padding(vertical = PbSpace.s3))
                 else -> Amount(ui.dueSoonMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
             }
@@ -156,7 +158,7 @@ private fun BillsSummary(ui: BillsUi?) {
 private fun EmptyBills(ui: BillsUi, modifier: Modifier = Modifier) {
     val c = LocalPb.current
     Card(modifier) {
-        T("No bills set up yet", PbType.heading)
+        Heading("No bills set up yet", PbType.heading)
         Gap(PbSpace.s2)
         T(
             if (ui.suggestions.isNotEmpty()) "Add the suggestions below that are bills, and they are tracked here."
@@ -235,8 +237,8 @@ private fun SuggestionCard(s: Suggestion, onAdd: () -> Unit, onIgnore: () -> Uni
             leading = { Logo(Brands.merchant(s.name), s.name) })
         Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s2, bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
             T("Next around ${s.nextDue.shortDate()}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
-            QuietButton("Ignore", onIgnore)
-            androidx.compose.material3.FilledTonalButton(onClick = onAdd, colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.accentSoft, contentColor = c.accent)) {
+            QuietButton("Ignore", onIgnore, Modifier.named("Ignore ${s.name}"))
+            androidx.compose.material3.FilledTonalButton(onClick = onAdd, modifier = Modifier.named("Add ${s.name} as a bill"), colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.accentSoft, contentColor = c.accent)) {
                 androidx.compose.material3.Text("Add", style = PbType.control)
             }
         }

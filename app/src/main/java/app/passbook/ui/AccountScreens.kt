@@ -66,7 +66,9 @@ fun AccountsScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
 }
 
 /** How far back the balance line reaches. */
-private enum class Reach(val label: String, val days: Long?) { Month("M", 30), Quarter("3M", 90), All("All time", null) }
+private enum class Reach(val label: String, val days: Long?, /** The label as it is spoken: "3M" alone says nothing aloud. */ val says: String) {
+    Month("M", 30, "One month"), Quarter("3M", 90, "Three months"), All("All time", null, "All time")
+}
 
 private fun since(points: List<TrendPoint>, days: Long?): List<TrendPoint> {
     if (days == null || points.isEmpty()) return points
@@ -121,7 +123,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 }, enabled = Money.parse(draft) != null)
                 if (has) QuietButton("Go back to Passbook's own figure", { app.passbook.sync.StatedBalances.set(appContext, key, null); app.passbook.sync.SyncWork.now(appContext, fetch = false); correcting = false }, danger = true)
             }) {
-                T(if (card) "What is owed now" else "Balance now", PbType.section)
+                Heading(if (card) "What is owed now" else "Balance now")
                 T("Type the figure your bank's own app shows right now. Passbook starts from it and adds what it reads afterwards. The difference from its own figure is kept under Ledger health, and a later statement takes over again.", PbType.caption, c.inkMuted)
                 EntryField(draft, { draft = it.filter { ch -> ch.isDigit() || ch == '.' }.take(14) }, "Rupees", number = true)
             }
@@ -135,8 +137,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         val thisMonth = rows.filter { it.cashflowMonth == month }
         // The figure first, centred, with the day it is for; then the range; then the chart with its scale on the right.
         item(key = "hero") {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Logo(Brands.bank(a.name), a.name, size = 44.dp)
+            // "Balance on 4 Dec, 1,24,000 rupees", in one stop. The logo is the bank the page's title already names.
+            Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Logo(Brands.bank(a.name), a.name, size = 44.dp, modifier = Modifier.unspoken())
                 Gap(PbSpace.s3)
                 T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + (held?.at ?: a.balanceAsOf ?: series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
                 val figure = held?.value ?: a.balanceMinor?.let { if (card) abs(it) else it } ?: series.lastOrNull()?.value
@@ -146,13 +149,15 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         }
         item(key = "range") {
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2, Alignment.CenterHorizontally)) {
-                Reach.entries.forEach { r -> ChoiceChip(r.label, r == reach, { reach = r; held = null }) }
+                Reach.entries.forEach { r -> ChoiceChip(r.label, r == reach, { reach = r; held = null }, says = r.says) }
             }
         }
         item(key = "chart") {
             // One point per day, the closing figure: money passing through within a day is not a change in the balance.
             val daily = remember(shown) { dailyClose(shown) }
-            Card { TrendChart(daily, "${if (card) "Amount owed" else "Balance"} over time, ${daily.size} days", height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }) }
+            // Said in one sentence from the same points: where the line starts and ends, and its lowest and highest between.
+            val said = remember(daily, card, a.balanceMinor == null) { Spoken.trend(if (card) "Amount owed" else if (a.balanceMinor == null) "Net change" else "Balance", daily) }
+            Card { TrendChart(daily, said, height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }) }
         }
         item(key = "details") {
             Card {
@@ -162,7 +167,8 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 }
                 // [copy] is what goes to the clipboard: the digits themselves, not the dots drawn in front of them.
                 @Composable fun line(label: String, value: String, copy: String? = null) = DetailLine(label, value, copy)
-                line(if (card) "Card ending" else "Account ending", Masked.digits(a.masked), copy = a.masked.takeIf { it.any(Char::isDigit) })
+                // The label says "ending", so the digits are said alone.
+                DetailLine(if (card) "Card ending" else "Account ending", Masked.digits(a.masked), copy = a.masked.takeIf { it.any(Char::isDigit) }, says = Masked.spoken(a.masked).removePrefix("ending ").ifEmpty { "Not known" })
                 line("Bank", bankOf(a), copy = bankOf(a))
                 line("Type", if (card) "Credit card" else "Bank account")
                 line(if (card) "Owed from" else "Balance from", (a.balanceSource ?: "not known yet").replaceFirstChar { it.uppercase() })
@@ -178,9 +184,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                 Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                     val inSum = thisMonth.filter { it.amountMinor > 0 }.sumOf { it.amountMinor }
                     val outSum = thisMonth.filter { it.amountMinor < 0 }.sumOf { -it.amountMinor }
-                    Column(Modifier.weight(1f)) { T(if (card) "Paid back" else "In", PbType.caption, c.inkMuted); Amount(inSum, PbType.section, showPaise = false, tint = if (inSum > 0) c.gain else null) }
-                    Column(Modifier.weight(1f)) { T(if (card) "Spent" else "Out", PbType.caption, c.inkMuted); Amount(outSum, PbType.section, showPaise = false) }
-                    Column(Modifier.weight(1f)) { T("Transactions", PbType.caption, c.inkMuted); T(thisMonth.size.toString(), PbType.section) }
+                    Column(Modifier.weight(1f).readAsOne()) { T(if (card) "Paid back" else "In", PbType.caption, c.inkMuted); Amount(inSum, PbType.section, showPaise = false, tint = if (inSum > 0) c.gain else null) }
+                    Column(Modifier.weight(1f).readAsOne()) { T(if (card) "Spent" else "Out", PbType.caption, c.inkMuted); Amount(outSum, PbType.section, showPaise = false) }
+                    Column(Modifier.weight(1f).readAsOne()) { T("Transactions", PbType.caption, c.inkMuted); T(thisMonth.size.toString(), PbType.section) }
                 }
             }
         }

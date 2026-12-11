@@ -81,8 +81,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         item(key = "facts") {
             Column {
             // Who and how much, centred on the page; the card beneath carries the particulars.
-            Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (transfer) TransferTile(64.dp) else MarkLogo(t, rowMark(t, null), 64.dp, Modifier.shared("txn-logo-${t.id}"))
+            // Read in one stop, as one sentence: "Paid to, Corner Depot, minus 1,240 rupees, Spent, 4 Dec". The logo is a picture of the name.
+            Column(Modifier.fillMaxWidth().readAsOne().padding(top = PbSpace.s2, bottom = PbSpace.s5), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (transfer) TransferTile(64.dp) else MarkLogo(t, rowMark(t, null), 64.dp, Modifier.shared("txn-logo-${t.id}").unspoken())
                 Gap(PbSpace.s3)
                 T(when { transfer -> "Between your accounts"; t.isRefund -> "Refund from"; out -> "Paid to"; else -> "Received from" }, PbType.caption, c.inkMuted)
                 val centred = androidx.compose.ui.text.style.TextAlign.Center
@@ -153,7 +154,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
         if (undo != null) item(key = "undo") {
             Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-                T(undo?.text.orEmpty(), PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3))
+                T(undo?.text.orEmpty(), PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3).announced())
                 QuietButton("Undo", { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null })
             }
         }
@@ -179,10 +180,10 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         Row(
                             Modifier.fillMaxWidth().then(if (id != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open in Gmail") {
                                 runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(gmailLink(id))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            } else Modifier).padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp),
+                            } else Modifier.readAsOne()).padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (r.kind == "email") Logo(Brands.gmail, "Gmail", size = 24.dp) else LineIcon(if (r.kind == "manual") Glyph.Person else Glyph.Doc, c.ink, 22.dp, Modifier.padding(horizontal = 1.dp))
+                            if (r.kind == "email") Logo(Brands.gmail, "Gmail", size = 24.dp, modifier = Modifier.unspoken()) else LineIcon(if (r.kind == "manual") Glyph.Person else Glyph.Doc, c.ink, 22.dp, Modifier.padding(horizontal = 1.dp))
                             T(when (r.kind) { "email" -> "Alert email"; "manual" -> "Typed in by you"; else -> "Statement" }, PbType.body, modifier = Modifier.padding(start = 14.dp, end = PbSpace.s2), maxLines = 1)
                             T(r.locator ?: Dates.shortDateTime(r.receivedAt), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                             if (id != null) { T("Open", PbType.control, c.accent, maxLines = 1); LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1)) }
@@ -214,8 +215,9 @@ internal fun gmailLink(messageId: String): String = "https://mail.google.com/mai
 @Composable
 private fun AccountLine(label: String, row: TxnRow?, missing: String) {
     val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-        Logo(row?.let { Brands.bank(it.accountName) }, fallback = row?.accountName ?: "?", size = 32.dp)
+    // "From, Kaveri Bank ending 4821", in one stop; the bank's logo is not said beside its name.
+    Row(Modifier.fillMaxWidth().readAsOne().padding(PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        Logo(row?.let { Brands.bank(it.accountName) }, fallback = row?.accountName ?: "?", size = 32.dp, modifier = Modifier.unspoken())
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
             Label(label)
             if (row != null) T(row.accountLabel, PbType.bodyStrong, maxLines = 1) else T(missing, PbType.body, c.inkFaint, maxLines = 1)
@@ -284,7 +286,7 @@ private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, forAll: Bo
     val out = t.amountMinor < 0
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6)) {
-            T("Category", PbType.section)
+            Heading("Category")
             Gap(PbSpace.s1)
             if (t.payeeRaw == null) T("No payee is named, so your choice is kept for this payment only.", PbType.caption, c.inkMuted)
             else {
@@ -333,7 +335,7 @@ private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>, dao
                 EntryField(who, { who = it.take(30); save() }, "Who owes you")
                 EntryField(share, { share = it.filter(Char::isDigit).take(9); save() }, "Their share in rupees", number = true)
                 if (x.owedMinor > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                    T(if (x.settled) "Marked as paid back." else "${Money.plain(x.owedMinor)} still owed.", PbType.caption, if (x.settled) c.gain else c.inkMuted, Modifier.weight(1f))
+                    T(if (x.settled) "Marked as paid back." else "${Money.plain(x.owedMinor)} still owed.", PbType.caption, if (x.settled) c.gain else c.inkMuted, Modifier.weight(1f).announced())
                     QuietButton(if (x.settled) "Not paid back yet" else "Paid back", { TxnExtras.set(context, t.id, x.copy(settled = !x.settled)) })
                 }
             }

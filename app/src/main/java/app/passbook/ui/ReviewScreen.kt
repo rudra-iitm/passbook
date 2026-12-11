@@ -1,14 +1,11 @@
 package app.passbook.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -18,7 +15,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.data.Category
 import app.passbook.data.PassbookDao
@@ -77,7 +73,7 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
     Screen(c.toneTxn, "Review", root = false, onBack = onBack) {
         if (rows == null) { item(key = "loading") { TxnCardSkeleton() }; return@Screen }
         item(key = "progress") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().readAsOne(), verticalAlignment = Alignment.CenterVertically) {
                 T(if (waiting.isEmpty()) "Nothing left to review" else "${waiting.size} left", PbType.bodyStrong, modifier = Modifier.weight(1f))
                 if (filed > 0) T("${plural(filed, "transaction")} filed", PbType.caption, c.inkMuted)
             }
@@ -86,7 +82,7 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
         if (t == null) {
             item(key = "done") {
                 Card {
-                    T("All caught up", PbType.heading)
+                    Heading("All caught up", PbType.heading)
                     Gap(PbSpace.s2)
                     T("Every transaction has a category and a payee. New ones that need a decision will appear here and on Home.", PbType.body, c.inkMuted)
                     Gap(PbSpace.s3)
@@ -120,7 +116,7 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
             // A payee that names no one ("Bank Account", a bare UPI address) starts on this payment only, as on the transaction page.
             var toSimilar by rememberSaveable(t.id) { mutableStateOf(TxnScope.defaultAll(t.payeeRaw)) }
             Card {
-                T(if (t.categoryId == null) "What was this for?" else "Who was this?", PbType.heading)
+                Heading(if (t.categoryId == null) "What was this for?" else "Who was this?", PbType.heading)
                 Gap(PbSpace.s1)
                 T("Tap a category to file it and move to the next one.", PbType.caption, c.inkMuted)
                 if (t.payee == null) {
@@ -137,14 +133,8 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
                 }, allow = { cat -> choices.any { it.id == cat.id } }, usage = remember(rows, t.id) { ReviewQueue.usage(rows, t) })
                 if (t.payeeRaw != null) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s1)
-                    Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(toSimilar, role = Role.Switch, onValueChange = { toSimilar = it }), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
-                            T("Use for every payment ${if (t.amountMinor < 0) "to" else "from"} ${t.payee ?: "this payee"}", PbType.body)
-                            T(if (similar.isEmpty()) "No others are waiting; later ones will follow." else "${plural(similar.size, "other")} waiting now; later ones will follow.", PbType.caption, c.inkMuted)
-                        }
-                        androidx.compose.material3.Switch(checked = toSimilar, onCheckedChange = null,
-                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
-                    }
+                    ToggleRow("Use for every payment ${if (t.amountMinor < 0) "to" else "from"} ${t.payee ?: "this payee"}", toSimilar, { toSimilar = it },
+                        caption = if (similar.isEmpty()) "No others are waiting; later ones will follow." else "${plural(similar.size, "other")} waiting now; later ones will follow.")
                 }
             }
         }

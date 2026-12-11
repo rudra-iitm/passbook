@@ -9,4 +9,10 @@ object Masked {
         val tail = masked.filter { it.isLetterOrDigit() }.takeLast(4)
         return if (tail.isEmpty()) "" else "··$tail"
     }
+
+    /** The same number as a screen reader says it: "ending 4821". The dots are drawn, never spoken. Nothing for a number with no digits. */
+    fun spoken(masked: String): String {
+        val tail = masked.filter { it.isLetterOrDigit() }.takeLast(4)
+        return if (tail.isEmpty()) "" else "ending $tail"
+    }
 }
