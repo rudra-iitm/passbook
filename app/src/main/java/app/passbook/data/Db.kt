@@ -531,11 +531,24 @@ abstract class PassbookDb : RoomDatabase() {
             },
         )
 
+        /**
+         * The built-in categories are in every ledger from the moment it is opened. They used to be written only by the first
+         * rebuild after a sync, so a ledger kept by hand, with no Gmail, had none: a typed-in payment's category had no name
+         * ("Add category"), and no kind, which the spending rule reads as spending, so an own transfer was counted as spent.
+         * A row already there is left as it is.
+         */
+        private object BuiltIn : Callback() {
+            override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                Seed.categories.forEach { db.execSQL("INSERT OR IGNORE INTO Category (id, name, kind) VALUES (?, ?, ?)", arrayOf<Any>(it.id, it.name, it.kind)) }
+            }
+        }
+
         fun open(context: Context, name: String = "passbook.db"): PassbookDb {
             app.passbook.backup.DbFiles.keepCopyBeforeUpgrade(context.getDatabasePath(name), VERSION, java.io.File(context.filesDir, "backups/before-upgrade"))
             return Room.databaseBuilder(context, PassbookDb::class.java, name)
                 .addMigrations(*MIGRATIONS)
                 .fallbackToDestructiveMigrationFrom(true, *(1 until FIRST_KEPT).toList().toIntArray())
+                .addCallback(BuiltIn)
                 .build()
         }
     }
