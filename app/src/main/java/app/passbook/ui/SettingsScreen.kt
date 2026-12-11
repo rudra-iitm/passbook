@@ -81,6 +81,8 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             if (!last) Rule(Modifier.padding(start = 52.dp))
                         }
                         Place.Logos -> SwitchRow(p, if (logosOn) "Fetched from the internet" else "Initials only", logosOn, last) { Profile.setWebLogos(context, it) }
+                        // The lock is the phone's, not a ledger's: it guards the app whichever data is open, and the widget and the
+                        // notices read it from the one file. So it is the same switch on sample data ([Profile]).
                         Place.Lock -> SwitchRow(p, if (lockOn) "Asks for the phone's lock when the app opens" else "Opens without asking", lockOn, last) { on ->
                             val activity = context as? android.app.Activity
                             when {
@@ -100,6 +102,8 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             }
                             if (!last) Rule(Modifier.padding(start = 52.dp))
                         }
+                        // Also the phone's: it stands on Android's one permission for the whole app, and the sync keeps it in one file with
+                        // no copy for sample data. So it is the same switch on sample data.
                         Place.Notices -> SwitchRow(p, if (noticesOn) "Large payments, budgets, bills due, a failing sync" else "Off", noticesOn, last) { on ->
                             if (!on) { app.passbook.sync.Notices.setEnabled(context, false); noticesOn = false }
                             else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
