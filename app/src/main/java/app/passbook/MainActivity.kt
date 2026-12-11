@@ -26,6 +26,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -410,7 +411,13 @@ fun AppRoot(
                 app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { toTab(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
             }
             composable("review") {
-                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },
+                // Filed and put back through Decisions, as on a transaction's own page: one at a time, each in one database
+                // transaction, on a scope that outlives the page, with an undo that waits for the change it undoes.
+                val db = (rootContext.applicationContext as PassbookApp).db
+                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() },
+                    file = { t, id, all, name -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, id, all, name) } },
+                    undo = { change -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.undo(db, change); change.await() } },
+                    openTxn = { go("txn/$it") }, openPayees = { go("payees") },
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); toTab(Tab.Ledger, restore = false) })
             }
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },

@@ -153,10 +153,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // from every source is kept behind one line at the foot, for checking.
         // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
         if (undo != null) item(key = "undo") {
-            Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-                T(undo?.text.orEmpty(), PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3).announced())
-                QuietButton("Undo", { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null })
-            }
+            UndoLine(undo?.text.orEmpty()) { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null }
         }
         item(key = "yours") { TxnNotes(t, tagNames, dao, open, everyRow) }
         if (records.isNotEmpty()) section("Record")
@@ -259,6 +256,16 @@ internal object TxnNote {
     private val doubt = Regex("\\s*The reader thought this was (an investment|a card payment)\\. Confirm it in Review\\.")
     fun shown(note: String?, categorySource: String?): String? =
         if (categorySource != "you") note else note?.replace(doubt, "")?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/** What was just changed, with the one tap that puts it back. The words are announced as they appear; the transaction page and Review both use it. */
+@Composable
+internal fun UndoLine(text: String, onUndo: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        T(text, PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3).announced())
+        QuietButton("Undo", onUndo)
+    }
 }
 
 /** A category change made on this page: what undoes it, the category before it, and what the line offering Undo says. */
