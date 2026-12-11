@@ -189,8 +189,8 @@ fun ProfileScreen(
     val banks = accounts.filter { it.kind == "bank" }
     val cards = accounts.filter { it.kind == "card" }
     val fundCount = if (held.isNotEmpty()) held.size else buys.map { it.scheme }.distinct().size
-    val total = rows.size.toFloat()
-    fun pct(n: Int) = (n / total * 100).toInt()
+    // Half up, and 100 only once nothing is left ([percentDone]).
+    fun pct(n: Int) = percentDone(n, rows.size)
     val statements = docs.filter { it.filename.isNotEmpty() }
     val taxYear = remember { app.passbook.data.TaxYear.of(app.passbook.data.MoneyTime.today()) }
 

@@ -149,7 +149,7 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
                 Row(Modifier.fillMaxWidth().readAsOne().padding(vertical = 3.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     androidx.compose.foundation.layout.Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tones[i % tones.size]))
                     T(name, PbType.body, modifier = Modifier.weight(1f).padding(horizontal = PbSpace.s2), maxLines = 1)
-                    T("${(v * 1000 / total) / 10.0}%", PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
+                    T("${percentTenthHalfUp(v, total)}%", PbType.body.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
                 }
             }
         }

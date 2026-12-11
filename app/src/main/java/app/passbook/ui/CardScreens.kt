@@ -63,9 +63,6 @@ internal object CardAsOf {
     fun of(balanceAsOf: Long?, counted: Iterable<Long>): Long? = balanceAsOf?.let { at -> maxOf(at, counted.maxOrNull() ?: at) }
 }
 
-/** A share as a whole percent, half up: 15.76 percent is 16, never cut down to 15. Nothing of nothing is 0. */
-internal fun percentHalfUp(part: Long, whole: Long): Int = if (whole <= 0L) 0 else Math.round(part * 100.0 / whole).toInt()
-
 /**
  * One credit card with everything known about it: the account, its transactions, and what its statements say.
  * All figures come from statements and transactions that were read; nothing is projected.

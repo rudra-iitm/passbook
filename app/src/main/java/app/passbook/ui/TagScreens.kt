@@ -422,7 +422,7 @@ private fun TagHero(p: TagPage, i: TagAnalysis.Input, month: YearMonth?, hue: Co
             }
             Gap(PbSpace.s2)
             val share = (f.spentMinor.toFloat() / limit).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = "${(share * 100).toInt()} percent of the limit used" }) {
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = "${percentHalfUp(minOf(f.spentMinor, limit).coerceAtLeast(0), limit)} percent of the limit used" }) {
                 Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape).background(if (pace.left < 0) c.stale else hue))
             }
             Gap(PbSpace.s2)

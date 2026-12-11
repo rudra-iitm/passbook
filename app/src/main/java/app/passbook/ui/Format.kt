@@ -168,6 +168,19 @@ object Rounded {
     fun total(vararg parts: Long): Long = parts.sumOf { of(it) }
 }
 
+/** A share as a whole percent, half up: 15.76 percent is 16, never cut down to 15. Nothing of nothing is 0. */
+internal fun percentHalfUp(part: Long, whole: Long): Int = if (whole <= 0L) 0 else Math.round(part * 100.0 / whole).toInt()
+
+/** The same share to one decimal place, half up, for where a share is written that finely: 41.66 percent is "41.7", never cut down to "41.6". */
+internal fun percentTenthHalfUp(part: Long, whole: Long): String = if (whole <= 0L) "0.0" else
+    java.math.BigDecimal(part).multiply(java.math.BigDecimal(100)).divide(java.math.BigDecimal(whole), 1, java.math.RoundingMode.HALF_UP).toPlainString()
+
+/**
+ * How much of [whole] is done, as a whole percent, half up ([percentHalfUp]), except that it reads 100 only once nothing is left:
+ * 995 of 1,000 is 99, since "100% categorised" with five rows still waiting would not be true.
+ */
+internal fun percentDone(done: Int, whole: Int): Int = percentHalfUp(done.toLong(), whole.toLong()).let { if (done < whole) minOf(it, 99) else it }
+
 object Dates {
     private val zone: ZoneId get() = MoneyTime.zone
     private val en = Locale.ENGLISH
