@@ -379,7 +379,7 @@ private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, forAll: Bo
             else {
                 T("Apply to", PbType.control, c.inkMuted)
                 Gap(PbSpace.s2)
-                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                     ChoiceChip(TxnScope.allLabel(t.payee ?: t.payeeRaw, out), selected = forAll, onClick = { onForAll(true) })
                     ChoiceChip("Only this payment", selected = !forAll, onClick = { onForAll(false) })
                 }
@@ -451,7 +451,7 @@ private fun TitleField(t: TxnRow, x: TxnExtras.Extra, every: List<TxnRow>, last:
     val payees = remember(every) { every.associate { it.id to it.payee } }
     val offered = remember(extras, draft, t.id) { TxnExtras.titleSuggestions(extras - t.id, t.payee, payees::get, draft).take(6) }
     StepField(draft, { draft = it.take(32); TxnExtras.setTitle(context, listOf(t.id), draft) }, "What it was for, such as Cab", last = last)
-    if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+    if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
         offered.forEach { s -> Chip(s, onClick = { draft = s; TxnExtras.setTitle(context, listOf(t.id), s) }) }
     }
 }
