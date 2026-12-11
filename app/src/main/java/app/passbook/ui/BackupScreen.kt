@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,13 +23,12 @@ import androidx.compose.ui.platform.LocalContext
 import app.passbook.PassbookApp
 import app.passbook.backup.BackupFormat
 import app.passbook.backup.BackupRunner
+import app.passbook.backup.BeforeRestore
 import app.passbook.backup.DriveApi
 import app.passbook.backup.DriveBackup
 import app.passbook.backup.DrivePolicy
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -72,7 +72,20 @@ fun BackupScreen(onBack: () -> Unit) {
     var chosen by remember { mutableStateOf<Pair<Uri, BackupFormat.Manifest>?>(null) }   // read and restorable; waiting for the owner's yes
     var restoring by remember { mutableStateOf(false) }
     var restoreError by remember { mutableStateOf<String?>(null) }
-    val busy = saving || reading || restoring
+    // What the last restore replaced is kept on the phone for a while and can be put back. Looked at off the main thread: its
+    // ledger is opened to count what it holds.
+    var kept by remember { mutableStateOf<BeforeRestore.Kept?>(null) }
+    var askPutBack by remember { mutableStateOf(false) }
+    var puttingBack by remember { mutableStateOf(false) }
+    var putBackError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { kept = try { BeforeRestore.look(app) } catch (e: CancellationException) { throw e } catch (e: Exception) { null } }
+    val busy = saving || reading || restoring || puttingBack
+    /** The databases were swapped, or closed and put back, under the running app: start it afresh on the files now in place. */
+    fun restart() {
+        context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("demo", app.demo))
+        Runtime.getRuntime().exit(0)
+    }
     // A backup may be locked with a password. This phone's own one opens the backups it made; any other file asks.
     val secrets = remember { Secrets(app) }
     var hasPassword by remember { mutableStateOf(secrets.backupPassword != null) }
@@ -164,7 +177,7 @@ fun BackupScreen(onBack: () -> Unit) {
         @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { driveList = null }, containerColor = c.surface, contentColor = c.ink) {
             androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
-                T("Backups in Google Drive", PbType.section)
+                Heading("Backups in Google Drive")
                 Gap(PbSpace.s1)
                 T(if (files.isEmpty()) "There are none in the \"${DriveApi.FOLDER}\" folder yet." else "Choose one to see what is in it. Nothing changes until you confirm.", PbType.caption, c.inkMuted)
                 Gap(PbSpace.s3)
@@ -233,8 +246,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 unlockedNote?.let { Banner(if (it.startsWith("This file is not locked")) "Not locked." else "Another password.", it, PillTone.Stale); Gap(PbSpace.s3) }
                 androidx.compose.material3.Text(
                     "The backup from ${Dates.shortDateTime(m.createdAt)} holds ${backupContents(m)}." +
-                        (if (m.demo != app.demo) (if (m.demo) " It was made from demo data." else " It was made from your real data, and this is the demo copy.") else "") +
-                        "\n\nEverything now in the app is replaced by it. A copy of the current data is kept on the phone first. Passbook then restarts.",
+                        "\n\nEverything now in the app is replaced by it. What is on the phone now is kept for ${BeforeRestore.KEEP_DAYS} days, and you can put it back from this page. Passbook then restarts.",
                     style = PbType.body)
                 // Restoring replaces the databases and restarts the app; while it runs, the dialog shows that work is going on and cannot be dismissed.
                 if (restoring) {
@@ -253,17 +265,12 @@ fun BackupScreen(onBack: () -> Unit) {
                     kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
                         try {
                             BackupRunner.restore(app, uri, filePassword)
-                            // The databases were swapped under the running app: start it afresh on the restored files.
-                            val restart = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("demo", app.demo)
-                            context.startActivity(restart)
-                            Runtime.getRuntime().exit(0)
+                            restart()
                         } catch (e: CancellationException) { throw e }
                         catch (e: BackupRunner.RolledBack) {
                             // The data from before the restore is back in place, but the app's databases were closed on the way: restart on them.
                             android.widget.Toast.makeText(context, "Restore failed. Your earlier data was put back.", android.widget.Toast.LENGTH_LONG).show()
-                            context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                            Runtime.getRuntime().exit(0)
+                            restart()
                         }
                         catch (e: Exception) { restoreError = reason(e) + " Nothing on the phone was changed."; chosen = null; restoring = false }
                     }
@@ -273,9 +280,53 @@ fun BackupScreen(onBack: () -> Unit) {
         )
     }
 
+    val keptNow = kept
+    if (askPutBack && keptNow != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!puttingBack) askPutBack = false },
+            containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+            title = { androidx.compose.material3.Text("Put back what was here before?", style = PbType.heading) },
+            text = {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    androidx.compose.material3.Text(BeforeRestore.question(keptNow, Dates.dayMonth(keptNow.madeAt)), style = PbType.body)
+                    if (puttingBack) {
+                        Gap(PbSpace.s4)
+                        WorkArc(null, Mark.Files, OpState.Running, "Putting the earlier data back", Modifier.align(Alignment.CenterHorizontally), width = 168.dp)
+                        androidx.compose.material3.Text("Putting it back. Keep Passbook open; it restarts when this is done.", Modifier.fillMaxWidth(), style = PbType.caption.copy(color = c.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+                    }
+                }
+            },
+            confirmButton = {
+                QuietButton(if (puttingBack) "Putting back…" else "Put back and restart", enabled = !puttingBack, danger = true, onClick = {
+                    puttingBack = true
+                    // Not tied to this screen, for the reason the restore is not: once the databases are closed, the swap and the restart must finish.
+                    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                    kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                        try {
+                            BeforeRestore.putBack(app)
+                            restart()
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: BackupRunner.RolledBack) {
+                            // What was on the phone is in place again, but the app's databases were closed on the way: restart on them.
+                            android.widget.Toast.makeText(context, "It could not be put back. What was on the phone is still here.", android.widget.Toast.LENGTH_LONG).show()
+                            restart()
+                        }
+                        catch (e: Exception) {
+                            putBackError = reason(e); askPutBack = false; puttingBack = false
+                            // The copy may be what was refused, or its time may have run out while the question was up: look again.
+                            kept = try { BeforeRestore.look(app) } catch (again: CancellationException) { throw again } catch (again: Exception) { null }
+                        }
+                    }
+                })
+            },
+            dismissButton = { QuietButton("Cancel", enabled = !puttingBack, onClick = { askPutBack = false }) },
+        )
+    }
+
     Screen(c.toneNeutral, "Backup", root = false, onBack = onBack) {
         if (app.demo) {
-            item(key = "sample") { EmptyState(Glyph.Info, "Sample data is open", "Backups are of your own ledger. Leave sample data from the banner on Home to back up or restore.") }
+            // Nothing else is offered here, the way back from a restore included: it would put the owner's data over the sample.
+            item(key = "sample") { EmptyState(Glyph.Info, "Sample data is open", "A backup is made from your own data, and what is open now is the sample. So nothing can be backed up, restored or put back here. Leave sample data from the banner on Home first.") }
             return@Screen
         }
         item(key = "save") {
@@ -335,25 +386,18 @@ fun BackupScreen(onBack: () -> Unit) {
                 driveSaved?.let { Gap(PbSpace.s3); Banner("Saved to Google Drive.", it.name + (if (it.sizeBytes > 0) ", " + DrivePolicy.size(it.sizeBytes) else "") + ", in \"${DriveApi.FOLDER}\".", PillTone.Ok) }
                 driveError?.let { Gap(PbSpace.s3); Banner("Google Drive backup did not finish.", it, PillTone.Error) }
                 Gap(PbSpace.s2); Rule(); Gap(PbSpace.s1)
-                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(driveAuto, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = { on ->
+                ToggleRow("Back up every day", driveAuto, onChange = { on ->
                     // Turning it on means little until Drive access exists, so the first backup is made now; it stays off if that fails.
                     if (!on) { driveAuto = false; DriveBackup.setAuto(context, false) }
                     else withPassword { withDrive("Backing up") { token -> driveSaved = DriveBackup.backupNow(app, token); driveAuto = true; DriveBackup.setAuto(context, true) } }
-                }), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
-                        T("Back up every day", PbType.body)
-                        T(if (driveAuto) "About once a day, when online and the battery is not low." else "Off. Backups are made only when you tap the button.", PbType.caption, c.inkMuted)
-                    }
-                    androidx.compose.material3.Switch(checked = driveAuto, onCheckedChange = null,
-                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
-                }
+                }, caption = if (driveAuto) "About once a day, when online and the battery is not low." else "Off. Backups are made only when you tap the button.")
                 Rule(); Gap(PbSpace.s1)
                 Row { QuietButton("Restore from Google Drive", enabled = !busy && driveBusy == null, onClick = { withDrive("Looking in Drive") { token -> driveList = DriveBackup.list(token) } }) }
             }
         }
         item(key = "restore") {
             Card {
-                T("Restore from a file", PbType.heading)
+                Heading("Restore from a file", PbType.heading)
                 Gap(PbSpace.s1)
                 T("Choose a backup file to see what is in it. Nothing changes until you confirm.", PbType.body, c.inkMuted)
                 Gap(PbSpace.s3)
@@ -365,8 +409,21 @@ fun BackupScreen(onBack: () -> Unit) {
                 restoreError?.let { Gap(PbSpace.s2); Banner("Not restored.", it, PillTone.Error) }
             }
         }
+        // The way back from a restore that turned out wrong. A quiet row: it is there only while something is kept, and it asks before it does anything.
+        if (keptNow != null || putBackError != null) item(key = "before") {
+            Column {
+                keptNow?.let { k ->
+                    Card(padded = false) {
+                        ListRow("Put back what was here before the restore",
+                            caption = BeforeRestore.line(k, Dates.dayMonth(k.madeAt)) + " Kept on this phone until ${Dates.dayMonth(k.madeAt + BeforeRestore.KEEP_DAYS * 86_400_000L)}.",
+                            onClick = { if (!busy) { putBackError = null; askPutBack = true } })
+                    }
+                }
+                putBackError?.let { if (keptNow != null) Gap(PbSpace.s2); Banner("Nothing on the phone was changed.", it, PillTone.Error) }
+            }
+        }
         item(key = "note") {
-            T("Before the app updates its database, and before any restore, it also keeps a copy of the data it is about to change in its own storage.", PbType.caption, c.inkMuted)
+            T("Before the app updates its database, it keeps a copy of the data it is about to change in its own storage. Before a restore, it keeps what is on the phone for ${BeforeRestore.KEEP_DAYS} days, so you can put it back from here.", PbType.caption, c.inkMuted)
         }
     }
 }

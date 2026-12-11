@@ -88,12 +88,16 @@ object DriveBackup {
 
     /**
      * Removes the downloaded copy, if there is one, and the copy made of a file the owner picked ([BackupRunner.take]).
-     * [uri] limits it to when that copy is the file in hand.
+     * [uri] limits it to when that copy is the file in hand. Without one, everything backups leave behind is tidied.
      */
     fun discardDownload(context: Context, uri: Uri? = null) {
         val file = downloaded(context)
         if (uri == null || uri == Uri.fromFile(file)) file.delete()
         BackupRunner.discardPicked(context, uri)
+        // With no file named this is the tidying done when the app starts, and that is also when the data kept from before a
+        // restore is let go once its time is up: it must not wait for the owner to open the Backup page. Off the thread the app
+        // starts on, since a copy can hold hundreds of PDFs to delete.
+        if (uri == null) Thread({ BeforeRestore.tidy(context) }, "tidy-kept-copy").start()
     }
 
     /** Turns the daily backup on or off. It runs about once a day while there is a network and the battery is not low. */
