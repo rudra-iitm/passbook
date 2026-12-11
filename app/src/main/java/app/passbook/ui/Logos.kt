@@ -95,13 +95,15 @@ internal sealed interface LogoShown {
 
     companion object {
         /**
-         * With logos switched off in Settings ("Initials only") every tile is initials, on every page: nothing is asked of any
-         * server, and a mark that ships inside the app is not drawn either. It used to be drawn whatever the switch said, so one
-         * fund house showed its logo beside another's initials. With logos on, a bundled mark is used before the web is asked.
+         * The switch in Settings is about the web: with it off nothing is asked of any server. A mark that ships inside the app
+         * asks nothing, so it is drawn whatever the switch says, and a new install (where the switch is off) still shows the
+         * banks it knows by their marks. Every other brand is initials until the owner lets logos be fetched. So with the
+         * switch off one fund house can show its mark beside another's initials; the setting's own words say why.
          */
         fun of(brand: Brand?, logosOn: Boolean): LogoShown = when {
-            brand == null || !logosOn -> Initials
+            brand == null -> Initials
             brand.res != null -> Bundled(brand.res)
+            !logosOn -> Initials
             else -> Fetched(brand.icon ?: "https://www.google.com/s2/favicons?domain=${brand.domain}&sz=128", own = brand.icon != null)
         }
     }

@@ -22,10 +22,15 @@ class LogoShownTest {
         assertEquals(null, fetchedFund!!.res); assertEquals(null, fetchedBank!!.res)
     }
 
-    @Test fun `with logos off every tile is initials, a mark that ships inside the app included`() {
-        // The defect: the bundled fund house drew its logo beside the other's initials while the setting read "Initials only".
-        for (brand in listOf(bundledFund, fetchedFund, bundledBank, fetchedBank, Brands.gmail, null))
+    @Test fun `with logos off nothing is asked of the web, and a mark that ships inside the app is still drawn`() {
+        for (brand in listOf(fetchedFund, fetchedBank, Brands.gmail, null))
             assertSame("$brand", LogoShown.Initials, LogoShown.of(brand, logosOn = false))
+        // A bundled mark asks nothing of any server, so the switch does not hide it.
+        assertEquals(LogoShown.Bundled(bundledFund!!.res!!), LogoShown.of(bundledFund, logosOn = false))
+        assertEquals(LogoShown.Bundled(bundledBank!!.res!!), LogoShown.of(bundledBank, logosOn = false))
+        // Whatever the brand, off never yields a fetch.
+        for (brand in listOf(bundledFund, fetchedFund, bundledBank, fetchedBank, Brands.gmail, null))
+            assertTrue("$brand", LogoShown.of(brand, logosOn = false) !is LogoShown.Fetched)
     }
 
     @Test fun `with logos on a mark inside the app is drawn from the app, and nothing is asked of the web for it`() {
