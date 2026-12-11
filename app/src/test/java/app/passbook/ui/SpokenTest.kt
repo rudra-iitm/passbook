@@ -1,8 +1,10 @@
 package app.passbook.ui
 
+import app.passbook.data.MoneyTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import java.time.LocalDate
 
 /**
  * How what is drawn is said aloud: a figure as an amount, a masked number as "ending" and its digits, a negative as "minus", and a
@@ -79,6 +81,20 @@ class SpokenTest {
         assertEquals("Chart of shares. In all, 9,000 rupees. Groceries, 6,000 rupees, 67 percent; Travel, 3,000 rupees, 33 percent.", DonutMath.spoken(slices, null, "In all"))
         assertEquals("Chart of shares. Travel chosen, 3,000 rupees, 33 percent of 9,000 rupees. Groceries, 6,000 rupees, 67 percent; Travel, 3,000 rupees, 33 percent.", DonutMath.spoken(slices, 1, "In all"))
         assertEquals("Chart of shares. In all, 0 rupees.", DonutMath.spoken(emptyList(), null, "In all"))
+    }
+
+    @Test fun `a line chart is told by where it starts and ends, and its lowest and highest in between`() {
+        fun at(day: String) = TrendPoint(LocalDate.parse(day.substringBefore(' ')).atTime(12, 0).atZone(MoneyTime.zone).toInstant().toEpochMilli(), day.substringAfter(' ').toLong() * 100)
+        val today = LocalDate.of(2026, 12, 10)
+        assertEquals("Balance from 12 Sep to 10 Dec: 1,10,000 rupees at the start, 1,24,000 rupees at the end; lowest 98,000 rupees on 3 Oct, highest 1,31,000 rupees on 20 Nov.",
+            Spoken.trend("Balance", listOf(at("2026-09-12 110000"), at("2026-10-03 98000"), at("2026-11-20 131000"), at("2026-12-10 124000")), today))
+        // A line that only climbs has nothing between its ends worth saying.
+        assertEquals("Amount invested from 12 Sep to 3 Oct: 0 rupees at the start, 50,000 rupees at the end.", Spoken.trend("Amount invested", listOf(at("2026-09-12 0"), at("2026-10-03 50000")), today))
+        // A day in another year is said with its year.
+        assertEquals("Amount owed from 28 Dec 2025 to 4 Jan: 12,000 rupees at the start, 9,500 rupees at the end; highest 15,000 rupees on 31 Dec 2025.",
+            Spoken.trend("Amount owed", listOf(at("2025-12-28 12000"), at("2025-12-31 15000"), at("2026-01-04 9500")), today))
+        assertEquals("Balance on 10 Dec: 1,24,000 rupees.", Spoken.trend("Balance", listOf(at("2026-12-10 124000")), today))
+        assertEquals("Balance: nothing to show yet.", Spoken.trend("Balance", emptyList(), today))
     }
 
     @Test fun `the bars of past statements are told oldest first`() {

@@ -155,7 +155,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         item(key = "chart") {
             // One point per day, the closing figure: money passing through within a day is not a change in the balance.
             val daily = remember(shown) { dailyClose(shown) }
-            Card { TrendChart(daily, "${if (card) "Amount owed" else "Balance"} over time, ${daily.size} days", height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }) }
+            // Said in one sentence from the same points: where the line starts and ends, and its lowest and highest between.
+            val said = remember(daily, card, a.balanceMinor == null) { Spoken.trend(if (card) "Amount owed" else if (a.balanceMinor == null) "Net change" else "Balance", daily) }
+            Card { TrendChart(daily, said, height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }) }
         }
         item(key = "details") {
             Card {

@@ -112,7 +112,7 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             }
             if (points.size > 1) {
                 Gap(PbSpace.s3)
-                TrendChart(points, "Value of holdings over ${points.size} points", height = 150.dp, color = c.gain, solid = true, onSelect = { held = it })
+                TrendChart(points, androidx.compose.runtime.remember(points) { Spoken.trend("Value of holdings", points) }, height = 150.dp, color = c.gain, solid = true, onSelect = { held = it })
                 T("${points.size - 1} statement${if (points.size == 2) "" else "s"} and today", PbType.caption, c.inkFaint)
             }
         }

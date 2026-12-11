@@ -114,6 +114,27 @@ object Spoken {
         s = dot.replace(s, ", ")
         return s.trim().trim(',').trim()
     }
+
+    private val dayOnly = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+    private val dayAndYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+
+    /**
+     * A line chart in one sentence, from the points it is drawn from: [what] it shows, where it starts and ends, and its lowest and
+     * highest when those fall in between. "Balance from 12 Sep to 10 Dec: 1,10,000 rupees at the start, 1,24,000 rupees at the end;
+     * lowest 98,000 rupees on 3 Oct, highest 1,31,000 rupees on 20 Nov." A day outside [today]'s year is said with its year.
+     */
+    fun trend(what: String, points: List<TrendPoint>, today: LocalDate = MoneyTime.today()): String {
+        fun day(p: TrendPoint): String = Instant.ofEpochMilli(p.at).atZone(MoneyTime.zone).toLocalDate().let { it.format(if (it.year == today.year) dayOnly else dayAndYear) }
+        val first = points.firstOrNull() ?: return "$what: nothing to show yet."
+        val last = points.last()
+        if (points.size == 1) return "$what on ${day(first)}: ${amount(first.value)}."
+        val low = points.minBy { it.value }; val high = points.maxBy { it.value }
+        val between = listOfNotNull(
+            if (low.value < minOf(first.value, last.value)) "lowest ${amount(low.value)} on ${day(low)}" else null,
+            if (high.value > maxOf(first.value, last.value)) "highest ${amount(high.value)} on ${day(high)}" else null,
+        )
+        return "$what from ${day(first)} to ${day(last)}: ${amount(first.value)} at the start, ${amount(last.value)} at the end" + (if (between.isEmpty()) "" else "; " + between.joinToString(", ")) + "."
+    }
 }
 
 /**

@@ -202,7 +202,7 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
         val steps = remember(buys) { var run = 0L; buys.sortedBy { it.at }.flatMap { val before = run; run += it.amountMinor; listOf(TrendPoint(it.at - 1, before), TrendPoint(it.at, run)) } }
         if (steps.size > 1) {
             Gap(PbSpace.s3)
-            TrendChart(steps, "Amount invested over ${buys.size} purchases", height = 130.dp, color = c.accent, solid = true)
+            TrendChart(steps, remember(steps) { Spoken.trend("Amount invested over ${buys.size} purchase${plural(buys.size)}", steps) }, height = 130.dp, color = c.accent, solid = true)
         }
         // Shown only when there is something to say: a check in progress, or one that failed.
         if (busy || p.lastError != null) { Gap(PbSpace.s2); StatusLine(p, loaded, busy) }
