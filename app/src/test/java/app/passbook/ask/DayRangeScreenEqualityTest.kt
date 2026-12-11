@@ -7,6 +7,7 @@ import app.passbook.data.TxnRow
 import app.passbook.ui.Budgets
 import app.passbook.ui.DayHeader
 import app.passbook.ui.LedgerQuery
+import app.passbook.ui.Tags
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -30,7 +31,9 @@ import java.util.TimeZone
  * an end that is off by a day, or a day cut in another time zone, shows. The test runs with the phone set to Los Angeles time, where
  * midnight in India is the morning before. Also in the ledger: a payment and its refund both inside a stretch, a refund filed in
  * the month before the day it arrived, money back with no payment matched, a card bill and an investment (neither is cash flow),
- * and a row not counted. Invented names and amounts; today is Thursday 10 December 2026.
+ * a row not counted, and a payment from a wallet the owner keeps out of spending (the list shows it; no figure counts it). Two days
+ * hold nothing but a refund of a payment made on an earlier day: those days' headers say the money came back, and so must Ask.
+ * Invented names and amounts; today is Thursday 10 December 2026.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -53,7 +56,8 @@ class DayRangeScreenEqualityTest {
 
     private suspend fun ledger(): Ledger {
         b.open(Account(1, "Juniper Bank Savings", "bank", "5512", 71_450_00, b.at(dec(10), last), "alert email", null),
-            Account(2, "Larch Card", "card", "8043", -7_905_25, b.at(dec(10), last), "alert email", null))
+            Account(2, "Larch Card", "card", "8043", -7_905_25, b.at(dec(10), last), "alert email", null),
+            Account(3, "Pebble Wallet", "bank", "9920", 1_200_00, b.at(dec(1)), "you", null, countInSpend = false))
         b.add(1, nov(25), -410_00, "Greenleaf Mart", groceries, last)
         b.add(2, nov(26), -275_50, "Copper Kettle", eating, first)
         // ₹2,500 of books on 28 November; ₹700 of it came back on 2 December and was filed in November with the payment.
@@ -75,6 +79,7 @@ class DayRangeScreenEqualityTest {
         b.add(1, dec(9), 350_00, "Greenleaf Mart", refundCategory, LocalTime.of(8, 15))        // money back, no payment matched to it
         notCounted = b.add(2, dec(9), -845_50, "Copper Kettle", eating, LocalTime.of(20, 40)).also { b.notCounted(it) }
         b.add(1, dec(9), -1_400_00, "Paws Clinic", health, last)
+        b.add(3, dec(9), -300_00, "Lantern Cabs", transport, LocalTime.of(18, 5))        // from the wallet: on the list, in no figure
         b.add(2, dec(10), -515_00, "Tamarind Table", eating, first)
         lastSecond = b.add(1, dec(10), -730_25, "Greenleaf Mart", groceries, last)
         return Ledger(b.rows(), b.accounts(), today, titles = emptyMap())
@@ -100,8 +105,9 @@ class DayRangeScreenEqualityTest {
         val listed = Executor.ask(AskQuery(Intent.List, period = p), l).answered
         assertEquals("$p rows", counted.map { it.id }.sorted(), listed.rows.map { it.id }.sorted())
         assertEquals("$p count", counted.size, (listed.figure as Figure.Count).n)
-        // Net cash flow: the day headers of those days added up.
-        assertEquals("$p net", cards.sumOf { DayHeader.net(it.second) }, Executor.ask(AskQuery(Intent.Total, Measure.Net, p), l).paise)
+        // Net cash flow: the day headers of those days added up, each leaving out the accounts cash flow leaves out.
+        val outOfSpend = Tags.outOfSpend(b.accounts())
+        assertEquals("$p net", cards.sumOf { DayHeader.net(it.second, outOfSpend) }, Executor.ask(AskQuery(Intent.Total, Measure.Net, p), l).paise)
         // Spending: the budget's own rows of those days, summed by the budget's own rule. Money in: the cash-flow page's rows of those days, by its rule.
         val months = listOf("2026-11", "2026-12")
         assertEquals("$p spending", Budgets.spent(b.home.spendRows(months).first().filter { dayOf(it.postedAt).within(from, to) }), Executor.ask(AskQuery(Intent.Total, Measure.Spending, p), l).paise)
@@ -121,6 +127,15 @@ class DayRangeScreenEqualityTest {
         // Two dates either side of the end of November, and a single day.
         assertIsTheListsDays(l, Period.Range(nov(26), dec(4)), nov(26), dec(4))
         assertIsTheListsDays(l, Period.Range(nov(30), nov(30)), nov(30), nov(30))
+        // A day with nothing on it but money back for a payment made days before: 2 December (₹700 of November's books) and
+        // 8 December (the ₹1,200 paid on the 5th). The day's header says +₹700 and +₹1,200, and Ask's net for the day is the same.
+        assertIsTheListsDays(l, Period.Range(dec(2), dec(2)), dec(2), dec(2))
+        assertIsTheListsDays(l, Period.Range(dec(8), dec(8)), dec(8), dec(8))
+        assertEquals(700_00L, Executor.ask(AskQuery(Intent.Total, Measure.Net, Period.Range(dec(2), dec(2))), l).paise)
+        assertEquals(1_200_00L, Executor.ask(AskQuery(Intent.Total, Measure.Net, Period.Range(dec(8), dec(8))), l).paise)
+        // Yesterday held ₹1,400 to the clinic, ₹350 back, a payment not counted and ₹300 from the wallet: the header and Ask both say −₹1,050.
+        assertEquals(-1_050_00L, Executor.ask(AskQuery(Intent.Total, Measure.Net, Period.Named(NamedPeriod.Yesterday)), l).paise)
+        assertEquals(-1_050_00L, DayHeader.net(dayCards().single { it.first == dec(9) }.second, Tags.outOfSpend(b.accounts())))
 
         // Both ends, said outright: the first second of 4 December and the last of 10 December are in the last 7 days; the last second of 3 December is not.
         val week = Executor.ask(AskQuery(Intent.List, period = Period.LastDays(7)), l).answered.rows.map { it.id }.toSet()

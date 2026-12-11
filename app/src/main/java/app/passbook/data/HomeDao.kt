@@ -100,9 +100,16 @@ data class FlowDay(val day: LocalDate, val netMinor: Long, val runningMinor: Lon
 /**
  * Money in and out over a period. [outMinor] is positive. [days] holds only days with transactions. [refundsMinor] is money back
  * with no payment matched to it: it is not money in (it is not earned), so it is its own line, and it is in the net, since it did arrive.
+ *
+ * A refund matched to a payment lowers [outMinor], which never goes below nothing: "money out" is what was paid, and less than
+ * nothing was never paid. When the period's matched refunds come to more than its payments (a day that holds only the refund of
+ * a payment made days before), what is left over is [refundedBeyondMinor]. It did arrive, so it is in [netMinor]; dropping it
+ * made such a day's net nothing while its header on the Transactions list said the money came back.
  */
-data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val outCount: Int, val days: List<FlowDay>, val refundsMinor: Long = 0, val refundCount: Int = 0) {
-    val netMinor: Long get() = inMinor + refundsMinor - outMinor
+data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val outCount: Int, val days: List<FlowDay>, val refundsMinor: Long = 0, val refundCount: Int = 0,
+    val refundedBeyondMinor: Long = 0) {
+    /** Everything that moved, added up: the same figure as the last day's running total. */
+    val netMinor: Long get() = inMinor + refundsMinor + refundedBeyondMinor - outMinor
     /** Enough days with transactions for a line to say something: fewer than three would be a dot or a single stroke, and one day an axis from a day to itself. */
     val chartable: Boolean get() = days.size >= 3
 
@@ -126,7 +133,8 @@ data class CashFlow(val inMinor: Long, val outMinor: Long, val inCount: Int, val
             }
             var running = 0L
             val days = byDay.map { (day, net) -> running += net; FlowDay(day, net, running) }
-            return CashFlow(inSum, outSum.coerceAtLeast(0), inN, outN, days, backSum, backN)
+            // Money out is shown no lower than nothing; what the refunds came to beyond the payments is kept, so the net loses nothing.
+            return CashFlow(inSum, outSum.coerceAtLeast(0), inN, outN, days, backSum, backN, (-outSum).coerceAtLeast(0))
         }
     }
 }

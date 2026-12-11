@@ -27,6 +27,26 @@ class CashFlowTest {
         assertEquals(f.netMinor, f.days.last().runningMinor)
     }
 
+    @Test fun aRefundLargerThanThePeriodsPaymentsStaysInTheNet() {
+        // A day whose only movement is ₹700 back for a payment made days before. Nothing went out that day, so money out is nothing,
+        // never less than nothing; and ₹700 did arrive, so the day's net is +₹700, as its header on the Transactions list says.
+        val alone = CashFlow.of(listOf(FlowRow(at("2026-12-02"), 700_00, refund = true, month = "2026-12")), zone)
+        assertEquals(0L, alone.outMinor); assertEquals(0L, alone.inMinor); assertEquals(0L, alone.refundsMinor)
+        assertEquals(700_00L, alone.netMinor)
+        assertEquals(700_00L, alone.refundedBeyondMinor)
+        assertEquals(alone.netMinor, alone.days.last().runningMinor)
+        // With a smaller payment the same day: ₹200 out and ₹700 back. Money out is still nothing, and the net is the ₹500 left over.
+        val both = CashFlow.of(listOf(FlowRow(at("2026-12-02", 9), -200_00, month = "2026-12"), FlowRow(at("2026-12-02", 15), 700_00, refund = true, month = "2026-12")), zone)
+        assertEquals(0L, both.outMinor); assertEquals(500_00L, both.netMinor)
+        assertEquals(both.netMinor, both.days.last().runningMinor)
+        // A refund smaller than the payments is taken off money out, as it always was, and nothing is left over.
+        val usual = CashFlow.of(listOf(FlowRow(at("2026-12-02", 9), -900_00, month = "2026-12"), FlowRow(at("2026-12-02", 15), 700_00, refund = true, month = "2026-12")), zone)
+        assertEquals(200_00L, usual.outMinor); assertEquals(-200_00L, usual.netMinor); assertEquals(0L, usual.refundedBeyondMinor)
+        assertEquals(usual.netMinor, usual.days.last().runningMinor)
+        // The parts a page draws, with what is left over, still add up to the net.
+        for (f in listOf(alone, both, usual)) assertEquals(f.netMinor, f.inMinor + f.refundsMinor + f.refundedBeyondMinor - f.outMinor)
+    }
+
     @Test fun aLineIsDrawnOnlyFromTheThirdDayWithTransactions() {
         // On the 1st, with one day of data, a line would be a lone dot over an axis from "1 Dec" to "1 Dec".
         assertEquals(false, CashFlow.of(listOf(FlowRow(at("2026-12-01"), -100_00), FlowRow(at("2026-12-01", 18), 50_00)), zone).chartable)
