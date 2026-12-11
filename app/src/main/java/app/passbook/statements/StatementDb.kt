@@ -77,7 +77,11 @@ data class Holding(
     val valueMinor: Long,                // the statement's own value for this line
     val navText: String? = null,         // latest AMFI NAV for this ISIN, when it is a mutual fund AMFI lists
     val navDate: String? = null,         // yyyy-MM-dd
+    val navSource: String? = null,       // amfi | bse: where navText came from ([app.passbook.prices.Quote]); null on a price stored before sources were recorded
 )
+
+/** Where a holding's price came from, or null when it has none. Before BSE's closing prices were read, AMFI was the only source there was. */
+val Holding.source: String? get() = if (navText == null) null else navSource ?: app.passbook.prices.Quote.AMFI
 
 @Dao
 interface StatementDao {
@@ -89,7 +93,8 @@ interface StatementDao {
     @Query("SELECT * FROM StatementDoc WHERE accountKind = 'holdings' AND status = 'read' AND rows > 0 ORDER BY periodTo DESC, receivedAt DESC LIMIT 1") fun latestHoldingsDoc(): Flow<StatementDoc?>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertHoldings(rows: List<Holding>)
     @Query("DELETE FROM Holding WHERE docId = :docId") suspend fun clearHoldings(docId: String)
-    @Query("UPDATE Holding SET navText = :nav, navDate = :date WHERE isin = :isin") suspend fun setNav(isin: String, nav: String, date: String)
+    /** The latest price of [isin] and the day and source it is from, on every statement line that holds it. */
+    @Query("UPDATE Holding SET navText = :price, navDate = :date, navSource = :source WHERE isin = :isin") suspend fun setPrice(isin: String, price: String, date: String, source: String)
     @Transaction
     suspend fun saveHoldings(doc: StatementDoc, rows: List<Holding>) { clearHoldings(doc.id); insertHoldings(rows); upsert(doc) }
 
@@ -114,9 +119,14 @@ abstract class StatementDb : RoomDatabase() {
     abstract fun dao(): StatementDao
     companion object {
         /** See [app.passbook.data.PassbookDb.VERSION]: the same three steps apply here, with the JSON under `app/schemas/app.passbook.statements.StatementDb/`. */
-        const val VERSION = 5
+        const val VERSION = 6
         const val FIRST_KEPT = 5
-        val MIGRATIONS: Array<androidx.room.migration.Migration> = arrayOf()
+        val MIGRATIONS: Array<androidx.room.migration.Migration> = arrayOf(
+            // 5 -> 6: a holding's price records where it came from (AMFI's NAV or BSE's closing price).
+            object : androidx.room.migration.Migration(5, 6) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) { db.execSQL("ALTER TABLE Holding ADD COLUMN navSource TEXT") }
+            },
+        )
 
         fun open(context: Context, name: String = "statements.db"): StatementDb {
             app.passbook.backup.DbFiles.keepCopyBeforeUpgrade(context.getDatabasePath(name), VERSION, java.io.File(context.filesDir, "backups/before-upgrade"))

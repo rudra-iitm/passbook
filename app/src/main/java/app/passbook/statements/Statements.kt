@@ -407,43 +407,11 @@ ${text.take(30000)}
     }
 
     /**
-     * Latest AMFI NAV for each held ISIN that is a mutual fund. Shares and anything AMFI does not list keep the statement's own rate.
-     * Returns how many were priced. Never throws except for cancellation.
+     * The latest price for each held ISIN: AMFI's NAV for a mutual fund, BSE's last closing price for a share ([app.passbook.prices.DailyPrices],
+     * which the daily price job also runs). What neither lists keeps the statement's own rate. Returns how many holdings have a price.
+     * Never throws except for cancellation.
      */
-    suspend fun priceHoldings(dao: StatementDao, context: Context? = null): Int = withContext(Dispatchers.IO) {
-        val wanted = dao.latestHoldingsNow().map { it.isin }.toSet()
-        if (wanted.isEmpty()) return@withContext 0
-        var priced = 0
-        try {
-            val c = java.net.URL(app.passbook.prices.Amfi.URL_TEXT).openConnection() as java.net.HttpURLConnection
-            try {
-                c.connectTimeout = 15_000; c.readTimeout = 30_000
-                c.setRequestProperty("User-Agent", "passbook-android"); c.setRequestProperty("Accept", "text/plain")
-                if (c.responseCode != 200) { android.util.Log.w("Passbook", "Holdings prices: AMFI answered ${c.responseCode}"); return@withContext 0 }
-                val amfiDate = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
-                val found = HashMap<String, Pair<String, String>>()
-                val named = HashMap<String, String>()
-                c.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    for (line in lines) {
-                        val f = line.split(';')
-                        if (f.size < 6) continue
-                        val isin = f.drop(1).take(2).map { it.trim() }.firstOrNull { it in wanted } ?: continue
-                        val nav = f[f.size - 2].trim().takeIf { it.toBigDecimalOrNull()?.signum() == 1 } ?: continue
-                        val date = runCatching { LocalDate.parse(f.last().trim(), amfiDate) }.getOrNull() ?: continue
-                        found[isin] = nav to date.toString()
-                        // The same row carries the scheme's real name, which the demat statement abbreviates.
-                        f.getOrNull(3)?.trim()?.takeIf { it.length >= 3 }?.let { named[isin] = it }
-                    }
-                }
-                for ((isin, p) in found) { dao.setNav(isin, p.first, p.second); priced++ }
-                if (context != null) HoldingNames.put(context, named)
-                android.util.Log.i("Passbook", "Holdings prices: ${found.size} of ${wanted.size} ISINs found at AMFI")
-            } finally { c.disconnect() }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            android.util.Log.w("Passbook", "Holdings prices not refreshed: ${e.javaClass.simpleName}")
-        }
-        priced
-    }
+    suspend fun priceHoldings(dao: StatementDao, context: Context): Int = app.passbook.prices.DailyPrices.refresh(context, dao).let { it.funds + it.shares }
 
     /**
      * Holdings AMFI does not list (shares, mostly) keep the statement's abbreviation. Gemini is asked to write those names out in full;

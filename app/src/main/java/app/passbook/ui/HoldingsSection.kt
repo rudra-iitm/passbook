@@ -50,8 +50,8 @@ object HeldValues {
 }
 
 /**
- * What one statement line is worth now. In order: the latest NAV, when AMFI lists the ISIN and the NAV is newer than the
- * statement; the value the owner entered, when it was entered on or after the statement's date; else the statement's own rate.
+ * What one statement line is worth now. In order: the latest fetched price (AMFI's NAV for a fund, BSE's closing price for a
+ * share), when one is stored and it is newer than the statement; the value the owner entered, when it was entered on or after the statement's date; else the statement's own rate.
  */
 internal class HoldingValue(val h: Holding, asOn: LocalDate?, entered: HeldValues.Entered? = HeldValues.all.value[h.isin]) {
     private val navDay = day(h.navDate)
@@ -59,7 +59,9 @@ internal class HoldingValue(val h: Holding, asOn: LocalDate?, entered: HeldValue
     /** The owner's figure is in use. Never for a holding with a live price: that one keeps itself current. */
     val yours: Boolean = !live && entered != null && (asOn == null || !entered.day.isBefore(asOn))
     val valueMinor: Long = if (live) BigDecimal(h.quantity).multiply(BigDecimal(h.navText)).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong() else if (yours) entered!!.valueMinor else h.valueMinor
-    val priceLine: String = if (live) "NAV ₹${h.navText} · ${navDay!!.format(dayMonth)}" else if (yours) "Value you entered · ${entered!!.day.format(dayMonth)}" else "₹${h.rate} on statement · tap to update"
+    /** The live price is BSE's closing price of a share, not a fund's NAV. */
+    val close: Boolean = live && h.navSource == app.passbook.prices.Quote.BSE
+    val priceLine: String = if (close) "BSE close ₹${h.navText} · ${navDay!!.format(dayMonth)}" else if (live) "NAV ₹${h.navText} · ${navDay!!.format(dayMonth)}" else if (yours) "Value you entered · ${entered!!.day.format(dayMonth)}" else "₹${h.rate} on statement · tap to update"
 }
 
 /**
@@ -121,11 +123,16 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
                     InfoButton("Holdings", listOfNotNull(
                         "What you held on ${asOn?.format(dayMonthYear) ?: "the statement date"}, as the Groww statement states it, plus fund purchases read from email since that day. Anything sold since, and shares bought since, are not known until the next statement.",
                         "The statement valued them at ${Money.plain(doc.closingMinor ?: holdings.sumOf { it.valueMinor }, true)}" + when (doc.balanced) { true -> "; its lines add up to its printed total."; false -> "; its lines do not add up to its printed total."; else -> "." },
-                        if (live == values.size) "All ${values.size} are valued here at the latest AMFI NAV." else "$live of ${values.size} are valued here at the latest AMFI NAV; the rest at the statement's own rate.",
+                        if (values.none { it.close }) (if (live == values.size) "All ${values.size} are valued here at the latest AMFI NAV." else "$live of ${values.size} are valued here at the latest AMFI NAV; the rest at the statement's own rate.")
+                        else (if (live == values.size) "All ${values.size} are" else "$live of ${values.size} are") + " valued here at the latest price: AMFI's NAV for a fund, BSE's last closing price for a share." + (if (live == values.size) "" else " The rest are at the statement's own rate."),
+                        "Prices are fetched once a day, late in the evening, from AMFI's and BSE's free public files. They are end-of-day prices, never live ones.",
                     ))
                 }
                 Amount(held?.value ?: total, PbType.amountHero, Modifier.padding(bottom = PbSpace.s1), showPaise = false)
-                T(held?.let { "Statement value on ${Dates.dayMonth(it.at)}" } ?: ("As on ${asOn?.format(dayMonth) ?: "the statement date"}" + (if (since != null && since.buys.isNotEmpty()) " plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since" else " · $live of ${values.size} at the latest NAV")), PbType.caption, c.inkMuted, maxLines = 1)
+                T(held?.let { "Statement value on ${Dates.dayMonth(it.at)}" } ?: ("As on ${asOn?.format(dayMonth) ?: "the statement date"}" + (if (since != null && since.buys.isNotEmpty()) " plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since" else " · $live of ${values.size} at the latest ${if (values.any { it.close }) "price" else "NAV"}")), PbType.caption, c.inkMuted, maxLines = 1)
+                // When the daily price job last ran and which day its prices are for. Nothing is said before its first run.
+                val priced by app.passbook.prices.DailyPrices.status.collectAsStateWithLifecycle()
+                if (priced.checkedAt != null) T(app.passbook.prices.DailyPrices.line(priced), PbType.caption, if (priced.error != null) c.stale else c.inkFaint)
             }
             if (points.size > 1) {
                 Gap(PbSpace.s3)

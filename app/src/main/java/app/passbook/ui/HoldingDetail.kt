@@ -345,14 +345,14 @@ internal class HoldingDetail(
                     Fact("Units from", (doc?.institution?.takeIf { it.isNotBlank() } ?: "Holdings") + " statement, " + (on ?: "date not confirmed")),
                     doc?.let { Fact("Statement check", when (it.balanced) { true -> "Adds up"; false -> "Does not add up"; else -> "No total to check" }, caution = it.balanced == false) },
                     Fact("Value on the statement", Money.plain(h.valueMinor)),
-                    Fact("Valued now at", when { v.live -> "AMFI NAV of ${navDay?.let { day(it, today) }}"; v.yours -> "The figure you entered"; else -> "The statement's rate" }, caution = atStatement),
+                    Fact("Valued now at", when { v.close -> "BSE closing price of ${navDay?.let { day(it, today) }}"; v.live -> "AMFI NAV of ${navDay?.let { day(it, today) }}"; v.yours -> "The figure you entered"; else -> "The statement's rate" }, caution = atStatement),
                 ),
                 notes = listOfNotNull(
                     "What you held on ${on ?: "the statement date"}, as the statement states it. Anything sold since is not known until the next statement.",
-                    if (v.live) "The price is AMFI's latest NAV for this holding's ISIN (${h.isin}), newer than the statement." else null,
+                    if (v.close) "The price is the last closing price on BSE for this holding's ISIN (${h.isin}), from BSE's end-of-day file. It is not a live price." else if (v.live) "The price is AMFI's latest NAV for this holding's ISIN (${h.isin}), newer than the statement." else null,
                     if (v.yours) "No price can be fetched for this holding, so it is valued at the figure you entered. The next statement takes over again." else null,
                 ),
-                pricePoints = prices, priceCaption = caption(prices, listOfNotNull("on each day you bought", printed?.let { "on the statement's day" }, latest?.let { "the latest from AMFI" }), today, zone),
+                pricePoints = prices, priceCaption = caption(prices, listOfNotNull("on each day you bought", printed?.let { "on the statement's day" }, latest?.let { if (v.close) "the latest close on BSE" else "the latest from AMFI" }), today, zone),
             )
         }
 

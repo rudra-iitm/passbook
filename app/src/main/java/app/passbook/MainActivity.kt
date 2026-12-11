@@ -160,6 +160,8 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         if (db.dao().emailCountNow() > 0) SyncWork.now(this, fetch = false)
         // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
         app.passbook.prices.Prices.refresh(db.priceDao())
+        // The daily price job runs late in the evening. A phone that was off then is a day behind: one run now puts that right.
+        if (!demo) runCatching { app.passbook.prices.PriceWork.catchUp(this) }
     }
 
     /**
@@ -257,6 +259,7 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         })
         loadSyncState(this)
         app.passbook.statements.HoldingNames.load(this)
+        app.passbook.prices.DailyPrices.load(this)
         app.passbook.ui.Profile.load(this)
         // Before any sync is scheduled: settles, once, whether statements go to Gemini cloud (see GeminiConsent.firstStatements).
         app.passbook.ai.GeminiConsent.load(this)
@@ -267,7 +270,7 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         runCatching { app.passbook.ui.PassbookWidget.afterSwitch(this) }
         // WorkManager builds itself (its database, its schedulers) on first use. Its first uses are here and in loadSyncState's queue
         // watcher, both off the main thread, since nothing on screen waits for them. Both jobs keep one already queued, so order is moot.
-        Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this) }, "schedule-work").start()
+        Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this); app.passbook.prices.PriceWork.schedule(this) }, "schedule-work").start()
         // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept. The same call lets go of
         // what a restore replaced once its 30 days are up, so that does not wait for the Backup page to be opened.
         app.passbook.backup.DriveBackup.discardDownload(this)
@@ -390,7 +393,7 @@ class MainActivity : ComponentActivity() {
                     onForgetKey = { secrets.geminiKey = null; hasKey = false },
                     onReadAgain = { SyncWork.now(this@MainActivity, fetch = false, again = true) }, onPickCategory = ::pickCategory,
                     onDecide = { t, id, similar, name -> lifecycleScope.launch { (application as PassbookApp).db.withTransaction { dao.decide(t, id, similar, name) } } },
-                    priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
+                    priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.DailyPrices.refresh(applicationContext, (application as PassbookApp).statements.dao()); app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
                     start = intent?.getStringExtra("open")?.takeIf { it in setOf("sources", "invest", "ledger", "ask") || (debuggable && (it in setOf("workflow", "profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts", "orbs") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)

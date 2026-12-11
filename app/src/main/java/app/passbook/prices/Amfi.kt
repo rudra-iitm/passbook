@@ -37,14 +37,41 @@ object Amfi {
     /** "13-Nov-2026" -> 2026-11-13, or null. */
     fun parseDate(text: String): LocalDate? = try { LocalDate.parse(text.trim(), DATE) } catch (e: Exception) { null }
 
-    private data class Columns(val code: Int, val name: Int, val plan: Int, val option: Int, val nav: Int, val date: Int, val count: Int)
+    private data class Columns(val code: Int, val name: Int, val plan: Int, val option: Int, val nav: Int, val date: Int, val count: Int, val isins: List<Int> = emptyList())
 
     private fun columns(header: String): Columns? {
         val h = header.split(';').map { it.trim().lowercase() }
         val code = h.indexOf("scheme code"); val name = h.indexOf("scheme name")
         val nav = h.indexOf("net asset value"); val date = h.indexOf("date")
         if (code < 0 || name < 0 || nav < 0 || date < 0) return null
-        return Columns(code, name, h.indexOf("plan"), h.indexOf("option"), nav, date, h.size)
+        return Columns(code, name, h.indexOf("plan"), h.indexOf("option"), nav, date, h.size, h.indices.filter { h[it].startsWith("isin") })
+    }
+
+    /**
+     * The same file read by ISIN, for holdings a statement lists with one: the latest NAV, its date and the scheme's own name for
+     * each of [isins] the file has, in either ISIN column. Only those lines are kept. A row without a positive NAV or a readable
+     * date is no price, and a file that is not AMFI's, or was cut short, is refused whole ([BadFile]).
+     */
+    fun quotes(lines: Sequence<String>, isins: Set<String>): Map<String, Quote> {
+        val found = HashMap<String, Quote>()
+        var cols: Columns? = null
+        var rows = 0
+        for (raw in lines) {
+            val line = raw.trim().removePrefix("\uFEFF")
+            if (line.indexOf(';') < 0) continue
+            val c = cols
+            if (c == null) { cols = columns(line) ?: throw BadFile("AMFI file was not in the expected format"); continue }
+            val f = line.split(';')
+            if (f.size != c.count) continue
+            val nav = f[c.nav].trim()
+            if ((nav.toBigDecimalOrNull() ?: continue).signum() <= 0) continue
+            val date = parseDate(f[c.date]) ?: continue
+            rows++
+            for (i in c.isins) { val isin = f[i].trim(); if (isin in isins) found[isin] = Quote(isin, nav, date, Quote.AMFI, f[c.name].trim().takeIf { it.length >= 3 }) }
+        }
+        if (cols == null) throw BadFile("AMFI file was not in the expected format")
+        if (rows < MIN_ROWS) throw BadFile("AMFI file looked incomplete ($rows schemes)")
+        return found
     }
 
     /**
@@ -101,6 +128,35 @@ object Amfi {
             }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * AMFI's file over the network. The server says when the file last changed; handing that back ([PriceProvider.quotes]' `stamp`)
+     * lets it answer "unchanged" instead of sending a megabyte and a half again.
+     */
+    class Provider(private val url: String = URL_TEXT) : PriceProvider {
+        override val source: String get() = Quote.AMFI
+        override suspend fun quotes(isins: Set<String>, now: java.time.ZonedDateTime, stamp: String?): Feed = withContext(Dispatchers.IO) {
+            val ctx = coroutineContext
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 30_000
+                conn.setRequestProperty("User-Agent", "passbook-android")
+                conn.setRequestProperty("Accept", "text/plain")
+                if (stamp != null) conn.setRequestProperty("If-Modified-Since", stamp)
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) return@withContext Feed.Unchanged
+                if (code != 200) throw BadFile("AMFI answered with HTTP $code")
+                val changed = conn.getHeaderField("Last-Modified")
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader: BufferedReader ->
+                    var n = 0
+                    Feed.Got(quotes(reader.lineSequence().onEach { if (++n % 500 == 0) ctx.ensureActive() }, isins), changed)
+                }
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 }

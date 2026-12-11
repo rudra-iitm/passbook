@@ -374,7 +374,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (rebuilt != null) statements.forEach { sdao.setCounts(it.docId, rebuilt.matched[it.docId] ?: 0, rebuilt.added[it.docId] ?: 0) }
         // HOOK(lead): refresh fund prices here, after the ledger and fund purchases are rebuilt — e.g. Prices.refresh(...).
         app.passbook.prices.Prices.refresh((applicationContext as PassbookApp).db.priceDao())
-        // Holdings from the statement get the latest NAV by ISIN, at most every six hours.
+        // Holdings from the statement get the latest price by ISIN. The daily price job is what keeps them current; this is the
+        // fallback beside it, at most every six hours, and what prices a statement the moment it is first read.
         // The same download gives each holding its proper name, so it also runs whenever a held ISIN has no name yet.
         val unnamed = try { sdao.latestHoldingsNow().any { it.isin !in app.passbook.statements.HoldingNames.names.value } } catch (e: Exception) { false }
         if ((unnamed && !prefs.getBoolean("holdingsNamed", false)) || System.currentTimeMillis() - prefs.getLong("holdingsPricedAt", 0L) > 6 * 3600_000L) {
