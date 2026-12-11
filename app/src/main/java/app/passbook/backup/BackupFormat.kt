@@ -78,29 +78,51 @@ object BackupFormat {
         }
     }
 
-    /** Why this backup cannot be restored by this version of the app, or null when it can. */
     /**
-     * What the restore dialog says about a file that is not locked when this phone locks its own backups: anyone could have made or
-     * changed such a file, since it is a plain zip. Null when there is nothing to say.
+     * What the restore dialog says about a file this phone cannot vouch for, when this phone locks its own backups. A file that is not
+     * locked is a plain zip anyone could have made or changed. A file locked with some other password ([ownPassword] false: it did
+     * not open with the one saved here) was locked by whoever chose that password, which says nothing about who made it.
+     * Null when there is nothing to say: the file opened with this phone's own password, or this phone locks nothing.
      */
-    fun unlockedWarning(fileLocked: Boolean, passwordSet: Boolean): String? =
-        if (fileLocked || !passwordSet) null
-        else "This file is not locked with a password, but this phone locks its backups. Anyone could have made or changed an unlocked file. Restore it only if you know where it came from."
+    fun restoreWarning(fileLocked: Boolean, ownPassword: Boolean, passwordSet: Boolean): String? = when {
+        !passwordSet -> null
+        !fileLocked -> "This file is not locked with a password, but this phone locks its backups. Anyone could have made or changed an unlocked file. Restore it only if you know where it came from."
+        !ownPassword -> "This file is locked with a different password from the one this phone locks its backups with, so this phone did not make it as it is set up now. Restore it only if you know where it came from."
+        else -> null
+    }
 
+    /** Why this backup cannot be restored by this version of the app, or null when it can. */
     fun refusal(m: Manifest, ledgerVersion: Int, statementsVersion: Int): String? = when {
         m.format > FORMAT -> "This backup was made by a newer version of Passbook. Update the app, then restore."
         m.ledgerVersion > ledgerVersion || m.statementsVersion > statementsVersion -> "This backup was made by a newer version of Passbook. Update the app, then restore."
         m.ledgerVersion < 1 || m.statementsVersion < 1 -> "The backup's description is not valid."
         // Older than the oldest version the app can bring forward: opening it would start from an empty ledger.
-        m.ledgerVersion < app.passbook.data.PassbookDb.FIRST_KEPT -> "This backup was made by a version of Passbook too old for this one to read."
+        m.ledgerVersion < app.passbook.data.PassbookDb.FIRST_KEPT || m.statementsVersion < app.passbook.statements.StatementDb.FIRST_KEPT ->
+            "This backup was made by a version of Passbook too old for this one to read."
+        // Backups are made of the owner's own ledger only; one that says it holds sample data was not made by this app as it is now.
+        m.demo -> "This backup holds sample data, not a ledger of your own, so it is not restored over yours."
         else -> null
+    }
+
+    /** A real description is a few hundred bytes. One claiming more is refused before it is read into memory. */
+    const val MAX_MANIFEST_BYTES = 64 * 1024
+
+    private fun manifest(zip: InputStream): Manifest {
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val n = zip.read(buffer); if (n < 0) break
+            if (bytes.size() + n > MAX_MANIFEST_BYTES) throw BadBackup("The backup's description is not valid.")
+            bytes.write(buffer, 0, n)
+        }
+        return Manifest.from(Properties().apply { load(bytes.toByteArray().inputStream()) })
     }
 
     /** Reads only the description, which is the first entry. */
     fun readManifest(input: InputStream): Manifest = ZipInputStream(input).use { zip ->
         val first = zip.nextEntry ?: throw BadBackup("This file is not a Passbook backup.")
         if (first.name != MANIFEST) throw BadBackup("This file is not a Passbook backup.")
-        Manifest.from(Properties().apply { load(zip) })
+        manifest(zip)
     }
 
     /**
@@ -116,7 +138,11 @@ object BackupFormat {
             while (true) {
                 val e = zip.nextEntry ?: break
                 val name = e.name
-                if (name == MANIFEST) { manifest = Manifest.from(Properties().apply { load(zip) }); continue }
+                if (name == MANIFEST) {
+                    // One description, the one the owner was shown: a second could say something else about the same files.
+                    if (manifest != null) throw BadBackup("The backup has two descriptions.")
+                    manifest = manifest(zip); continue
+                }
                 if (manifest == null) throw BadBackup("This file is not a Passbook backup.")
                 val wanted = name == LEDGER || name == STATEMENTS || (name.startsWith(PDF_DIR) && name.endsWith(".pdf")) || (name.startsWith(PREFS_DIR) && name.endsWith(".properties")) ||
                     (name.startsWith(DOC_DIR) && name.length > DOC_DIR.length && '/' !in name.removePrefix(DOC_DIR))
@@ -216,17 +242,58 @@ object DbFiles {
      */
     fun shapeMatches(file: File, version: Int, known: Map<Int, String>): Boolean = known[version]?.let { identityHash(file) == it } ?: true
 
-    /**
-     * The triggers and views in a database file, as "trigger <name>" or "view <name>". Passbook's databases have none (`SchemaGuardTest`
-     * checks every kept schema), so any found in a restored file were put there by someone else, and SQL in them would run on the phone
-     * every time the app writes. A file that cannot be opened answers "unreadable", so it is refused too.
-     */
-    fun extras(file: File): List<String> = try {
+    /** One thing a database says it holds: a row of its own list (`sqlite_master`), with the type in lower case and the SQL's spacing evened out. */
+    data class Thing(val type: String, val name: String, val table: String, val sql: String?)
+
+    private val spaces = Regex("\\s+")
+
+    /** Everything the database file says it holds, or null when it cannot be read as a database. Reads the list only, never a table. */
+    fun things(file: File): List<Thing>? = try {
         android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY type, name", null)
-                .use { c -> buildList { while (c.moveToNext()) add("${c.getString(0)} ${c.getString(1)}") } }
+            db.rawQuery("SELECT type, name, tbl_name, sql FROM sqlite_master", null).use { c ->
+                buildList { while (c.moveToNext()) add(Thing(c.getString(0).orEmpty().lowercase(), c.getString(1).orEmpty(), c.getString(2).orEmpty(), c.getString(3)?.replace(spaces, " ")?.trim())) }
+            }
         }
-    } catch (e: android.database.sqlite.SQLiteException) { listOf("unreadable") }
+    } catch (e: android.database.sqlite.SQLiteException) { null }
+
+    private val plainTable = Regex("(?i)^CREATE TABLE\\b.*")
+    private val plainIndex = Regex("(?i)^CREATE (UNIQUE )?INDEX\\b.*")
+
+    /**
+     * Whether the file holds only ordinary tables and indexes, going by the SQL each was made with and not by the type written beside
+     * it (which a crafted file can set to anything). No trigger, view or virtual table: those are code that runs when the database
+     * is used, and Passbook makes none (`SchemaGuardTest`). Checked before the file is opened for anything else.
+     */
+    fun plain(file: File): Boolean = things(file)?.all { t ->
+        when (t.type) {
+            "table" -> t.sql != null && plainTable.matches(t.sql)
+            "index" -> t.sql == null || plainIndex.matches(t.sql)   // an index SQLite made for a key has no SQL of its own
+            else -> false
+        }
+    } ?: false
+
+    /** Tables SQLite itself adds to remember how big the others are. Plain tables with no code, and not part of the app's shape. */
+    private val statistics = Regex("sqlite_stat[1-4]")
+    private fun own(t: Thing) = !(t.type == "table" && statistics.matches(t.name) && t.sql?.startsWith("CREATE TABLE sqlite_stat") == true)
+
+    /**
+     * Whether [file] holds exactly what [fresh] holds: the same tables and indexes, made with the same SQL. [fresh] is a database
+     * this build has just made, so this is the whole shape and nothing else: a table missing, an index added (one can make the
+     * app's own writes silently drop or replace rows), a rule added to a table, a trigger, a view, anything, and the file is refused.
+     * Room's identity hash cannot answer this: it is a line of text inside the same file.
+     */
+    fun sameThings(file: File, fresh: File): Boolean {
+        val a = things(file)?.filter(::own) ?: return false
+        val b = things(fresh)?.filter(::own) ?: return false
+        return a.size == b.size && a.toSet() == b.toSet()
+    }
+
+    /** Whether SQLite finds the file whole: every page readable, and every index holding exactly what its table holds. */
+    fun sound(file: File): Boolean = try {
+        android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("PRAGMA integrity_check", null).use { c -> c.moveToFirst() && c.getString(0) == "ok" && !c.moveToNext() }
+        }
+    } catch (e: android.database.sqlite.SQLiteException) { false }
 
     /** The database file and the two files SQLite keeps beside it. */
     fun family(db: File): List<File> = listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))

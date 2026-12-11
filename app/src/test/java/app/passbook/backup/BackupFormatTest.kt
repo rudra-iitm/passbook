@@ -81,6 +81,36 @@ class BackupFormatTest {
         assertNotNull(BackupFormat.refusal(manifest.copy(format = BackupFormat.FORMAT + 1), 6, 5))
     }
 
+    @Test fun `a backup too old for its statements, or made from sample data, is refused`() {
+        assertNotNull("statements older than any version kept would be emptied on opening", BackupFormat.refusal(manifest.copy(statementsVersion = 4), 8, 5))
+        assertNotNull(BackupFormat.refusal(manifest.copy(ledgerVersion = 5), 8, 5))
+        assertNotNull("sample data never replaces a ledger of the owner's own", BackupFormat.refusal(manifest.copy(demo = true), 8, 5))
+        assertNull(BackupFormat.refusal(manifest, 8, 5))
+    }
+
+    /** Regression: the description was read whole into memory whatever its size, so a huge first entry crashed the app on choosing the file. */
+    @Test fun `a description too large to be one is refused before it is read`() {
+        val huge = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(ZipEntry(BackupFormat.MANIFEST))
+                zip.write(("app=app.passbook\n" + "# " + "x".repeat(BackupFormat.MAX_MANIFEST_BYTES)).toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.readManifest(ByteArrayInputStream(huge)) }
+        assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.extract(ByteArrayInputStream(huge), tmp.newFolder()) }
+    }
+
+    /** Regression: with two descriptions the dialog showed the first and the restore went by the last. */
+    @Test fun `a backup with two descriptions is refused`() {
+        val other = "manifest.propertieX"
+        val two = backup(extra = listOf(BackupFormat.Entry(other, BackupFormat.propertiesText(mapOf("app" to "app.passbook")))))
+        // A zip cannot be written with one name twice, so the second name is patched in afterwards; it has the same length.
+        val text = String(two, Charsets.ISO_8859_1).replace(other, BackupFormat.MANIFEST)
+        val ex = assertThrows(BackupFormat.BadBackup::class.java) { BackupFormat.extract(ByteArrayInputStream(text.toByteArray(Charsets.ISO_8859_1)), tmp.newFolder()) }
+        assertEquals("The backup has two descriptions.", ex.message)
+    }
+
     @Test fun `spreadsheet cells are quoted and cannot run as formulas`() {
         val csv = BackupFormat.csv(listOf("payee", "amount_rupees", "note"), listOf(
             listOf("Cafe, Aroma", "-480.00", null),

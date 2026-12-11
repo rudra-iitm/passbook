@@ -86,10 +86,14 @@ object DriveBackup {
         Uri.fromFile(file)
     }
 
-    /** Removes the downloaded copy, if there is one. [uri] limits it to when that copy is the file in hand. */
+    /**
+     * Removes the downloaded copy, if there is one, and the copy made of a file the owner picked ([BackupRunner.take]).
+     * [uri] limits it to when that copy is the file in hand.
+     */
     fun discardDownload(context: Context, uri: Uri? = null) {
         val file = downloaded(context)
         if (uri == null || uri == Uri.fromFile(file)) file.delete()
+        BackupRunner.discardPicked(context, uri)
     }
 
     /** Turns the daily backup on or off. It runs about once a day while there is a network and the battery is not low. */

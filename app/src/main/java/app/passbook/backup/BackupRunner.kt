@@ -57,8 +57,11 @@ object BackupRunner {
 
     private fun prefsText(context: Context, name: String): String = BackupFormat.prefsText(context.getSharedPreferences(name, Context.MODE_PRIVATE).all)
 
-    /** Settings a restore leaves as this phone has them, whatever the backup says: security is this phone's own business. */
-    private val KEPT_ON_RESTORE = mapOf(PROFILE_PREFS to setOf("lock"))
+    /**
+     * Settings a restore leaves as this phone has them, whatever the backup says: how the app is locked, and whether merchant names
+     * are sent to a logo service, are this phone's own business. A backup can neither switch them on nor off.
+     */
+    internal val KEPT_ON_RESTORE = mapOf(PROFILE_PREFS to setOf("lock", "webLogos"))
 
     /** Writes a backup to [uri] (a file the owner picked) and returns what went into it. */
     suspend fun export(app: PassbookApp, uri: Uri): BackupFormat.Manifest =
@@ -129,6 +132,38 @@ object BackupRunner {
         }
     }
 
+    private fun picked(context: Context) = File(context.cacheDir, "backup-picked.zip")
+
+    /**
+     * Copies the file the owner picked into the app's own storage and answers where the copy is. Everything after (what the dialog
+     * says the file holds, whether it is locked, and the restore itself) reads that one copy, so the place the file came from cannot
+     * show one file to be looked at and hand over another to be restored. A file already the app's own (a Drive download) is used as it is.
+     */
+    suspend fun take(app: PassbookApp, uri: Uri): Uri = withContext(Dispatchers.IO) {
+        if (uri.scheme == "file" && uri.path?.startsWith(app.cacheDir.path + File.separator) == true) return@withContext uri
+        val copy = picked(app)
+        try {
+            (app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")).use { input ->
+                copy.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024); var total = 0L
+                    while (true) {
+                        val n = input.read(buffer); if (n < 0) break
+                        total += n
+                        if (total > BackupFormat.MAX_TOTAL_BYTES) throw BackupFormat.BadBackup("The backup is larger than a Passbook backup can be.")
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+        } catch (e: Exception) { copy.delete(); throw e }
+        Uri.fromFile(copy)
+    }
+
+    /** Removes the copy [take] made, if there is one. [uri] limits it to when that copy is the file in hand. */
+    fun discardPicked(context: Context, uri: Uri? = null) {
+        val file = picked(context)
+        if (uri == null || uri == Uri.fromFile(file)) file.delete()
+    }
+
     /** Whether the file at [uri] is locked with a password. Reads its first bytes only; changes nothing. */
     suspend fun isLocked(app: PassbookApp, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         app.contentResolver.openInputStream(uri)?.use { BackupCrypto.isLocked(it) } ?: false
@@ -169,6 +204,43 @@ object BackupRunner {
         } finally { db.close() }
     }
 
+    private const val CHANGED = "The backup's data files were changed: they are not built the way Passbook builds them."
+
+    /** Makes the database a builder describes, or brings an older one at that path forward, and closes it with nothing left beside the file. */
+    private fun <T : androidx.room.RoomDatabase> made(builder: androidx.room.RoomDatabase.Builder<T>) {
+        val db = builder.setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE).build()
+        try { db.openHelper.writableDatabase } finally { db.close() }
+    }
+
+    /**
+     * Why a backup's two databases cannot be put in place, or null when they can. Works only on the unpacked copies in [work]:
+     *  1. each is a real database at the version the description names;
+     *  2. each holds only ordinary tables and indexes, going by its own list, read before any table in it is touched;
+     *  3. each carries the mark Room wrote for that version;
+     *  4. an older ledger is brought forward here, as the app itself would on opening it, so that
+     *  5. each holds exactly what a database this build has just made holds, no more and no less ([DbFiles.sameThings]);
+     *  6. and SQLite finds each one whole.
+     * A file that passes is one the app can open and that does nothing the app's own databases do not.
+     */
+    internal fun unfit(context: Context, m: BackupFormat.Manifest, ledger: File, statements: File, work: File): String? {
+        if (DbFiles.userVersion(ledger) != m.ledgerVersion || DbFiles.userVersion(statements) != m.statementsVersion) return "The backup's data files are damaged."
+        if (!DbFiles.plain(ledger) || !DbFiles.plain(statements)) return CHANGED
+        if (!DbFiles.shapeMatches(ledger, m.ledgerVersion, DbFiles.LEDGER_SCHEMAS) || !DbFiles.shapeMatches(statements, m.statementsVersion, DbFiles.STATEMENT_SCHEMAS))
+            return "The backup's data files are damaged or were changed."
+        return try {
+            if (m.ledgerVersion < PassbookDb.VERSION) made(androidx.room.Room.databaseBuilder(context, PassbookDb::class.java, ledger.absolutePath).addMigrations(*PassbookDb.MIGRATIONS))
+            if (m.statementsVersion < StatementDb.VERSION) made(androidx.room.Room.databaseBuilder(context, StatementDb::class.java, statements.absolutePath).addMigrations(*StatementDb.MIGRATIONS))
+            val freshLedger = File(work, "fresh-ledger.db"); val freshStatements = File(work, "fresh-statements.db")
+            made(androidx.room.Room.databaseBuilder(context, PassbookDb::class.java, freshLedger.absolutePath))
+            made(androidx.room.Room.databaseBuilder(context, StatementDb::class.java, freshStatements.absolutePath))
+            when {
+                !DbFiles.sameThings(ledger, freshLedger) || !DbFiles.sameThings(statements, freshStatements) -> CHANGED
+                !DbFiles.sound(ledger) || !DbFiles.sound(statements) -> "The backup's data files are damaged."
+                else -> null
+            }
+        } catch (e: Exception) { "The backup's data files are damaged or were changed." }   // a file Room could not bring forward
+    }
+
     suspend fun restore(app: PassbookApp, uri: Uri, password: String? = null): BackupFormat.Manifest = withContext(Dispatchers.IO) {
         if (app.demo) throw SampleOpen()
         if (!SyncState.lock.tryLock()) throw Busy()
@@ -178,14 +250,9 @@ object BackupRunner {
             val m = unlocked(app, uri, password) { BackupFormat.extract(it, work) }
             BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)?.let { throw BackupFormat.BadBackup(it) }
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
-            // The files must be what the description says they are: real databases, at the versions it names.
-            if (DbFiles.userVersion(ledger) != m.ledgerVersion || DbFiles.userVersion(statements) != m.statementsVersion) throw BackupFormat.BadBackup("The backup's data files are damaged.")
-            // And of the shape those versions have: a file Room refuses to open would stop the app opening at all, after the swap.
-            if (!DbFiles.shapeMatches(ledger, m.ledgerVersion, DbFiles.LEDGER_SCHEMAS) || !DbFiles.shapeMatches(statements, m.statementsVersion, DbFiles.STATEMENT_SCHEMAS))
-                throw BackupFormat.BadBackup("The backup's data files are damaged or were changed.")
-            // Room's hash says nothing of triggers and views, and Passbook makes neither: any in the file would run its SQL here.
-            if (DbFiles.extras(ledger).isNotEmpty() || DbFiles.extras(statements).isNotEmpty())
-                throw BackupFormat.BadBackup("The backup's data files were changed: they hold triggers or views that Passbook never makes.")
+            // The databases must be ones the app can open and that hold nothing its own do not: a file Room refuses would stop the
+            // app opening at all after the swap, and one with something added could change what the app's own writes do.
+            unfit(app, m, ledger, statements, work)?.let { throw BackupFormat.BadBackup(it) }
             forgetOddDocumentNames(ledger)
 
             val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)
@@ -241,7 +308,7 @@ object BackupRunner {
             m
         } finally {
             work.deleteRecursively()
-            DriveBackup.discardDownload(app, uri)   // a backup brought down from Drive is not kept once it has been used
+            DriveBackup.discardDownload(app, uri)   // a backup brought down from Drive, or copied in from a picked file, is not kept once it has been used
             if (!swapped) SyncState.lock.unlock()
         }
     }

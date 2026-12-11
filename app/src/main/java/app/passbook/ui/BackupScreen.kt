@@ -86,7 +86,8 @@ fun BackupScreen(onBack: () -> Unit) {
     suspend fun look(uri: Uri, password: String? = null) {
         try {
             val (m, refusal) = BackupRunner.inspect(app, uri, password)
-            unlockedNote = BackupFormat.unlockedWarning(BackupRunner.isLocked(app, uri), passwordSet = secrets.backupPassword != null)
+            val own = secrets.backupPassword
+            unlockedNote = BackupFormat.restoreWarning(BackupRunner.isLocked(app, uri), ownPassword = password == null || password == own, passwordSet = own != null)
             filePassword = password; locked = null
             if (refusal != null) { restoreError = refusal; DriveBackup.discardDownload(app, uri) } else chosen = uri to m
         } catch (e: BackupCrypto.NeedsPassword) { locked = uri }
@@ -108,7 +109,8 @@ fun BackupScreen(onBack: () -> Unit) {
         reading = true; chosen = null; restoreError = null
         scope.launch {
             try {
-                look(uri)
+                // One copy, in the app's own storage, is what is described, warned about and restored.
+                look(BackupRunner.take(app, uri))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { restoreError = reason(e) }
             finally { reading = false }
@@ -226,13 +228,14 @@ fun BackupScreen(onBack: () -> Unit) {
             containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
             title = { androidx.compose.material3.Text("Replace what is on this phone?", style = PbType.heading) },
             text = {
-                Column {
+                // The warning leads and the text scrolls, so on a small screen with large text it is never the part cut off.
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                unlockedNote?.let { Banner(if (it.startsWith("This file is not locked")) "Not locked." else "Another password.", it, PillTone.Stale); Gap(PbSpace.s3) }
                 androidx.compose.material3.Text(
                     "The backup from ${Dates.shortDateTime(m.createdAt)} holds ${backupContents(m)}." +
                         (if (m.demo != app.demo) (if (m.demo) " It was made from demo data." else " It was made from your real data, and this is the demo copy.") else "") +
                         "\n\nEverything now in the app is replaced by it. A copy of the current data is kept on the phone first. Passbook then restarts.",
                     style = PbType.body)
-                unlockedNote?.let { Gap(PbSpace.s3); Banner("Not locked.", it, PillTone.Stale) }
                 // Restoring replaces the databases and restarts the app; while it runs, the dialog shows that work is going on and cannot be dismissed.
                 if (restoring) {
                     Gap(PbSpace.s4)
