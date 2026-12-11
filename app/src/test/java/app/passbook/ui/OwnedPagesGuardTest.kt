@@ -40,6 +40,13 @@ class OwnedPagesGuardTest {
         assertFalse(ask.contains("substringBefore(\" \u2014\")")); assertTrue(ask.contains("T(it.short,"))
     }
 
+    /** A day's net on the Transactions list leaves out the accounts the owner left out of spending, as every other net does. */
+    @Test fun theTransactionsDayHeaderLeavesOutAccountsLeftOutOfSpending() {
+        val ledger = src("ui/LedgerScreen.kt")
+        assertTrue(ledger.contains("Tags.outOfSpend(accounts)")); assertTrue(ledger.contains("DayHeader.net(rows, outOfSpend)"))
+        assertFalse(ledger.contains("DayHeader.net(rows)"))
+    }
+
     /** Half open, the report's Share button and its last lines sat below the edge of the screen. */
     @Test fun theSettingsSheetOpensAtItsFullHeight() {
         assertTrue(src("ui/SettingsScreen.kt").contains("rememberModalBottomSheetState(skipPartiallyExpanded = true)"))

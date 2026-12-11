@@ -83,6 +83,9 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     val loaded by flow.collectAsStateWithLifecycle(lastRows)
     val rows = loaded
     if (rows != null) lastRows = rows
+    // The accounts the owner keeps out of spending: a day's net leaves their rows out, as cash flow, Home and Ask do.
+    val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
+    val outOfSpend = remember(accounts) { Tags.outOfSpend(accounts) }
     // What the list is narrowed by. Kept across leaving and returning, and across rotation.
     var text by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(LedgerFilter.All) }
@@ -197,8 +200,9 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                 // months, so the key carries both. Without the month, two items shared a key and the list crashed.
                 days.forEach { (day, rows) ->
                     item(key = "d-$month-$day") {
-                        // The day's name and what it came to, as cash flow counts it: counted rows, no transfers between your own accounts.
-                        val net = remember(rows) { DayHeader.net(rows) }
+                        // The day's name and what it came to, as cash flow counts it: counted rows on accounts that count towards spending,
+                        // no transfers between your own accounts.
+                        val net = remember(rows, outOfSpend) { DayHeader.net(rows, outOfSpend) }
                         Row(Modifier.fillMaxWidth().readAsOne().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
                             T(DayHeader.label(day, java.time.LocalDate.now(zone)), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                             if (rows.any { !it.excluded }) Amount(net, PbType.caption.copy(fontFeatureSettings = "tnum"), showSign = true, showPaise = false, tint = c.inkMuted)
