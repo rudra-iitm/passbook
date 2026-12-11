@@ -95,10 +95,13 @@ object DayHeader {
     }
 
     /**
-     * Money in less money out for the day, as cash flow counts it: only rows the ledger counts, and never money moved between the owner's
-     * own accounts, card bills or investments (a transfer kind), which would add nothing but noise.
+     * Money in less money out for the day, as cash flow counts it: only rows the ledger counts, on accounts that count towards
+     * spending, and never money moved between the owner's own accounts, card bills or investments (a transfer kind), which would add
+     * nothing but noise. [outOfSpend] names the accounts ("name" to "masked") the owner keeps out of spending ([Tags.outOfSpend]):
+     * cash flow leaves their rows out either way, so the header does too, or the day would not come to what Home and Ask say.
      */
-    fun net(rows: List<TxnRow>): Long = rows.filter { !it.excluded && it.categoryKind != "transfer" && it.categorySource != "transfer" && it.categoryName != "Own transfer" }.sumOf { it.amountMinor }
+    fun net(rows: List<TxnRow>, outOfSpend: Set<Pair<String, String>> = emptySet()): Long =
+        rows.filter { !it.excluded && (it.accountName to it.masked) !in outOfSpend && it.categoryKind != "transfer" && it.categorySource != "transfer" && it.categoryName != "Own transfer" }.sumOf { it.amountMinor }
 }
 
 /** The mark a category gets when a row is shown by purpose: a glyph from the app's own set. Its colour is its name's hue, as everywhere. */

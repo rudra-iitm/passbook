@@ -23,8 +23,9 @@ import java.time.YearMonth
  * Spending under one of the owner's tags is the figure the tag's own page shows, for each period that page offers, and the figure
  * beside it on the list of tags and on Home's pinned tag. The ledger is a small one written by hand: a trip tagged over three months
  * (once in another spelling), a second tag sharing one payment with it, a refund that carries the tag and one that does not, a
- * friend's share coming in, and tagged rows that must stay out: one on an account left out of spending, one not counted, one that
- * only moves money between the owner's accounts. Invented names and amounts; today is 15 December 2026.
+ * friend's share coming in, money back from a shop that no payment was matched to (not received: cash flow keeps it apart from money
+ * in), and tagged rows that must stay out: one on an account left out of spending, one not counted, one that only moves money between
+ * the owner's accounts. Invented names and amounts; today is 15 December 2026.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -32,6 +33,7 @@ class TagScreenEqualityTest {
     private lateinit var b: ScreenBook
     private val today = LocalDate.of(2026, 12, 15)
     private val eating = 3L; private val transport = 4L; private val shopping = 5L; private val health = 6L; private val ownTransfer = 9L; private val travel = 13L; private val otherIncome = 17L
+    private val refundCategory = 11L
     /** The owner's tags as the phone keeps them, by transaction: what the Tags pages and the Ask screen are both handed. */
     private val extras = LinkedHashMap<Long, TxnExtras.Extra>()
 
@@ -56,6 +58,7 @@ class TagScreenEqualityTest {
         tag(b.add(1, day(12, 1), -900_00, "Palm Scooters", transport), "goa trip")
         tag(b.add(2, day(12, 2), -1_275_75, "Driftwood Crafts", shopping), "Goa trip")
         tag(b.add(1, day(12, 3), 5_000_00, "Kabir N", otherIncome), "Goa trip")
+        tag(b.add(2, day(12, 9), 350_00, "Driftwood Crafts", refundCategory), "Goa trip")        // money back, no payment matched to it
         // Tagged, and out of every figure: on the wallet, not counted, and a move between the owner's own accounts.
         tag(b.add(3, day(11, 15), -300_00, "Shack 21", eating), "Goa trip")
         tag(b.add(2, day(11, 21), -4_000_00, "Sandbar Stays", travel), "Goa trip").also { b.notCounted(it) }
@@ -117,6 +120,11 @@ class TagScreenEqualityTest {
         // The trip was spent on, came back in part, and was shared: the figures above were not all nothing.
         val trip = TagAnalysis.figures(page("Goa trip").rows, TagAnalysis.range(TagAnalysis.Period.All, today))
         assertTrue(trip.spentMinor > 0 && trip.receivedMinor > 0 && trip.refundsMinor > 0)
+        // Received is the friend's ₹5,000 alone, as Ask's money in and the cash-flow page have it; the ₹350 back is its own figure.
+        assertEquals(5_000_00L, trip.receivedMinor)
+        assertEquals(350_00L, trip.backMinor)
+        assertEquals(5_000_00L, ask(l, "Goa trip", Measure.Income, Period.Named(NamedPeriod.All)).paise)
+        assertEquals(350_00L, ask(l, "Goa trip", Measure.Refunds, Period.Named(NamedPeriod.ThisMonth)).answered.rows.filter { app.passbook.data.Spending.isUnmatchedRefund(it) }.sumOf { it.amountMinor })
         assertEquals("the wallet's row and the one not counted are left out", 2, page("Goa trip").leftOut)
     }
 

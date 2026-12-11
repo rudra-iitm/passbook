@@ -12,8 +12,12 @@ import app.passbook.ui.NetWorth
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** One holding as the Investments page values it: a statement line at its live or entered price, or a fund bought by email. */
-data class HoldingLine(val name: String, val valueMinor: Long?, val investedMinor: Long?)
+/**
+ * One holding as the Investments page values it: a statement line at its live or entered price, or a fund bought by email.
+ * [olderPriceAsOf]: the day of the price it is valued at, when that price is older than today's (the page says "at its price as of
+ * 1 Oct"); null for a holding at today's price, one not valued, or one whose price has no day.
+ */
+data class HoldingLine(val name: String, val valueMinor: Long?, val investedMinor: Long?, val olderPriceAsOf: LocalDate? = null)
 
 /** One read statement of the account [accountId]: the days it covers, both included. */
 data class StatementSpan(val accountId: Long, val from: LocalDate, val to: LocalDate)
@@ -54,7 +58,21 @@ class Ledger(
      * too, and "by category" lists top-level categories. Their names are matched here, on the phone, and never sent anywhere.
      */
     val categories: app.passbook.data.CategoryBook = app.passbook.data.Categories.current,
+    /**
+     * Card bills paid from a bank account, each with the card the ledger gave it ([app.passbook.data.PassbookDao.paidInto]). A card's
+     * balance has taken them off, so they are part of when that balance is true ([countedOn]).
+     */
+    val paidInto: List<app.passbook.data.PaidInto> = emptyList(),
 ) {
+    /**
+     * When each thing the balance of the card [a] counts was posted: the card's own rows, and the bills paid into it from a bank
+     * account. The Cards page dates a card's figure by the same list ([app.passbook.ui.CardAsOf]).
+     */
+    fun countedOn(a: Account): List<Long> {
+        val paid = paidInto.filter { it.card == "${a.name}|${a.masked}" }.map { it.txnId }.toSet()
+        return rows.filter { it.accountName == a.name && it.masked == a.masked || it.id in paid && it.amountMinor < 0 }.map { it.postedAt }
+    }
+
     /**
      * Whether [r] is in the category called [name]: filed under it, or under one of its subcategories. A subcategory's name matches only
      * its own rows. "Uncategorised" matches rows with none.

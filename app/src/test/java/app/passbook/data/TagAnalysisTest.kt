@@ -66,6 +66,28 @@ class TagAnalysisTest {
         assertEquals(24_000L, f.spentMinor); assertEquals(150_000L, f.receivedMinor); assertEquals(-126_000L, f.netMinor); assertEquals(2, f.payments)
     }
 
+    @Test fun moneyBackWithNoPaymentMatchedIsNotReceivedAsCashFlowHasIt() {
+        // ₹2,000 spent, ₹5,000 of it paid back by a friend, and ₹350 back from a shop that no payment was matched to (filed under Refund).
+        val spent = row("2026-11-10", "09:00", -2_000, payee = "Lantern Cabs", cat = "Transport")
+        val share = row("2026-11-20", "10:00", 5_000, payee = "Kabir N", cat = "Other income", kind = "income")
+        val back = row("2026-11-22", "10:00", 350, payee = "Greenleaf Mart", cat = "Refund", kind = "income").copy(categoryId = Seed.REFUND)
+        val rows = listOf(spent, share, back)
+        val f = TagAnalysis.figures(rows, TagAnalysis.range(Period.LastMonth, today))
+        // The cash-flow page's own sums of the same rows: money in leaves the refund out and counts it on a line of its own.
+        val flow = CashFlow.of(rows.map { FlowRow(it.postedAt, it.amountMinor, Spending.nets(it), it.cashflowMonth, Spending.isUnmatchedRefund(it)) }, zone)
+        assertEquals(500_000L, flow.inMinor); assertEquals(35_000L, flow.refundsMinor)
+        assertEquals("received is cash flow's money in", flow.inMinor, f.receivedMinor)
+        assertEquals("money back is its own figure", flow.refundsMinor, f.backMinor)
+        assertEquals(200_000L, f.spentMinor)
+        // It did arrive, so it is in the net: 2,000 spent, less 5,000 received and 350 back. The same sum as cash flow's net, the other way up.
+        assertEquals(-335_000L, f.netMinor)
+        assertEquals(-flow.netMinor, f.netMinor)
+        // Month by month and in the list's month groups, received is the same figure.
+        assertEquals(500_000L, TagAnalysis.months(rows, today).single { it.month == YearMonth.of(2026, 11) }.receivedMinor)
+        assertEquals(500_000L, TagAnalysis.groups(rows, TagAnalysis.range(Period.LastMonth, today)).single().receivedMinor)
+        assertFalse(TagAnalysis.isReceived(back)); assertTrue(TagAnalysis.isReceived(share))
+    }
+
     @Test fun thisMonthIsComparedWithLastMonthByTheSameDay() {
         val rows = listOf(ride("2026-12-01", "09:00", 100), ride("2026-11-01", "09:00", 80), ride("2026-11-02", "19:00", 90), ride("2026-11-03", "09:00", 500))
         val c = TagAnalysis.comparison(rows, Period.ThisMonth, today, zone = zone)!!

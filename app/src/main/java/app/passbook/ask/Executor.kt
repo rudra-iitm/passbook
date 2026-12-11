@@ -10,6 +10,7 @@ import app.passbook.ui.Dates
 import app.passbook.ui.LedgerQuery
 import app.passbook.ui.Money
 import app.passbook.ui.NetWorth
+import app.passbook.ui.NetWorthShown
 import app.passbook.ui.needsAttention
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -21,13 +22,16 @@ import java.time.temporal.ChronoUnit
 /**
  * What each measure counts, defined once and the same as the screens: spending as Home, the breakdown and the budget sum it
  * ([Spending.ofRows]: matched refunds netted per category and cash-flow month, never below nothing); money in and net cash flow as
- * the cash-flow page does ([CashFlow]); invested as Home's "Invested this month" does; refunds as [Spending.isRefund].
+ * the cash-flow page does ([CashFlow]); money out as that page and Home's "Money out" do ([CashFlow.outMinor]), which is not
+ * always what was spent; invested as Home's "Invested this month" does; refunds as [Spending.isRefund].
  * Only counted rows on counted accounts are ever passed in.
  */
 object Measures {
     fun rows(m: Measure?, rows: List<TxnRow>, ledger: Ledger): List<TxnRow> = when (m) {
         null -> rows
         Measure.Spending -> rows.filter { ledger.counts(it) && (Spending.isSpend(it) || Spending.nets(it)) }
+        // Every payment that counts towards cash flow, whatever it is filed under, and the matched refunds that lower what went out.
+        Measure.MoneyOut -> rows.filter { flows(it, ledger) && (it.amountMinor < 0 || Spending.nets(it)) }
         Measure.Income -> rows.filter { flows(it, ledger) && it.amountMinor > 0 && !Spending.nets(it) && !Spending.isUnmatchedRefund(it) }
         Measure.Invested -> rows.filter { it.amountMinor < 0 && it.categoryName == "Investment" }
         Measure.Refunds -> rows.filter { ledger.counts(it) && Spending.isRefund(it) }
@@ -44,6 +48,7 @@ object Measures {
     /** The figure of [rows] already chosen by [rows]. Spending and money in are positive. */
     fun total(m: Measure?, chosen: List<TxnRow>): Long = when (m) {
         Measure.Spending -> Spending.ofRows(chosen)
+        Measure.MoneyOut -> CashFlow.of(chosen.map(::flowRow)).outMinor
         Measure.Income -> CashFlow.of(chosen.map(::flowRow)).inMinor
         Measure.Invested -> chosen.sumOf { -it.amountMinor }
         Measure.Refunds -> chosen.sumOf { it.amountMinor }
@@ -53,7 +58,7 @@ object Measures {
 
     /** The rows counted one by one: payments, not the refunds netted off them. */
     fun counted(m: Measure?, chosen: List<TxnRow>): List<TxnRow> = when (m) {
-        Measure.Spending -> chosen.filter { it.amountMinor < 0 }
+        Measure.Spending, Measure.MoneyOut -> chosen.filter { it.amountMinor < 0 }
         else -> chosen
     }
 
@@ -61,6 +66,7 @@ object Measures {
         val (one, many) = when (m) {
             Measure.Spending -> "payment" to "payments"
             Measure.Income -> "payment in" to "payments in"
+            Measure.MoneyOut -> "payment out" to "payments out"
             Measure.Invested -> "investment" to "investments"
             Measure.Refunds -> "refund" to "refunds"
             Measure.Net, Measure.Exchange, null -> "transaction" to "transactions"
@@ -69,7 +75,7 @@ object Measures {
     }
 
     fun title(m: Measure?): String = when (m) {
-        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; Measure.Exchange -> "Money both ways"; null -> "Transactions"
+        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.MoneyOut -> "Money out"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; Measure.Exchange -> "Money both ways"; null -> "Transactions"
     }
 }
 
@@ -325,6 +331,7 @@ object Executor {
         val period = ctx.span?.label ?: "all time"
         val sentence = when (m) {
             Measure.Spending -> if (total == 0L) "You spent nothing$where, $period." else "You spent ${rs(total)}$where, $period."
+            Measure.MoneyOut -> if (total == 0L) "Nothing went out$where, $period." else "${rs(total)} went out$where, $period."
             Measure.Income -> "${rs(total)} came in$where, $period."
             Measure.Invested -> "You invested ${rs(total)}$where, $period."
             Measure.Refunds -> "${rs(total)} came back as refunds$where, $period."
@@ -464,7 +471,7 @@ object Executor {
     private fun extreme(c: Ctx): Outcome {
         val biggest = c.q.intent == Intent.Largest
         // Payments only: a refund netted off spending is not itself a payment.
-        val pool = when (c.q.measure) { Measure.Spending -> c.chosen.filter { it.amountMinor < 0 }; Measure.Income -> c.chosen.filter { it.amountMinor > 0 }; else -> c.chosen }
+        val pool = when (c.q.measure) { Measure.Spending, Measure.MoneyOut -> c.chosen.filter { it.amountMinor < 0 }; Measure.Income -> c.chosen.filter { it.amountMinor > 0 }; else -> c.chosen }
         val sorted = if (biggest) pool.sortedByDescending { kotlin.math.abs(it.amountMinor) } else pool.sortedBy { kotlin.math.abs(it.amountMinor) }
         val n = c.q.n ?: 1
         val rows = sorted.take(n)
@@ -503,7 +510,9 @@ object Executor {
         val accounts = c.ledger.accounts
         fun has(a: app.passbook.data.Account) = a.balanceMinor?.let { rs(it) } ?: "not known"
         fun accountItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor, if (a.balanceMinor == null) "Balance not known yet" else a.balanceAsOf?.let { "as of " + Dates.shortDateTime(it) })
-        fun asOf(a: app.passbook.data.Account) = a.balanceAsOf?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
+        // A card's figure is dated as its own page dates it ([app.passbook.ui.CardAsOf]): to the newest payment the balance counts,
+        // never to an earlier day on which the figure was a different one.
+        fun asOf(a: app.passbook.data.Account) = app.passbook.ui.CardAsOf.of(a.balanceAsOf, c.ledger.countedOn(a))?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
         /** A card as its row on the Cards page has it ([CardBalance]): what it owes, what it holds for the owner when it is in credit, or that no balance is known. */
         fun cardItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor?.let(CardBalance::owedMinor),
             if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(CardBalance.heldMinor(a.balanceMinor))} held for you" else "owed")
@@ -554,11 +563,26 @@ object Executor {
             }
             BalanceOf.NetWorth -> {
                 val n = c.ledger.netWorth ?: return Outcome.CantAnswer("Net worth is still being worked out. Ask again in a moment.", emptyList())
-                val items = listOfNotNull(Item("In bank", n.bankMinor), Item("Invested", n.investedMinor, "From the ${n.investedFrom}" + n.priceNote()),
-                    if (n.cardCreditMinor > 0) Item("Held for you on cards", n.cardCreditMinor) else null, Item("On cards", -n.owedMinor))
-                Outcome.Answered(Answer(c.q, Figure.Money(n.totalMinor, signed = n.totalMinor < 0), "Your net worth is ${if (n.totalMinor < 0) "−" else ""}${rs(kotlin.math.abs(n.totalMinor))}: ${rs(n.bankMinor)} in bank, plus ${rs(n.investedMinor)} invested, less ${rs(n.owedMinor)} on cards.",
-                    "Net worth: bank balances known, plus investments, less what cards say is owed", items = items,
-                    note = if (n.unknown > 0) "${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else null))
+                val counted = "Net worth: bank balances known, plus investments, less what cards say is owed"
+                val leftOut = if (n.unknown > 0) "${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else null
+                // No account has a known balance: Home gives no figure, since ₹0 would be read as having nothing. Neither does this.
+                if (n.balanceUnknown) return Outcome.Answered(Answer(c.q, Figure.Words(NetWorth.UNKNOWN_TITLE), "Your net worth is not known yet: no account has a known balance.", counted, note = leftOut))
+                // Every figure here is the one Home and the net worth page draw ([NetWorthShown]): each part is its rows as they read,
+                // and the headline is the parts added up. The exact paise are on no screen, and read as a whole figure they can come
+                // to a rupee more or less than the screen this answer is set beside. A part the screens give no figure for (funds
+                // held and none valued, no bank balance known) has none here either, and is never said as ₹0.
+                val shown = n.shown; val tiles = n.tiles().toMap()
+                val bank = tiles[NetWorthShown.IN_BANK]; val invested = n.investedFigureMinor; val cards = tiles[NetWorthShown.ON_CARDS]
+                val held = shown.heldOnCardsMinor.takeIf { it != 0L }
+                val items = listOfNotNull(Item(NetWorthShown.IN_BANK, bank, if (bank == null) "Not known yet" else null),
+                    Item(NetWorthShown.INVESTED, invested, if (invested == null) "Not valued yet, so not counted" else "From the ${n.investedFrom}" + n.priceNote()),
+                    held?.let { Item(NetWorthShown.HELD_ON_CARDS, it) }, Item(NetWorthShown.ON_CARDS, cards?.let { -it }, if (cards == null) "Not known yet" else null))
+                // What a card holds for the owner is in the headline, so it is said, as the net worth page lists it: the parts add up.
+                val have = listOfNotNull(bank?.let { "${rs(it)} in bank" }, invested?.let { "${rs(it)} invested" }, held?.let { "${rs(it)} held for you on cards" })
+                val made = if (have.isEmpty()) cards?.let { "${rs(it)} owed on cards" } else have.joinToString(", plus ") + (cards?.let { ", less ${rs(it)} on cards" } ?: "")
+                val total = shown.totalMinor
+                Outcome.Answered(Answer(c.q, Figure.Money(total, signed = total < 0), "Your net worth is ${if (total < 0) "−" else ""}${rs(kotlin.math.abs(total))}" + (made?.let { ": $it." } ?: ".") +
+                    (if (invested == null) " Your investments are not valued yet, so they are not in it." else ""), counted, items = items, note = leftOut))
             }
             BalanceOf.CardOwed -> owedOn(accounts.filter { it.kind == "card" })
             BalanceOf.Account -> {
@@ -587,7 +611,13 @@ object Executor {
             val s = found.first()
             val sentence = when (s.status) {
                 app.passbook.bills.BillStatus.Paid -> "${s.bill.name} was paid, ${rs(s.paid!!.paidMinor)} on ${Periods.range(s.paidOn!!, s.paidOn)}; the next is due ${Periods.range(s.nextDue, s.nextDue)}."
-                else -> "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, is ${app.passbook.bills.BillStates.dueWords(s.daysUntilDue).replace("was due", "overdue since").let { if (s.status == app.passbook.bills.BillStatus.Overdue) it else it }} (${Periods.range(s.dueDate, s.dueDate)})."
+                // When it is or was due, in the Bills page's own words ([app.passbook.bills.BillStates.dueWords]): "was due 5 days ago",
+                // never "is overdue since 5 days ago". Overdue is said only of a bill the Bills page lists as overdue, which is the
+                // state [app.passbook.bills.BillStates.compute] gave it: a bill a few days late, still within its grace, is not.
+                else -> app.passbook.bills.BillStates.dueWords(s.daysUntilDue).let { due ->
+                    "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, ${if (due.startsWith("was ")) due else "is $due"} (${Periods.range(s.dueDate, s.dueDate)})" +
+                        (if (s.status == app.passbook.bills.BillStatus.Overdue) " and is overdue." else ".")
+                }
             }
             return Outcome.Answered(Answer(c.q, Figure.Money(item(s).minor ?: 0), sentence, "Bill: ${s.bill.name}, ${s.cadence.name.lowercase()}", heroLabel = s.bill.name, items = found.map(::item), rows = rowsOf(found)))
         }
@@ -615,12 +645,22 @@ object Executor {
         val lines = c.ledger.holdings ?: return Outcome.CantAnswer("Investments are still loading. Ask again in a moment.", emptyList())
         val n = c.ledger.netWorth
         val value = n?.investedMinor ?: lines.sumOf { it.valueMinor ?: 0L }
-        val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else it.investedMinor?.let { p -> "${rs(p)} paid" }) }
+        fun day(d: java.time.LocalDate) = app.passbook.ui.day(d, c.ledger.today)
+        val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else
+            listOfNotNull(it.investedMinor?.let { p -> "${rs(p)} paid" }, it.olderPriceAsOf?.let { d -> "at its price as of ${day(d)}" }).joinToString(" · ").takeIf { s -> s.isNotEmpty() }) }
+        // Said with the figure whenever part of it is at an older price, with that price's day, as the Investments page says it
+        // ([app.passbook.ui.PortfolioFigures.olderNote]). The days come with the holdings; when none was handed over, the note is
+        // the one net worth gives, which can say how many are at an older price and not of which day.
+        val older = lines.filter { it.valueMinor != null && it.olderPriceAsOf != null }
+        val notValued = lines.count { it.valueMinor == null }
+        val dated = if (older.isEmpty()) null else listOfNotNull(
+            older.minOf { it.olderPriceAsOf!! }.let { d -> if (older.size == 1) "includes 1 holding at its price as of ${day(d)}" else "includes ${older.size} holdings at older prices, the oldest as of ${day(d)}" },
+            if (notValued > 0) "$notValued holding${if (notValued == 1) "" else "s"} not valued" else null).joinToString("; ")
         if (lines.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("No holdings"), "No investments are recorded yet.", "Investments"))
         return when (c.q.holdings ?: HoldingsShow.Value) {
             HoldingsShow.Value, HoldingsShow.ByFund -> Outcome.Answered(Answer(c.q, Figure.Money(value), "Your investments are worth ${rs(value)} across ${lines.size} holding${if (lines.size == 1) "" else "s"}" +
                 (items.firstOrNull()?.let { ", the largest ${it.label} at ${it.minor?.let(::rs) ?: "not valued"}." } ?: "."),
-                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = n?.priceNote()?.removePrefix(" · ")?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() },
+                "Investments, valued as the Investments page values them" + (n?.let { " (from the ${it.investedFrom})" } ?: ""), items = items, note = (dated ?: n?.priceNote()?.removePrefix(" · "))?.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() },
                 stated = listOf(Stated(value, lines.size)) + lines.mapNotNull { it.investedMinor?.let { p -> Stated(p) } }))
             HoldingsShow.Gain -> {
                 val both = lines.filter { it.valueMinor != null && it.investedMinor != null }
@@ -653,7 +693,7 @@ object Executor {
 
     private fun whenPaid(c: Ctx): Outcome {
         val which = c.q.which ?: Which.Last
-        val pool = when (c.q.measure) { Measure.Spending -> c.chosen.filter { it.amountMinor < 0 }; else -> c.chosen }
+        val pool = when (c.q.measure) { Measure.Spending, Measure.MoneyOut -> c.chosen.filter { it.amountMinor < 0 }; else -> c.chosen }
         val t = (if (which == Which.Last) pool.maxByOrNull { it.postedAt } else pool.minByOrNull { it.postedAt })
             ?: return Outcome.Answered(Answer(c.q, Figure.Words("Never"), "No payment${Restate.subject(c.q, c.r)} in your records.", c.restate("${which.key.replaceFirstChar { it.uppercase() }} payment")))
         val who = t.payee ?: c.r.payeeNames.firstOrNull() ?: "them"

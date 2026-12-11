@@ -23,6 +23,12 @@ enum class Intent(val key: String) {
 /** What is added up. Each has exactly one definition, shared with the screens ([Measures]). */
 enum class Measure(val key: String) {
     Spending("spending"), Income("income"), Invested("invested"), Refunds("refunds"), Net("net"),
+    /**
+     * Money out as Home and the cash-flow page have it ([app.passbook.data.CashFlow.outMinor]): every payment that counts towards
+     * cash flow, less the refunds matched to them, never below nothing. Usually the same figure as [Spending], but not the same
+     * rule: spending is netted category by category and leaves out a payment filed under an income category; money out does neither.
+     */
+    MoneyOut("money_out"),
     /** Money both ways with one payee: what went to them and what came from them, and the difference. Needs a payee. */
     Exchange("exchange");
     companion object { fun of(key: String): Measure? = entries.firstOrNull { it.key == key } }

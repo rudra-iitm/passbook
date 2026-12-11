@@ -19,8 +19,10 @@ import kotlin.math.abs
  *  - Spent: payments that are spending ([Spending.isSpend]), less refunds matched to them, netted per category and cash-flow month and
  *    never below nothing ([Spending.ofRows]). A month is the ledger's cash-flow month, which is the Indian calendar month the payment was
  *    made in ([MoneyTime]); a matched refund is filed in its payment's month.
- *  - Received: money in carrying the tag that is not a matched refund and not money moved between the owner's own accounts. It is shown
- *    on its own line and in a net; it is never taken off what was spent.
+ *  - Received: money in carrying the tag, as the cash-flow page counts money in: not a refund, matched to a payment or not, and not
+ *    money moved between the owner's own accounts. It is shown on its own line and in a net; it is never taken off what was spent.
+ *  - Money back with no payment matched to it ([Spending.isUnmatchedRefund]) is neither: nothing was earned and no payment is lowered.
+ *    It is a figure of its own ([Figures.backMinor]) and is in the net, since it did arrive, as cash flow has it.
  *  - A payment: one spending row, money out. Refunds are not payments.
  * Only rows the ledger counts, on accounts that count towards spending, are passed in ([input]); the rest are counted in [Input.leftOut]
  * so the page can say so.
@@ -46,7 +48,9 @@ object TagAnalysis {
     fun isPayment(r: TxnRow): Boolean = Spending.isSpend(r)
     /** A row that counts in Spent: a payment, or a refund matched to one. */
     fun isSpent(r: TxnRow): Boolean = Spending.isSpend(r) || Spending.nets(r)
-    fun isReceived(r: TxnRow): Boolean = r.amountMinor > 0 && !Spending.nets(r) && r.categoryKind != "transfer" && r.categorySource != "transfer" && r.categoryName != "Own transfer"
+    /** Money in, as cash flow counts it ([CashFlow.inMinor]): never a refund, whether or not a payment was matched to it, and never a transfer. */
+    fun isReceived(r: TxnRow): Boolean = r.amountMinor > 0 && !Spending.nets(r) && !Spending.isUnmatchedRefund(r) &&
+        r.categoryKind != "transfer" && r.categorySource != "transfer" && r.categoryName != "Own transfer"
 
     // ---- periods ----
 
@@ -77,15 +81,20 @@ object TagAnalysis {
 
     // ---- the hero ----
 
-    /** [netMinor] is spent less received, and may be below nothing. [payments] counts payments, not refunds. */
-    data class Figures(val spentMinor: Long, val receivedMinor: Long, val payments: Int, val refundsMinor: Long) {
-        val netMinor: Long get() = spentMinor - receivedMinor
+    /**
+     * [refundsMinor]: refunds matched to payments, already taken off [spentMinor]. [backMinor]: money back with no payment matched to
+     * it, which is not in [receivedMinor] (cash flow keeps it out of money in) and not taken off what was spent. [netMinor] is spent
+     * less received and less that money back, and may be below nothing: the cash-flow page's net of the same rows, the other way up.
+     * [payments] counts payments, not refunds.
+     */
+    data class Figures(val spentMinor: Long, val receivedMinor: Long, val payments: Int, val refundsMinor: Long, val backMinor: Long = 0) {
+        val netMinor: Long get() = spentMinor - receivedMinor - backMinor
     }
 
     fun figures(rows: List<TxnRow>, range: Range): Figures {
         val mine = rows.filter(range::holds)
         return Figures(Spending.ofRows(mine.filter(::isSpent)), mine.filter(::isReceived).sumOf { it.amountMinor }, mine.count(::isPayment),
-            mine.filter { Spending.nets(it) }.sumOf { it.amountMinor })
+            mine.filter { Spending.nets(it) }.sumOf { it.amountMinor }, mine.filter { Spending.isUnmatchedRefund(it) }.sumOf { it.amountMinor })
     }
 
     /** What the period is set against, and the words for it after "more than" / "less than". */

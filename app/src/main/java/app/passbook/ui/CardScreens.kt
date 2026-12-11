@@ -54,6 +54,19 @@ private val dm = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 enum class CardStanding { NoStatement, NothingDue, Paid, Due, Overdue }
 
 /**
+ * The moment a card's balance is true at. The balance counts every payment on the card and every bill paid into it from a bank
+ * account, so it is as new as the newest of those: never older than something it already counts. An account's own date can be
+ * older (a bill paid from a bank does not move it), and a figure dated before a payment it includes reads as a different figure.
+ */
+internal object CardAsOf {
+    /** [balanceAsOf]: when the account says its balance was worked out. [counted]: when each thing the balance counts was posted. */
+    fun of(balanceAsOf: Long?, counted: Iterable<Long>): Long? = balanceAsOf?.let { at -> maxOf(at, counted.maxOrNull() ?: at) }
+}
+
+/** A share as a whole percent, half up: 15.76 percent is 16, never cut down to 15. Nothing of nothing is 0. */
+internal fun percentHalfUp(part: Long, whole: Long): Int = if (whole <= 0L) 0 else Math.round(part * 100.0 / whole).toInt()
+
+/**
  * One credit card with everything known about it: the account, its transactions, and what its statements say.
  * All figures come from statements and transactions that were read; nothing is projected.
  */
@@ -93,6 +106,13 @@ class CardView(
     }
     /** Share of the credit limit in use, 0..1, when the statement prints a limit. */
     val utilisation: Float? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> ((owedMinor ?: 0L).toFloat() / limit).coerceAtLeast(0f) }   // can pass 1: over the limit is said as it is
+    /** The same share as the whole percent the page says, half up ([percentHalfUp]): worked out from the paise, not from the bar's fraction. */
+    val utilisedPercent: Int? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> percentHalfUp((owedMinor ?: 0L).coerceAtLeast(0), limit) }
+    /** When the figure on the card's face is true ([CardAsOf]); null when no balance is known. */
+    val owedAsOf: Long? = CardAsOf.of(account.balanceAsOf.takeIf { account.balanceMinor != null }, rows.map { it.postedAt } + bankPayments.map { it.postedAt })
+    /** The words over the figure on the card's face: what the figure is, and the day it is true on. */
+    val heroLabel: String = (if (heldMinor != null) "Held for you" else "Outstanding") +
+        (owedAsOf?.let { " · as of ${java.time.Instant.ofEpochMilli(it).atZone(zone).format(dm)}" } ?: "")
 
     companion object {
         /**
@@ -100,6 +120,25 @@ class CardView(
          * the figure net worth takes off ([NetWorth.owedShownMinor]) and Home's cards widget shows ([cardsOwedMinor]).
          */
         fun outstandingMinor(cards: List<CardView>): Long = Rounded.total(cards.mapNotNull { it.owedMinor })
+
+        /**
+         * "Total outstanding" as the page draws it: [outstandingMinor], or null when there are cards and not one of them has a known
+         * balance. Nothing known is not nothing owed, and Home's cards widget ([cardsOwedMinor]) and Ask say "not known" for it too.
+         */
+        fun outstandingShownMinor(cards: List<CardView>): Long? = if (cards.isNotEmpty() && cards.all { it.owedMinor == null }) null else outstandingMinor(cards)
+
+        /**
+         * The three figures the Cards page swipes between, each null while it is not known. What is due and what is unbilled are
+         * known only from a statement: until one is read they are unknown, not zero.
+         */
+        fun summary(cards: List<CardView>): List<Pair<String, Long?>> {
+            val read = cards.any { it.latest?.to != null }
+            return listOf(
+                "Total outstanding" to outstandingShownMinor(cards),
+                "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor }.takeIf { read },
+                "Unbilled" to cards.sumOf { it.unbilledMinor }.takeIf { read },
+            )
+        }
     }
 }
 
@@ -141,13 +180,7 @@ internal fun statementBarsSpoken(totals: List<Long>): String = when (totals.size
 @Composable
 private fun CardsSummary(cards: List<CardView>) {
     val c = LocalPb.current
-    // What is due and what is unbilled are known only from a statement: until one is read they are unknown, not zero.
-    val read = cards.any { it.latest?.to != null }
-    val pages = listOf<Pair<String, Long?>>(
-        "Total outstanding" to CardView.outstandingMinor(cards),
-        "Due" to cards.filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }.sumOf { it.remainingDueMinor }.takeIf { read },
-        "Unbilled" to cards.sumOf { it.unbilledMinor }.takeIf { read },
-    )
+    val pages = CardView.summary(cards)
     val state = rememberPagerState { pages.size }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(state, Modifier.fillMaxWidth()) { i ->
@@ -197,18 +230,82 @@ fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) 
 }
 
 /**
- * One bar per statement, oldest first, the newest picked out: how the bill has moved from month to month. Said in one sentence
- * from the same totals ([statementBarsSpoken]), since a drawing says nothing aloud.
+ * One bar per statement, oldest first, the newest picked out: how the bill has moved from month to month. A drawing says nothing
+ * aloud, so whatever holds it says the same totals in one sentence ([statementBarsSpoken]) and names it for the eye ([statementBarsCaption]).
  */
 @Composable
 private fun StatementBars(totals: List<Long>, modifier: Modifier = Modifier) {
     val c = LocalPb.current
-    Canvas(modifier.size(width = (totals.size.coerceAtLeast(1) * 14).dp, height = 36.dp).says(statementBarsSpoken(totals))) {
+    Canvas(modifier.size(width = (totals.size.coerceAtLeast(1) * 14).dp, height = 36.dp)) {
         val peak = totals.maxOrNull()?.coerceAtLeast(1L)?.toFloat() ?: 1f
         val slot = size.width / totals.size.coerceAtLeast(1)
         totals.forEachIndexed { i, v ->
             val h = (v / peak * size.height).coerceAtLeast(4.dp.toPx())
             drawRoundRect(if (i == totals.lastIndex) c.ink else c.borderControl.copy(alpha = 0.7f), Offset(slot * i + slot * 0.2f, size.height - h), Size(slot * 0.6f, h), CornerRadius(slot * 0.2f))
+        }
+    }
+}
+
+/** Over the statement bars, for the eye: what the bars are. A screen reader hears [statementBarsSpoken] in its place. */
+internal fun statementBarsCaption(count: Int): String = "Last $count statements"
+
+/**
+ * A purchase made [today] lands on the statement after the last one, taken as due a month after the last was: the day, and how
+ * far off it is. An estimate, and labelled as one. Null once that day has come.
+ */
+internal fun boughtTodayDue(lastDue: LocalDate, today: LocalDate): Pair<String, String>? {
+    val next = lastDue.plusMonths(1); val days = java.time.temporal.ChronoUnit.DAYS.between(today, next)
+    return if (days > 0) next.format(dm) to (if (days == 1L) "in 1 day" else "in $days days") else null
+}
+
+/**
+ * One fact about the statement: its label, and at the trailing edge its value with, when there is more to say, a second line under
+ * it ("20 Jan" over "in 41 days"). The value keeps to its own width and the label has the rest, on two lines when it must; the row
+ * keeps clear space above and below, so with the phone's text set large a label on two lines never touches the row after it.
+ * Read in one stop: "Bought today, due about, 20 Jan, in 41 days".
+ */
+@Composable
+private fun CardFact(label: String, value: String, more: String? = null) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).readAsOne().padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        T(label, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3), maxLines = 2)
+        Column(horizontalAlignment = Alignment.End) {
+            T(value, PbType.bodyStrong.copy(fontFeatureSettings = "tnum"), c.ink, maxLines = 1)
+            if (more != null) T(more, PbType.caption, c.inkMuted, maxLines = 1)
+        }
+    }
+}
+
+/** Where the latest statement stands, and its figures. Apart from the page, so its layout and what is heard of it are tested. */
+@Composable
+internal fun CardStatement(v: CardView, today: LocalDate) {
+    val c = LocalPb.current
+    val f = v.latest
+    Card {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            val totals = v.statements.take(6).mapNotNull { it.second.totalDueMinor }.asReversed()
+            // One bar compares nothing, and bare bars with no words read as a sign (two of them, as "pause"). So bars are drawn from
+            // two statements up, under words that say what they are; a screen reader hears the totals themselves, once.
+            if (totals.size >= 2) {
+                Column(Modifier.says(statementBarsSpoken(totals)), horizontalAlignment = Alignment.CenterHorizontally) {
+                    T(statementBarsCaption(totals.size), PbType.caption, c.inkMuted, maxLines = 1)
+                    Gap(PbSpace.s2)
+                    StatementBars(totals)
+                }
+                Gap(PbSpace.s2)
+            }
+            T(v.sentence, PbType.bodyStrong, if (v.standing == CardStanding.Overdue) c.stale else c.ink, maxLines = 2)
+        }
+        if (f?.totalDueMinor != null) {
+            Gap(PbSpace.s3); Rule(); Gap(PbSpace.s2)
+            DetailAmount("Total due", f.totalDueMinor)
+            f.minDueMinor?.let { DetailAmount("Minimum due", it) }
+            f.dueDate?.let { CardFact("Due date", it.format(dm)) }
+            // The cycle ahead, taken as one month on from the last: an estimate, and labelled as one.
+            f.to?.let { CardFact("Next statement, about", it.plusMonths(1).format(dm)) }
+            f.dueDate?.let { d -> boughtTodayDue(d, today)?.let { (day, away) -> CardFact("Bought today, due about", day, away) } }
+            if (f.from != null && f.to != null) CardFact("Statement period", "${f.from.format(dm)} – ${f.to.format(dm)}")
+            if (v.paidSinceMinor > 0) DetailAmount("Paid since", v.paidSinceMinor)
         }
     }
 }
@@ -246,7 +343,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                 }
                 T(Masked.digits(v.account.masked), PbType.bodyStrong.copy(letterSpacing = 0.08.em, fontFeatureSettings = "tnum"), c.ink, Modifier.align(Alignment.TopEnd).padding(top = 6.dp))
                 Column(Modifier.align(Alignment.BottomStart)) {
-                    T((if (v.heldMinor != null) "Held for you" else "Outstanding") + (v.account.balanceAsOf?.let { " · as of ${Dates.dayMonth(it)}" } ?: ""), PbType.caption, c.ink.copy(alpha = 0.72f))
+                    T(v.heroLabel, PbType.caption, c.ink.copy(alpha = 0.72f))
                     val shown = v.heldMinor ?: v.owedMinor
                     if (shown != null) Amount(shown, PbType.amountHero, showPaise = false) else T("—", PbType.amountHero, c.inkFaint)
                 }
@@ -256,7 +353,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
         if (used != null && f?.limitMinor != null) item(key = "used") {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    T("${(used * 100).toInt()}% utilised", PbType.bodyStrong, modifier = Modifier.weight(1f))
+                    T("${v.utilisedPercent ?: 0}% utilised", PbType.bodyStrong, modifier = Modifier.weight(1f))
                     InfoButton("Credit limit", listOf(
                         "Credit limit ${Money.plain(f.limitMinor)}" + (f.availableMinor?.let { ", of which ${Money.plain(it)} was available" } ?: "") + ", as printed on the statement of ${f.to?.format(dm) ?: "last month"}.",
                         "Utilised is what is outstanding now as a share of that limit.",
@@ -267,28 +364,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
                 }
             }
         }
-        item(key = "statement") {
-            Card {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    val totals = v.statements.take(6).mapNotNull { it.second.totalDueMinor }.asReversed()
-                    if (totals.isNotEmpty()) { StatementBars(totals); Gap(PbSpace.s2) }
-                    T(v.sentence, PbType.bodyStrong, if (v.standing == CardStanding.Overdue) c.stale else c.ink, maxLines = 2)
-                }
-                if (f?.totalDueMinor != null) {
-                    Gap(PbSpace.s3); Rule(); Gap(PbSpace.s2)
-                    @Composable fun line(label: String, value: String) = DetailLine(label, value)
-                    DetailAmount("Total due", f.totalDueMinor)
-                    f.minDueMinor?.let { DetailAmount("Minimum due", it) }
-                    f.dueDate?.let { line("Due date", it.format(dm)) }
-                    // The cycle ahead, taken as one month on from the last: an estimate, and labelled as one.
-                    f.to?.let { line("Next statement, about", it.plusMonths(1).format(dm)) }
-                    f.dueDate?.let { d -> val next = d.plusMonths(1); val days = java.time.temporal.ChronoUnit.DAYS.between(MoneyTime.today(), next)
-                        if (days > 0) line("Bought today, due about", "${next.format(dm)}, in $days days") }
-                    if (f.from != null && f.to != null) line("Statement period", "${f.from.format(dm)} – ${f.to.format(dm)}")
-                    if (v.paidSinceMinor > 0) DetailAmount("Paid since", v.paidSinceMinor)
-                }
-            }
-        }
+        item(key = "statement") { CardStatement(v, MoneyTime.today()) }
         item(key = "unbilled") {
             Card(padded = false) {
                 ValueRow("Unbilled", f?.to?.let { "Spent since ${it.format(dm)}, not on a statement yet" } ?: "No statement read yet", trailing = {

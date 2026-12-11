@@ -42,7 +42,7 @@ object Grounding {
      * The keys under which the tool results ([AgentTools]) and the context pack ([ContextPack]) put a sum of money, in rupees. A key not
      * here is never read as money: "id", "last4", "when" and every name are not.
      */
-    val MONEY = setOf("rupees", "spent", "balance", "value", "expected", "spending", "money_in", "invested", "total", "now", "before", "change", "bank", "cards_owed")
+    val MONEY = setOf("rupees", "spent", "balance", "value", "expected", "spending", "money_in", "invested", "total", "now", "before", "change", "bank", "cards_owed", "held_on_cards")
     /** Objects whose every value is a sum of money, under a name the owner knows ("spending_by_category": {"Rent": 25000}). */
     val MONEY_BY_NAME = setOf("spending_by_category")
     /** The keys under which they put a count of payments or transactions. */

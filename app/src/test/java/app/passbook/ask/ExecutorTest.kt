@@ -3,8 +3,13 @@ package app.passbook.ask
 import app.passbook.ask.AskFixture.answer
 import app.passbook.ask.AskFixture.ledger
 import app.passbook.bills.Bill
+import app.passbook.bills.BillStates
+import app.passbook.bills.BillStatus
 import app.passbook.bills.BillTxn
 import app.passbook.bills.BillsUi
+import app.passbook.data.CashFlow
+import app.passbook.data.FlowRow
+import app.passbook.data.TxnRow
 import app.passbook.data.Spending
 import app.passbook.ui.Coverage
 import app.passbook.ui.InvestedValue
@@ -154,6 +159,29 @@ class ExecutorTest {
         assertEquals(f.novSalary, anyBig.rows.single())
     }
 
+    @Test fun moneyOutIsTheCashFlowPagesFigureWhichIsNotAlwaysSpending() {
+        // ₹1,500 of pay handed back to the employer, filed under Other income: it left the account, so the cash-flow page counts it
+        // as money out; it is not spending, which counts expense categories only.
+        val back = TxnRow(9_101, f.at("2026-11-18", "10:00"), -1_500_00, "Northwind Labs", 17, "Other income", "income", f.teal.name, f.teal.masked, true, "2026-11", "Northwind Labs", "cloud", "NEFT", false)
+        val l = f.ledger(f.rows + back)
+        val nov = Period.Month(YearMonth.of(2026, 11))
+        // The cash-flow page's own sum of November's rows (Home's IS_FLOW: counted, on a counted account, not a transfer).
+        val flow = CashFlow.of(l.rows.filter { it.cashflowMonth == "2026-11" && l.counts(it) && it.categoryKind != "transfer" }
+            .map { FlowRow(it.postedAt, it.amountMinor, Spending.nets(it), it.cashflowMonth, Spending.isUnmatchedRefund(it)) }, f.zone)
+        val out = answer(AskQuery(Intent.Total, Measure.MoneyOut, nov), l)
+        val spent = answer(AskQuery(Intent.Total, Measure.Spending, nov), l)
+        assertEquals("Home's Money out", flow.outMinor, money(out))
+        assertEquals("spending leaves the handed-back pay out", money(spent) + 1_500_00L, money(out))
+        assertTrue(back in out.rows); assertFalse(back in spent.rows)
+        assertEquals("${Executor.rs(flow.outMinor)} went out across all payees, 1–20 Nov 2026.", out.sentence)
+        assertEquals("Money out across all payees, 1–20 Nov 2026, all accounts · ${flow.outCount} payments out", out.restatement)
+        // In, out and net are the one page's three figures: they add up as that page's do.
+        val moneyIn = money(answer(AskQuery(Intent.Total, Measure.Income, nov), l)); val net = money(answer(AskQuery(Intent.Total, Measure.Net, nov), l))
+        assertEquals(net, moneyIn + flow.refundsMinor + flow.refundedBeyondMinor - money(out))
+        // The largest payment out is the rent, whichever of the two is asked.
+        assertEquals(f.novRent, answer(AskQuery(Intent.Largest, Measure.MoneyOut, nov), l).rows.single())
+    }
+
     @Test fun aTrendIsOneBarPerMonthFromWhereTheRecordsBegin() {
         val t = answer(AskQuery(Intent.Trend, Measure.Spending, Period.LastMonths(3)))
         assertEquals(listOf("Sep" to 0L, "Oct" to 1_050_50L, "Nov" to 28_099_25L), t.bars.map { it.label to it.minor })
@@ -165,8 +193,11 @@ class ExecutorTest {
         val n = NetWorth.of(f.accounts, InvestedValue(10_000_00, 0, 0), "purchases read from email", emptyList())
         val l = Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n)
         val nw = answer(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l)
-        assertEquals(n.totalMinor, money(nw))
-        assertEquals(1_23_456_78L + 5_000_00L + 10_000_00L - 12_345_00L, money(nw))
+        // The figure Home and the net worth page draw: each balance as it reads (₹1,23,457 and ₹5,000), plus ₹10,000 invested, less
+        // ₹12,345 on the card. The exact ₹1,26,111.78 is drawn on no screen.
+        assertEquals(n.totalShownMinor, money(nw))
+        assertEquals(1_23_457_00L + 5_000_00L + 10_000_00L - 12_345_00L, money(nw))
+        assertEquals("Your net worth is ₹1,26,112: ₹1,28,457 in bank, plus ₹10,000 invested, less ₹12,345 on cards.", nw.sentence)
         assertTrue(nw.note!!.contains("1 account has no known balance"))
         assertEquals(1_28_456_78L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.All), l)))
         assertEquals(12_345_00L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l)))
@@ -194,6 +225,25 @@ class ExecutorTest {
         assertTrue(one.sentence, one.sentence.startsWith("Lakeview Homes was paid, ₹25,000 on 2 Nov 2026"))
     }
 
+    @Test fun aLateBillIsWordedAsTheBillsPageWordsItFromTheStateThatPageShows() {
+        val txns = f.rows.filter { it.amountMinor < 0 }.map { BillTxn(it.id, it.postedAt, it.amountMinor, it.payee, it.payeeRaw, it.categoryName, it.categoryKind, it.categorySource, it.mode, it.accountName, it.masked) }
+        fun monthly(id: Long, name: String, rupees: Long, day: Int) = Bill(id, name, name.lowercase(), rupees * 100, "monthly", LocalDate.of(2026, 11, day).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
+        // Today is 20 November. The shoe shop's instalment was due on the 5th: 15 days ago, past a monthly bill's 5 days of grace, so
+        // the Bills page lists it under Overdue. The cab pass was due on the 17th: late, but still within its grace, so the page
+        // lists it as upcoming with "was due 3 days ago". The pharmacy is due on the 25th.
+        val ui = BillsUi.build(listOf(monthly(3, "Brightloom", 2_400, 5), monthly(4, "Swift Cabs", 320, 17), monthly(5, "Lotus Pharmacy", 999, 25)), txns, f.today, f.zone)
+        val l = Ledger(f.rows, f.accounts, f.today, f.zone, bills = ui)
+        fun about(name: String) = answer(AskQuery(Intent.Bills, filters = Filters(payees = listOf(name))), l).sentence
+        val shoes = ui.overdue.single(); val cabs = ui.upcoming.single { it.bill.name == "Swift Cabs" }
+        assertEquals(BillStatus.Overdue, shoes.status); assertEquals(BillStatus.Upcoming, cabs.status)
+        assertEquals("was due 15 days ago", BillStates.dueWords(shoes.daysUntilDue))
+        assertEquals("Brightloom, ₹2,400, was due 15 days ago (5 Nov 2026) and is overdue.", about("brightloom"))
+        // Late and not yet overdue: the same words for when it was due, and no claim the Bills page does not make.
+        assertEquals("Swift Cabs, ₹320, was due 3 days ago (17 Nov 2026).", about("swift cabs"))
+        assertEquals("Lotus Pharmacy, ₹999, is due in 5 days (25 Nov 2026).", about("lotus pharmacy"))
+        for (s in listOf(about("brightloom"), about("swift cabs"), about("lotus pharmacy"))) assertFalse(s, s.contains("since"))
+    }
+
     @Test fun holdingsAreValuedAsTheInvestmentsPageDoes() {
         val lines = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Banyan Index Fund", 4_100_00, 5_000_00), HoldingLine("Cedar Gold Fund", null, 1_000_00))
         val n = NetWorth.of(f.accounts, InvestedValue(10_300_00, 0, 1), "purchases read from email", emptyList())
@@ -202,6 +252,28 @@ class ExecutorTest {
         assertEquals(n.investedMinor, money(v)); assertEquals("Aster Flexi Cap Fund", v.items.first().label); assertEquals("1 holding not valued", v.note)
         val g = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Gain), l)
         assertEquals(300_00L, money(g)); assertTrue(g.note!!.startsWith("1 holding left out"))
+    }
+
+    @Test fun aHoldingAtAnOlderPriceIsSaidWithThatPricesDate() {
+        // Banyan's last price is 1 October's; Dune's is older still, from last year. Cedar has no price. The figure counts the two
+        // at those prices, and the answer says of which day, as the Investments page does.
+        val oct = LocalDate.of(2026, 10, 1); val lastYear = LocalDate.of(2025, 12, 30)
+        val one = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Banyan Index Fund", 4_100_00, 5_000_00, oct), HoldingLine("Cedar Gold Fund", null, 1_000_00))
+        val n = NetWorth.of(f.accounts, InvestedValue(10_300_00, 1, 1), "purchases read from email", emptyList())
+        val v = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n, holdings = one))
+        assertEquals("Includes 1 holding at its price as of 1 Oct; 1 holding not valued", v.note)
+        assertEquals("₹5,000 paid · at its price as of 1 Oct", v.items.single { it.label == "Banyan Index Fund" }.detail)
+        assertEquals("₹5,000 paid", v.items.single { it.label == "Aster Flexi Cap Fund" }.detail)
+        // Several: how many, and the oldest day, with its year when it is not this one. Said the same with net worth still being worked out.
+        val two = one + HoldingLine("Dune Bond Fund", 2_000_00, 2_000_00, lastYear)
+        val w = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), Ledger(f.rows, f.accounts, f.today, f.zone, holdings = two))
+        assertEquals("Includes 2 holdings at older prices, the oldest as of 30 Dec 2025; 1 holding not valued", w.note)
+        // Full context is handed the day as a day, since it never reads one out of words.
+        val pack = ContextPack.build(Ledger(f.rows, f.accounts, f.today, f.zone, holdings = two)).getJSONObject("holdings").getJSONObject("older_prices")
+        assertEquals(2, pack.getInt("count")); assertEquals("2025-12-30", pack.getString("as_of"))
+        // With no day handed over (the Ask screen does not pass one yet), the note is the one net worth already gave.
+        assertEquals("1 holding not valued", answer(AskQuery(Intent.Holdings), Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = NetWorth.of(f.accounts, InvestedValue(10_300_00, 0, 1), "purchases read from email", emptyList()),
+            holdings = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Cedar Gold Fund", null, 1_000_00)))).note)
     }
 
     @Test fun reviewCountsWhatTheReviewQueueHolds() {

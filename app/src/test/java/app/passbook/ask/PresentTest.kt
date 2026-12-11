@@ -44,6 +44,22 @@ class PresentTest {
         assertNull("the whole has no share", Callouts.share(f.answer(spentThisMonth), l))
     }
 
+    @Test fun aShareIsRoundedHalfUpNeverCutDown() {
+        fun spent(id: Long, rupees: Double, category: String, payee: String) = app.passbook.data.Seed.categories.first { it.name == category }.let { c ->
+            app.passbook.data.TxnRow(id, f.at("2026-11-10"), -Math.round(rupees * 100), payee, c.id, c.name, c.kind, f.teal.name, f.teal.masked, true, "2026-11", payee, "cloud", "UPI", false) }
+        fun shareOf(part: Double, rest: Double): String? {
+            val ledger = Ledger(listOf(spent(1, part, "Groceries", "Greenleaf Mart"), spent(2, rest, "Rent", "Maple Court")), f.accounts, f.today, f.zone)
+            return Callouts.share(f.answer(AskQuery(Intent.Total, Measure.Spending, thisMonth, filters = Filters(categories = listOf("Groceries"))), ledger), ledger)?.text
+        }
+        // ₹649 of ₹1,000 is 64.9 percent: said as 65, never cut down to 64. ₹157.60 of ₹1,000 is 15.76 percent: 16.
+        assertEquals("65% of this month's spending", shareOf(649.0, 351.0))
+        assertEquals("16% of this month's spending", shareOf(157.6, 842.4))
+        assertEquals("64% of this month's spending", shareOf(644.9, 355.1))
+        // Half a percent is 1; less than that is no share worth saying.
+        assertEquals("1% of this month's spending", shareOf(5.0, 995.0))
+        assertNull(shareOf(4.0, 996.0))
+    }
+
     @Test fun onePaymentFarAboveThePayeesUsualIsCalledOut() {
         val big = f.ledger(f.rows + f.ride1.copy(id = 9001, amountMinor = -480_00, postedAt = f.at("2026-11-19")))
         val q = AskQuery(Intent.Largest, Measure.Spending, thisMonth, filters = Filters(payees = listOf("Venkat")))

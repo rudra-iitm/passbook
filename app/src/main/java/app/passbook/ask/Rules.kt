@@ -508,6 +508,9 @@ object Rules {
         return Understood(q)
     }
 
+    /** The ways a question says "money out", Home's label: "money out", "money that went out", "money is going out", "outflow". */
+    private const val MONEY_OUT = "money (?:that |which )?(?:is |has |have )?(?:went |going |goes |gone )?out|outflows?"
+
     private fun build(x: Scan): AskQuery? {
         // The filters first, on the whole question, so a word that also names a kind of question ("by", "with", "max") is read in place.
         routines(x); ownCategories(x); periods(x); times(x); counts(x); amounts(x); days(x); statement(x); modes(x); accounts(x); exchange(x); capturePayees(x)
@@ -519,7 +522,11 @@ object Rules {
         var by: GroupBy? = null; var rank: Rank? = null; var per: Per? = null; var which: Which? = null
         val income = has("\\b(earn|earned|earnings|income|received|receive|credited|salary|salaries|came in|come in|money in|inflow|got paid|get paid|getting paid)\\b")
         val gotPaid = has("\\b(got|get|getting) paid\\b")
-        val spendWord = has("\\b(spend|spent|spending|spends|expenses?|expenditure|paid|pay|payments?|bought|buy|cost|outflow|money out|debits?|sent|send|transferred|gave)\\b")
+        val spendSaid = has("\\b(spend|spent|spending|spends|expenses?|expenditure|paid|pay|payments?|bought|buy|cost|debits?|sent|send|transferred|gave)\\b")
+        // "Money out" is Home's own label for a figure of its own, cash flow's, which is not always what was spent: asked for by that
+        // name it is that figure ([Measure.MoneyOut]). A word for spending beside it keeps the question about spending.
+        val moneyOut = has("\\b($MONEY_OUT)\\b")
+        val spendWord = spendSaid || moneyOut
         val invested = has("\\b(invest|invested|investing|sips?|investments)\\b")
         val refunds = has("\\b(refunds?|refunded)\\b")
         val net = has("\\b(saved|save|savings|net|cash_flow|surplus)\\b")
@@ -590,7 +597,8 @@ object Rules {
             x.take("\\b${Regex.escape(t.lowercase())}\\b") { if (x.text == null) { x.text = t; true } else false }
         categories(x); bareNames(x)
         // Measure words, then anything left must be filler.
-        x.drop("\\b(earn|earned|earnings|income|received|receive|credited|came in|come in|money in|inflow|got paid|get paid|getting paid|invest|invested|investing|sips?|investments?|refunds?|refunded|saved|save|savings|net|cash_flow|surplus|bought|buy|cost|outflow|money out|debits?|credits?)\\b")
+        x.drop("\\b($MONEY_OUT)\\b")
+        x.drop("\\b(earn|earned|earnings|income|received|receive|credited|came in|come in|money in|inflow|got paid|get paid|getting paid|invest|invested|investing|sips?|investments?|refunds?|refunded|saved|save|savings|net|cash_flow|surplus|bought|buy|cost|debits?|credits?)\\b")
         if (x.words.any { it !in filler }) return null
 
         val period = x.periods.getOrNull(0)?.second
@@ -604,6 +612,7 @@ object Rules {
             invested -> Measure.Invested
             income && (!spendWord || gotPaid) -> Measure.Income
             net && !spendWord -> Measure.Net
+            moneyOut && !spendSaid -> Measure.MoneyOut
             intent in setOf(Intent.List, Intent.Count, Intent.Largest, Intent.Smallest, Intent.When) && !spendWord -> null
             else -> Measure.Spending
         }

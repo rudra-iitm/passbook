@@ -177,8 +177,13 @@ object Present {
                 AskChart.Ranked(a.items.map { AskChart.RankBar(it.label, it.detail, it.minor ?: 0, abs(it.minor ?: 0).toFloat() / peak, it.ask, mark = markOf(a, it, ledger)) }, donut = parts)
             }
             Intent.Total -> cumulative(a, ledger)
-            Intent.Balance -> if (q.balance == BalanceOf.NetWorth) ledger.netWorth?.let { n ->
-                AskChart.Split(listOfNotNull(AskChart.Part("In bank", n.bankMinor, "accounts"), AskChart.Part("Invested", n.investedMinor, "networth"), AskChart.Part("On cards", -n.owedMinor, "cards")))
+            // Home's tiles ([app.passbook.ui.NetWorth.tiles]): the same figures to the rupee. A tile Home gives no figure for (funds held
+            // and none valued, no balance known) is left out, never drawn as ₹0; with no balance known at all there are no tiles.
+            // What cards hold for the owner comes last, so the three tiles keep their colours and the parts add up to the answer.
+            Intent.Balance -> if (q.balance == BalanceOf.NetWorth) ledger.netWorth?.takeUnless { it.balanceUnknown }?.let { n ->
+                val routes = mapOf(app.passbook.ui.NetWorthShown.IN_BANK to "accounts", app.passbook.ui.NetWorthShown.INVESTED to "networth", app.passbook.ui.NetWorthShown.ON_CARDS to "cards")
+                AskChart.Split(n.tiles().mapNotNull { (label, minor) -> minor?.let { AskChart.Part(label, if (label == app.passbook.ui.NetWorthShown.ON_CARDS) -it else it, routes.getValue(label)) } } +
+                    listOfNotNull(n.shown.heldOnCardsMinor.takeIf { it != 0L }?.let { AskChart.Part(app.passbook.ui.NetWorthShown.HELD_ON_CARDS, it, "cards") }))
             } else null
             else -> null
         }
@@ -261,7 +266,8 @@ object Callouts {
         val total = (a.figure as? Figure.Money)?.minor?.takeIf { it > 0 } ?: return null
         val all = ((Executor.run(AskQuery(Intent.Total, Measure.Spending, q.period), ledger) as? Outcome.Answered)?.answer?.figure as? Figure.Money)?.minor ?: return null
         if (all <= 0 || total >= all) return null
-        val pct = Math.round(total * 100.0 / all).toInt()
+        // Half up, by the one rule the card pages use: 64.9 percent is 65, never cut down to 64.
+        val pct = app.passbook.ui.percentHalfUp(total, all)
         if (pct < 1) return null
         val whose = when ((q.period as? Period.Named)?.name) {
             NamedPeriod.ThisMonth -> "this month's spending"; NamedPeriod.LastMonth -> "last month's spending"; NamedPeriod.ThisYear -> "this year's spending"
