@@ -28,8 +28,8 @@ object NetWorthLog {
      */
     fun dayOf(n: NetWorth, day: LocalDate, at: Long): NetWorthDay? {
         if (!n.ready || n.balanceUnknown || n.investedFigureMinor == null) return null
-        if (n.bankParts.isEmpty() && n.owedParts.isEmpty() && n.shown.heldOnCardsMinor == 0L && n.investedShownMinor == 0L) return null
-        return NetWorthDay(day.toString(), n.bankShownMinor, n.fundsShownMinor, n.sharesShownMinor, n.shown.heldOnCardsMinor, n.owedShownMinor, at)
+        if (n.bankParts.isEmpty() && n.owedParts.isEmpty() && n.shown.heldOnCardsMinor == 0L && n.investedShownMinor == 0L && n.shown.providentMinor == 0L) return null
+        return NetWorthDay(day.toString(), n.bankShownMinor, n.fundsShownMinor, n.sharesShownMinor, n.shown.heldOnCardsMinor, n.owedShownMinor, at, n.shown.providentMinor)
     }
 
     private fun dayOf(d: NetWorthDay): LocalDate? = runCatching { LocalDate.parse(d.day) }.getOrNull()
@@ -101,7 +101,7 @@ object NetWorthLog {
             val dao = host.db.dao(); val sdao = host.statements.dao()
             val n = NetWorth.assemble(
                 dao.accounts().first(), emptyList(), sdao.latestHoldingsNow(), sdao.latestHoldingsDoc().first(), dao.fundBuys().first(), host.db.priceDao().pricesNow(),
-                HeldValues.all.value, today, app.passbook.statements.HoldingNames.names.value,
+                HeldValues.all.value, today, app.passbook.statements.HoldingNames.names.value, sdao.epfNow(),
             )
             dayOf(n, today, at)?.let { host.db.netWorthDao().put(it) }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { app.passbook.ErrorLog.note("Net worth was not recorded for the day", e) }

@@ -1076,6 +1076,8 @@ private fun GeminiQuestion(withStatements: Boolean, onUse: (statementsToo: Boole
  * For a bank that emails a link to its statement and attaches nothing (HDFC's SmartStatement): the owner downloads the PDF from
  * the bank's page and adds it here. It is then read and checked exactly like an attached one.
  */
+private const val EPF_PASSBOOK = "EPF passbook"
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AddStatement() {
@@ -1093,7 +1095,9 @@ private fun AddStatement() {
         if (uri == null || forBank == null) return@rememberLauncherForActivityResult
         val name = runCatching { context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: "statement.pdf"
         scope.launch {
-            val refusal = app.passbook.statements.Statements.addByHand(host, host.statements.dao(), uri, forBank, name)
+            // A CAS is a holdings statement and an EPF passbook is read into a provident fund balance; anything else is a bank's or card's statement.
+            val kind = when (forBank) { in app.passbook.statements.Cas.names -> app.passbook.statements.Statements.HOLDINGS; EPF_PASSBOOK -> app.passbook.statements.Statements.EPF; else -> null }
+            val refusal = app.passbook.statements.Statements.addByHand(host, host.statements.dao(), uri, if (forBank == EPF_PASSBOOK) app.passbook.statements.Statements.EPFO else forBank, name, kind)
             failed = refusal != null
             said = refusal ?: "Added. It is being opened and read now; if it needs a password, the card above will ask."
             if (refusal == null) app.passbook.sync.SyncWork.now(host, fetch = false)
@@ -1102,13 +1106,12 @@ private fun AddStatement() {
     Card {
         T("Add a statement yourself", PbType.heading)
         Gap(PbSpace.s1)
-        T("Some banks email a link to the statement and attach nothing. Open that link, download the PDF, then add it here.", PbType.caption, c.inkMuted)
-        if (banks.isEmpty()) { Gap(PbSpace.s2); T("An account must be known first; it appears after the first sync.", PbType.caption, c.inkMuted); return@Card }
+        T("Some banks email a link to the statement and attach nothing. Open that link, download the PDF, then add it here. A consolidated account statement (CAS) from NSDL or CDSL, and an EPF passbook downloaded from EPFO, are added the same way.", PbType.caption, c.inkMuted)
         Gap(PbSpace.s3)
-        T("Which bank is it from?", PbType.body)
+        T("What is it?", PbType.body)
         Gap(PbSpace.s2)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
-            banks.forEach { b -> Chip(b, selected = b == bank, onClick = { bank = b }) }
+            (banks + listOf(app.passbook.statements.Cas.NSDL, app.passbook.statements.Cas.CDSL, EPF_PASSBOOK)).forEach { b -> Chip(b, selected = b == bank, onClick = { bank = b }) }
         }
         Gap(PbSpace.s3)
         PrimaryButton("Choose the PDF", { said = null; pick.launch(arrayOf("application/pdf")) }, enabled = bank != null)

@@ -44,7 +44,8 @@ private fun period(d: StatementDoc): String? {
 }
 
 private fun title(d: StatementDoc): String {
-    if (d.accountKind == Statements.HOLDINGS) return "Groww holdings"
+    if (d.accountKind == Statements.HOLDINGS) return Statements.holdingsFrom(d).let { if (app.passbook.statements.Cas.isCas(it)) it else "$it holdings" }
+    if (d.accountKind == Statements.EPF) return "EPF passbook"
     val bank = d.institution ?: Institutions.of(d.sender) ?: d.sender.substringAfter("@")
     val card = d.accountKind == "card" || (d.accountKind == null && d.subject.contains("card", ignoreCase = true))
     return bank + (if (card) " card" else " account") + (d.last4?.let { " " + Masked.digits(it) } ?: "")

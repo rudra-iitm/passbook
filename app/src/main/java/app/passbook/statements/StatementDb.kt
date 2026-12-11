@@ -83,20 +83,35 @@ data class Holding(
 /** Where a holding's price came from, or null when it has none. Before BSE's closing prices were read, AMFI was the only source there was. */
 val Holding.source: String? get() = if (navText == null) null else navSource ?: app.passbook.prices.Quote.AMFI
 
+/**
+ * Which holdings statement is the one shown: the newest by the day it is for, except that a CAS, which lists every broker's
+ * holdings, counts as forty days newer than it is. One broker's own statement for the following month arrives days before that
+ * month's CAS and would otherwise hide everything held elsewhere until the CAS came; a CAS months out of date still gives way.
+ */
+private const val NEWEST_HOLDINGS = "(CASE WHEN d.institution LIKE '%CAS' THEN date(d.periodTo, '+40 days') ELSE d.periodTo END) DESC, d.receivedAt DESC"
+private const val NEWEST_HOLDINGS_DOC = "(CASE WHEN institution LIKE '%CAS' THEN date(periodTo, '+40 days') ELSE periodTo END) DESC, receivedAt DESC"
+
 @Dao
 interface StatementDao {
     /** Holdings of the newest holdings statement that has been read. */
-    @Query("SELECT h.* FROM Holding h WHERE h.docId = (SELECT d.id FROM StatementDoc d WHERE d.accountKind = 'holdings' AND d.status = 'read' AND d.rows > 0 ORDER BY d.periodTo DESC, d.receivedAt DESC LIMIT 1) ORDER BY h.valueMinor DESC")
+    @Query("SELECT h.* FROM Holding h WHERE h.docId = (SELECT d.id FROM StatementDoc d WHERE d.accountKind = 'holdings' AND d.status = 'read' AND d.rows > 0 ORDER BY $NEWEST_HOLDINGS LIMIT 1) ORDER BY h.valueMinor DESC")
     fun latestHoldings(): Flow<List<Holding>>
-    @Query("SELECT h.* FROM Holding h WHERE h.docId = (SELECT d.id FROM StatementDoc d WHERE d.accountKind = 'holdings' AND d.status = 'read' AND d.rows > 0 ORDER BY d.periodTo DESC, d.receivedAt DESC LIMIT 1)")
+    @Query("SELECT h.* FROM Holding h WHERE h.docId = (SELECT d.id FROM StatementDoc d WHERE d.accountKind = 'holdings' AND d.status = 'read' AND d.rows > 0 ORDER BY $NEWEST_HOLDINGS LIMIT 1)")
     suspend fun latestHoldingsNow(): List<Holding>
-    @Query("SELECT * FROM StatementDoc WHERE accountKind = 'holdings' AND status = 'read' AND rows > 0 ORDER BY periodTo DESC, receivedAt DESC LIMIT 1") fun latestHoldingsDoc(): Flow<StatementDoc?>
+    @Query("SELECT * FROM StatementDoc WHERE accountKind = 'holdings' AND status = 'read' AND rows > 0 ORDER BY " + NEWEST_HOLDINGS_DOC + " LIMIT 1") fun latestHoldingsDoc(): Flow<StatementDoc?>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertHoldings(rows: List<Holding>)
     @Query("DELETE FROM Holding WHERE docId = :docId") suspend fun clearHoldings(docId: String)
     /** The latest price of [isin] and the day and source it is from, on every statement line that holds it. */
     @Query("UPDATE Holding SET navText = :price, navDate = :date, navSource = :source WHERE isin = :isin") suspend fun setPrice(isin: String, price: String, date: String, source: String)
     @Transaction
     suspend fun saveHoldings(doc: StatementDoc, rows: List<Holding>) { clearHoldings(doc.id); insertHoldings(rows); upsert(doc) }
+
+    /** Every provident fund balance read from a passbook the owner added ([Epf.current] picks each member's newest). */
+    @Query("SELECT * FROM EpfBalance") fun epf(): Flow<List<EpfBalance>>
+    @Query("SELECT * FROM EpfBalance") suspend fun epfNow(): List<EpfBalance>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putEpf(row: EpfBalance)
+    @Transaction
+    suspend fun saveEpf(doc: StatementDoc, row: EpfBalance) { putEpf(row); upsert(doc) }
 
     @Query("SELECT * FROM StatementDoc ORDER BY receivedAt DESC") fun docs(): Flow<List<StatementDoc>>
     @Query("SELECT * FROM StatementDoc ORDER BY receivedAt DESC") suspend fun allDocs(): List<StatementDoc>
@@ -114,17 +129,23 @@ interface StatementDao {
     suspend fun saveReading(doc: StatementDoc, rows: List<StatementRow>) { clearRows(doc.id); insertRows(rows); upsert(doc) }
 }
 
-@Database(entities = [StatementDoc::class, StatementRow::class, Holding::class], version = StatementDb.VERSION, exportSchema = true)
+@Database(entities = [StatementDoc::class, StatementRow::class, Holding::class, EpfBalance::class], version = StatementDb.VERSION, exportSchema = true)
 abstract class StatementDb : RoomDatabase() {
     abstract fun dao(): StatementDao
     companion object {
         /** See [app.passbook.data.PassbookDb.VERSION]: the same three steps apply here, with the JSON under `app/schemas/app.passbook.statements.StatementDb/`. */
-        const val VERSION = 6
+        const val VERSION = 7
         const val FIRST_KEPT = 5
         val MIGRATIONS: Array<androidx.room.migration.Migration> = arrayOf(
             // 5 -> 6: a holding's price records where it came from (AMFI's NAV or BSE's closing price).
             object : androidx.room.migration.Migration(5, 6) {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) { db.execSQL("ALTER TABLE Holding ADD COLUMN navSource TEXT") }
+            },
+            // 6 -> 7: provident fund balances read from EPF passbooks. A new table; nothing existing is touched.
+            object : androidx.room.migration.Migration(6, 7) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `EpfBalance` (`docId` TEXT NOT NULL, `member` TEXT NOT NULL, `establishment` TEXT NOT NULL, `asOn` TEXT, `employeeMinor` INTEGER NOT NULL, `employerMinor` INTEGER NOT NULL, `pensionMinor` INTEGER, PRIMARY KEY(`docId`))")
+                }
             },
         )
 

@@ -67,6 +67,24 @@ class NetWorthLogTest {
         assertEquals(listOf("Bank accounts"), n.assetClasses().map { it.label })
     }
 
+    @Test fun aProvidentFundBalanceIsAKindOfItsOwnAndIsInTheTotalAndTheDaysLine() {
+        val epf = listOf(app.passbook.statements.EpfBalance("added-1:0", "M1", "ZENITH MILLS", "2026-11-30", 4_12_340_00, 1_26_250_00, 1_95_000_00))
+        val n = NetWorth.assemble(listOf(account(1, "bank", 61_410)), emptyList(), emptyList(), null, emptyList(), emptyList(), emptyMap(), today, epf = epf)
+        assertEquals(listOf("Bank accounts" to 61_410_00L, "Provident fund (EPF)" to 5_38_590_00L), n.assetClasses().map { it.label to it.minor })
+        assertEquals(6_00_000_00L, n.totalShownMinor); assertEquals(n.totalShownMinor, n.shown.lines().sumOf { it.second })
+        assertEquals(listOf("In bank", "Investments", "Provident fund", "On cards"), n.shown.lines().map { it.first })
+        assertEquals("Includes ₹5,38,590 in provident fund", n.shown.heldNote())
+        assertEquals(LocalDate.of(2026, 11, 30), n.providentAsOn)
+        val line = NetWorthLog.dayOf(n, today, 0)!!
+        assertEquals(5_38_590_00L, line.epfMinor); assertEquals(6_00_000_00L, line.netMinor)
+    }
+
+    @Test fun moneyHeldOnCardsAndAProvidentFundAreBothSaidUnderTheHeadline() {
+        val s = NetWorthShown.of(listOf(1_000_00L), heldOnCardsMinor = 151_00L, providentParts = listOf(2_000_00L))
+        assertEquals("Includes ₹151 held for you on cards and ₹2,000 in provident fund", s.heldNote())
+        assertEquals(3_151_00L, s.totalMinor)
+    }
+
     // ---- the day's line
 
     @Test fun aDaysLineHoldsTheFiguresAsThePageShowedThem() {

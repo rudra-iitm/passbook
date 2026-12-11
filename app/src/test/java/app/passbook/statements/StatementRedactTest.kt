@@ -92,7 +92,9 @@ class StatementRedactTest {
      */
     @Test fun statementsReachGeminiOnlyThroughTheRedactor() {
         val src = java.io.File("src/main/java/app/passbook/statements/Statements.kt").readText()
-        assertEquals(listOf("GeminiCloud.ask(key, model, prompt.text)"), Regex("GeminiCloud\\.ask\\([^)]*\\)").findAll(src).map { it.value }.toList())
+        // Gemini is named once, as what [Statements.cloud] is; and that is called once, with a redacted prompt's text.
+        assertEquals(listOf("GeminiCloud.ask(key, model, prompt)"), Regex("GeminiCloud\\.ask\\([^)]*\\)").findAll(src).map { it.value }.toList())
+        assertEquals(listOf("cloud(key, model, prompt.text)"), Regex("(?<![A-Za-z.])cloud\\([^)]*\\)").findAll(src).map { it.value }.toList())
         assertTrue(src.contains("private suspend fun ask(key: String, models: MutableList<String>, prompt: StatementRedact.Sendable"))
         val others = java.io.File("src/main/java/app/passbook/statements").listFiles().orEmpty().filter { it.name != "Statements.kt" }
         assertTrue("no other file here sends anything to Gemini", others.none { it.readText().contains("GeminiCloud.ask(") })

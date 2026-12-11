@@ -349,9 +349,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val moved = Statements.read(sdao, secrets.geminiKey, secrets.model, cloudStatements, onPart = { f, name -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, fraction = f, name = name) }) { SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }.second
             // Newly read holdings have no price yet, whatever the six-hour rule says.
             if (sdao.allDocs().any { it.status == app.passbook.statements.StatementDoc.TEXT && it.accountKind == Statements.HOLDINGS }) prefs.edit().remove("holdingsPricedAt").apply()
-            val held = Statements.readHoldings(sdao, secrets.geminiKey, secrets.model, cloudStatements) { SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, name = "Groww holdings"); SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }
+            val held = Statements.readHoldings(sdao, secrets.geminiKey, secrets.model, cloudStatements) { SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, name = "Holdings statement"); SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }
+            val epf = Statements.readEpf(sdao, secrets.geminiKey, secrets.model, cloudStatements) { SyncState.phase.value = SyncPhase(SyncPhase.Kind.Parsing, name = "EPF passbook"); SyncState.reader.value = Pipeline.Status.Working(0, 0, it) }
             SyncState.phase.value = null
-            listOfNotNull(moved, held).distinct().joinToString(" ").ifEmpty { null }
+            listOfNotNull(moved, held, epf).distinct().joinToString(" ").ifEmpty { null }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             android.util.Log.w("Passbook", "Statements stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Statements stopped", e) }
             "Statements could not be processed (${e.javaClass.simpleName})."

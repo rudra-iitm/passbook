@@ -83,6 +83,9 @@ class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Lon
 }
 
 internal object HoldingsWords {
+    /** What the holdings are read from, as it is named on the page: "Groww statement", or a consolidated statement by its own name ("NSDL CAS"). */
+    fun source(doc: StatementDoc?): String = (doc?.institution?.takeIf { it.isNotBlank() } ?: "Groww").let { if (app.passbook.statements.Cas.isCas(it)) it else "$it statement" }
+
     /**
      * Said when money filed under Investment reached a bank account after the statement's day. The statement's lines cannot know
      * of a sale made since, so whatever was sold is still in the holdings figure while the money it brought is in a bank balance:
@@ -119,9 +122,9 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             // The label, the figure and the day it stands for are one statement, read in one stop; the "i" beside them stays a button.
             androidx.compose.foundation.layout.Column(Modifier.readAsOne()) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Label("Holdings · Groww statement", Modifier.weight(1f))
+                    Label("Holdings · ${HoldingsWords.source(doc)}", Modifier.weight(1f))
                     InfoButton("Holdings", listOfNotNull(
-                        "What you held on ${asOn?.format(dayMonthYear) ?: "the statement date"}, as the Groww statement states it, plus fund purchases read from email since that day. Anything sold since, and shares bought since, are not known until the next statement.",
+                        "What you held on ${asOn?.format(dayMonthYear) ?: "the statement date"}, as the ${HoldingsWords.source(doc)} states it, plus fund purchases read from email since that day. Anything sold since, and shares bought since, are not known until the next statement.",
                         "The statement valued them at ${Money.plain(doc.closingMinor ?: holdings.sumOf { it.valueMinor }, true)}" + when (doc.balanced) { true -> "; its lines add up to its printed total."; false -> "; its lines do not add up to its printed total."; else -> "." },
                         if (values.none { it.close }) (if (live == values.size) "All ${values.size} are valued here at the latest AMFI NAV." else "$live of ${values.size} are valued here at the latest AMFI NAV; the rest at the statement's own rate.")
                         else (if (live == values.size) "All ${values.size} are" else "$live of ${values.size} are") + " valued here at the latest price: AMFI's NAV for a fund, BSE's last closing price for a share." + (if (live == values.size) "" else " The rest are at the statement's own rate."),

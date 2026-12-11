@@ -56,7 +56,11 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     /** What each card in credit holds for its owner: the rows the Cards page lists, which [cardCreditMinor] adds up. */
     val cardCreditParts: List<Long> = listOf(cardCreditMinor),
     /** Those of [investedParts] that are shares or ETFs ([HoldingKind.Listed]); the rest are mutual funds. */
-    val listedParts: List<Long> = emptyList()) {
+    val listedParts: List<Long> = emptyList(),
+    /** Each provident fund balance read from an EPF passbook ([app.passbook.statements.Epf.current]): what the owner has, counted with the rest. */
+    val providentParts: List<Long> = emptyList(),
+    /** The day the provident fund figure is for: the oldest of the passbooks in it. */
+    val providentAsOn: LocalDate? = null) {
     /**
      * No account has a known balance, so there is no figure to show: a total of ₹0 would be read as having nothing. Home says the
      * balance is not known yet instead, and how to give it one.
@@ -88,10 +92,11 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
      * investments figure is not yet known, and is not shown as nothing.
      */
     var ready: Boolean = true
-    val totalMinor: Long get() = bankMinor + investedMinor + cardCreditMinor - owedMinor
+    val providentMinor: Long get() = providentParts.sum()
+    val totalMinor: Long get() = bankMinor + investedMinor + providentMinor + cardCreditMinor - owedMinor
 
     /** What is drawn, to the rupee: the headline and every part under it, from the one place that makes them add up ([NetWorthShown]). [totalMinor] stays exact. */
-    val shown: NetWorthShown = NetWorthShown.of(bankParts, investedParts, owedParts, cardCreditMinor, cardCreditParts)
+    val shown: NetWorthShown = NetWorthShown.of(bankParts, investedParts, owedParts, cardCreditMinor, cardCreditParts, providentParts)
     val bankShownMinor: Long get() = shown.bankMinor
     val investedShownMinor: Long get() = shown.investedMinor
     val owedShownMinor: Long get() = shown.owedMinor
@@ -100,7 +105,7 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
     val sharesShownMinor: Long get() = Rounded.total(listedParts)
     val fundsShownMinor: Long get() = investedShownMinor - sharesShownMinor
     /** Everything owned, before what is owed is taken off: [totalShownMinor] plus [owedShownMinor]. */
-    val assetsShownMinor: Long get() = shown.bankMinor + shown.investedMinor + shown.heldOnCardsMinor
+    val assetsShownMinor: Long get() = shown.bankMinor + shown.investedMinor + shown.providentMinor + shown.heldOnCardsMinor
 
     /** One kind of asset on the net worth page: what it comes to as shown and its share of [assetsShownMinor], to one decimal place. */
     data class AssetClass(val label: String, val minor: Long, val share: String)
@@ -110,6 +115,7 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
      */
     fun assetClasses(): List<AssetClass> = listOfNotNull(
         BANK_ACCOUNTS to bankShownMinor, (MUTUAL_FUNDS to fundsShownMinor).takeIf { fundsShownMinor != 0L }, (SHARES to sharesShownMinor).takeIf { sharesShownMinor != 0L },
+        (app.passbook.statements.Epf.LABEL to shown.providentMinor).takeIf { shown.providentMinor != 0L },
         (NetWorthShown.HELD_ON_CARDS to shown.heldOnCardsMinor).takeIf { shown.heldOnCardsMinor != 0L },
     ).map { (label, minor) -> AssetClass(label, minor, percentTenthHalfUp(minor, assetsShownMinor)) }
     /** Said next to the investments figure whenever it is not all at today's price, so a smaller number is never silent. */
@@ -137,13 +143,14 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
         /** What each card in credit holds ([CardBalance.heldMinor]): the rows the "held for you on cards" figure adds up, as the Cards page lists them. */
         fun cardCreditParts(accounts: List<Account>): List<Long> = accounts.filter { it.kind == "card" }.mapNotNull { it.balanceMinor }.map(CardBalance::heldMinor).filter { it > 0 }
 
-        fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>): NetWorth {
+        fun of(accounts: List<Account>, invested: InvestedValue, investedFrom: String, history: List<TrendPoint>, epf: List<app.passbook.statements.EpfBalance> = emptyList()): NetWorth {
             val banks = accounts.filter { it.kind == "bank" }
             val bank = banks.mapNotNull { it.balanceMinor }
             return NetWorth(bank.sum(), invested.valueMinor, owedMinor(accounts), banks.count { it.balanceMinor == null }, investedFrom, history,
                 cardCreditMinor(accounts), invested.olderPrice, invested.notValued, bank, invested.parts, owedParts(accounts),
                 accounts.count { it.kind == "card" && it.balanceMinor == null }, accounts.firstOrNull { (it.kind == "bank" || it.kind == "card") && it.balanceMinor == null }?.id,
-                invested.unchecked, cardCreditParts(accounts), invested.listedParts)
+                invested.unchecked, cardCreditParts(accounts), invested.listedParts,
+                app.passbook.statements.Epf.current(epf).map { it.balanceMinor }, app.passbook.statements.Epf.asOn(epf))
         }
 
         /**
@@ -156,6 +163,8 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
             accounts: List<Account>, rows: List<TxnRow>, held: List<app.passbook.statements.Holding>, heldDoc: app.passbook.statements.StatementDoc?,
             buys: List<app.passbook.data.FundBuy>, prices: List<app.passbook.prices.FundPrice>, entered: Map<String, HeldValues.Entered>, today: LocalDate,
             names: Map<String, String> = emptyMap(),
+            /** Provident fund balances read from EPF passbooks. */
+            epf: List<app.passbook.statements.EpfBalance> = emptyList(),
         ): NetWorth {
             val banks = accounts.filter { it.kind == "bank" }
             val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -163,10 +172,10 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
             val (invested, from) = if (held.isNotEmpty()) held.map { HoldingValue(it, asOn, entered[it.isin]) }.let { v ->
                 // A line not at a live price or a value the owner entered is at the statement's own, older, rate.
                 InvestedValue(v.sumOf { it.valueMinor } + since.valueMinor, v.count { !it.live && !it.yours }, 0, v.map { it.valueMinor } + since.valueMinor,
-                    listedParts = v.filter { HoldingKind.of(it.h, names) == HoldingKind.Listed }.map { it.valueMinor }) } to (if (since.buys.isEmpty()) "Groww statement" else "Groww statement plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
+                    listedParts = v.filter { HoldingKind.of(it.h, names) == HoldingKind.Listed }.map { it.valueMinor }) } to (if (since.buys.isEmpty()) HoldingsWords.source(heldDoc) else "${HoldingsWords.source(heldDoc)} plus ${since.buys.size} purchase${if (since.buys.size == 1) "" else "s"} since")
             else InvestedValue.of(app.passbook.prices.Valuation.portfolio(buys, prices, today)) to "purchases read from email"
             return of(accounts, invested, from,
-                combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) }))
+                combinedSeries(banks.filter { it.balanceMinor != null }.map { a -> balanceSeries(a, rows.filter { it.accountName == a.name && it.masked == a.masked }) }), epf)
         }
     }
 }
@@ -179,24 +188,26 @@ class NetWorth(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long
  * widget and anything else that shows these figures takes them from here. Only what is drawn is rounded: the paise the ledger
  * holds are untouched ([NetWorth.totalMinor]).
  */
-data class NetWorthShown(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long, val heldOnCardsMinor: Long = 0) {
-    /** In bank + Investments − On cards, plus what cards hold for the owner, each as it reads. */
-    val totalMinor: Long get() = bankMinor + investedMinor + heldOnCardsMinor - owedMinor
+data class NetWorthShown(val bankMinor: Long, val investedMinor: Long, val owedMinor: Long, val heldOnCardsMinor: Long = 0, val providentMinor: Long = 0) {
+    /** In bank + Investments − On cards, plus a provident fund balance and what cards hold for the owner, each as it reads. */
+    val totalMinor: Long get() = bankMinor + investedMinor + providentMinor + heldOnCardsMinor - owedMinor
 
     /**
      * Every line that goes into [totalMinor], signed as it counts, so they add up to it exactly. What cards hold for the owner (a
      * refund or an overpayment, [CardBalance.heldMinor]) is a line only when there is some: it is in the headline, so it is said.
      */
     fun lines(): List<Pair<String, Long>> = listOfNotNull(
-        IN_BANK to bankMinor, INVESTED to investedMinor, (HELD_ON_CARDS to heldOnCardsMinor).takeIf { heldOnCardsMinor != 0L }, ON_CARDS to -owedMinor)
+        IN_BANK to bankMinor, INVESTED to investedMinor, (PROVIDENT to providentMinor).takeIf { providentMinor != 0L }, (HELD_ON_CARDS to heldOnCardsMinor).takeIf { heldOnCardsMinor != 0L }, ON_CARDS to -owedMinor)
 
     /** Said under the headline where only the three tiles sit beneath it (Home), so tiles and headline still add up when a card is in credit. */
-    fun heldNote(): String? = if (heldOnCardsMinor == 0L) null else "Includes ${Money.plain(heldOnCardsMinor)} held for you on cards"
+    fun heldNote(): String? = listOfNotNull(
+        "${Money.plain(heldOnCardsMinor)} held for you on cards".takeIf { heldOnCardsMinor != 0L }, "${Money.plain(providentMinor)} in provident fund".takeIf { providentMinor != 0L },
+    ).takeIf { it.isNotEmpty() }?.let { "Includes " + it.joinToString(" and ") }
 
     companion object {
         // "Investments" is what they are worth now. "Invested" is not used for it: on the Investments page that word named what was
         // put in, a different figure, and the two were read as one. What was put in is "Amount invested" or "put in", everywhere.
-        const val IN_BANK = "In bank"; const val INVESTED = "Investments"; const val ON_CARDS = "On cards"; const val HELD_ON_CARDS = "Held for you on cards"
+        const val IN_BANK = "In bank"; const val INVESTED = "Investments"; const val ON_CARDS = "On cards"; const val HELD_ON_CARDS = "Held for you on cards"; const val PROVIDENT = "Provident fund"
 
         /**
          * From the exact paise: each known bank balance, each holding's value, each card's debt and what each card in credit holds
@@ -205,8 +216,8 @@ data class NetWorthShown(val bankMinor: Long, val investedMinor: Long, val owedM
          * the one figure is to hand ([heldOnCardsMinor]) it stands as a single row.
          */
         fun of(bankParts: Iterable<Long> = emptyList(), investedParts: Iterable<Long> = emptyList(), owedParts: Iterable<Long> = emptyList(), heldOnCardsMinor: Long = 0,
-            heldParts: Iterable<Long> = listOf(heldOnCardsMinor)): NetWorthShown =
-            NetWorthShown(Rounded.total(bankParts), Rounded.total(investedParts), Rounded.total(owedParts), Rounded.total(heldParts))
+            heldParts: Iterable<Long> = listOf(heldOnCardsMinor), providentParts: Iterable<Long> = emptyList()): NetWorthShown =
+            NetWorthShown(Rounded.total(bankParts), Rounded.total(investedParts), Rounded.total(owedParts), Rounded.total(heldParts), Rounded.total(providentParts))
     }
 }
 
@@ -259,8 +270,9 @@ fun rememberNetWorth(dao: PassbookDao, accounts: List<Account>, rows: List<TxnRo
     val entered by HeldValues.all.collectAsStateWithLifecycle()
     val ready = heldRead != null && heldDocRead != null && buysRead != null && pricesRead != null
     val names by app.passbook.statements.HoldingNames.names.collectAsStateWithLifecycle()
-    return remember(accounts, rows, held, heldDoc, buys, prices, entered, ready, names) {
-        NetWorth.assemble(accounts, rows, held, heldDoc, buys, prices, entered, MoneyTime.today(), names).also { it.ready = ready }
+    val epf by remember(sdao) { sdao.epf() }.collectAsStateWithLifecycle(emptyList())
+    return remember(accounts, rows, held, heldDoc, buys, prices, entered, ready, names, epf) {
+        NetWorth.assemble(accounts, rows, held, heldDoc, buys, prices, entered, MoneyTime.today(), names, epf).also { it.ready = ready }
     }
 }
 
@@ -480,6 +492,8 @@ internal fun NetWorthPage(
                             trailing = { Amount(a.minor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                         NetWorth.SHARES -> ValueRow(a.label, share + (priced.sharesDay?.let { " · close of ${it.format(netWorthDay)}" } ?: ""), onClick = openInvest, leading = { IconTile(Glyph.Chart, c.stale) },
                             trailing = { Amount(a.minor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                        app.passbook.statements.Epf.LABEL -> ValueRow(a.label, share + (n.providentAsOn?.let { " · as on ${it.format(netWorthDay)}, from the passbook you added" } ?: " · from the passbook you added"),
+                            leading = { IconTile(Glyph.Wallet, c.gain) }, trailing = { Amount(a.minor, PbType.rowAmount, showPaise = false) })
                         else -> ValueRow(a.label, "After a refund, or a payment of more than was due · $share", onClick = openCards, leading = { IconTile(Glyph.CardIcon, c.gain) },
                             trailing = { Amount(a.minor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                     }
@@ -527,7 +541,8 @@ internal fun NetWorthPage(
             T("Net worth is the bank balances the app knows, plus investments from the ${n.investedFrom}${n.priceNote()}, less what cards say is owed." +
                 (if (n.unknown > 0) " ${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else "") +
                 (if (n.cardCreditMinor > 0) " Money a card holds for you after a refund counts with what you have." else "") +
-                " Loans, deposits, provident funds and property are not read yet, so none is counted.", PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s1))
+                (if (n.providentMinor > 0) " A provident fund balance is as its passbook stated it and moves only when a newer passbook is added." else "") +
+                " Loans, deposits and property are not read yet, so none is counted." + (if (n.providentMinor == 0L) " A provident fund is counted once its EPF passbook is added under Sources." else ""), PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s1))
         }
     }
 }

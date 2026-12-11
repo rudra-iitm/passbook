@@ -34,6 +34,16 @@ object HoldingsCheck {
         return CheckedHolding(isin, name, q, r, v.movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong())
     }
 
+    /**
+     * One line per ISIN. A consolidated statement lists the same share once for each demat account it is held in, and the same
+     * fund once per folio: those are added together. A line that comes back twice exactly as it was (same quantity, same value)
+     * is the reader repeating itself, and is counted once.
+     */
+    fun merge(rows: List<CheckedHolding>): List<CheckedHolding> = rows.groupBy { it.isin }.map { (_, lines) ->
+        val distinct = lines.distinctBy { it.quantity.stripTrailingZeros() to it.valueMinor }
+        if (distinct.size == 1) distinct[0] else distinct[0].copy(quantity = distinct.fold(java.math.BigDecimal.ZERO) { a, b -> a + b.quantity }, valueMinor = distinct.sumOf { it.valueMinor })
+    }
+
     /** True when the lines add up to [total] (within a rupee); null when the statement prints no total. */
     fun addsUp(rows: List<CheckedHolding>, total: String, text: String): Boolean? {
         val t = num(total)?.takeIf { printed(it, text.replace(",", "")) } ?: return null

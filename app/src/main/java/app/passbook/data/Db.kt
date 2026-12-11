@@ -512,7 +512,7 @@ abstract class PassbookDb : RoomDatabase() {
          * To change the schema: raise this by one, add the step to [MIGRATIONS], and build (which writes the new JSON).
          * `SchemaGuardTest` fails until all three are done, because a missing step would stop the app from opening.
          */
-        const val VERSION = 9
+        const val VERSION = 10
         /** The first version whose data is carried forward. Anything older was a development build and is rebuilt from the emails. */
         const val FIRST_KEPT = 6
         /** One step per version after [FIRST_KEPT], each `Migration(n, n + 1)`. Rules, bills and stored emails survive only through these. */
@@ -535,6 +535,10 @@ abstract class PassbookDb : RoomDatabase() {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                     db.execSQL("CREATE TABLE IF NOT EXISTS `NetWorthDay` (`day` TEXT NOT NULL, `bankMinor` INTEGER NOT NULL, `fundsMinor` INTEGER NOT NULL, `sharesMinor` INTEGER NOT NULL, `heldOnCardsMinor` INTEGER NOT NULL, `owedMinor` INTEGER NOT NULL, `takenAt` INTEGER NOT NULL, PRIMARY KEY(`day`))")
                 }
+            },
+            // 10: a day's net worth also records the provident fund balance in it.
+            object : androidx.room.migration.Migration(9, 10) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) { db.execSQL("ALTER TABLE NetWorthDay ADD COLUMN `epfMinor` INTEGER NOT NULL DEFAULT 0") }
             },
         )
 

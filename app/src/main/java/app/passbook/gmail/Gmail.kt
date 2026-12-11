@@ -158,7 +158,14 @@ object Gmail {
         throw java.io.IOException("the link redirected too many times")
     }
 
-    private suspend fun mailsWithPdf(token: String, query: String, known: Set<String>, max: Int): List<StatementMail> = withContext(Dispatchers.IO) {
+    /**
+     * The monthly consolidated account statement from a depository or registrar ([app.passbook.statements.Cas]). Only mail whose
+     * sender's address is the issuer's own, and that passes Gmail's sender check, is taken.
+     */
+    suspend fun casMails(token: String, known: Set<String>, days: Int = 100, max: Int = 4): List<StatementMail> =
+        mailsWithPdf(token, app.passbook.statements.Cas.query(days), known, max) { app.passbook.statements.Cas.institution(it) != null }
+
+    private suspend fun mailsWithPdf(token: String, query: String, known: Set<String>, max: Int, from: (String) -> Boolean = { Institutions.of(it) != null }): List<StatementMail> = withContext(Dispatchers.IO) {
         val q = URLEncoder.encode(query, "UTF-8")
         val ids = mutableListOf<String>()
         var page: String? = null
@@ -181,7 +188,7 @@ object Gmail {
             walk(m.getJSONObject("payload"))
             val e = toEmail(m)
             StatementMail(e, pdfs).takeIf { authentic(m, e) }
-        }.filterNotNull().filter { Institutions.of(it.email.sender) != null }
+        }.filterNotNull().filter { from(it.email.sender) }
     }
 
     suspend fun attachment(token: String, messageId: String, attachmentId: String): ByteArray = withContext(Dispatchers.IO) {

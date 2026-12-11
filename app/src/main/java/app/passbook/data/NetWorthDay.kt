@@ -23,8 +23,9 @@ data class NetWorthDay(
     val heldOnCardsMinor: Long,          // what cards in credit hold for the owner
     val owedMinor: Long,                 // card debt
     val takenAt: Long,
+    @androidx.room.ColumnInfo(defaultValue = "0") val epfMinor: Long = 0,   // provident fund balances read from EPF passbooks
 ) {
-    val assetsMinor: Long get() = bankMinor + fundsMinor + sharesMinor + heldOnCardsMinor
+    val assetsMinor: Long get() = bankMinor + fundsMinor + sharesMinor + epfMinor + heldOnCardsMinor
     val netMinor: Long get() = assetsMinor - owedMinor
 }
 
