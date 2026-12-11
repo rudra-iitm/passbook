@@ -38,7 +38,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
     val host = context.applicationContext as PassbookApp
     val emails by remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(0)
     val hasKey = remember { Secrets(context).geminiKey != null }
-    var sheet by remember { mutableStateOf<String?>(null) }   // "data", "nolock", "wipe" or "coverage"
+    var sheet by remember { mutableStateOf<String?>(null) }   // "data", "nolock", "wipe", "coverage" or "feedback"
     // Read each time the page is shown, so it is right on the way back from the Backup page.
     val backupAt = listOfNotNull(app.passbook.backup.BackupRunner.lastBackupAt(context), app.passbook.backup.DriveBackup.lastAt(context)).maxOrNull()
     val theme by Profile.theme.collectAsStateWithLifecycle()
@@ -105,18 +105,18 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             else if (app.passbook.sync.Notices.allowed(context)) { app.passbook.sync.Notices.setEnabled(context, true); noticesOn = true }
                             else askNotices.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         }
-                        Place.Gmail -> SettingRow(p, if (connected) "Connected" else "Not connected", openSources, last, valueColor = if (connected) c.gain else c.stale)
+                        // On sample data no mail is behind what is shown, so the row says that instead of "Not connected" beside a full ledger.
+                        Place.Gmail -> SettingRow(p, SampleWords.gmail(connected, host.demo), openSources, last, valueColor = if (host.demo) null else if (connected) c.gain else c.stale)
                         Place.Reader -> SettingRow(p, if (hasKey) "Gemini" else "On this phone", openSources, last)
-                        Place.Backup -> SettingRow(p, backupAt?.let { Dates.dayMonth(it) } ?: "Never", openBackup, last, valueColor = if (backupAt == null) c.stale else null)
-                        // Last in its group, in the loss colour. Not offered while sample data is open (see [Places.settings]).
-                        Place.Wipe -> SettingRow(p, "", { sheet = "wipe" }, last, danger = true)
+                        // The date is the real ledger's last backup. Sample data is never backed up, so on it the row says so and shows no date.
+                        Place.Backup -> SettingRow(p, SampleWords.backup(backupAt?.let { Dates.dayMonth(it) }, host.demo), openBackup, last, valueColor = if (backupAt == null && !host.demo) c.stale else null)
+                        // Last in its group, in the loss colour. On sample data the row stays where it is looked for, deletes nothing and says why.
+                        Place.Wipe -> if (Wipe.offered(host.demo)) SettingRow(p, "", { sheet = "wipe" }, last, danger = true)
+                            else SettingRow(p, "", { sheet = "wipe" }, last, caption = Wipe.SAMPLE_CAPTION)
                         Place.Version -> SettingRow(p, version, null, last)
                         Place.Coverage -> SettingRow(p, "", { sheet = "coverage" }, last, caption = "What was read, as counts only")
-                        Place.Feedback -> SettingRow(p, "", {
-                            val subject = Feedback.subject(version)
-                            val text = Feedback.body(version, android.os.Build.VERSION.RELEASE)
-                            Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
-                        }, last)
+                        // A page first: with no address built in, the share sheet opens with nobody on it, and the tester should know who to pick.
+                        Place.Feedback -> SettingRow(p, "", { sheet = "feedback" }, last)
                         // Listed only once the policy has a web address (see [Places.settings]).
                         Place.Policy -> SettingRow(p, "", {
                             runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Support.POLICY_URL.toUri())) }
@@ -129,20 +129,26 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
         }
     }
 
-    if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
+    // Opened at its full height: half open, the coverage report's last lines and its Share button sat below the edge of the screen.
+    if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // Ends above the keyboard and scrolls, so the button under the typed word stays reachable.
         Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             when (sheet) {
                 "nolock" -> {
-                    T("App lock", PbType.section)
+                    Heading("App lock")
                     T("This phone has no screen lock. Set a PIN, pattern or fingerprint in the phone's settings first; Passbook uses that and keeps no password of its own.", PbType.body, c.inkMuted)
                     PrimaryButton("OK", { sheet = null })
                 }
-                "wipe" -> if (!host.demo) {
+                "wipe" -> if (!Wipe.offered(host.demo)) {
+                    Heading("Delete all my data")
+                    T(Wipe.SAMPLE_NOTE, PbType.body, c.inkMuted)
+                    PrimaryButton("OK", { sheet = null })
+                } else {
                     // Two steps: the sheet says what goes, and the button works only once the word is typed.
                     var typed by remember { mutableStateOf("") }
                     var wiping by remember { mutableStateOf(false) }
-                    T("Delete all my data", PbType.section)
+                    Heading("Delete all my data")
                     T("Everything Passbook holds on this phone is deleted: emails and what was read from them, transactions, rules, bills, budgets, goals, statements and their PDFs, documents, the copies kept before restores and updates, the Gemini key, statement passwords and the backup password. Google is asked to withdraw the Gmail and Drive access you gave. Passbook then starts again as if newly installed.", PbType.body)
                     T("This cannot be undone. Backup files you saved elsewhere or in Google Drive are not touched; delete those yourself if you want them gone.", PbType.body, c.inkMuted)
                     EntryField(typed, { typed = it }, "Type DELETE to confirm")
@@ -170,18 +176,34 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             }.getOrElse { app.passbook.ErrorLog.note("Coverage report", it); "" }
                         }
                     }
-                    T("Coverage report", PbType.section)
-                    T("How well Passbook read your bank mail, as counts only. It tells the developer which banks fail without sending your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
+                    var unopened by remember { mutableStateOf(false) }
+                    Heading("Coverage report")
+                    T(CoverageReport.ABOUT, PbType.body, c.inkMuted)
                     val text = report
                     if (text == null) T("Counting…", PbType.body, c.inkMuted)
                     else if (text.isEmpty()) T("The report could not be counted just now. Close this and try again.", PbType.body, c.inkMuted)
                     else {
                         SourceBlock("What is shared", text)
                         PrimaryButton("Share report", {
-                            val subject = "Passbook coverage report ($version)"
-                            Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
+                            val subject = "Passbook coverage report, version $version"
+                            unopened = !Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
                         })
+                        if (unopened) T("No app on this phone could open the report. Nothing was sent.", PbType.body, c.stale, Modifier.announced())
                     }
+                }
+                "feedback" -> {
+                    val system = android.os.Build.VERSION.RELEASE
+                    var unopened by remember { mutableStateOf(false) }
+                    Heading("Send feedback")
+                    T(Feedback.about(Support.EMAIL), PbType.body, c.inkMuted)
+                    // All that goes with the tester's own words, shown before anything opens.
+                    SourceBlock("Added under your words", Feedback.details(version, system))
+                    PrimaryButton(if (Support.EMAIL.isEmpty()) "Choose an app" else "Write the email", {
+                        val subject = Feedback.subject(version)
+                        val text = Feedback.body(version, system)
+                        unopened = !Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
+                    })
+                    if (unopened) T(Feedback.NO_APP, PbType.body, c.stale, Modifier.announced())
                 }
                 else -> {
                     Heading("What leaves this phone")

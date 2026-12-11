@@ -36,8 +36,9 @@ object Places {
     )
 
     /**
-     * [demo]: sample data is open, where deleting everything would delete the real data kept beside it, which is not on screen, so the row
-     * is not offered. [debuggable]: the stage-by-stage preview is a developer's tool with test chips, listed only in a debuggable build.
+     * [demo]: sample data is open. The rows are the same there, so nothing looks missing: "Delete all my data" stays last in its group
+     * and on sample data explains itself instead of deleting ([Wipe.offered]).
+     * [debuggable]: the stage-by-stage preview is a developer's tool with test chips, listed only in a debuggable build.
      * [policy]: the privacy policy has a web address to open ([Support.POLICY_URL]); until it is hosted the row is not listed.
      */
     fun settings(debuggable: Boolean, demo: Boolean, policy: Boolean = Support.POLICY_URL.isNotEmpty()): List<PlaceGroup> = listOf(
@@ -45,7 +46,7 @@ object Places {
         // The switch that lets Gemini cloud read questions sits with the other choices about what leaves the phone; Ask has it too.
         PlaceGroup("Privacy and security", listOf(Place.Lock, Place.Leaves, Place.AskCloud, Place.Notices)),
         PlaceGroup("Reading mail", listOf(Place.Gmail, Place.Reader)),
-        PlaceGroup("Your data", listOfNotNull(Place.Backup, Place.Wipe.takeIf { !demo })),
+        PlaceGroup("Your data", listOf(Place.Backup, Place.Wipe)),
         // What a beta tester sends back: the report is counts only and shown in full first; feedback is in their own words.
         PlaceGroup("About", listOfNotNull(Place.Version, Place.Coverage, Place.Feedback, Place.Policy.takeIf { policy }, Place.Stages.takeIf { debuggable })),
     )
