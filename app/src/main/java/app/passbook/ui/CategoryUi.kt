@@ -58,6 +58,33 @@ object CategoryColour {
     val glyphs: List<Glyph> get() = TagStore.Style.glyphs
 }
 
+/**
+ * What a screen reader says for each mark and colour in the chooser. A mark's name in the code ("CardIcon", "Doc") and a colour's
+ * place in a list ("Colour 3") tell a listener nothing, so each is named for what it shows. Pure.
+ */
+object LookWords {
+    /** Every glyph is named, not only the ones offered: a built-in category's own mark is first in the chooser and may be any of them. */
+    fun glyph(g: Glyph): String = when (g) {
+        Glyph.Plus -> "Plus"; Glyph.Home -> "House"; Glyph.List -> "List"; Glyph.Chart -> "Chart"; Glyph.Mail -> "Envelope"
+        Glyph.Chevron -> "Arrow"; Glyph.Back -> "Back arrow"; Glyph.Info -> "Information"; Glyph.Search -> "Magnifying glass"
+        Glyph.Filter -> "Filter"; Glyph.Hourglass -> "Hourglass"; Glyph.Close -> "Cross"; Glyph.Copy -> "Two pages"; Glyph.Clock -> "Clock"
+        Glyph.Person -> "Person"; Glyph.Gear -> "Gear"; Glyph.Bank -> "Bank"; Glyph.CardIcon -> "Card"; Glyph.Doc -> "Document"
+        Glyph.Bell -> "Bell"; Glyph.Scan -> "Scanner"; Glyph.Check -> "Tick"; Glyph.Alert -> "Warning sign"; Glyph.Lock -> "Lock"
+        Glyph.Target -> "Target"; Glyph.Receipt -> "Receipt"; Glyph.Calendar -> "Calendar"; Glyph.History -> "Clock with an arrow"
+        Glyph.Tag -> "Tag"; Glyph.Wallet -> "Wallet"; Glyph.Archive -> "Box"; Glyph.Trash -> "Bin"; Glyph.Image -> "Picture"
+        Glyph.Store -> "Shop"; Glyph.Contrast -> "Half circle"; Glyph.Share -> "Share arrow"; Glyph.Ask -> "Speech bubble"
+    }
+
+    /** A mark in the chooser. The first one offered is the category's own, and choosing it puts the mark back to that. */
+    fun mark(g: Glyph, usual: Boolean): String = glyph(g) + if (usual) ", the usual mark" else ""
+
+    // In the order of the chart hues (PbData.hues): the same place is the same colour family on the light and the dark theme.
+    private val names = listOf("Indigo", "Amber", "Pink", "Teal", "Purple", "Green", "Orange", "Blue")
+
+    /** The colour at place [i] among the chart hues. One past the names known still gets a number, never nothing. */
+    fun hue(i: Int): String = names.getOrNull(i) ?: "Colour ${i + 1}"
+}
+
 /** A category's mark on its colour, in a circle. */
 @Composable
 fun CategoryMark(id: Long?, name: String?, size: Dp = 32.dp) {
@@ -127,7 +154,7 @@ fun NewCategorySheet(parents: List<Category>, initialParent: Long?, onDone: (Lon
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(null) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T(if (topLevel) "New category" else "New subcategory", PbType.section)
+            Heading(if (topLevel) "New category" else "New subcategory")
             T(if (topLevel) "A category of your own. Only you file payments under it; the app never does." else "Counted inside its parent everywhere, and shown on its own one tap in. Only you file payments under it.", PbType.caption, c.inkMuted)
             EntryField(name, { name = it.take(CategoryBook.MAX_NAME); problem = null }, if (topLevel) "Name, such as Home office" else "Name, such as Office travel")
             (problem ?: check)?.let { T(it, PbType.caption, c.stale) }
@@ -165,7 +192,7 @@ fun LookChooser(glyph: Glyph?, hue: Int?, onGlyph: (Glyph?) -> Unit, onHue: (Int
         (listOf(fallbackGlyph) + CategoryColour.glyphs.filter { it != fallbackGlyph }).forEach { g ->
             val on = (glyph ?: fallbackGlyph) == g
             Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) shown.copy(alpha = 0.28f) else c.surfaceRaised)
-                .clickable(role = Role.RadioButton, onClick = { onGlyph(if (g == fallbackGlyph) null else g) }).semantics { selected = on; contentDescription = g.name }, contentAlignment = Alignment.Center) {
+                .clickable(role = Role.RadioButton, onClick = { onGlyph(if (g == fallbackGlyph) null else g) }).semantics { selected = on; contentDescription = LookWords.mark(g, usual = g == fallbackGlyph) }, contentAlignment = Alignment.Center) {
                 LineIcon(g, if (on) shown else c.inkMuted, 24.dp)
             }
         }
@@ -175,8 +202,9 @@ fun LookChooser(glyph: Glyph?, hue: Int?, onGlyph: (Glyph?) -> Unit, onHue: (Int
         ChoiceChip("Default", hue == null, { onHue(null) })
         hues.forEachIndexed { i, h ->
             val on = hue == i
-            Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent).padding(4.dp).clip(CircleShape).background(h)
-                .clickable(role = Role.RadioButton, onClick = { onHue(i) }).semantics { selected = on; contentDescription = "Colour ${i + 1}" })
+            // 48dp across, so it is as easy to hit as the marks above it.
+            Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent).padding(4.dp).clip(CircleShape).background(h)
+                .clickable(role = Role.RadioButton, onClick = { onHue(i) }).semantics { selected = on; contentDescription = LookWords.hue(i) })
         }
     }
 }
