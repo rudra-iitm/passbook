@@ -262,9 +262,9 @@ fun HomeScreen(
         } }
         if (!periodEmpty) item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
-                // Money in less money out as the two figures below read, so the three agree to the rupee. Drawn as the figure and
-                // said as where the chart ends: one value for both, so what is heard is what is seen.
-                val shownNet = Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor)
+                // Every part of the net as it reads, added up ([FlowWords.shownNet]), so it agrees with the figures below to the rupee.
+                // Drawn as the figure and said as where the chart ends: one value for both, so what is heard is what is seen.
+                val shownNet = FlowWords.shownNet(flow)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Label("Net cash flow · $name")
@@ -272,6 +272,8 @@ fun HomeScreen(
                         // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend,
                         // and in the same words as the cash flow page ([FlowWords]).
                         FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
+                        // Refunds that came to more than the period's payments: the rest is in the net and in no figure below, so it is said.
+                        FlowWords.beyondNote(flow.refundedBeyondMinor)?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
                     }
                     InfoButton("Net cash flow", listOf(
                         "Net cash flow is money in less money out, added up day by day, for ${period.span(now)}.",

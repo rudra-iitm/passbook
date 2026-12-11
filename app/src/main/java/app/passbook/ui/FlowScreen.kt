@@ -32,6 +32,20 @@ internal object FlowWords {
         investedMinor?.takeIf { it > 0 && Money.rupees(it) > 0 }?.let { "${Money.plain(it)} moved into investments is not in this." }
 
     /**
+     * The net figure Home's card and the cash flow page both draw: every part of [CashFlow.netMinor] as it reads, added up
+     * ([Rounded.total]), so the figure agrees to the rupee with the ones under it. What was refunded beyond the period's payments is
+     * one of the parts: it did arrive, and leaving it out made a period that holds only a refund read as nothing.
+     */
+    fun shownNet(flow: CashFlow): Long = Rounded.total(flow.inMinor, flow.refundsMinor, flow.refundedBeyondMinor, -flow.outMinor)
+
+    /**
+     * Said under the net figure when the period's matched refunds came to more than its payments: the rest is in the net, and no
+     * figure under it shows it, so the words do. Null when there is none, or too little to read as a rupee.
+     */
+    fun beyondNote(refundedBeyondMinor: Long): String? =
+        refundedBeyondMinor.takeIf { it > 0 && Money.rupees(it) > 0 }?.let { "${Money.plain(it)} refunded beyond this period's payments is in this." }
+
+    /**
      * Home's small cash flow chart in one sentence. It ends at [shownNetMinor], the net figure drawn beside it: that figure is
      * money in less money out as each of those reads, and the exact net rounded on its own can read a rupee apart from it. A
      * listener then heard one amount where the screen showed another.
@@ -75,9 +89,13 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
                     FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let {
                         T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
                     }
+                    // Refunds that came to more than the period's payments: the rest is in the net and in no figure below, so it is said.
+                    FlowWords.beyondNote(flow.refundedBeyondMinor)?.let {
+                        T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4))
+                    }
                 }) {
-                    // Money in less money out as the two figures below read, so the three agree to the rupee.
-                    Amount(held?.value ?: Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor), PbType.amountDisplay, showSign = true, showPaise = false)
+                    // Every part of the net as it reads, added up ([FlowWords.shownNet]), so it agrees with the figures below to the rupee.
+                    Amount(held?.value ?: FlowWords.shownNet(flow), PbType.amountDisplay, showSign = true, showPaise = false)
                 }
                 // With one or two days of transactions a line would be a dot or a stroke over an axis from a day to itself; the figures stand alone.
                 // Told in one sentence from its own points: where the running total starts and ends, and its lowest and highest between.
