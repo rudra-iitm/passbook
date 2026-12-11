@@ -9,7 +9,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * How well Passbook read this phone's mail, as counts only, so a beta tester can send it without sending their money.
+ * How well Passbook read this phone's mail, as counts only, so a beta tester can send it with none of their amounts, names or account numbers in it.
  *
  * Per bank: emails read as a payment, balance or fund order; emails that looked like an alert and were read as nothing (the misses);
  * the bank's other mail (offers, codes, statement emails), which is stored but is not an alert; and emails not read yet. Then
@@ -18,6 +18,8 @@ import java.util.Locale
  * it (never by what a reader or a model wrote), and every sender it does not know is counted under [OTHER]. Plain Kotlin, so what it can and cannot contain is tested.
  */
 object CoverageReport {
+    /** Above the report on its sheet: what it is for, and what is left out, by name. */
+    const val ABOUT = "How well Passbook read your bank mail, as counts only. It tells the developer which banks fail, without any of your amounts, names or account numbers. Below is all of it; nothing is added when you share it."
     const val OTHER = "Other senders"
 
     data class Bank(

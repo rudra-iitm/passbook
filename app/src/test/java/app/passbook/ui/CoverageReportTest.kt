@@ -22,6 +22,12 @@ class CoverageReportTest {
         StatementDoc(id = "d${n++}", emailId = "e$n", sender = sender, subject = "Statement", filename = "s.pdf", receivedAt = 0, passwordHint = null,
             status = status, accountKind = kind, balanced = balanced, institution = institution)
 
+    /** Regression: "without sending your money" read as if money could be sent. It says what is left out, by name. */
+    @Test fun theSheetSaysWhatIsLeftOutInPlainWords() {
+        assertTrue(CoverageReport.ABOUT.contains("without any of your amounts, names or account numbers"))
+        assertFalse(CoverageReport.ABOUT.contains("sending your money"))
+    }
+
     @Test fun alertsAreCountedPerBankAcrossItsAddresses() {
         val banks = CoverageReport.banks(listOf(
             sender("alerts@hdfcbank.net", total = 10, txns = 6, balances = 2, unread = 1),
