@@ -50,6 +50,9 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
+    // Bouncy Castle comes with the PDF reader, which uses it to open password-protected statements. It also carries the parameter
+    // tables of two post-quantum schemes, Picnic and SIKE, which nothing here uses: 4 MB, a quarter of the APK. They are left out.
+    packaging { resources { excludes += setOf("org/bouncycastle/pqc/crypto/picnic/lowmc.properties", "org/bouncycastle/pqc/crypto/sike/*.properties") } }
     testOptions { unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.testLogging { showStandardStreams = true }
