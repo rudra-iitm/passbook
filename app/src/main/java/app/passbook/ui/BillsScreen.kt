@@ -110,6 +110,22 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
     }
 }
 
+/**
+ * The bills the owner tracks, each as the Bills page works it out, for the other pages that count them (Regular money, the budget).
+ * Null until they are read. A page shown outside the app (a test) has no bills to ask for, and gets none.
+ */
+@Composable
+internal fun rememberTrackedBills(today: LocalDate): List<BillState>? {
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.passbook.PassbookApp ?: return emptyList()
+    val dao = androidx.compose.runtime.remember(host) { host.db.billsDao() }
+    val bills by androidx.compose.runtime.remember(dao) { dao.bills() }.collectAsStateWithLifecycle(null as List<Bill>?)
+    val paid by androidx.compose.runtime.remember(dao) { dao.outgoing() }.collectAsStateWithLifecycle(null as List<app.passbook.bills.BillTxn>?)
+    return androidx.compose.runtime.remember(bills, paid, today) {
+        val all = bills; val out = paid
+        if (all == null || out == null) null else all.filter { it.status == Bill.ACTIVE }.map { BillStates.compute(it, out, today, MoneyTime.zone) }
+    }
+}
+
 private fun LazyListScope.header(title: String) = item(key = "bills-sec-$title") {
     Heading(title, modifier = Modifier.animateItem().padding(top = PbSpace.s3))
 }

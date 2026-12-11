@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.backup.BackupFormat
 import app.passbook.data.PassbookDao
+import app.passbook.bills.RegularPayments
 import app.passbook.data.Recurring
 import app.passbook.data.TaxYear
 import app.passbook.data.TxnRow
@@ -215,18 +216,23 @@ private fun Bar(share: Float, over: Boolean = false) {
     Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised)) { Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (over) c.stale else c.accent)) }
 }
 
-/** Subscriptions and other regular payments with what each costs a year, and regular income with when the next is expected. */
+/**
+ * Subscriptions and other regular payments with what each costs a year, and regular income with when the next is expected. The
+ * payments going out are the bills the owner tracks and the rhythms found in past payments, each once ([RegularPayments.of]).
+ * With [openBill] a tracked bill's line opens that bill.
+ */
 @Composable
-fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
+fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit, openBill: ((Long) -> Unit)? = null) {
     val c = LocalPb.current
     val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val today = remember { MoneyTime.today() }
+    val bills = rememberTrackedBills(today)
     Screen(c.toneHome, "Regular money", root = false, onBack = onBack) {
         val all = rows
-        if (all == null) { pageSkeleton(); return@Screen }
-        val out = Recurring.find(all, outgoing = true, today = today)
+        if (all == null || bills == null) { pageSkeleton(); return@Screen }
+        val out = RegularPayments.of(Recurring.find(all, outgoing = true, today = today), bills)
         val inn = Recurring.find(all, outgoing = false, today = today, amountSlack = 0.25)
-        if (out.isEmpty() && inn.isEmpty()) { item(key = "none") { EmptyState(Glyph.Clock, "Nothing regular found yet", "A payee paid or paying at least three times, at a steady gap and amount, appears here.", PbData.hues(c)[0]) }; return@Screen }
+        if (out.isEmpty() && inn.isEmpty()) { item(key = "none") { EmptyState(Glyph.Clock, "Nothing regular found yet", "A bill you track appears here, and so does a payee paid or paying at least three times, at a steady gap and amount.", PbData.hues(c)[0]) }; return@Screen }
         if (inn.isNotEmpty()) {
             section("Regular income")
             item(key = "in") { Card(padded = false) { inn.forEachIndexed { i, s -> if (i > 0) Rule(); SeriesRow(s, income = true) } } }
@@ -234,11 +240,29 @@ fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit) {
         if (out.isNotEmpty()) {
             section("Subscriptions and regular payments")
             // Only payments with a named rhythm are annualised; an irregular one is left out of the total rather than guessed at.
-            if (out.any { it.rhythmKnown && it.yearlyMinor != null }) item(key = "year") { T("Together these come to about ${Money.plain(Recurring.yearlyTotal(out))} a year at their usual amounts" + (if (out.any { it.rhythmKnown && it.yearlyMinor == null }) ", leaving out the irregular ones." else "."), PbType.caption, c.inkMuted) }
-            item(key = "out") { Card(padded = false) { out.forEachIndexed { i, s -> if (i > 0) Rule(); SeriesRow(s, income = false) } } }
+            if (out.any { it.yearlyMinor != null }) item(key = "year") { T("Together these come to about ${Money.plain(RegularPayments.yearlyTotal(out))} a year at their usual amounts" + (if (out.any { it.yearlyMinor == null && it.series?.rhythmKnown == true }) ", leaving out the irregular ones." else "."), PbType.caption, c.inkMuted) }
+            item(key = "out") {
+                Card(padded = false) {
+                    out.forEachIndexed { i, r ->
+                        if (i > 0) Rule()
+                        val bill = r.bill
+                        if (bill != null) TrackedRow(bill, r.yearlyMinor, today, openBill) else r.series?.let { SeriesRow(it, income = false) }
+                    }
+                }
+            }
         }
-        item(key = "note") { T("Found from the dates and amounts of past payments, and from the bank's own word that a payment was an autopay. Otherwise a payee seen fewer than three times, or at an uneven gap, is not listed.", PbType.caption, c.inkMuted) }
+        item(key = "note") { T("A bill you track is listed as you set it up, once. The rest are found from the dates and amounts of past payments, and from the bank's own word that a payment was an autopay. Otherwise a payee seen fewer than three times, or at an uneven gap, is not listed.", PbType.caption, c.inkMuted) }
     }
+}
+
+/** A bill the owner tracks, among the regular payments: what it costs a year at the amount expected, and where it stands. */
+@Composable
+private fun TrackedRow(s: app.passbook.bills.BillState, yearlyMinor: Long?, today: LocalDate, openBill: ((Long) -> Unit)?) {
+    val c = LocalPb.current
+    val open: (() -> Unit)? = if (openBill == null) null else ({ openBill(s.bill.id) })
+    ValueRow(brandAlias(s.bill.name) ?: s.bill.name, RegularPayments.trackedWords(s, today), onClick = open,
+        subtitleColor = if (s.status == app.passbook.bills.BillStatus.Overdue) c.stale else null, leading = { Logo(Brands.merchant(s.bill.name), fallback = s.bill.name) },
+        trailing = { if (yearlyMinor != null) Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(yearlyMinor, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
 }
 
 @Composable
