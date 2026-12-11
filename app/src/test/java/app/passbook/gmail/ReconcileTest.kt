@@ -86,6 +86,45 @@ class ReconcileTest {
         assertFalse(Reconcile.isFromInvestments(null, platform = true))
     }
 
+    @Test fun aHouseThatOnlyRunsFundsPaysMoneyBackUnderItsOwnName() {
+        for (n in listOf("PPFAS", "NIPPON INDIA", "Nippon India Small Cap Fund", "NIPPON INDIA MUTUAL", "Canara Robeco", "FRANKLIN TEMPLETON M", "Mirae Asset", "MIRAE ASSET LARGE CAP FU",
+            "Parag Parikh Flexi Cap Fund", "DSP Midcap Fund", "Invesco India Contra Fund"))
+            assertTrue(n, Reconcile.isFromInvestments(n))
+        // The company behind the fund pays its staff; a person or a small firm can carry two of these names; and a group that also
+        // banks or insures still needs a fund word.
+        for (n in listOf("PPFAS Asset Management Pvt Ltd", "Franklin Templeton International Services", "FRANKLIN TEMPLETON INTERN", "FRANKLIN TEMPLETON ASSET MA", "Mirae Asset Investment Managers",
+            "Mirae Asset Capital Markets", "Canara Robeco Asset Management Co", "Invesco India Pvt Ltd", "Parag Parikh", "DSP Enterprises", "DSP Asset Managers", "Nippon Life India Asset Management",
+            "Canara Bank", "Kotak Mahindra", "Tata Sons", "PPFAS Salary", "Nippon India Mutual Fund IDCW"))
+            assertFalse(n, Reconcile.isFromInvestments(n))
+    }
+
+    @Test fun aNarrationThatSaysTheMoneyWasEarnedIsNotMoneyBack() {
+        assertTrue(Reconcile.isFromInvestments("Zerodha Broking Ltd", narration = "NEFT CR-ZERODHA BROKING LTD-ASHA VERMA"))
+        assertFalse(Reconcile.isFromInvestments("Zerodha Broking Ltd", narration = "NEFT CR-SALARY-ZERODHA BROKING LTD"))
+        assertFalse(Reconcile.isFromInvestments("ACH C- KAVERI MUTUAL FUND DIV", narration = "ACH C- KAVERI MUTUAL FUND DIV"))
+    }
+
+    @Test fun aNameThatItselfSaysFundOrClearingIsToldFromACompanysName() {
+        for (n in listOf("Kaveri Mutual Fund", "HDFC MF", "INDIAN CLEARING CORP", "Axis MF Redemption", "BSE StAR MF", "Nippon India Small Cap Fund", "DSP Midcap Fund"))
+            assertTrue(n, Reconcile.saysFund(n))
+        // These pay money back too, but each is a company with staff of its own: the name alone does not say which it is paying.
+        for (n in listOf("Zerodha Broking Ltd", "Groww", "CAMS", "KFintech", "PPFAS", "Nippon India", "Upstox Securities Pvt Ltd", "Cafe Aroma")) assertFalse(n, Reconcile.saysFund(n))
+        assertFalse(Reconcile.saysFund(null))
+    }
+
+    @Test fun creditsThatComeLikePayAreOnceAMonthForAboutTheSameSum() {
+        fun c(key: Int, month: Int, day: Int, rupees: Long, payee: String = "ZERODHA BROKING LTD") = Reconcile.Credit(key, payee, rupees * 100, LocalDate.of(2026, month, day))
+        // The last working day of three months, a raise in the third, and one sum in between that fits no rhythm.
+        assertEquals(setOf(1, 2, 3), Reconcile.regularPay(listOf(c(1, 1, 30, 85_000), c(2, 2, 27, 85_000), c(3, 3, 31, 91_000), c(4, 3, 12, 20_000))))
+        // One payer under three spellings is one payer.
+        assertEquals(setOf(1, 2, 3), Reconcile.regularPay(listOf(c(1, 1, 30, 85_000), c(2, 2, 27, 85_000, "Zerodha Broking Limited"), c(3, 3, 31, 85_000, "ZERODHA BROKING"))))
+        // Two months are not a rhythm yet. Nor are three sums at odd gaps, three a month apart of very different sizes, or one each from three payers.
+        assertEquals(emptySet<Int>(), Reconcile.regularPay(listOf(c(1, 2, 27, 85_000), c(2, 3, 31, 85_000))))
+        assertEquals(emptySet<Int>(), Reconcile.regularPay(listOf(c(1, 1, 5, 50_000), c(2, 1, 19, 50_000), c(3, 3, 30, 50_000))))
+        assertEquals(emptySet<Int>(), Reconcile.regularPay(listOf(c(1, 1, 30, 85_000), c(2, 2, 27, 20_000), c(3, 3, 31, 140_000))))
+        assertEquals(emptySet<Int>(), Reconcile.regularPay(listOf(c(1, 1, 30, 85_000, "Groww"), c(2, 2, 27, 85_000, "Kuvera"), c(3, 3, 31, 85_000))))
+    }
+
     @Test fun aPaymentToAFundOrClearingCorporationIsAnInvestmentHoweverTheNameIsCut() {
         for (n in listOf("INDIAN CLEARING CORP", "ACH D- INDIAN CLEARING CORP-000123", "Nippon India Mutual Fun", "HDFC MF 12345"))
             assertTrue(n, Reconcile.isInvestmentRail(n))

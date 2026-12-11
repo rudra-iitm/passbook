@@ -47,6 +47,13 @@ class LedgerEndToEndTest {
         db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", kind, last4, rupees * 100, LocalDate.of(2026, 3, day).toString(), at(day, hour).takeIf { timed }, payee, payee, mode, null, category, source = source)))
     }
 
+    /** The same, on any day: an alert that arrived at [hour] on [date] and prints that moment. A null [category] is a reader that gave none. */
+    private suspend fun alertOn(date: LocalDate, rupees: Long, payee: String?, category: String? = null, last4: String = "4821", hour: Int = 10) {
+        val id = "d${++n}"; val words = "Dear Customer, INR ${kotlin.math.abs(rupees)} was ${if (rupees < 0) "debited from" else "credited to"} your account."
+        db.dao().insertEmails(listOf(Email(id = id, sender = "alerts@axisbank.com", senderName = "Axis Bank", subject = "Alert", receivedAt = on(date, hour), body = words, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)))
+        db.dao().insertReadings(listOf(EmailReading(id, "cloud", "txn", "Axis Bank", "bank", last4, rupees * 100, date.toString(), on(date, hour), payee, payee, "NEFT", null, category, source = "INR ${kotlin.math.abs(rupees)} $payee")))
+    }
+
     /** An HDFC Bank email, read by the exact rules as the app reads it. [received] is the moment it arrived. */
     private suspend fun hdfc(received: Long, body: String, sender: String = "alerts@hdfcbank.bank.in") {
         val e = Email(id = "h${++n}", sender = sender, senderName = "HDFC Bank", subject = "Alert", receivedAt = received, body = body, hasAttachment = false, kind = "candidate", amountMinor = null, accountLast4 = null)
@@ -312,6 +319,103 @@ class LedgerEndToEndTest {
         rebuild()
         // The note said "it is not counted as money in"; on a row the owner has filed as income that would no longer be true.
         for (r in rows()) { assertEquals("Other income", r.categoryName); assertNull(r.payee, db.dao().txnNote(r.id).first()) }
+    }
+
+    private suspend fun moneyIn(vararg months: String) = db.homeDao().flowRows(months.toList()).first().filter { it.amountMinor > 0 }.map { it.amountMinor }
+
+    @Test fun theNoteOnMoneyBackIsTrueOfADepositOrBondAsWellAsAFund() = runBlocking {
+        // A bare "redemption" can be a deposit or a bond that matured: no fund was sold, and the note must not say one was.
+        alert(12, 50_000, "FD Redemption", null)
+        rebuild()
+        val note = db.dao().txnNote(rows().single().id).first()!!
+        assertEquals(Ingest.MONEY_BACK, note)
+        assertTrue(note, note.startsWith("Money back from investments")); assertTrue(note, note.contains("deposit")); assertTrue(note, note.contains("not counted as money in"))
+    }
+
+    @Test fun moneyBackFromAFundHouseKnownByItsOwnNameIsNotMoneyIn() = runBlocking {
+        // A house that only runs funds, written with no fund word; and the company behind such a house paying its staff.
+        alert(12, 5_400, "PPFAS", "Other income"); alert(13, 7_000, "NIPPON INDIA MUTUAL", null)
+        alert(1, 90_000, "PPFAS Asset Management Pvt Ltd", "Other income")
+        rebuild()
+        assertEquals(setOf("Investment"), rows().filter { it.amountMinor < 9_000_000L }.map { it.categoryName }.toSet())
+        assertEquals("Other income", rows().single { it.amountMinor == 9_000_000L }.categoryName)
+        assertEquals(listOf(9_000_000L), moneyIn("2026-03"))
+    }
+
+    @Test fun aFundPayoutOrPurchaseKnownOnlyFromAStatementRowIsFiledByItsNarration() = runBlocking {
+        alert(2, -300, "Cafe Aroma", "Eating out")
+        alert(20, 9_000, null, null)                                   // an alert that names nobody; the statement's row for it says who paid
+        val statement = bankStatement(50_000, mar(31), listOf(
+            row(2, -300, "UPI/CAFE AROMA", 1),
+            row(10, 5_400, "NEFT CR-INDIAN CLEARING CORP-000123", 2),   // a fund sold, known only from the statement
+            row(12, -5_000, "ACH D- INDIAN CLEARING CORP-000456", 3),   // and one bought
+            row(15, 80_000, "NEFT CR-SALARY-KAVERI WORKS", 4),          // pay is money in
+            row(18, 350, "ACH C- KAVERI MUTUAL FUND DIV", 5),           // and so is a dividend, though a fund paid it
+            row(20, 9_000, "NEFT CR-KAVERI MUTUAL FUND-REDEMPTION", 6),
+            row(22, 61_000, "NEFT CR-SALARY-ZERODHA BROKING LTD", 7)))  // a broker's own staff: the narration says it is pay
+        Ingest.rebuild(db.dao(), statements = listOf(statement))
+        val byAmount = rows().associateBy { it.amountMinor }
+        for (back in listOf(540_000L, 900_000L)) {
+            assertEquals("Investment", byAmount.getValue(back).categoryName)
+            assertTrue(db.dao().txnNote(byAmount.getValue(back).id).first()!!.startsWith("Money back from investments"))
+        }
+        assertEquals("Investment", byAmount.getValue(-500_000L).categoryName)
+        assertEquals(500_000L, db.homeDao().invested(listOf("2026-03")).first())
+        assertEquals(listOf(35_000L, 6_100_000L, 8_000_000L), moneyIn("2026-03").sorted())
+    }
+
+    @Test fun aPaymentToAFundIsNeverTheOutgoingHalfOfAnOwnTransfer() = runBlocking {
+        // ₹7,000 into a fund from one account, and ₹7,000 from nobody named into the other an hour later. No names are learned.
+        alert(13, -7_000, "Indian Clearing Corporation Ltd", null, last4 = "4821", hour = 10); alert(13, 7_000, null, null, last4 = "0937", hour = 11)
+        rebuild()
+        assertEquals(emptyList<TxnRow>(), transfers())
+        assertEquals("Investment", rows().single { it.amountMinor < 0 }.categoryName)
+        assertEquals(700_000L, db.homeDao().invested(listOf("2026-03")).first())
+        assertEquals(listOf(700_000L), moneyIn("2026-03"))        // the credit is money in, not the fund purchase coming back
+    }
+
+    @Test fun payFromABrokerThatTheReaderCalledSalaryIsStillMoneyIn() = runBlocking {
+        // Asha works at a broker. Her pay names only who paid it; the reader, which saw the whole email, called it salary.
+        alert(1, 85_000, "ZERODHA BROKING LTD", "Salary")
+        alert(9, 12_000, "ZERODHA BROKING LTD", "Other income")        // and she took ₹12,000 out of her own trading account
+        rebuild()
+        assertEquals("Salary", rows().single { it.amountMinor == 8_500_000L }.categoryName)
+        assertNull(db.dao().txnNote(rows().single { it.amountMinor == 8_500_000L }.id).first())
+        assertEquals("Investment", rows().single { it.amountMinor == 1_200_000L }.categoryName)
+        assertEquals(listOf(8_500_000L), moneyIn("2026-03"))
+    }
+
+    @Test fun aCreditFromABrokerEveryMonthLikePayIsCountedAsMoneyInAndTheOwnerIsAsked() = runBlocking {
+        // No reader gave a category. The same sum from a broker at the end of three months running comes like pay, not like a
+        // holding sold; one more sum that fits no rhythm is still money back.
+        for (d in listOf(LocalDate.of(2026, 1, 30), LocalDate.of(2026, 2, 27), LocalDate.of(2026, 3, 31))) alertOn(d, 85_000, "ZERODHA BROKING LTD")
+        alertOn(mar(12), 20_000, "ZERODHA BROKING LTD")
+        rebuild()
+        val pay = rows().filter { it.amountMinor == 8_500_000L }
+        assertEquals(3, pay.size)
+        val waiting = app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).map { it.id }
+        for (r in pay) {
+            assertNotEquals("Investment", r.categoryName); assertTrue(r.id in waiting)
+            assertEquals(Ingest.LIKE_PAY, db.dao().txnNote(r.id).first())
+        }
+        assertEquals("Investment", rows().single { it.amountMinor == 2_000_000L }.categoryName)
+        assertEquals(List(3) { 8_500_000L }, moneyIn("2026-01", "2026-02", "2026-03"))
+        // The owner says what it is, once, for the payer: the question and its note go.
+        db.dao().decide(pay.first(), 8L)
+        rebuild()
+        for (r in rows().filter { it.amountMinor == 8_500_000L }) { assertEquals("Salary", r.categoryName); assertEquals("you", r.categorySource); assertNull(db.dao().txnNote(r.id).first()) }
+        assertTrue(app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).isEmpty())
+    }
+
+    @Test fun aFundThatPaysOutEveryMonthIsStillMoneyBackFromInvestments() = runBlocking {
+        // A systematic withdrawal comes like pay too, on one day each month for one sum, but the payer's own name says it is a
+        // fund's money. And two months from a broker are not yet a rhythm.
+        for (m in 1..3) { alertOn(LocalDate.of(2026, m, 5), 20_000, "Kaveri Mutual Fund"); alertOn(LocalDate.of(2026, m, 7), 15_000, "INDIAN CLEARING CORP") }
+        alertOn(LocalDate.of(2026, 2, 10), 30_000, "Groww"); alertOn(mar(10), 30_000, "Groww")
+        rebuild()
+        assertEquals(setOf("Investment"), rows().map { it.categoryName }.toSet())
+        assertEquals(emptyList<Long>(), moneyIn("2026-01", "2026-02", "2026-03"))
+        assertTrue(app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).isEmpty())
     }
 
     private suspend fun transfers() = rows().filter { it.categoryId == Seed.OWN_TRANSFER || it.categoryName == "Card payment" }

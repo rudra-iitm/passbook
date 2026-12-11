@@ -22,12 +22,13 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 9   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income
+    const val RULES = 10   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income. 10: money back is not hidden from income when its reader called it salary or it comes monthly like pay, a statement row with no payee is filed by its narration, a house that only runs funds is known by its own name, and a payment to a fund is never half of an own transfer
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
     private const val INVESTMENT = 15L     // Seed category "Investment"
     private const val REFUND = 11L         // Seed category "Refund"
+    private const val SALARY = 8L          // Seed category "Salary"
     private val dayMonth = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
     /** How many days after an alert a statement can post its payment. */
     private const val POSTING_DAYS = 3L
@@ -81,12 +82,21 @@ object Ingest {
         var unproved: Statement? = null
         /** Money back from investments, filed as a transfer by rule ([MONEY_BACK] is its note). */
         var paidBack: Boolean = false
+        /** A note that says how the row is counted on a guess and asks the owner to confirm it. Left off once the owner has filed the row. */
+        var ask: String? = null
     }
 
     const val UNCHECKED_ROW = "From a statement that does not add up; this row is unchecked."
 
-    /** The note on money back from investments. It says how the row is counted, so it is left off a row the owner has filed themselves. */
-    const val MONEY_BACK = "Money back from investments, such as a fund sold, so it is not counted as money in. If it was income, change its category."
+    /**
+     * The note on money back from investments. It says how the row is counted, so it is left off a row the owner has filed themselves.
+     * The payer's name does not say what was held (a broker pays for shares, a bare "redemption" can be a deposit or a bond that
+     * matured), so the note names them as examples and claims none.
+     */
+    const val MONEY_BACK = "Money back from investments, such as a fund or shares sold or a deposit or bond that matured, so it is not counted as money in. If it was income, change its category."
+
+    /** The note on money from a broker, an investing app, a registrar or a fund house that arrives like pay ([Reconcile.regularPay]). */
+    const val LIKE_PAY = "This comes every month for about the same sum, like pay, so it is counted as money in and not as money back from investments. If it was a holding sold, file it under Investment."
 
     /** The note on an alert that statements which add up prove never moved money ([app.passbook.data.NotCounted]). */
     const val NOT_IN_STATEMENT = "Not in your bank's statement for these days, ${app.passbook.data.NotCounted.MARK}, so it is not counted. The payment may have failed, or been announced twice."
@@ -303,18 +313,33 @@ object Ingest {
             val p = out.reading.payee ?: return false; val dest = accounts.getValue(into.accountId)
             return dest.masked.filter { it.isDigit() }.let { it.length >= 4 && p.contains(it) } || (dest.kind == "card" && Reconcile.isPaymentRail(p))
         }
+        // Who a payment says it went to or came from: the payee, or where neither the alert nor the statement's row names one, the
+        // row's own narration ("ACH D- INDIAN CLEARING CORP-000123"), which is then all there is to go by.
+        fun who(p: Pending): String? = p.reading.payee ?: p.line?.description
         // Money back from investments into a bank account: paid by a fund, a registrar or a clearing corporation, or by a broker or
-        // investing app that payments to are already filed under Investment by the merchant table. Worked out once, for the two
+        // investing app that payments to are already filed under Investment by the merchant table. Worked out once, for the
         // places below that ask.
         fun investing(payee: String) = (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) }) == "Investment"
-        val paidBack = pending.filterTo(HashSet()) { p -> p.reading.amountMinor > 0 && accounts.getValue(p.accountId).kind == "bank" && p.reading.payee?.let { Reconcile.isFromInvestments(it, investing(it)) } == true }
+        val fromInvestments = pending.filterTo(HashSet()) { p -> p.reading.amountMinor > 0 && accounts.getValue(p.accountId).kind == "bank" &&
+            who(p)?.let { Reconcile.isFromInvestments(it, investing(it), p.line?.description) } == true }
+        // A broker, an investing app, a registrar and a fund house are companies too, and pay their own staff under the same name
+        // with no word for pay in it. Two things tell that pay from a holding sold. The reader of the email, which saw all of it,
+        // called this credit salary: nothing has changed its category yet, so what it holds here is that reader's word. Or it comes
+        // like pay, each month for about the same sum ([Reconcile.regularPay]); that one is a guess between two readings of the same
+        // facts, so the owner is asked ([LIKE_PAY]). A name that itself says "fund" or "clearing corporation" is not asked about:
+        // a fund's monthly payout comes just as regularly, and it is the fund's money.
+        val saidPay = fromInvestments.filterTo(HashSet()) { it.categoryId == SALARY }
+        val likePay = Reconcile.regularPay(pending.withIndex().filter { (_, p) -> p in fromInvestments && !p.absent && !Reconcile.saysFund(who(p)) }
+            .map { (i, p) -> Reconcile.Credit(i, who(p)!!, p.reading.amountMinor, p.reading.day) }).mapTo(HashSet()) { pending[it] }
+        val paidBack = fromInvestments.filterTo(HashSet()) { it !in saidPay && it !in likePay }
         // An alert proved never to have moved money pairs with nothing below: it would take a real payment's place.
         val incoming = pending.filter { it.reading.amountMinor > 0 && !it.absent }.toMutableList()
         // Cash from a machine went into a pocket, never into another account. And a fund or a clearing corporation is never the
-        // owner's other account, whether or not the owner's names are known yet: what it pays in is not the other half of anything.
-        for (out in pending.filter { it.reading.amountMinor < 0 && !it.absent && accounts.getValue(it.accountId).kind != "card" && it.reading.mode != "ATM" && !shop(it.reading.payee) }) {
+        // owner's other account, whether or not the owner's names are known yet: what it pays in is not the other half of anything,
+        // and money paid to it has gone into investments, whatever else arrived elsewhere for the same sum that day.
+        for (out in pending.filter { it.reading.amountMinor < 0 && !it.absent && accounts.getValue(it.accountId).kind != "card" && it.reading.mode != "ATM" && !shop(it.reading.payee) && !Reconcile.isInvestmentRail(who(it)) }) {
             val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L &&
-                it !in paidBack && (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
+                it !in fromInvestments && (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.
             val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
             out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
@@ -332,12 +357,14 @@ object Ingest {
             if (bought != null) {
                 p.categoryId = INVESTMENT; p.source = "match"
                 p.note = "Paid for " + bought.joinToString(" and ") { it.scheme } + " (units allotted ${bought.first().day.format(dayMonth)})."
-            } else if (Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }   // whatever a reader called it
+            } else if (Reconcile.isInvestmentRail(who(p))) { p.categoryId = INVESTMENT; p.source = "rule" }   // whatever a reader called it
         }
         // Money back from investments (a fund sold) is the other side of a purchase: it moves out of investments, as a purchase moved
         // in, and is not income. Into a bank account only, and only by the narrower test, so a salary from a fund house stays income.
         // Filed by rule, so the owner's own choice for the payee still wins on every rebuild.
         for (p in pending) if (p in paidBack && !p.absent && p.source != "transfer") { p.categoryId = INVESTMENT; p.source = "rule"; p.paidBack = true }
+        // What comes like pay is filed as any other money in, by what its readers and its payer's name say, and waits in Review.
+        for (p in likePay) if (p !in saidPay && !p.absent && p.source != "transfer") { p.ask = LIKE_PAY; p.check = true }
 
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
         val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
@@ -589,7 +616,7 @@ object Ingest {
                 Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
                     excluded = p.absent,
-                    note = listOfNotNull(MONEY_BACK.takeIf { p.paidBack && !ownerFiled }, p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
+                    note = listOfNotNull(MONEY_BACK.takeIf { p.paidBack && !ownerFiled }, p.ask.takeIf { !ownerFiled }, p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
                         p.unproved?.let { "No matching row in the ${it.label}. The payment may have failed or been reversed." }).joinToString(" ").ifEmpty { null })
             )
             idOf[p] = id

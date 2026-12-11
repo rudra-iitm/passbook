@@ -103,10 +103,25 @@ object Reconcile {
     fun isInvestmentRail(payee: String?): Boolean = payee != null && rail.containsMatchIn(payee)
 
     /**
-     * Who pays money back out of investments: a fund by its fund words, a registrar, a clearing corporation or an investing app.
-     * A fund's pooled account for money back is often written short: "MF RED A/C", "MF REDEM POOL".
+     * A name that itself says the money is a fund's or is cleared for one: a fund word, a clearing corporation, an exchange's fund
+     * platform. A fund's pooled account for money back is often written short: "MF RED A/C", "MF REDEM POOL".
      */
-    private val back = Regex("""(?i)\b(?:(?:$MUTUAL|mf\s*red\w*|redemption|$CLEARING|bse\s*star\s*mf|zerodha|groww|kuvera|indmoney|cams|kfintech|kfin\s*technologies|et\s*money)\b|$MF)""")
+    private val fundSaid = Regex("""(?i)\b(?:(?:$MUTUAL|mf\s*red\w*|redemption|$CLEARING|bse\s*star\s*mf)\b|$MF)""")
+    /** Registrars and investing apps: they pay money back out of investments, and each is also a company with staff of its own. */
+    private val platforms = Regex("""(?i)\b(?:zerodha|groww|kuvera|indmoney|cams|kfintech|kfin\s*technologies|et\s*money)\b""")
+    /**
+     * Fund houses that run funds and nothing else, so their own name is enough with no fund word: "PPFAS", "NIPPON INDIA", or a name
+     * the bank cut before the word ("FRANKLIN TEMPLETON M"). Groups that also bank, insure or lend (HDFC, Kotak, Tata) are not
+     * here: they are a fund only with a fund word.
+     */
+    private val house = Regex("""(?i)\b(?:nippon\s*india|ppfas|canara\s*robeco|franklin\s*templeton|mirae\s*asset|invesco)\b""")
+    /** One of a fund house's schemes, named with the house and "Fund" ("DSP Midcap Fund", "Parag Parikh Flexi Cap Fu"). Two houses carry names a person or a small firm can have, and are known only this way. */
+    private val scheme = Regex("""(?i)\b(?:nippon\s*india|ppfas|canara\s*robeco|franklin\s*templeton|mirae\s*asset|invesco|parag\s*parikh|dsp)\b.*\bfu(?:n(?:ds?)?)?\b""")
+    /**
+     * Words of the company behind a fund house, not of its fund: the asset manager, its trustee, a services or broking arm. Such a
+     * company pays its staff, and what it pays is not a fund's money. Each word with as much of it as a bank's cut may leave.
+     */
+    private val company = Regex("""(?i)\b(?:asset\s*ma\w*|invest\w*|amc|trustee\w*|serv\w*|intern\w*|intl|pvt|private|ltd|limited|llp|capital|sharekhan|financ\w*|global|secur\w*)\b""")
     /**
      * Money in that is not a holding sold. Earned: a dividend (IDCW, or "DIV" as banks cut it), pay and what goes with it (the
      * investing apps and registrars have staff too), and what a fund or its registrar pays a distributor. Or simply not an
@@ -115,13 +130,54 @@ object Reconcile {
     private val earned = Regex("""(?i)\b(?:idcw|div(?:idends?)?|interest|sal|salary|payroll|stipend|bonus|incentive|reimb\w*|commission|brokerage|cashback|rewards?)\b""")
 
     /**
+     * True when [payee]'s own words say a fund or a clearing corporation is paying: a fund word, a clearing corporation, or one of
+     * a fund house's schemes by name. False for a registrar, a broker, an investing app and a fund house named with no fund word:
+     * those pay money back too ([isFromInvestments]), but each is a company, and its name alone does not say whose money it is paying.
+     */
+    fun saysFund(payee: String?): Boolean = payee != null && (fundSaid.containsMatchIn(payee) || scheme.containsMatchIn(payee))
+
+    /**
      * Money back from investments: a fund sold, paid out by the fund house, its registrar, or the clearing corporation an investing
      * app uses. The other side of [isInvestmentRail], and narrower on purpose: a company called "... Asset Management" also pays its
-     * staff, so for money in only a fund word ("Mutual Fund", "MF"), a registrar, a clearing corporation or an investing app counts,
-     * and a dividend or a salary never does. [platform]: the payee is a broker or investing app the merchant table already files
-     * payments to under Investment (Upstox, Angel One), so what it pays back is the same money returning.
+     * staff, so for money in only a fund word ("Mutual Fund", "MF"), a registrar, a clearing corporation, an investing app or a
+     * house that runs nothing but funds counts, and a dividend or a salary never does. [platform]: the payee is a broker or
+     * investing app the merchant table already files payments to under Investment (Upstox, Angel One), so what it pays back is the
+     * same money returning. [narration]: the statement's own line for this payment, where there is one; a line that says the money
+     * was earned ("NEFT CR-SALARY-...") settles it, whatever the payee's name.
      */
-    fun isFromInvestments(payee: String?, platform: Boolean = false): Boolean = payee != null && (platform || back.containsMatchIn(payee)) && !earned.containsMatchIn(payee)
+    fun isFromInvestments(payee: String?, platform: Boolean = false, narration: String? = null): Boolean =
+        payee != null && (platform || saysFund(payee) || platforms.containsMatchIn(payee) || (house.containsMatchIn(payee) && !company.containsMatchIn(payee))) &&
+            !earned.containsMatchIn(payee) && (narration == null || !earned.containsMatchIn(narration))
+
+    /** Money that came in, for [regularPay]: [key] of the payment, who paid it as the bank wrote the name, how much and on which day. */
+    class Credit(val key: Int, val payee: String, val amountMinor: Long, val day: LocalDate)
+
+    /**
+     * Credits that come like pay: from one payer at least three months running, each about a month after the last (26 to 35 days,
+     * so the last working day and the 1st both fit) and within 15% of the one before. A holding sold comes when the owner sells,
+     * for whatever it fetched; pay comes on its day for about the same sum. One payer under every spelling of its name
+     * ([PayeeKey]) is one payer, and its other credits, which fit no such run, are left out. Returns the keys of the credits in a run.
+     */
+    fun regularPay(credits: List<Credit>): Set<Int> {
+        val out = HashSet<Int>()
+        val same = PayeeKey.merge(credits.mapNotNull { PayeeKey.of(it.payee) }.toSet())
+        for ((payer, list) in credits.groupBy { c -> PayeeKey.of(c.payee)?.let { same[it] ?: it } }) {
+            if (payer == null || list.size < 3) continue
+            val byDay = list.sortedBy { it.day }
+            val used = HashSet<Int>()
+            for (first in byDay) {
+                if (first.key in used) continue
+                val run = mutableListOf(first)
+                for (next in byDay) {
+                    if (next.key in used || !next.day.isAfter(run.last().day)) continue
+                    val last = run.last()
+                    if (ChronoUnit.DAYS.between(last.day, next.day) in 26..35 && kotlin.math.abs(next.amountMinor - last.amountMinor) * 100 <= last.amountMinor * 15) run += next
+                }
+                if (run.size >= 3) { run.forEach { used += it.key }; out += run.map { it.key } }
+            }
+        }
+        return out
+    }
 
     class Buy(val id: String, val scheme: String, val amountMinor: Long, val day: LocalDate)
     class Debit(val key: Int, val amountMinor: Long, val day: LocalDate)   // amountMinor is positive: what left the account
