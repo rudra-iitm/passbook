@@ -261,7 +261,8 @@ object Callouts {
         val total = (a.figure as? Figure.Money)?.minor?.takeIf { it > 0 } ?: return null
         val all = ((Executor.run(AskQuery(Intent.Total, Measure.Spending, q.period), ledger) as? Outcome.Answered)?.answer?.figure as? Figure.Money)?.minor ?: return null
         if (all <= 0 || total >= all) return null
-        val pct = Math.round(total * 100.0 / all).toInt()
+        // Half up, by the one rule the card pages use: 64.9 percent is 65, never cut down to 64.
+        val pct = app.passbook.ui.percentHalfUp(total, all)
         if (pct < 1) return null
         val whose = when ((q.period as? Period.Named)?.name) {
             NamedPeriod.ThisMonth -> "this month's spending"; NamedPeriod.LastMonth -> "last month's spending"; NamedPeriod.ThisYear -> "this year's spending"
