@@ -888,7 +888,7 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
                 TagStore.Style.glyphs.forEach { g ->
                     val on = g == glyph
                     Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) shown.copy(alpha = 0.28f) else c.surfaceRaised)
-                        .clickable(role = Role.RadioButton, onClick = { glyph = g }).semantics { selected = on; contentDescription = g.name }, contentAlignment = Alignment.Center) {
+                        .clickable(role = Role.RadioButton, onClick = { glyph = g }).semantics { selected = on; contentDescription = LookWords.glyph(g) }, contentAlignment = Alignment.Center) {
                         LineIcon(g, if (on) shown else c.inkMuted, 24.dp)
                     }
                 }
@@ -899,7 +899,7 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
                 hues.forEachIndexed { i, h ->
                     val on = hue == i
                     // Drawn 44dp across with its ring; the cell that takes the touch is 48dp.
-                    Box(Modifier.size(PbSpace.s8).clip(CircleShape).clickable(role = Role.RadioButton, onClick = { hue = i }).semantics { selected = on; contentDescription = "Colour ${i + 1}" }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(PbSpace.s8).clip(CircleShape).clickable(role = Role.RadioButton, onClick = { hue = i }).semantics { selected = on; contentDescription = LookWords.hue(i) }, contentAlignment = Alignment.Center) {
                         Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent).padding(4.dp).clip(CircleShape).background(h))
                     }
                 }

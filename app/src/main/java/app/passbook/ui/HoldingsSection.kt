@@ -80,8 +80,23 @@ class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Lon
     }
 }
 
+internal object HoldingsWords {
+    /**
+     * Said when money filed under Investment reached a bank account after the statement's day. The statement's lines cannot know
+     * of a sale made since, so whatever was sold is still in the holdings figure while the money it brought is in a bank balance:
+     * counted twice in net worth until a newer statement is read. Nothing read says which line it was, or whether it was a sale at
+     * all (a dividend is filed the same way), so the page says what it knows and what that may mean.
+     */
+    fun back(b: app.passbook.statements.HoldingsTopUp.Back): String =
+        (if (b.count == 1) "1 payment from investments reached your bank after the statement's date, on ${b.first.format(dayMonth)}."
+        else "${b.count} payments from investments reached your bank after the statement's date, the first on ${b.first.format(dayMonth)}.") +
+            " If that was something listed here being sold, the holdings figure still counts it, and the money is in your bank balance too, until a newer statement is read."
+}
+
 /** Holdings as the newest Groww statement states them. Nothing is shown until one has been read. */
 fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList(), since: BoughtSince? = null,
+    /** Money that came back from investments after the statement's day ([app.passbook.statements.HoldingsTopUp.backSince]); null when none did. */
+    back: app.passbook.statements.HoldingsTopUp.Back? = null,
     /** The owner's own values, passed in so the list redraws when one changes. */
     entered: Map<String, HeldValues.Entered> = HeldValues.all.value,
     /** Opens a holding's own page ([HoldingKey]). Only a holding with a live price opens it: a tap on any other still asks for today's value. */
@@ -127,6 +142,14 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             since.buys.sortedByDescending { it.at }.forEach { b -> Row(Modifier.fillMaxWidth().readAsOne().padding(vertical = 3.dp)) { T(b.scheme, PbType.body, modifier = Modifier.weight(1f).padding(end = PbSpace.s2), maxLines = 1); T(Dates.dayMonth(b.at) + " · ", PbType.body, c.inkMuted, maxLines = 1); Amount(b.amountMinor, PbType.body, showPaise = false, tint = c.inkMuted) } }
             Gap(PbSpace.s1)
             T("Fund purchases confirmed by email and not in the statement of ${asOn?.format(dayMonth) ?: "its date"}: ${Money.plain(since.paidMinor)} paid, valued at the latest NAV where one is known. The next statement replaces this.", PbType.caption, c.inkFaint)
+        }
+    }
+    if (back != null) item(key = "held-back") {
+        val c = LocalPb.current
+        Card {
+            Row(Modifier.readAsOne(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Label("Came back since the statement", Modifier.weight(1f)); Amount(back.totalMinor, PbType.figure, showPaise = false) }
+            Gap(PbSpace.s2)
+            T(HoldingsWords.back(back), PbType.caption, c.inkMuted)
         }
     }
     item(key = "held-mix") {

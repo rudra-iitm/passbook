@@ -79,6 +79,8 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
     val held by remember(sdao) { sdao.latestHoldings() }.collectAsStateWithLifecycle(emptyList())
     val heldDoc by remember(sdao) { sdao.latestHoldingsDoc() }.collectAsStateWithLifecycle(null)
     val allDocs by remember(sdao) { sdao.docs() }.collectAsStateWithLifecycle(emptyList())
+    val heldAsOn = remember(heldDoc) { heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
+    val cameBack by remember(dao) { dao.investmentCredits() }.collectAsStateWithLifecycle(emptyList())
     // One point per holdings statement that was read: the day it is for and the total it printed.
     val heldHistory = remember(allDocs) {
         allDocs.filter { it.accountKind == app.passbook.statements.Statements.HOLDINGS && it.status == app.passbook.statements.StatementDoc.READ && it.rows > 0 }.mapNotNull { d ->
@@ -102,7 +104,8 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         c.toneInvest, "Investments", root = true,
         trailing = { if (!loaded || portfolio.holdings.isNotEmpty()) RefreshControl(busy, enabled = loaded) { requested = true; onRefreshPrices() } },
     ) {
-        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today, held), enteredValues, openHolding)
+        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldAsOn, priceRows.orEmpty(), today, held), entered = enteredValues, openHolding = openHolding,
+            back = app.passbook.statements.HoldingsTopUp.backSince(cameBack, heldAsOn, MoneyTime.zone))
         if (loaded && portfolio.holdings.isEmpty() && held.isNotEmpty()) return@Screen
         if (loaded && portfolio.holdings.isEmpty()) {
             item(key = "empty") {

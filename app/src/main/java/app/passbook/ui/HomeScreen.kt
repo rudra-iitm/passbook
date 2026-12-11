@@ -85,6 +85,14 @@ private val dayMonthFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 internal fun LocalDate.short(): String = format(dayMonthFmt)
 private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 
+internal object HomeWords {
+    /**
+     * What a category's page says its figure covers: the days, how many accounts are counted in spending, and the category it sits in.
+     * One caption, where three filled pills used to say the same: a filled pill is how a chosen filter is drawn, and these could not be pressed.
+     */
+    fun covers(span: String, accounts: Int, parent: String?): String = listOfNotNull(span, plural(accounts, "account"), parent?.let { "in $it" }).joinToString(" · ")
+}
+
 /** Said wherever a period reaches back past the first transaction on record, so a short history is not read as a quiet month. */
 private fun historyNote(earliestMs: Long?, period: Period, now: YearMonth): String? {
     val first = earliestMs?.let { Instant.ofEpochMilli(it).atZone(MoneyTime.zone).toLocalDate() } ?: return null
@@ -287,7 +295,7 @@ fun HomeScreen(
                         "Put in: what went into funds and other investments in this period. It is not counted in money out, so net cash flow is before it" +
                             (investedMinor?.takeIf { it != 0L }?.let { "; with it, ${Money.plain(flow.netMinor - it)}." } ?: "."),
                         "Transfers between your own accounts and card payments are left out on both sides.",
-                        "Covers $counted accounts, with $asOf.",
+                        "Covers ${plural(counted, "account")}, with $asOf.",
                     ))
                 }
                 val days = flow.days
@@ -535,7 +543,7 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
         }
         item(key = "figure") {
             PageHero("Spent in $name", below = {
-                DeltaPill(period.span(now), "$counted accounts", modifier = Modifier.padding(top = PbSpace.s3))
+                DeltaPill(period.span(now), plural(counted, "account"), modifier = Modifier.padding(top = PbSpace.s3))
                 if (note != null) T(note, PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
             }) { Amount(spend, PbType.amountDisplay, showPaise = false) }
         }
@@ -611,19 +619,13 @@ fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, catego
     val shown = chosen?.let { i -> parts.getOrNull(i) }?.let { p -> rows.filter { it.categoryId == p.categoryId } } ?: rows
 
     Screen(c.toneHome, name, root = false, onBack = onBack) {
-        item(key = "chips") {
-            Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                Chip(period.title(now), selected = true); Chip("$counted accounts", selected = true)
-                if (parentName != null) Chip("In $parentName", selected = true)
-            }
-        }
         item(key = "summary") {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (categoryId != null) { CategoryMark(categoryId, name, 40.dp); GapW(PbSpace.s3) }
                     Column(Modifier.weight(1f)) {
                         T(plural(rows.size, "transaction"), PbType.bodyStrong)
-                        T("${period.span(now)} · $counted accounts", PbType.caption, c.inkMuted)
+                        T(HomeWords.covers(period.span(now), counted, parentName), PbType.caption, c.inkMuted)
                     }
                     Amount(rows.sumOf { it.amountMinor }, PbType.amountLg, showPaise = false)
                 }

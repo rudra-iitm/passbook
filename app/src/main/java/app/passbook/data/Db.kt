@@ -322,6 +322,8 @@ interface PassbookDao {
     @Query("SELECT txnId, origin AS orderId FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_FOR}'") fun paidFor(): Flow<List<PaidFor>>
     /** The counted payments [paidFor] names: the few rows a holding's page reads, where it used to walk every transaction to find them. */
     @Query("$TXN_ROW WHERE t.excluded = 0 AND t.id IN (SELECT txnId FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_FOR}') ORDER BY t.postedAt DESC") fun fundPayments(): Flow<List<TxnRow>>
+    /** Counted money in filed under Investment: what came back from funds and shares. The Investments page reads these few rows to say what a holdings statement cannot know. */
+    @Query("$TXN_ROW WHERE t.excluded = 0 AND t.amountMinor > 0 AND c.name = 'Investment' ORDER BY t.postedAt DESC") fun investmentCredits(): Flow<List<TxnRow>>
     /** Card bills paid from a bank account, each with the card the ledger gave it to ([app.passbook.gmail.Ingest.PAID_INTO]). */
     @Query("SELECT txnId, origin AS card FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_INTO}'") fun paidInto(): Flow<List<PaidInto>>
 
