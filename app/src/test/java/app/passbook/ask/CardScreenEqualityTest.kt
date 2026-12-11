@@ -2,8 +2,13 @@ package app.passbook.ask
 
 import app.passbook.data.Account
 import app.passbook.data.MoneyTime
+import app.passbook.data.RawRecord
+import app.passbook.gmail.Ingest
 import app.passbook.prices.Valuation
+import app.passbook.statements.CardFacts
+import app.passbook.statements.StatementDoc
 import app.passbook.ui.CardView
+import app.passbook.ui.Dates
 import app.passbook.ui.InvestedValue
 import app.passbook.ui.NetWorth
 import app.passbook.ui.Rounded
@@ -22,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * What is owed on cards is one figure wherever it is said: the Cards page's "Total outstanding" and each card's row, Home's "On
@@ -59,7 +65,7 @@ class CardScreenEqualityTest {
     /** The Cards page's cards, built as the page builds them. */
     private suspend fun page(): List<CardView> = cardViews(b.accounts(), b.dao.allTxns().first(), emptyList(), b.dao.paidInto().first(), today, MoneyTime.zone)
     private suspend fun netWorth(): NetWorth = NetWorth.of(b.accounts(), InvestedValue.of(Valuation.portfolio(b.dao.fundBuys().first(), b.db.priceDao().prices().first(), today)), "purchases read from email", emptyList())
-    private suspend fun ledger() = Ledger(b.rows(), b.accounts(), today, netWorth = netWorth(), titles = emptyMap())
+    private suspend fun ledger() = Ledger(b.rows(), b.accounts(), today, netWorth = netWorth(), titles = emptyMap(), paidInto = b.dao.paidInto().first())
     private fun balanceOf(l: Ledger, account: String, of: BalanceOf = BalanceOf.Account) = Executor.ask(AskQuery(Intent.Balance, balance = of, filters = Filters(account = account)), l)
 
     @Test fun owedOnCardsIsTheCardsPagesAndHomesFigure() = runBlocking {
@@ -68,6 +74,7 @@ class CardScreenEqualityTest {
         // The screens agree with each other: the Cards page, Home's tile and Home's widget draw one figure.
         val shown = CardView.outstandingMinor(cards)
         assertEquals(54_181_00L, shown)
+        assertEquals("the pager's first figure", shown, CardView.summary(cards).first().second)
         assertEquals(shown, n.tiles().single { it.first == "On cards" }.second)
         assertEquals(shown, cardsOwedMinor(b.accounts().filter { it.kind == "card" }))
 
@@ -157,11 +164,56 @@ class CardScreenEqualityTest {
         val l = ledger(); val n = netWorth()
         assertNull(n.tiles().single { it.first == "On cards" }.second)
         assertNull(cardsOwedMinor(b.accounts().filter { it.kind == "card" }))
+        // The Cards page's "Total outstanding" is not known either: its pager draws "Not known yet" for a figure that is null, never ₹0.
+        assertNull(CardView.outstandingShownMinor(page()))
+        assertEquals("Total outstanding" to null, CardView.summary(page()).first())
         for (q in listOf(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "cards")))) {
             val a = Executor.ask(q, l).answered
             assertEquals(Figure.Words("Not known yet"), a.figure)
             assertEquals(listOf(Resolver.label(wren) to null), a.items.map { it.label to it.minor })
         }
+    }
+
+    /**
+     * The figure on a card's own page and Ask's answer about that card are one figure, dated to one day: the day of the newest payment
+     * the figure counts. The statement to 30 November says ₹23,110 is due; ₹531 was spent on 1 December and the balance counts it,
+     * while the account's own date is still the evening of 30 November. On 30 November the figure was ₹23,110, so "₹23,641 as of
+     * 30 Nov" would be a figure that was never true.
+     */
+    @Test fun oneCardsFigureIsDatedToTheNewestPaymentItCountsOnItsPageAndInAsk() = runBlocking {
+        val nov30 = LocalDate.of(2026, 11, 30)
+        val malabar = Account(2, "Malabar Card", "card", "7716", -23_641_00, b.at(nov30, LocalTime.of(21, 31)), "statement plus alerts since", null)
+        b.open(Account(1, "Juniper Bank Savings", "bank", "5512", 84_300_00, b.at(dec(14)), "alert email", null), malabar)
+        b.add(2, LocalDate.of(2026, 11, 12), -900_00, "Brindle Books", shopping, mode = "CARD")
+        b.add(2, dec(1), -531_00, "Corner Depot", shopping, LocalTime.of(14, 5), mode = "CARD")
+        val doc = StatementDoc("d1", "e1", "cards@malabar.example", "Statement", "", 0L, null, StatementDoc.READ, accountKind = "card", last4 = "7716")
+        val facts = CardFacts("Malabar Card", 23_110_00, 1_200_00, LocalDate.of(2026, 11, 1), nov30, dec(20), nov30, 150_000_00, null)
+        suspend fun card() = cardViews(b.accounts(), b.dao.allTxns().first(), listOf(doc), b.dao.paidInto().first(), today, MoneyTime.zone) { facts }.single()
+
+        val v = card()
+        // Due and unbilled add up to what is outstanding: the figure the pager, Home's tile and net worth use.
+        assertEquals(23_641_00L, v.owedMinor)
+        assertEquals(v.owedMinor, v.remainingDueMinor + v.unbilledMinor)
+        assertEquals(v.owedMinor, CardView.summary(listOf(v)).first().second)
+        assertEquals(v.owedMinor, netWorth().tiles().single { it.first == "On cards" }.second)
+        assertEquals("Outstanding · as of 1 Dec", v.heroLabel)
+        val a = balanceOf(ledger(), "7716", BalanceOf.CardOwed).answered
+        assertEquals(Figure.Money(v.owedMinor!!), a.figure)
+        assertEquals("You owe ₹23,641 on ${Resolver.label(malabar)}, as of ${Dates.shortDateTime(v.owedAsOf!!)}.", a.sentence)
+        assertTrue(a.sentence, a.sentence.contains("as of 1 Dec, 2:05 pm"))
+
+        // A bill paid from the bank on 5 December, which the ledger gave to this card: the balance takes it off (the ledger build does
+        // that, so the account is rewritten here as the build would leave it), and the figure is then true on the 5th.
+        val paid = b.add(1, dec(5), -10_000_00, "Malabar Card ··7716", cardBill, LocalTime.of(8, 40), mode = "NEFT")
+        b.dao.insertRecords(listOf(RawRecord(txnId = paid, kind = Ingest.PAID_INTO, origin = "Malabar Card|7716", receivedAt = b.at(dec(5)), locator = null, rawText = "Paid into Malabar Card 7716")))
+        b.db.openHelper.writableDatabase.execSQL("UPDATE Account SET balanceMinor = -1364100 WHERE id = 2")
+        val after = card()
+        assertEquals(13_641_00L, after.owedMinor)
+        assertEquals(after.owedMinor, after.remainingDueMinor + after.unbilledMinor)
+        assertEquals("Outstanding · as of 5 Dec", after.heroLabel)
+        val then = balanceOf(ledger(), "7716", BalanceOf.CardOwed).answered
+        assertEquals("You owe ₹13,641 on ${Resolver.label(malabar)}, as of ${Dates.shortDateTime(after.owedAsOf!!)}.", then.sentence)
+        assertTrue(then.sentence, then.sentence.contains("as of 5 Dec, 8:40 am"))
     }
 
     /** With no card at all, Home's "On cards" is ₹0 and so is Ask's answer. */
