@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 10   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income. 10: money back is not hidden from income when its reader called it salary or it comes monthly like pay, a statement row with no payee is filed by its narration, a house that only runs funds is known by its own name, and a payment to a fund is never half of an own transfer
+    const val RULES = 10   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income. 10: money back is not hidden from income when its reader called it salary or it comes monthly like pay, a statement row with no payee is filed by its narration, a house that only runs funds is known by its own name, a payment to a fund is never half of an own transfer, and a balance counts a payment from its statement's last days that the statement does not list
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -176,10 +176,13 @@ object Ingest {
         // Dated before the owner's first day: worked out like every other payment and counted in balances, but not stored in the ledger.
         fun hidden(p: Pending) = from != null && p.reading.day < from
         // "3 alerts since", and how many of those the ledger does not show, so the figure can be squared with the rows on the page.
-        fun alertsSince(since: List<Pending>): String {
-            val n = since.size; val early = since.count(::hidden)
-            return "$n alert${if (n == 1) "" else "s"} since" + when { early == 0 -> ""; n == 1 -> ", before your start day"; early == n -> ", all before your start day"; else -> ", $early of them before your start day" }
+        fun counted(of: List<Pending>, what: String): String {
+            val n = of.size; val early = of.count(::hidden)
+            return "$n alert${if (n == 1) "" else "s"} $what" + when { early == 0 -> ""; n == 1 -> ", before your start day"; early == n -> ", all before your start day"; else -> ", $early of them before your start day" }
         }
+        fun alertsSince(since: List<Pending>) = counted(since, "since")
+        // Alerts from a statement's own last days that it has no row for, counted on top of its closing balance (see the balance below).
+        fun lateAlerts(late: List<Pending>) = counted(late, "from its last days that it does not list")
         // A bank that prints the balance on every alert (Canara) gives two facts in one email: the payment, stored as its reading, and
         // the balance after it, read again from the email here ([Readers.alertBalance]). It is taken only beside a payment read above.
         val alertBalances = readings.mapNotNull { (e, r, anchor) ->
@@ -516,19 +519,35 @@ object Ingest {
         // "Alerts since" are all of them, whether or not the owner's first day leaves them out of the ledger: here and in the two
         // blocks after this one, a balance is what was stated plus everything that moved after it.
         val statedOn = HashMap<Long, LocalDate>()   // the day a statement or the owner gave the balance an account now stands on
+        val postedLate = HashMap<Pending, Statement>()   // alerts counted on top of the closing balance of the statement whose period they fall in
         for ((accountId, list) in statements.filter { it.closingMinor != null && it.to != null && statementAccount[it.docId] != null }.groupBy { statementAccount.getValue(it.docId) }) {
             val s = list.maxWith(compareBy<Statement> { it.to!! }.thenBy { it.balanced == true })
             val a = accounts.getValue(accountId)
             val end = s.to!!.plusDays(1).atStartOfDay(IST).toInstant().toEpochMilli() - 1
             val since = pending.filter { it.accountId == accountId && !it.absent && it.reading.day > s.to }
-            // Card bills paid from a bank account into this card after the statement closed reduce what it is owed.
-            val paid = if (a.kind != "card") 0L else paidInto.filter { (p, card) -> card == accountId && p.reading.day > s.to }.keys.sumOf { -it.reading.amountMinor }
+            // A payment made in a statement's last days can be posted after it closed: paid at 23:00 on the 31st, posted on the 1st. A
+            // statement that adds up lists everything in its closing balance, so an alert from its period that it has no row for is not
+            // in that balance. Unless every day it could have been posted on is covered ([absent], dropped above), the ledger counts it,
+            // and so must the balance, or the two disagree by that payment until the next statement settles which it was. A
+            // statement that does not add up, or has no totals, proves nothing about what its closing balance holds: it is left as it is.
+            val late = if (s.balanced != true || s.from == null) emptyList()
+                else pending.filter { it.accountId == accountId && !it.absent && !it.fromStatement && it.line == null && !it.reading.day.isBefore(s.from) && !it.reading.day.isAfter(s.to) }
+            // Card bills paid from a bank account into this card after the statement closed reduce what it is owed. So does one paid in
+            // the statement's last days that reached the card after it closed: the statement, which adds up, shows no such sum
+            // arriving in those days. (Where it does show one, the closing balance already has the payment.)
+            fun reachedLate(p: Pending) = s.balanced == true && s.from != null && p.reading.day > s.to.minusDays(POSTING_DAYS) && !p.reading.day.isAfter(s.to) &&
+                pending.none { it.accountId == accountId && !it.absent && it.reading.amountMinor == -p.reading.amountMinor && it.reading.day > s.to.minusDays(2 * POSTING_DAYS) && !it.reading.day.isAfter(s.to) }
+            val paidBy = if (a.kind != "card") emptyList() else paidInto.filter { (p, card) -> card == accountId && (p.reading.day > s.to || reachedLate(p)) }.keys.toList()
+            val paid = paidBy.sumOf { -it.reading.amountMinor }
             val checked = s.balanced == true
             val from = when (s.balanced) { true -> "statement"; false -> "statement that does not add up"; null -> "statement (not checked)" }
+            val plus = listOfNotNull(lateAlerts(late).takeIf { late.isNotEmpty() }, alertsSince(since).takeIf { since.isNotEmpty() }).joinToString(", and ")
+            // The figure is dated to the newest payment it counts: one on the account itself, or a bill paid into a card from a bank.
+            val newest = maxOf(end, (late + since + paidBy).maxOfOrNull { it.postedAt } ?: end)
             accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { checked })
-            else a.copy(balanceMinor = s.closingMinor!! + since.sumOf { it.reading.amountMinor } + paid, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: end,
-                balanceSource = (if (since.isEmpty()) from else "$from plus ${alertsSince(since)}") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
-                .also { statedOn[accountId] = s.to!! }
+            else a.copy(balanceMinor = s.closingMinor!! + (late + since).sumOf { it.reading.amountMinor } + paid, balanceAsOf = newest,
+                balanceSource = (if (plus.isEmpty()) from else "$from plus $plus") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
+                .also { statedOn[accountId] = s.to!!; late.forEach { postedLate[it] = s } }
         }
 
         // A balance stated in an alert email, where no newer statement replaced it: payments made after it are added. When an alert
@@ -561,6 +580,7 @@ object Ingest {
             if (before != null && before != sign * said.balanceMinor) corrections[key] = listOf(Reconcile.Drift(a.reconciledTo ?: said.at, said.at, before, sign * said.balanceMinor))
             accounts[a.id] = a.copy(balanceMinor = now, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: said.at,
                 balanceSource = "the balance you entered" + if (since.isEmpty()) "" else " plus ${alertsSince(since)}")
+            postedLate.keys.removeAll { it.accountId == a.id }   // the balance no longer stands on a statement's closing figure
             statedOn[a.id] = Instant.ofEpochMilli(said.at).atZone(IST).toLocalDate()
         }
 
@@ -617,7 +637,8 @@ object Ingest {
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
                     excluded = p.absent,
                     note = listOfNotNull(MONEY_BACK.takeIf { p.paidBack && !ownerFiled }, p.ask.takeIf { !ownerFiled }, p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
-                        p.unproved?.let { "No matching row in the ${it.label}. The payment may have failed or been reversed." }).joinToString(" ").ifEmpty { null })
+                        postedLate[p]?.let { "No matching row in the ${it.label}, so it is counted on top of that statement's closing balance, as a payment posted after it closed. It may instead have failed or been reversed." }
+                            ?: p.unproved?.let { "No matching row in the ${it.label}. The payment may have failed or been reversed." }).joinToString(" ").ifEmpty { null })
             )
             idOf[p] = id
             val records = ArrayList<RawRecord>(2)

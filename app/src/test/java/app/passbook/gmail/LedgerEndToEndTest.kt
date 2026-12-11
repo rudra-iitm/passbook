@@ -718,6 +718,108 @@ class LedgerEndToEndTest {
         assertEquals("statement plus 3 alerts since", account().balanceSource)
     }
 
+    // ---- A statement's last days. A payment made then can be posted after the statement closed, and is then not in its closing balance. ----
+
+    @Test fun aPaymentOnAStatementsLastDayThatItDoesNotListIsTakenOffItsClosingBalance() = runBlocking {
+        // The statement, which adds up, closed on 31 March at ₹50,000. ₹700 was paid late on the 31st and the bank posted it on
+        // 1 April, so the statement has no row for it. ₹450 paid on the 30th and ₹90 early on the 31st are listed.
+        alert(30, -450, "Cafe Aroma", "Eating out"); alert(31, -90, "Green Leaf", "Eating out", hour = 8); alert(31, -700, "Corner Depot", "Groceries", hour = 23)
+        val march = bankStatement(50_000, mar(31), listOf(row(30, -450, "UPI/CAFE AROMA", 1), row(31, -90, "UPI/GREEN LEAF", 2)))
+        Ingest.rebuild(db.dao(), statements = listOf(march))
+        // The ledger counts the ₹700 as spent, as it always did; the balance now agrees with it.
+        assertEquals(listOf(-70_000L, -45_000L, -9_000L), rows().map { it.amountMinor }.sorted())
+        assertEquals(5_000_000L - 70_000L, account().balanceMinor)
+        assertEquals("statement plus 1 alert from its last days that it does not list", account().balanceSource)
+        assertEquals("No matching row in the Bank statement, so it is counted on top of that statement's closing balance, as a payment posted after it closed. It may instead have failed or been reversed.",
+            db.dao().txnNote(rows().single { it.amountMinor == -70_000L }.id).first())
+        // With a payment after the statement as well, and a start day that hides the one from the last day.
+        alertOn(LocalDate.of(2026, 4, 3), -1_000, "Corner Depot", "Groceries")
+        Ingest.rebuild(db.dao(), statements = listOf(march), from = LocalDate.of(2026, 4, 1))
+        assertEquals(5_000_000L - 70_000L - 100_000L, account().balanceMinor)
+        assertEquals("statement plus 1 alert from its last days that it does not list, before your start day, and 1 alert since", account().balanceSource)
+        // April's statement lists it on the 1st: that statement's closing balance has it, and nothing is taken off twice.
+        val april = Ingest.Statement("b-apr", "Axis Bank", "bank", "4821", LocalDate.of(2026, 4, 1), LocalDate.of(2026, 4, 30), 4_830_000, true, "statements@axisbank.com", on(LocalDate.of(2026, 5, 2)), "April statement",
+            listOf(Ingest.StatementLine(LocalDate.of(2026, 4, 1), -70_000, "UPI/CORNER DEPOT", null, null, "UPI", null, null, 1), Ingest.StatementLine(LocalDate.of(2026, 4, 3), -100_000, "UPI/CORNER DEPOT", null, null, "UPI", null, null, 2)))
+        Ingest.rebuild(db.dao(), statements = listOf(march, april))
+        assertEquals(4_830_000L, account().balanceMinor); assertEquals("statement", account().balanceSource)
+        assertTrue(rows().all { it.inStatement })
+    }
+
+    @Test fun aPaymentOnTheLastDayIsNotTakenOffTwiceOrOffAStatementThatProvesNothing() = runBlocking {
+        // Listed on the statement's last day: its closing balance already has it.
+        alert(31, -700, "Corner Depot", "Groceries", hour = 23)
+        Ingest.rebuild(db.dao(), statements = listOf(bankStatement(50_000, mar(31), listOf(row(31, -700, "UPI/CORNER DEPOT", 1)))))
+        assertEquals(5_000_000L, account().balanceMinor); assertEquals("statement", account().balanceSource)
+        // Not listed, on a statement whose totals do not add up: a row may have been misread, so nothing says the payment is
+        // not inside the closing balance, and it is not taken off a second time.
+        val loose = Ingest.Statement("b-loose", "Axis Bank", "bank", "4821", mar(1), mar(31), 5_000_000, false, "statements@axisbank.com", on(LocalDate.of(2026, 4, 2)), "Bank statement", listOf(row(30, -450, "UPI/CAFE AROMA", 1)))
+        Ingest.rebuild(db.dao(), statements = listOf(loose))
+        assertEquals(5_000_000L, account().balanceMinor); assertEquals("statement that does not add up", account().balanceSource)
+        // Not listed, and paid before the statement's period began: whatever became of it was settled before the opening balance.
+        db.clearAllTables(); n = 0
+        alertOn(LocalDate.of(2026, 2, 28), -700, "Corner Depot", "Groceries", hour = 23)
+        Ingest.rebuild(db.dao(), statements = listOf(bankStatement(50_000, mar(31), listOf(row(30, -450, "UPI/CAFE AROMA", 1)))))
+        assertEquals(5_000_000L, account().balanceMinor)
+    }
+
+    private fun cardRow(day: Int, rupees: Long, text: String, n: Int) = Ingest.StatementLine(mar(day), rupees * 100, text, null, null, "CARD", null, null, n)
+
+    @Test fun whatIsOwedOnACardCountsItsLastDaysThatTheStatementDoesNotList() = runBlocking {
+        // The card's statement closed on 5 March owing ₹40,000, and adds up. ₹900 was spent on the card on the 3rd and is listed.
+        // ₹1,200 was spent on it late on the 5th and billed on the 6th. And ₹10,000 went to the card from the bank account on the
+        // evening of the 4th: the card sent no alert, and the statement shows no such sum arriving, so it reached the card after it closed.
+        alert(3, -900, "Corner Depot", "Groceries", last4 = "7788", kind = "card")
+        alert(5, -1_200, "Cafe Aroma", "Eating out", last4 = "7788", kind = "card", hour = 22)
+        alert(4, -10_000, "Axis Bank Credit Card", "Card payment", mode = "OTHER", hour = 21)
+        val bill = cardStatement(40_000, to = mar(5), rows = listOf(cardRow(3, -900, "CORNER DEPOT", 1)))
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals(mapOf("Axis Bank Card" to -4_000_000L - 120_000L + 1_000_000L), cardBalances())
+        assertEquals("statement plus 1 alert from its last days that it does not list, less payments from your bank", account("7788").balanceSource)
+    }
+
+    @Test fun whatIsOwedOnACardIsDatedToTheNewestPaymentItCounts() = runBlocking {
+        // The statement closed on 5 March owing ₹40,000. ₹1,500 was spent on the card on the 7th, and the bill was paid from the
+        // bank account on the evening of the 9th; the card sent no alert for that. The bill is the newest thing in the figure.
+        alert(7, -1_500, "Corner Depot", "Groceries", last4 = "7788", kind = "card")
+        alert(9, -40_000, "CRED Club", null, hour = 18)
+        val bill = cardStatement(40_000, to = mar(5))
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals(-150_000L, account("7788").balanceMinor); assertEquals(at(9, 18), account("7788").balanceAsOf)
+        // With nothing spent on the card since, it is still dated to the bill, not to the day the statement closed.
+        db.clearAllTables(); n = 0
+        alert(9, -40_000, "CRED Club", null, hour = 18)
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals(0L, account("7788").balanceMinor); assertEquals(at(9, 18), account("7788").balanceAsOf)
+        // A purchase after the bill is newer than it, and a card nothing has touched since is dated to the end of its statement's last day.
+        db.clearAllTables(); n = 0
+        alert(9, -40_000, "CRED Club", null, hour = 18); alert(12, -700, "Cafe Aroma", "Eating out", last4 = "7788", kind = "card")
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals(at(12), account("7788").balanceAsOf)
+        db.clearAllTables(); n = 0
+        alert(2, -250, "Cafe Aroma", "Eating out")
+        Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals(mar(6).atStartOfDay(zone).toInstant().toEpochMilli() - 1, account("7788").balanceAsOf)
+    }
+
+    @Test fun aCardBillPaidInAStatementsLastDaysIsNotTakenOffWhenTheStatementAlreadyHasIt() = runBlocking {
+        // The statement lists ₹10,000 arriving two days after it left the bank, too far apart for the two to be paired: its
+        // closing figure already has the payment.
+        alert(3, -10_000, "Axis Bank Credit Card", "Card payment", mode = "OTHER", hour = 9)
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, to = mar(5), rows = listOf(cardRow(5, 10_000, "PAYMENT RECEIVED", 1)))))
+        assertEquals(mapOf("Axis Bank Card" to -4_000_000L), cardBalances()); assertEquals("statement", account("7788").balanceSource)
+        // Paid a week before the statement closed, and never shown on it: whatever became of that money, it did not reach this
+        // card by the day the statement vouches for.
+        db.clearAllTables(); n = 0
+        alert(26, -10_000, "Axis Bank Credit Card", "Card payment", mode = "OTHER")
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, to = mar(31))))
+        assertEquals(mapOf("Axis Bank Card" to -4_000_000L), cardBalances())
+        // Paid on the last day of a statement that does not add up: nothing says what its closing figure holds.
+        db.clearAllTables(); n = 0
+        alert(5, -10_000, "Axis Bank Credit Card", "Card payment", mode = "OTHER"); alert(5, -1_200, "Cafe Aroma", "Eating out", last4 = "7788", kind = "card")
+        Ingest.rebuild(db.dao(), statements = listOf(cardStatement(40_000, to = mar(5), balanced = false)))
+        assertEquals(mapOf("Axis Bank Card" to -4_000_000L), cardBalances()); assertEquals("statement that does not add up", account("7788").balanceSource)
+    }
+
     @Test fun paymentsBetweenABalanceEmailAndTheStartDayAreStillTakenOffThatBalance() = runBlocking {
         hdfc(on(nov(1), 9), hdfcBalance.format("40,000.00", "01-NOV-26"))
         hdfc(on(nov(2), 13), hdfcDebit.format("2500.00", "******9@okbank (MEERA K)", "02-11-26", "630177419824"))
