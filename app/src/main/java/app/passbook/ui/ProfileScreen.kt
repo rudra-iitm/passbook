@@ -130,9 +130,13 @@ object Profile {
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
 }
 
-/** The owner's mark: initials once a name is set, a person outline until then. With [onClick] it is a button; [onLongClick] adds a long press. */
+/**
+ * The owner's mark: initials once a name is set, a person outline until then. With [onClick] it is a button; [onLongClick] adds a
+ * long press. [touch], when wider than [size], is how far across the area that takes the touch is: the disc is drawn [size] across
+ * in the middle of it, so it looks as it did.
+ */
 @Composable
-fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, label: String = "Profile") {
+fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, label: String = "Profile", touch: Dp = size) {
     val c = LocalPb.current
     // Drawn on every tab, so this is where the profile is brought in step with the data that is open (see [Profile.ensure]).
     val context = LocalContext.current
@@ -140,7 +144,7 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
     val name by Profile.name.collectAsStateWithLifecycle()
     val letters = Profile.initials(name)
     Box(
-        modifier.size(size).clip(CircleShape).background(c.surfaceRaised)
+        modifier.size(if (touch > size) touch else size).clip(CircleShape)
             .then(when {
                 onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onClickLabel = "Open profile", onLongClickLabel = "Open settings", onLongClick = onLongClick, onClick = onClick)
                 onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -150,16 +154,18 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
             .clearAndSetSemantics { contentDescription = if (onClick != null) label else "Your profile picture" },
         contentAlignment = Alignment.Center,
     ) {
-        if (letters.isEmpty()) LineIcon(Glyph.Person, c.ink, size * 0.55f)
-        else T(letters, PbType.bodyStrong.copy(fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.SemiBold), c.ink)
+        Box(Modifier.size(size).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) {
+            if (letters.isEmpty()) LineIcon(Glyph.Person, c.ink, size * 0.55f)
+            else T(letters, PbType.bodyStrong.copy(fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.SemiBold), c.ink)
+        }
     }
 }
 
 /** The avatar at the top-left of every tab: a tap opens Profile, a long press opens Settings. Nothing is drawn outside the app's pages. */
 @Composable
-fun ProfileButton(size: Dp = 44.dp) {
+fun ProfileButton(size: Dp = 44.dp, modifier: Modifier = Modifier, touch: Dp = size) {
     val nav = LocalProfileNav.current ?: return
-    Avatar(size = size, onClick = nav.profile, onLongClick = nav.settings, label = "Profile and settings")
+    Avatar(modifier, size = size, onClick = nav.profile, onLongClick = nav.settings, label = "Profile and settings", touch = touch)
 }
 
 /**

@@ -190,8 +190,11 @@ fun HomeScreen(
         // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
         Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).semantics(mergeDescendants = false) {}, verticalAlignment = Alignment.CenterVertically) {
             // The same avatar every tab has: a tap opens Profile, a long press Settings. Without the app's pages around it, a plain button.
-            if (LocalProfileNav.current != null) ProfileButton() else Avatar(onClick = openProfile, size = 44.dp)
-            Column(Modifier.weight(1f).padding(horizontal = PbSpace.s3)) {
+            // Drawn 44dp across; what takes the touch is 48dp, as for the search disc opposite. The 2dp it gains on each side is moved
+            // out past the row's start and taken off the gap before the greeting, so the disc and the words sit exactly where they did.
+            if (LocalProfileNav.current != null) ProfileButton(touch = PbSpace.s8, modifier = Modifier.offset(x = (-2).dp))
+            else Avatar(onClick = openProfile, size = 44.dp, touch = PbSpace.s8, modifier = Modifier.offset(x = (-2).dp))
+            Column(Modifier.weight(1f).padding(start = PbSpace.s2, end = PbSpace.s3)) {
                 T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
                 T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
             }
