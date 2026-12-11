@@ -169,7 +169,11 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
      * Kept only in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
      */
     @Synchronized fun useDemo(on: Boolean = true): Boolean {
-        if (!opened && demo != on) { demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions() }
+        if (!opened && demo != on) {
+            demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions()
+            // The home screen follows the switch: no figure while sample data is open, the owner's own again after it.
+            runCatching { app.passbook.ui.PassbookWidget.refresh(this) }
+        }
         return demo
     }
 
@@ -220,10 +224,12 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
 
     /**
      * Sample data is entered and left from inside the app: the choice is written down and the process restarted, so it starts on the
-     * right pair of files. The real data is never touched by either move.
+     * right pair of files. The real data is never touched by either move. The home-screen widget is told first: the owner's figures
+     * come off it now on the way in, and are drawn again by the start that follows on the way out ([app.passbook.ui.PassbookWidget.switching]).
      */
     fun restartWithDemo(on: Boolean) {
         getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit()
+        runCatching { app.passbook.ui.PassbookWidget.switching(this, on) }
         startActivity(packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
         Runtime.getRuntime().exit(0)
     }
@@ -253,6 +259,8 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         app.passbook.ui.AppLock.onCreate()
         loadOwnerAdditions()
         app.passbook.sync.GmailAccounts.load(this)
+        // When the run before this one left sample data, the widget is drawn again from the owner's ledger. Nothing on any other start.
+        runCatching { app.passbook.ui.PassbookWidget.afterSwitch(this) }
         // WorkManager builds itself (its database, its schedulers) on first use. Its first uses are here and in loadSyncState's queue
         // watcher, both off the main thread, since nothing on screen waits for them. Both jobs keep one already queued, so order is moot.
         Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this) }, "schedule-work").start()
