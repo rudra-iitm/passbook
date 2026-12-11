@@ -84,30 +84,67 @@ fun dailyClose(points: List<TrendPoint>, zone: java.time.ZoneId = MoneyTime.zone
  *    as the baseline: a single reading (the 1st of a month, a new account) is a dot over a line, not a mark in the corner of an
  *    empty box.
  *  - No points leave only the baseline, at mid-height, so the chart keeps its place until there is something to draw.
+ *
+ * [path] is what the line is drawn through. For most charts that is the points themselves, joined point to point. A balance is
+ * drawn in [steps]: it does not slide from one known day to the next, it stays where it was until the next payment and then
+ * jumps, so the line holds level to each point's moment and rises or falls there. A straight line between two points a month
+ * apart would show a balance on every day between them that the account never had.
  */
-internal class TrendPlot(val xs: List<Float>, val ys: List<Float>, val baseline: Float?) {
+internal class TrendPlot(val xs: List<Float>, val ys: List<Float>, val baseline: Float?, val steps: Boolean = false) {
+    /** The corners of the drawn line, left to right, each as x and y in 0..1. A corner that would repeat the one before it is left out. */
+    val path: List<Pair<Float, Float>> get() {
+        val out = ArrayList<Pair<Float, Float>>()
+        fun corner(x: Float, y: Float) { if (out.lastOrNull() != (x to y)) out += x to y }
+        for (i in xs.indices) {
+            if (steps && i > 0) corner(xs[i], ys[i - 1])   // held level until this point's moment
+            corner(xs[i], ys[i])
+        }
+        return out
+    }
+
     companion object {
-        fun of(points: List<TrendPoint>): TrendPlot {
-            if (points.isEmpty()) return TrendPlot(emptyList(), emptyList(), 0.5f)
+        /**
+         * Which point a finger at [x] (0..1 across the plot) reads. On a line, the nearest in time. On [steps], the last point at
+         * or before the finger: the value that was holding on that day, not one the balance had yet to reach.
+         */
+        fun pick(points: List<TrendPoint>, x: Float, steps: Boolean = false): Int? {
+            if (points.isEmpty()) return null
+            val t0 = points.first().at; val span = (points.last().at - t0).coerceAtLeast(1L)
+            val want = t0 + (span * x.coerceIn(0f, 1f).toDouble()).toLong()
+            return if (steps) points.indexOfLast { it.at <= want }.coerceAtLeast(0) else points.indices.minBy { abs(points[it].at - want) }
+        }
+
+        fun of(points: List<TrendPoint>, steps: Boolean = false): TrendPlot {
+            if (points.isEmpty()) return TrendPlot(emptyList(), emptyList(), 0.5f, steps)
             if (points.size == 1) {
                 val v = points[0].value
-                return TrendPlot(listOf(0.5f), listOf(if (v > 0) 1f else if (v < 0) 0f else 0.5f), if (v > 0) 0f else if (v < 0) 1f else 0.5f)
+                return TrendPlot(listOf(0.5f), listOf(if (v > 0) 1f else if (v < 0) 0f else 0.5f), if (v > 0) 0f else if (v < 0) 1f else 0.5f, steps)
             }
             // In floating point from the start: a span of years in milliseconds, or a range of crores in paise, must not overflow on the way.
             val t0 = points.first().at.toDouble(); val span = points.last().at - t0
             val lo = points.minOf { it.value }.toDouble(); val range = points.maxOf { it.value } - lo
             return TrendPlot(
                 points.map { if (span > 0) ((it.at - t0) / span).toFloat().coerceIn(0f, 1f) else 0.5f },
-                points.map { if (range > 0) ((it.value - lo) / range).toFloat().coerceIn(0f, 1f) else 0.5f }, null)
+                points.map { if (range > 0) ((it.value - lo) / range).toFloat().coerceIn(0f, 1f) else 0.5f }, null, steps)
         }
     }
 }
 
-private fun DrawScope.trend(plot: TrendPlot, color: Color, top: Float, bottom: Float, stroke: Float, fill: Boolean, solid: Boolean = false, right: Float = size.width): List<Offset> {
-    val at = plot.xs.indices.map { Offset(right * plot.xs[it], bottom - plot.ys[it] * (bottom - top)) }
+private fun DrawScope.trend(plot: TrendPlot, color: Color, top: Float, bottom: Float, stroke: Float, fill: Boolean, solid: Boolean = false, right: Float = size.width, seen: Boolean = false): List<Offset> {
+    fun place(x: Float, y: Float) = Offset(right * x, bottom - y * (bottom - top))
+    val at = plot.xs.indices.map { place(plot.xs[it], plot.ys[it]) }
     // One reading has no line through it: the caller marks the last point, which is that reading, and that dot is all of it.
     if (at.size < 2) return at
-    val line = Path().apply { moveTo(at[0].x, at[0].y); at.drop(1).forEach { lineTo(it.x, it.y) } }
+    // Drawn through the plot's corners, which for a balance are steps ([TrendPlot.path]); the points themselves are what is returned.
+    val corners = plot.path.map { (x, y) -> place(x, y) }
+    val line = Path().apply { moveTo(corners[0].x, corners[0].y); corners.drop(1).forEach { lineTo(it.x, it.y) } }
+    if (seen) {
+        // A few readings with nothing known between them: each is a dot, and a faint dashed line only leads the eye from one to the
+        // next. No wash under it either, which would give the gaps a floor and a ceiling they do not have.
+        drawPath(line, color.copy(alpha = 0.5f), style = Stroke(stroke * 0.6f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(stroke * 1.6f, stroke * 2.4f))))
+        at.forEach { drawCircle(color, stroke * 1.3f, it) }
+        return at
+    }
     if (fill) {
         val area = Path().apply { addPath(line); lineTo(at.last().x, size.height); lineTo(at[0].x, size.height); close() }
         // A wash under the line, strongest at the line and gone at the floor: it gives the line weight without becoming a block of colour.
@@ -122,22 +159,27 @@ private fun DrawScope.trend(plot: TrendPlot, color: Color, top: Float, bottom: F
  * The full-size trend. Touch and drag across it to read any point: [onSelect] reports the point under the finger
  * and null when the finger lifts, so the caller can show that value in place of the headline figure.
  * A drag that starts sideways belongs to the chart; a vertical one still scrolls the page.
+ *
+ * [steps] is for a balance (an account's, what a card is owed, the bank total): the line holds level between payments and jumps at
+ * each one. Left off, the points are joined directly, which suits a value that does move between readings (a fund's price).
+ *
+ * [seen] is for a handful of readings with nothing known between them (the prices met on the days a fund was bought): each is drawn
+ * as a dot and they are joined by a faint dashed line, so the picture claims no more than the readings do.
  */
 @Composable
 fun TrendChart(
     points: List<TrendPoint>, description: String, modifier: Modifier = Modifier, height: Dp = 208.dp,
     color: Color = LocalPb.current.accent, zeroLine: Boolean = false, solid: Boolean = false, axis: Boolean = false, onSelect: (TrendPoint?) -> Unit = {},
+    steps: Boolean = false, seen: Boolean = false,
 ) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val c = LocalPb.current
     var selected by remember(points) { mutableStateOf<Int?>(null) }
-    val plot = remember(points) { TrendPlot.of(points) }
+    val plot = remember(points, steps) { TrendPlot.of(points, steps) }
     val report by rememberUpdatedState(onSelect)
     fun pick(x: Float, width: Float) {
-        if (points.isEmpty() || width <= 0f) return
-        val t0 = points.first().at; val span = (points.last().at - t0).coerceAtLeast(1L)
-        val want = t0 + (span * (x / width).coerceIn(0f, 1f)).toLong()
-        val i = points.indices.minBy { abs(points[it].at - want) }
+        if (width <= 0f) return
+        val i = TrendPlot.pick(points, x / width, steps) ?: return
         if (i != selected) { selected = i; report(points[i]) }
     }
     fun clear() { if (selected != null) { selected = null; report(null) } }
@@ -145,8 +187,8 @@ fun TrendChart(
     Column(modifier.fillMaxWidth().semantics { contentDescription = description }) {
         Canvas(
             Modifier.fillMaxWidth().height(height)
-                .pointerInput(points, axis) { val w = { size.width - if (axis) 44.dp.toPx() else 0f }; detectTapGestures(onPress = { pick(it.x, w()); tryAwaitRelease(); clear() }) }
-                .pointerInput(points, axis) {
+                .pointerInput(points, axis, steps) { val w = { size.width - if (axis) 44.dp.toPx() else 0f }; detectTapGestures(onPress = { pick(it.x, w()); tryAwaitRelease(); clear() }) }
+                .pointerInput(points, axis, steps) {
                     val w = { size.width - if (axis) 44.dp.toPx() else 0f }
                     detectHorizontalDragGestures(onDragStart = { pick(it.x, w()) }, onDragEnd = { clear() }, onDragCancel = { clear() }) { change, _ -> pick(change.position.x, w()) }
                 },
@@ -176,7 +218,7 @@ fun TrendChart(
                 val y = bottom - b * (bottom - top)
                 drawLine(c.borderControl.copy(alpha = 0.5f), Offset(0f, y), Offset(right, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
             }
-            val at = trend(plot, color, top, bottom, 2.5.dp.toPx(), fill = true, solid = solid, right = right)
+            val at = trend(plot, color, top, bottom, 2.5.dp.toPx(), fill = true, solid = solid, right = right, seen = seen)
             val i = selected
             if (i != null && i < at.size) {
                 drawLine(c.ink.copy(alpha = 0.35f), Offset(at[i].x, 0f), Offset(at[i].x, size.height), 1.dp.toPx())
@@ -194,11 +236,29 @@ fun TrendChart(
     }
 }
 
-/** One bar per day: up for a day that ended ahead, down for a day that ended behind. Heights share one (square-root) scale. */
+/**
+ * The bars of [DayBars] in one sentence, from the figures they are drawn from: how many days ended ahead and how many behind, and
+ * the best and the heaviest day by name. "Each day's net over 3 days: 1 ended ahead, 2 behind. Best 1 Dec, plus 50,000 rupees.
+ * Heaviest 3 Dec, minus 18,000 rupees." Each day comes with the name it is said by.
+ */
+internal fun dayBarsSpoken(days: List<Pair<String, Long>>): String {
+    if (days.isEmpty()) return "Each day's net: nothing to show yet."
+    fun one(d: Pair<String, Long>) = "${d.first}, ${Spoken.amount(d.second, sign = true)}"
+    if (days.size == 1) return "Net on ${one(days[0])}."
+    val ahead = days.count { it.second > 0 }; val behind = days.count { it.second < 0 }; val level = days.size - ahead - behind
+    val best = days.maxBy { it.second }; val worst = days.minBy { it.second }
+    return "Each day's net over ${days.size} days: $ahead ended ahead, $behind behind" + (if (level > 0) ", $level level" else "") + "." +
+        (if (best.second > 0) " Best ${one(best)}." else "") + (if (worst.second < 0) " Heaviest ${one(worst)}." else "")
+}
+
+/**
+ * One bar per day: up for a day that ended ahead, down for a day that ended behind. Heights share one (square-root) scale.
+ * [says] is the chart as a sentence ([dayBarsSpoken]): a picture with no words is a hole in the page to a screen reader.
+ */
 @Composable
-fun DayBars(days: List<Pair<String, Long>>, modifier: Modifier = Modifier, height: Dp = 96.dp) {
+fun DayBars(days: List<Pair<String, Long>>, modifier: Modifier = Modifier, height: Dp = 96.dp, says: String = dayBarsSpoken(days)) {
     val c = LocalPb.current
-    Canvas(modifier.fillMaxWidth().height(height).clearAndSetSemantics { }) {
+    Canvas(modifier.fillMaxWidth().height(height).clearAndSetSemantics { contentDescription = says }) {
         if (days.isEmpty()) return@Canvas
         val peak = days.maxOf { abs(it.second) }.coerceAtLeast(1L).toFloat()
         val up = days.any { it.second > 0 }; val down = days.any { it.second < 0 }
