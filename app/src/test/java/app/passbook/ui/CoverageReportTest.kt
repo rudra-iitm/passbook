@@ -14,8 +14,8 @@ import java.time.LocalDate
  * All names, addresses and numbers below are invented for the test.
  */
 class CoverageReportTest {
-    private fun sender(address: String, total: Int, txns: Int = 0, balances: Int = 0, funds: Int = 0, unread: Int = 0, name: String = "Bank alerts") =
-        SenderSummary(address, name, total, txns, balances, funds, unread, latest = 0)
+    private fun sender(address: String, total: Int, txns: Int = 0, balances: Int = 0, funds: Int = 0, unread: Int = 0, name: String = "Bank alerts", missed: Int = 0) =
+        SenderSummary(address, name, total, txns, balances, funds, unread, latest = 0, missed = missed)
 
     private var n = 0
     private fun doc(sender: String, status: String = StatementDoc.READ, balanced: Boolean? = null, kind: String? = "bank", institution: String? = null) =
@@ -29,8 +29,8 @@ class CoverageReportTest {
             sender("alerts@axisbank.com", total = 3, txns = 3),
         ), emptyList())
         val hdfc = banks.single { it.name == "HDFC Bank" }
-        assertEquals(15, hdfc.emails); assertEquals(13, hdfc.read); assertEquals(1, hdfc.nothing); assertEquals(1, hdfc.notYet)
-        assertEquals(87, hdfc.readShare)
+        assertEquals(15, hdfc.emails); assertEquals(13, hdfc.read); assertEquals(1, hdfc.other); assertEquals(0, hdfc.missed); assertEquals(1, hdfc.notYet)
+        assertEquals(100, hdfc.readShare)
         assertEquals(listOf("HDFC Bank", "Axis Bank"), banks.map { it.name })
     }
 
@@ -86,15 +86,55 @@ class CoverageReportTest {
         ), listOf(doc("statements@canarabank.com", balanced = true)))
         val text = CoverageReport.text(banks, "0.1 (1)", "16", LocalDate.of(2026, 12, 5), gemini = true)
         assertTrue(text, text.startsWith("Passbook coverage report\nVersion 0.1 (1) · Android 16 · 5 Dec 2026\n"))
-        assertTrue(text.contains("HDFC Bank · exact alert reader · statements checked only with a Gemini key\n  Alert emails: 4. Read: 3 (75%). Read as nothing: 1. Not read yet: 0.\n  Statements: 0."))
+        assertTrue(text, text.contains("HDFC Bank · exact alert reader · statements checked only with a Gemini key\n  Emails: 4. Read as a payment, balance or fund order: 3. Looked like an alert but read as nothing: 0. Other mail: 1. Not read yet: 0.\n  Alerts read: 100%.\n  Statements: 0."))
         assertTrue(text.contains("ICICI Bank · general alert reader · statements checked only with a Gemini key"))
-        assertTrue(text.contains("Canara Bank · exact alert reader · statements checked on this phone\n  Alert emails: 0. Read: 0. Read as nothing: 0. Not read yet: 0.\n  Statements: 1. Add up: 1. Do not add up: 0."))
-        assertTrue(text.contains("Email reader: rules, then Gemini with the tester's own key"))
+        assertTrue(text, text.contains("Canara Bank · exact alert reader · statements checked on this phone\n  Emails: 0. Read as a payment, balance or fund order: 0. Looked like an alert but read as nothing: 0. Other mail: 0. Not read yet: 0.\n  Statements: 1. Add up: 1. Do not add up: 0."))
+        assertTrue(text.contains("Email reader: this phone's rules, and Gemini with the tester's own key"))
     }
 
     @Test fun anEmptyPhoneSaysSo() {
         val text = CoverageReport.text(emptyList(), "0.1 (1)", "16", LocalDate.of(2026, 12, 5), gemini = false)
         assertTrue(text.endsWith("No bank emails or statements yet."))
-        assertTrue(text.contains("Email reader: rules and this phone only"))
+        assertTrue(text.contains("Email reader: this phone only"))
+        assertFalse(text.contains("Sample data"))
+        assertTrue(CoverageReport.text(emptyList(), "0.1 (1)", "16", LocalDate.of(2026, 12, 5), gemini = false, sample = true).contains("Sample data: these are counts of the app's sample ledger"))
+    }
+
+    /**
+     * Regression: every email from a bank was called an alert, so a bank that sends offers, codes and statement emails beside its
+     * alerts looked badly read ("300 alert emails, 120 read, 40%") when every alert had been read.
+     */
+    @Test fun theBanksOtherMailIsNotCountedAsAMissedAlert() {
+        val bank = CoverageReport.banks(listOf(sender("alerts@hdfcbank.net", total = 300, txns = 110, balances = 10, missed = 3, unread = 2)), emptyList()).single()
+        assertEquals(120, bank.read); assertEquals(3, bank.missed); assertEquals(175, bank.other); assertEquals(2, bank.notYet)
+        assertEquals("120 read of 123 alerts", 98, bank.readShare)
+        assertNull("no alert seen, so no share to give", CoverageReport.banks(listOf(sender("alerts@axisbank.com", total = 9)), emptyList()).single().readShare)
+    }
+
+    /** The text of mail from senders this build does not know is blanked when fetched, so nothing can be read from it. */
+    @Test fun otherSendersAreOnlyCounted() {
+        val text = CoverageReport.text(CoverageReport.banks(listOf(sender("someone@example.com", total = 42)), emptyList()), "0.1 (1)", "16", LocalDate.of(2026, 12, 5), gemini = false)
+        assertTrue(text, text.contains("Other senders\n  Emails: 42. Their text is not kept, so none are read.\n  Statements: 0."))
+    }
+
+    /** Stronger than a list of words that must not appear: every line is one of the few fixed shapes, with only numbers and known bank names filled in. */
+    @Test fun everyLineOfTheReportIsOneOfItsFixedShapes() {
+        val banks = CoverageReport.banks(
+            listOf(sender("alerts@hdfcbank.net", total = 30, txns = 20, missed = 2, unread = 1, name = "Asha Verma"), sender("asha.verma@example.com", total = 4, name = "Asha Verma"),
+                sender("alerts@axisbank.com", total = 5, txns = 5)),
+            listOf(doc("statements@canarabank.com", balanced = true, institution = "Asha Verma 1234567890"), doc("statements@canarabank.com", kind = "holdings"), doc("x@example.org", status = StatementDoc.LOCKED)),
+        )
+        val known = (app.passbook.gmail.Institutions.exactly + app.passbook.gmail.Institutions.generally).joinToString("|") { Regex.escape(it) }
+        val shapes = listOf(
+            "Passbook coverage report", "Version 0\\.1 \\(1\\) · Android 16 · 5 Dec 2026", "Counts only: no amounts, names, account numbers, addresses or email text\\.",
+            "Email reader: (this phone only|this phone's rules, and Gemini with the tester's own key)", "Sample data: these are counts of the app's sample ledger, not of anyone's mail\\.", "",
+            "($known) · (exact|general|no) alert reader · statements checked (on this phone|only with a Gemini key)", "Other senders",
+            "  Emails: \\d+\\. Read as a payment, balance or fund order: \\d+\\. Looked like an alert but read as nothing: \\d+\\. Other mail: \\d+\\. Not read yet: \\d+\\.",
+            "  Emails: \\d+\\. Their text is not kept, so none are read\\.", "  Alerts read: \\d+%\\.",
+            "  Statements: \\d+\\.( Add up: \\d+\\. Do not add up: \\d+\\. No totals to check: \\d+\\. Locked: \\d+\\. Not read: \\d+\\.( Fund holdings: \\d+\\.)?)?",
+        ).map { Regex(it) }
+        for (sample in listOf(false, true)) CoverageReport.text(banks, "0.1 (1)", "16", LocalDate.of(2026, 12, 5), gemini = sample, sample = sample).lines().forEach { line ->
+            assertTrue("not one of the report's fixed lines: '$line'", shapes.any { it.matches(line) })
+        }
     }
 }

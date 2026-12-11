@@ -162,14 +162,18 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                     // Counted once when the sheet opens, from the files now open: sample data's own while sample data is open.
                     val report by androidx.compose.runtime.produceState<String?>(null) {
                         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val banks = CoverageReport.banks(host.db.sourcesDao().senderSummaries().first(), host.statements.dao().allDocs())
-                            CoverageReport.text(banks, version, android.os.Build.VERSION.RELEASE, java.time.LocalDate.now(), hasKey)
+                            // A count that fails (the files are being replaced by a restore, say) is said, not left as "Counting…" for ever.
+                            runCatching {
+                                val banks = CoverageReport.banks(host.db.sourcesDao().senderSummaries().first(), host.statements.dao().allDocs())
+                                CoverageReport.text(banks, version, android.os.Build.VERSION.RELEASE, java.time.LocalDate.now(), hasKey, sample = host.demo)
+                            }.getOrElse { app.passbook.ErrorLog.note("Coverage report", it); "" }
                         }
                     }
                     T("Coverage report", PbType.section)
                     T("How well Passbook read your bank mail, as counts only. It tells the developer which banks fail without sending your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
                     val text = report
                     if (text == null) T("Counting…", PbType.body, c.inkMuted)
+                    else if (text.isEmpty()) T("The report could not be counted just now. Close this and try again.", PbType.body, c.inkMuted)
                     else {
                         SourceBlock("What is shared", text)
                         PrimaryButton("Share report", {

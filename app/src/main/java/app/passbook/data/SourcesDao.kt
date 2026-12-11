@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 data class SenderSummary(
     val sender: String, val senderName: String, val total: Int,
     val txns: Int, val balances: Int, val funds: Int, val unread: Int, val latest: Long,
+    /** Emails that looked like an alert when they were fetched and that a reader then made nothing of: the real misses. */
+    val missed: Int = 0,
 )
 
 /** One stored email with the reading made of it, if any. The read* fields are null until a reader has gone through it. */
@@ -32,7 +34,8 @@ interface SourcesDao {
                SUM(CASE WHEN r.kind = 'balance' THEN 1 ELSE 0 END) AS balances,
                SUM(CASE WHEN r.kind = 'fund' THEN 1 ELSE 0 END) AS funds,
                SUM(CASE WHEN r.emailId IS NULL THEN 1 ELSE 0 END) AS unread,
-               MAX(e.receivedAt) AS latest
+               MAX(e.receivedAt) AS latest,
+               SUM(CASE WHEN e.kind = 'candidate' AND r.kind = 'none' THEN 1 ELSE 0 END) AS missed
         FROM Email e LEFT JOIN EmailReading r ON r.emailId = e.id
         GROUP BY e.sender ORDER BY total DESC, e.sender
     """)

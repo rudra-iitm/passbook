@@ -11,8 +11,9 @@ import java.util.Locale
 /**
  * How well Passbook read this phone's mail, as counts only, so a beta tester can send it without sending their money.
  *
- * Per bank: alert emails read as a payment, balance or fund order, read as nothing, and not read yet; statements that add up, do not,
- * give no totals to check, are locked, or are not read. No amount, payee, account number, email address, subject or email text is in
+ * Per bank: emails read as a payment, balance or fund order; emails that looked like an alert and were read as nothing (the misses);
+ * the bank's other mail (offers, codes, statement emails), which is stored but is not an alert; and emails not read yet. Then
+ * statements that add up, do not, give no totals to check, are locked, or are not read. No amount, payee, account number, email address, subject or email text is in
  * it. A bank is named only by [Institutions.of] on the sender's address, or for a statement added by hand by the known bank chosen for
  * it (never by what a reader or a model wrote), and every sender it does not know is counted under [OTHER]. Plain Kotlin, so what it can and cannot contain is tested.
  */
@@ -21,12 +22,15 @@ object CoverageReport {
 
     data class Bank(
         val name: String,
-        val emails: Int = 0, val read: Int = 0, val nothing: Int = 0, val notYet: Int = 0,
+        val emails: Int = 0, val read: Int = 0, val missed: Int = 0, val other: Int = 0, val notYet: Int = 0,
         val statements: Int = 0, val addUp: Int = 0, val off: Int = 0, val unchecked: Int = 0, val locked: Int = 0, val notRead: Int = 0,
         val holdings: Int = 0,
     ) {
-        /** Alerts read as something, out of 100, rounded; null with no emails. */
-        val readShare: Int? get() = if (emails == 0) null else Math.round(100.0 * read / emails).toInt()
+        /**
+         * Alerts read, out of 100, rounded: of the emails that were read as something or looked like an alert and were not, how many
+         * were read. The bank's other mail is no part of it. Null when there was no alert to read.
+         */
+        val readShare: Int? get() = if (read + missed == 0) null else Math.round(100.0 * read / (read + missed)).toInt()
     }
 
     fun banks(senders: List<SenderSummary>, docs: List<StatementDoc>): List<Bank> {
@@ -36,8 +40,8 @@ object CoverageReport {
             val b = bank(Institutions.of(s.sender) ?: OTHER)
             val read = s.txns + s.balances + s.funds
             by[b.name] = b.copy(
-                emails = b.emails + s.total, read = b.read + read, notYet = b.notYet + s.unread,
-                nothing = b.nothing + (s.total - read - s.unread).coerceAtLeast(0),
+                emails = b.emails + s.total, read = b.read + read, missed = b.missed + s.missed, notYet = b.notYet + s.unread,
+                other = b.other + (s.total - read - s.missed - s.unread).coerceAtLeast(0),
             )
         }
         for (d in docs) {
@@ -72,18 +76,27 @@ object CoverageReport {
 
     private val day = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 
-    /** The text shown in full before it is shared. [gemini]: a Gemini key is saved, so that reader may have read some of it. */
-    fun text(banks: List<Bank>, version: String, android: String, today: LocalDate, gemini: Boolean): String = buildString {
+    /**
+     * The text shown in full before it is shared. [gemini]: a Gemini key is saved, so that reader may have read some of it.
+     * [sample]: the counts are of the app's sample ledger, which the report then says so it is never taken for a real phone's.
+     */
+    fun text(banks: List<Bank>, version: String, android: String, today: LocalDate, gemini: Boolean, sample: Boolean = false): String = buildString {
         appendLine("Passbook coverage report")
         appendLine("Version $version · Android $android · ${today.format(day)}")
         appendLine("Counts only: no amounts, names, account numbers, addresses or email text.")
-        appendLine("Email reader: ${if (gemini) "rules, then Gemini with the tester's own key" else "rules and this phone only"}")
+        appendLine("Email reader: ${if (gemini) "this phone's rules, and Gemini with the tester's own key" else "this phone only"}")
+        if (sample) appendLine("Sample data: these are counts of the app's sample ledger, not of anyone's mail.")
         if (banks.isEmpty()) { appendLine(); append("No bank emails or statements yet."); return@buildString }
         for (b in banks) {
             appendLine()
             val how = readers(b.name)
             appendLine(if (how.isEmpty()) b.name else "${b.name} · $how")
-            appendLine("  Alert emails: ${b.emails}. Read: ${b.read}${b.readShare?.let { " ($it%)" } ?: ""}. Read as nothing: ${b.nothing}. Not read yet: ${b.notYet}.")
+            // The text of mail from a sender this build does not know is not kept, so there is nothing to read or miss.
+            if (b.name == OTHER) appendLine("  Emails: ${b.emails}. Their text is not kept, so none are read.")
+            else {
+                appendLine("  Emails: ${b.emails}. Read as a payment, balance or fund order: ${b.read}. Looked like an alert but read as nothing: ${b.missed}. Other mail: ${b.other}. Not read yet: ${b.notYet}.")
+                b.readShare?.let { appendLine("  Alerts read: $it%.") }
+            }
             append("  Statements: ${b.statements}.")
             if (b.statements > 0) {
                 append(" Add up: ${b.addUp}. Do not add up: ${b.off}. No totals to check: ${b.unchecked}. Locked: ${b.locked}. Not read: ${b.notRead}.")
