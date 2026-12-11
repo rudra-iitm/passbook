@@ -22,7 +22,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-/** What the last ledger build found wrong between the banks' stated balances and the payments read. Kept between runs of the app. */
+/**
+ * What the last ledger build found wrong between the banks' stated balances and the payments read. Kept between runs of the app,
+ * with the data it was found in ([app.passbook.data.OwnerPrefs]): an entry names a bank, an account's last digits and amounts, so
+ * the owner's are not listed while sample data is open, and what a build of the sample finds is not left for the owner's ledger.
+ */
 object DriftStore {
     private const val PREFS = "passbook-health"
     class Entry(val account: String, val drift: Reconcile.Drift)
@@ -30,10 +34,10 @@ object DriftStore {
 
     fun save(context: Context, drifts: Map<String, List<Reconcile.Drift>>) {
         val text = drifts.flatMap { (account, list) -> list.map { listOf(account.replace("\n", " "), it.fromAt, it.toAt, it.seenMinor, it.changedMinor).joinToString("\t") } }.joinToString("\n")
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("drift", text).apply(); load(context)
+        app.passbook.data.OwnerPrefs.of(context, PREFS).edit().putString("drift", text).apply(); load(context)
     }
     fun load(context: Context) {
-        found.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("drift", "").orEmpty().lines().mapNotNull { line ->
+        found.value = app.passbook.data.OwnerPrefs.of(context, PREFS).getString("drift", "").orEmpty().lines().mapNotNull { line ->
             val p = line.split("\t"); if (p.size != 5) return@mapNotNull null
             runCatching { Entry(p[0], Reconcile.Drift(p[1].toLong(), p[2].toLong(), p[3].toLong(), p[4].toLong())) }.getOrNull()
         }

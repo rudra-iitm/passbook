@@ -1,6 +1,7 @@
 package app.passbook.data
 
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -49,7 +50,7 @@ class DecisionUndoTest {
         val change = Decisions.change(db, row("Corner Depot"), 2)
         assertEquals(listOf(2L, 2L), dao.allTxns().first().filter { it.payee == "Corner Depot" }.map { it.categoryId })
         assertEquals("you", row("Corner Depot").categorySource)
-        Decisions.undo(db, CompletableDeferred(change))
+        assertEquals("both payments are back, and nothing was left", PutBack(rows = 2), Decisions.undo(db, CompletableDeferred(change)))
         assertEquals(before, state())
     }
 
@@ -88,6 +89,65 @@ class DecisionUndoTest {
         assertEquals(listOf(RuleKeys.txnId(t.id)), dao.rules().map { it.key })
         Decisions.undo(db, CompletableDeferred(change))
         assertEquals(before, state())
+    }
+
+    // ---- An undo puts back only what still stands as its change left it. A later choice made elsewhere is not its to take away. ----
+
+    private suspend fun depot(amount: Long) = dao.allTxns().first().first { it.payee == "Corner Depot" && it.amountMinor == amount }
+    private suspend fun choice(id: Long) = dao.txn(id).first()!!.let { it.categoryId to it.categorySource }
+    /** The rules applied once more, as the next change or sync does. */
+    private suspend fun rulePass() { dao.applyRules(); dao.applyTxnChoices(); dao.applyTxnIdChoices() }
+
+    /**
+     * Regression: a payment the change had moved was filed again by itself, under another category. Undo put it back to what it
+     * was before both, while the rule for that one payment stayed, so the next pass of the rules moved it once more.
+     */
+    @Test fun aPaymentFiledAloneSinceKeepsItsOwnChoiceAndRule() = runBlocking {
+        val change = Decisions.change(db, depot(-80_00), 2)                      // both payments to the payee, by a rule
+        val big = depot(-1_299_00)
+        Decisions.change(db, big, 14, applyToSimilar = false)                    // then the other one alone, from its own page
+        assertEquals("one put back, one left as it is now", PutBack(rows = 1, rowsLeft = 1), Decisions.undo(db, CompletableDeferred(change)))
+        assertEquals("the later choice stands", 14L to "you", choice(big.id))
+        assertEquals("the other payment is as it was", 5L to "merchant", choice(depot(-80_00).id))
+        assertEquals("only the payee's rule is gone", listOf(RuleKeys.txnId(big.id)), dao.rules().map { it.key })
+        val settled = state()
+        rulePass()
+        assertEquals("the next pass of the rules changes nothing", settled, state())
+    }
+
+    /** The same, when the later choice happens to be the category the change gave: the row reads as the change left it, but it has a rule of its own now. */
+    @Test fun aPaymentFiledAloneSinceUnderTheSameCategoryKeepsItToo() = runBlocking {
+        val change = Decisions.change(db, depot(-80_00), 2)
+        val big = depot(-1_299_00)
+        Decisions.change(db, big, 2, applyToSimilar = false)
+        assertEquals(PutBack(rows = 1, rowsLeft = 1), Decisions.undo(db, CompletableDeferred(change)))
+        assertEquals(2L to "you", choice(big.id))
+        assertEquals(5L to "merchant", choice(depot(-80_00).id))
+        val settled = state()
+        rulePass()
+        assertEquals("the next pass of the rules changes nothing", settled, state())
+    }
+
+    /** The payment the change was made on, filed alone afterwards: its own rule is under a key the change had looked at, and is not taken away. */
+    @Test fun theVeryPaymentChangedForItsPayeeThenAloneKeepsItsOwnRule() = runBlocking {
+        val small = depot(-80_00)
+        val change = Decisions.change(db, small, 2)
+        Decisions.change(db, small, 14, applyToSimilar = false)
+        assertEquals(PutBack(rows = 1, rowsLeft = 1), Decisions.undo(db, CompletableDeferred(change)))
+        assertEquals(14L to "you", choice(small.id))
+        assertEquals(5L to "cloud", choice(depot(-1_299_00).id))
+        assertEquals(listOf(RuleKeys.txnId(small.id)), dao.rules().map { it.key })
+    }
+
+    /** Regression: the payee's rule was replaced after the change. Undo deleted the newer rule and put every payment back. */
+    @Test fun aPayeeRuleReplacedSinceStaysWithWhatItFiled() = runBlocking {
+        val change = Decisions.change(db, depot(-80_00), 2)
+        val again = depot(-80_00)
+        db.withTransaction { dao.decide(again, 13) }                             // as Payees files a payee
+        val later = state()
+        assertEquals("nothing put back: both payments and the payee's rule are left", PutBack(rows = 0, rowsLeft = 2, ruleLeft = true), Decisions.undo(db, CompletableDeferred(change)))
+        assertEquals(later, state())
+        assertEquals(13L, dao.rules().single().categoryId)
     }
 
     @Test fun anUndoTappedBeforeTheChangeIsSavedStillUndoesIt() = runBlocking {

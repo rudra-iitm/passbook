@@ -67,10 +67,24 @@ class ReviewQueueTest {
         assertEquals("no payee, so no rule and no others", 0, ReviewQueue.filing(rows + row(7, null, -43500), nobody, "Eating out", all = true).others)
     }
 
-    @Test fun `undo says how many payments it put back, from what the filing changed`() {
-        fun was(vararg ids: Long) = app.passbook.data.DecisionUndo(emptyList(), ids.map { app.passbook.data.TxnChoice(it, null, null, "Mega Mart") })
-        assertEquals("5 payments are as they were.", ReviewQueue.putBack(was(1, 2, 3, 4, 5)))
-        assertEquals("1 payment is as it was.", ReviewQueue.putBack(was(1)))
-        assertEquals("Nothing had changed.", ReviewQueue.putBack(was()))
+    @Test fun `undo says how many payments it put back`() {
+        fun told(rows: Int) = ReviewQueue.putBack(app.passbook.data.PutBack(rows))
+        assertEquals(ReviewQueue.Told("Put back.", "5 payments are as they were.", PillTone.Ok), told(5))
+        assertEquals(ReviewQueue.Told("Put back.", "1 payment is as it was.", PillTone.Ok), told(1))
+        assertEquals(ReviewQueue.Told("Put back.", "Nothing had changed.", PillTone.Ok), told(0))
+    }
+
+    // A payment or a rule changed after the filing is not put back, and "Put back." alone would say it was.
+    @Test fun `undo says what it left alone because it was changed after the filing`() {
+        fun told(rows: Int, rowsLeft: Int, ruleLeft: Boolean = false) = ReviewQueue.putBack(app.passbook.data.PutBack(rows, rowsLeft, ruleLeft))
+        assertEquals(ReviewQueue.Told("Put back.", "3 payments are as they were. 1 payment was changed after this filing and is left as it is now.", PillTone.Stale), told(3, 1))
+        assertEquals(ReviewQueue.Told("Put back.", "1 payment is as it was. 2 payments were changed after this filing and are left as they are now.", PillTone.Stale), told(1, 2))
+        assertEquals("nothing came back, so it does not say Put back",
+            ReviewQueue.Told("Nothing put back.", "4 payments and the rule this filing made were changed after it and are left as they are now.", PillTone.Stale), told(0, 4, ruleLeft = true))
+        assertEquals(ReviewQueue.Told("Nothing put back.", "1 payment and the rule this filing made were changed after it and are left as they are now.", PillTone.Stale), told(0, 1, ruleLeft = true))
+        assertEquals(ReviewQueue.Told("Nothing put back.", "1 payment was changed after this filing and is left as it is now.", PillTone.Stale), told(0, 1))
+        assertEquals(ReviewQueue.Told("Nothing put back.", "The rule this filing made was changed after it and is left as it is now.", PillTone.Stale), told(0, 0, ruleLeft = true))
+        assertEquals("a failure is told apart from a choice left alone", PillTone.Error, ReviewQueue.notPutBack.tone)
+        assertEquals("Not put back.", ReviewQueue.notPutBack.title)
     }
 }

@@ -169,7 +169,11 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
      * Kept only in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
      */
     @Synchronized fun useDemo(on: Boolean = true): Boolean {
-        if (!opened && demo != on) { demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions() }
+        if (!opened && demo != on) {
+            demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions()
+            // The home screen follows the switch: no figure while sample data is open, the owner's own again after it.
+            runCatching { app.passbook.ui.PassbookWidget.refresh(this) }
+        }
         return demo
     }
 
@@ -188,11 +192,15 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
      * value, null when the launch carried none. The flag is a developer's tool: a build that is not [debuggable] ignores it, so no
      * other app can point Passbook at its sample files. Once a database is open (a sync worker, the widget or an earlier screen
      * opened it) [useDemo] changes nothing, and the flag used to be dropped without a word, leaving the developer looking at the
-     * other ledger. Now the answer is [DemoFlag.Restart], and [log] is told whenever the flag is not simply followed.
+     * other ledger. Now the answer is [DemoFlag.Restart], and [log] is told whenever a debuggable build does not simply follow the flag.
+     *
+     * A build that is not debuggable tells [log] nothing. It used to say each time that the flag was ignored, and [log] writes to
+     * the record of what went wrong ([ErrorLog]), which is trimmed to a size. Any app on the phone can send this flag, so any app
+     * could write there as often as it liked, and push the real entries out.
      */
     fun demoFlag(asked: Boolean?, debuggable: Boolean, log: (String) -> Unit): DemoFlag = when {
         asked == null -> DemoFlag.Ignored
-        !debuggable -> { log("--ez demo $asked is ignored: this build is not debuggable. Sample data is entered from the welcome page."); DemoFlag.Ignored }
+        !debuggable -> DemoFlag.Ignored
         useDemo(asked) == asked -> DemoFlag.InUse
         else -> {
             log("--ez demo $asked: ${if (asked) "your own" else "sample"} data is already open in this process, and the files in use are never swapped under a running app. " +
@@ -212,16 +220,20 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
     fun loadOwnerAdditions() {
         app.passbook.ui.BudgetStore.load(this); app.passbook.ui.HeldValues.load(this)
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
+        // What the last build of this ledger found wrong with its balances: the Ledger health page lists it, with bank and amounts.
+        app.passbook.ui.DriftStore.load(this)
         // The name and the logos choice are kept apart for sample data, so they are read again for whichever data is now open.
         app.passbook.ui.Profile.load(this)
     }
 
     /**
      * Sample data is entered and left from inside the app: the choice is written down and the process restarted, so it starts on the
-     * right pair of files. The real data is never touched by either move.
+     * right pair of files. The real data is never touched by either move. The home-screen widget is told first: the owner's figures
+     * come off it now on the way in, and are drawn again by the start that follows on the way out ([app.passbook.ui.PassbookWidget.switching]).
      */
     fun restartWithDemo(on: Boolean) {
         getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit()
+        runCatching { app.passbook.ui.PassbookWidget.switching(this, on) }
         startActivity(packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
         Runtime.getRuntime().exit(0)
     }
@@ -251,7 +263,8 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         app.passbook.ui.AppLock.onCreate()
         loadOwnerAdditions()
         app.passbook.sync.GmailAccounts.load(this)
-        app.passbook.ui.DriftStore.load(this)
+        // When the run before this one left sample data, the widget is drawn again from the owner's ledger. Nothing on any other start.
+        runCatching { app.passbook.ui.PassbookWidget.afterSwitch(this) }
         // WorkManager builds itself (its database, its schedulers) on first use. Its first uses are here and in loadSyncState's queue
         // watcher, both off the main thread, since nothing on screen waits for them. Both jobs keep one already queued, so order is moot.
         Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this) }, "schedule-work").start()
@@ -318,8 +331,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        // The launch flag is a developer's tool (screenshots, checks). In a build that is not debuggable it is ignored, so no other app
-        // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
+        // The launch flag is a developer's tool (screenshots, checks). In a build that is not debuggable it is ignored and nothing is
+        // written for it, so no other app can point Passbook at its sample files or add to its log; there, sample data is entered
+        // only from the welcome page.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         // `--ez demo true` enters sample data and stays there, as the welcome page's button does; `--ez demo false` (or Leave on Home) goes back.
         // With the other kind of data already open in this process the flag cannot be followed in place: the app restarts on the right files.
@@ -500,7 +514,7 @@ fun AppRoot(
                 val db = (rootContext.applicationContext as PassbookApp).db
                 app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() },
                     file = { t, id, all, name -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, id, all, name) } },
-                    undo = { change -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.undo(db, change); change.await() } },
+                    undo = { change -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.undo(db, change) } },
                     openTxn = { go("txn/$it") }, openPayees = { go("payees") },
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); tabs.jump(Tab.Ledger) })
             }

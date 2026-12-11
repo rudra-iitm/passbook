@@ -7,8 +7,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import app.passbook.data.Account
+import app.passbook.data.decide
 import app.passbook.data.Decisions
 import app.passbook.data.PassbookDb
 import app.passbook.data.PayeeRule
@@ -72,7 +74,7 @@ class ReviewUndoTest {
         PassbookTheme(dark = true) {
             ReviewScreen(dao, onBack = {},
                 file = { t, id, all, name -> Decisions.scope.async { Decisions.change(db, t, id, all, name) } },
-                undo = { change -> Decisions.scope.async { Decisions.undo(db, change); change.await() } },
+                undo = { change -> Decisions.scope.async { Decisions.undo(db, change) } },
                 openTxn = {}, openList = {})
         }
     }
@@ -121,5 +123,67 @@ class ReviewUndoTest {
         waitFor("Nothing left to review")
         assertTrue("the offer is now for the last filing", seen("Asha Verma under Eating out") && !seen("Mega Mart under Groceries"))
         assertEquals("one Undo, for one filing", 1, page.onAllNodesWithText("Undo").fetchSemanticsNodes().size)
+    }
+
+    // ---- Undo after a later choice made somewhere else ----
+
+    /** Each payment's category, who chose it and its payee, by id. */
+    private fun choices() = runBlocking { dao.allTxns().first().associate { it.id to Triple(it.categoryId, it.categorySource, it.payee) } }
+    /** The rules applied once more, as the next filing or sync does. */
+    private fun rulePass() = runBlocking { db.withTransaction { dao.applyRules(); dao.applyTxnChoices(); dao.applyTxnIdChoices() } }
+    private fun fileThreeUnderGroceries() {
+        show()
+        waitFor("4 left")
+        page.onNodeWithText("Groceries").performScrollTo().performClick()
+        waitFor("1 left")
+        page.waitUntil(10_000) { megaMart() == listOf(2L, 2L, 2L, 2L) }
+    }
+    private fun undo() {
+        page.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        page.waitUntil(10_000) { seen("Put back.") || seen("Nothing put back.") || seen("Not put back.") }
+    }
+
+    /**
+     * Regression: one of the payments was filed again from its own page, "just this one". Undo set it back to uncategorised while
+     * the rule for that one payment stayed, so it moved again at the next pass of the rules.
+     */
+    @Test fun `Undo leaves alone a payment filed again on its own page since, and says so`() {
+        val before = state(); val was = choices()
+        fileThreeUnderGroceries()
+        val one = runBlocking { dao.allTxns().first().first { it.payee == "Mega Mart" && it.amountMinor == -310_00L } }
+        runBlocking { Decisions.change(db, one, 14, applyToSimilar = false) }
+        val own = PayeeRule(RuleKeys.txnId(one.id), "", 14, "you")
+
+        undo()
+
+        fun check(at: String) {
+            assertEquals("$at: the later choice stands", Triple(14L, "you", "Mega Mart"), choices()[one.id])
+            assertEquals("$at: the others are as they were", was - one.id, choices() - one.id)
+            assertEquals("$at: the payee's rule is gone and the payment's own rule stays", (before.rules + own).sortedBy { it.toString() }, state().rules)
+        }
+        check("after Undo")
+        rulePass()
+        check("after the next pass of the rules")
+        assertTrue(seen("Put back."))
+        assertTrue("it says what came back and what was left", seen("3 payments are as they were. 1 payment was changed after this filing and is left as it is now."))
+        waitFor("3 left")
+    }
+
+    /** Regression: the payee's rule was changed from Payees. Undo deleted the newer rule and uncategorised all three. */
+    @Test fun `Undo leaves alone a payee whose rule was changed from Payees since, and says so`() {
+        fileThreeUnderGroceries()
+        // As Payees files a payee: a rule for it, in one transaction.
+        runBlocking { db.withTransaction { dao.decide(dao.countedTxnsNow().first { it.payee == "Mega Mart" }, 5, true, null) } }
+        page.waitUntil(10_000) { megaMart() == listOf(5L, 5L, 5L, 5L) }
+        val later = state()
+
+        undo()
+
+        assertEquals("the newer rule and what it filed stand", later, state())
+        rulePass()
+        assertEquals("and the next pass of the rules changes nothing", later, state())
+        assertTrue(seen("Nothing put back."))
+        assertTrue(seen("4 payments and the rule this filing made were changed after it and are left as they are now."))
+        assertTrue("nothing came back to the queue", seen("1 left"))
     }
 }

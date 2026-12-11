@@ -52,7 +52,13 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
     // The sheet below lists full context too, and Ask may not have been opened yet in this run.
     androidx.compose.runtime.LaunchedEffect(Unit) { app.passbook.ask.AskSettings.load(context); app.passbook.ask.AskSettings.loadFull(context) }
     val askCloudOn by app.passbook.ask.AskSettings.cloud.collectAsStateWithLifecycle()
+    // The Gmail row says what Sources says: connected once mail is stored.
     val connected = emails > 0
+    // The sheet asks something wider: whether Google is asked for mail at all, which begins before any is stored ([GmailInUse]).
+    val otherAccounts by app.passbook.sync.GmailAccounts.extra.collectAsStateWithLifecycle()
+    val lastFetchAt by app.passbook.sync.SyncState.lastSyncAt.collectAsStateWithLifecycle()
+    val gmailStatus by app.passbook.sync.SyncState.gmail.collectAsStateWithLifecycle()
+    val gmailOn = GmailInUse.of(emails, otherAccounts.size, lastFetchAt, gmailStatus, sample = host.demo)
     val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
     val version = remember {
         runCatching {
@@ -222,7 +228,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             runCatching { dao.fundBuys().first().isNotEmpty() || host.statements.dao().latestHoldingsNow().isNotEmpty() }.getOrDefault(false)
                         }
                     }
-                    val switches = Privacy.Switches(gmail = connected, gemini = hasKey, statements = sendStatements, askCloud = askCloudOn, fullContext = fullContext, drive = drive, logos = logosOn, funds = funds, sample = host.demo)
+                    val switches = Privacy.Switches(gmail = gmailOn, gemini = hasKey, statements = sendStatements, askCloud = askCloudOn, fullContext = fullContext, drive = drive, logos = logosOn, funds = funds, sample = host.demo)
                     val now = Privacy.now(switches)
                     Heading("On now", PbType.bodyStrong)
                     if (now.isEmpty()) T("Nothing. As it is set up now, nothing leaves this phone.", PbType.body, c.inkMuted)
@@ -238,4 +244,24 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
             }
         }
     }
+}
+
+/**
+ * Whether Gmail is in use, for the "What leaves this phone" sheet. Google is asked for mail from the moment access is given, and
+ * again by every sync that fetches, whether or not any bank mail comes back. (The sync that runs by itself waits until an email
+ * is stored; "Sync now" does not.) Stored mail alone used to decide it, so with access given and nothing stored yet (the first
+ * fetch still going, or an inbox with no bank mail) the sheet said that nothing leaves this phone. Apart from the screen so it
+ * is tested.
+ */
+internal object GmailInUse {
+    /**
+     * [emails]: emails stored. [otherAccounts]: further Gmail accounts added on Sources ([app.passbook.sync.GmailAccounts]).
+     * [lastFetchAt]: when a fetch last ran to its end, null if none has; it is kept between runs of the app. [status]: what the
+     * connection is doing in this run: a fetch that is starting, going or just ended counts, one that was refused does not.
+     * [sample]: sample data is open. No mail is fetched then, whatever the owner's own ledger is connected to
+     * ([Privacy.Switches]), and the pretend sync states a debug build can show on sample data are not Gmail.
+     */
+    fun of(emails: Int, otherAccounts: Int, lastFetchAt: Long?, status: GmailStatus, sample: Boolean): Boolean =
+        !sample && (emails > 0 || otherAccounts > 0 || lastFetchAt != null ||
+            status == GmailStatus.Connecting || status is GmailStatus.Syncing || status is GmailStatus.Done)
 }
