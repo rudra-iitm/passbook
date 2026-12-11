@@ -181,6 +181,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     // The same sources the other pages read.
     val rows by remember(dao) { dao.everyTxn() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<Account>?>(null)
+    // The card bills paid from a bank account, as the Cards page has them: a card's figure is dated to the newest thing it counts.
+    val paid by remember(dao) { dao.paidInto() }.collectAsStateWithLifecycle(emptyList())
     val billsDao = remember(host) { host.db.billsDao() }
     val bills by remember(billsDao) { billsDao.bills() }.collectAsStateWithLifecycle<List<app.passbook.bills.Bill>?>(null)
     val outgoing by remember(billsDao) { billsDao.outgoing() }.collectAsStateWithLifecycle<List<app.passbook.bills.BillTxn>?>(null)
@@ -198,7 +200,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     // The owner's routines, so a question can name one; matched here on the phone and never sent anywhere.
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { app.passbook.data.RoutineBook.load(context); app.passbook.ask.PayeeAliases.load(context); app.passbook.statements.HoldingNames.load(context) } }
     val book by app.passbook.data.RoutineBook.state.collectAsStateWithLifecycle()
-    val ledger = remember(rows, accounts, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book, holdingNames) {
+    val ledger = remember(rows, accounts, paid, bills, outgoing, extras, docs, held, heldDoc, buys, prices, entered, netWorth, book, holdingNames) {
         val r = counted; val a = accounts
         // Every row kept goes in: the ledger counts only those that count, and an answer says how many "Not counted" ones it left out.
         if (r == null || a == null) null else Ledger(rows!!, a, today,
@@ -207,7 +209,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
             netWorth = netWorth.takeIf { it.ready },
             holdings = if (held != null && buys != null && prices != null) askHoldings(held!!, heldDoc, buys!!, prices!!, entered, today, holdingNames) else null,
             coverage = Coverage.perAccount(a, r, docs)?.map { (acc, res) -> AccountCoverage(acc, res) }, routines = app.passbook.data.Routines.filedIds(book.routines, book.filed, r),
-            statements = docs?.let { askStatements(a, it) }.orEmpty())
+            statements = docs?.let { askStatements(a, it) }.orEmpty(), paidInto = paid)
     }
     val known = remember(ledger) { ledger?.let { Rules.Known.of(it) } }
 

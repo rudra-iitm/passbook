@@ -24,6 +24,16 @@ class OwnedPagesGuardTest {
         assertTrue(src("ui/AskScreen.kt").contains("under Email reader"))
     }
 
+    /**
+     * Ask's ledger is handed the card bills paid from a bank account ([app.passbook.data.PaidInto]), as the Cards page is: without
+     * them Ask dated a card's figure to an earlier day than the card's own page did.
+     */
+    @Test fun askIsHandedTheCardBillsPaidFromABank() {
+        val ask = src("ui/AskScreen.kt")
+        assertTrue(ask.contains("dao.paidInto()")); assertTrue(ask.contains("paidInto = paid"))
+        assertTrue("a new list of paid bills would not rebuild the ledger", Regex("val ledger = remember\\([^)]*\\bpaid\\b").containsMatchIn(ask))
+    }
+
     /** The short form of how a question was read is the model's own, not the full line cut at a dash it no longer has. */
     @Test fun askShowsTheShortFormOfHowAQuestionWasRead() {
         val ask = src("ui/AskScreen.kt")
