@@ -421,7 +421,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val due = kotlinx.coroutines.runBlocking {
                 val bills = (applicationContext as PassbookApp).db.billsDao()
                 val paid = bills.outgoing().first(); val today = app.passbook.data.MoneyTime.today()
-                app.passbook.bills.DueCalendar.ahead(bills.bills().first().filter { it.status == app.passbook.bills.Bill.ACTIVE }.map { app.passbook.bills.BillStates.compute(it, paid, today, app.passbook.data.MoneyTime.zone) }, emptyList(), today, app.passbook.data.MoneyTime.zone)
+                // Card bills too, each as the Cards page works it out: what its latest statement still asks for, on its due date.
+                val ledger = (applicationContext as PassbookApp).db.dao()
+                val cards = app.passbook.ui.CardBills.of(app.passbook.ui.cardViews(ledger.accounts().first(), rows, (applicationContext as PassbookApp).statements.dao().allDocs(), ledger.paidInto().first(), today, app.passbook.data.MoneyTime.zone), today)
+                app.passbook.bills.DueCalendar.ahead(bills.bills().first().filter { it.status == app.passbook.bills.Bill.ACTIVE }.map { app.passbook.bills.BillStates.compute(it, paid, today, app.passbook.data.MoneyTime.zone) },
+                    app.passbook.ui.CardBills.onCalendar(cards), today, app.passbook.data.MoneyTime.zone)
             }
             Notices.post(applicationContext, rows, app.passbook.data.Spending.ofRows(rows.filter { it.cashflowMonth == month }),
                 month, SyncState.lastSyncAt.value, failing = !outcome.ok, due = due)

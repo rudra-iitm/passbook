@@ -24,7 +24,13 @@ class CardFactsTest {
     }
 
     @Test fun leavesUnknownFieldsEmpty() {
-        val f = CardFacts.parse("A statement in some other layout. Total due 500.00", "Statement")
+        val f = CardFacts.parse("A statement in some other layout, with no word for what is due. 500.00", "Statement")
         assertNull(f.totalDueMinor); assertNull(f.dueDate); assertNull(f.limitMinor); assertNull(f.product)
+    }
+
+    /** Another issuer's layout used to give nothing. A figure printed beside the words for it is now read ([CardLabels]); the rest stays empty. */
+    @Test fun aFigureInAnotherLayoutIsReadByTheWordsBesideIt() {
+        val f = CardFacts.parse("A statement in some other layout. Total due 500.00", "Statement")
+        assertEquals(500_00L, f.totalDueMinor); assertNull(f.dueDate); assertNull(f.limitMinor); assertNull(f.product)
     }
 }

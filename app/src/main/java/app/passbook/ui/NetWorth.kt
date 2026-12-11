@@ -415,7 +415,8 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         }
     }
     // Investments are part of the figure: until they are read it is not drawn, as on Home, or it would open a moment short of them.
-    NetWorthPage(n, accounts, recorded.orEmpty(), statements, priced, remember { MoneyTime.today() }, loaded = loadedAccounts != null && loadedRows != null && recorded != null && n.ready,
+    val cardBills = CardBills.of(rememberCards(dao), remember { MoneyTime.today() })
+    NetWorthPage(n, accounts, recorded.orEmpty(), statements, priced, remember { MoneyTime.today() }, cardBills = cardBills, loaded = loadedAccounts != null && loadedRows != null && recorded != null && n.ready,
         onBack = onBack, openAccount = openAccount, openCards = openCards, openInvest = openInvest)
 }
 
@@ -424,6 +425,8 @@ fun NetWorthScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
 internal fun NetWorthPage(
     n: NetWorth, accounts: List<Account>, days: List<app.passbook.data.NetWorthDay>, statements: List<TrendPoint>, priced: app.passbook.prices.DailyPrices.Status, today: LocalDate,
     loaded: Boolean = true, onBack: () -> Unit = {}, openAccount: (Long) -> Unit = {}, openCards: () -> Unit = {}, openInvest: () -> Unit = {},
+    /** What each card's latest statement still asks for and by when, as the Cards and Bills pages give it. */
+    cardBills: List<CardBill> = emptyList(),
 ) {
     val c = LocalPb.current
     var range by rememberSaveable { mutableStateOf(Range.M6) }
@@ -527,7 +530,9 @@ internal fun NetWorthPage(
             val cards = NetWorthLog.owed(accounts)
             Card(padded = false) {
                 cards.forEach { (a, owed) ->
-                    ValueRow(bankOf(a), accountLine(a) + (if (owed == 0L) " · nothing owed" else ""), onClick = openCards, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
+                    // Of what is owed, how much the latest statement asks for and by when: the part with a date on it.
+                    val bill = cardBills.firstOrNull { it.masked == a.masked && it.bank == bankOf(a) }
+                    ValueRow(bankOf(a), accountLine(a) + (if (owed == 0L) " · nothing owed" else "") + (bill?.let { " · ${app.passbook.bills.Detector.rupees(it.dueMinor)} ${CardBills.words(it, today)}" } ?: ""), onClick = openCards, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = {
                         if (owed != null) Amount(-owed, PbType.rowAmount, showPaise = false) else T("Not known", PbType.caption, c.inkMuted)
                         LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                     })

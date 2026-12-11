@@ -74,6 +74,12 @@ class NetWorthPageTest {
         assertTrue("a card in credit is listed as owing nothing", page.onAllNodesWithText("nothing owed", substring = true).fetchSemanticsNodes().isNotEmpty())
     }
 
+    @Test fun aCardsRowSaysWhatItsStatementAsksForAndByWhen() {
+        val bill = CardBill("Malabar Rewards", "Malabar", "4003", 6_000_00, today.plusDays(9), app.passbook.bills.BillStatus.Upcoming)
+        page.setContent { PassbookTheme(dark = true) { NetWorthPage(worth, accounts, emptyList(), emptyList(), status, today, cardBills = listOf(bill)) } }
+        page.onNodeWithText("₹6,000 due in 9 days, 20 Dec", substring = true).assertExists()
+    }
+
     @Test fun theLineCanShowWhatIsOwnedOrWhatIsOwedInstead() {
         show(listOf(day(LocalDate.of(2026, 12, 9), 85_000), day(LocalDate.of(2026, 12, 10), 89_000)))
         page.onNodeWithText("Net worth over time").assertExists()

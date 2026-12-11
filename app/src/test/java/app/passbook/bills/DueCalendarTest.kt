@@ -86,6 +86,17 @@ class DueCalendarTest {
         assertEquals(Notices.Notice(n.key, "A payment is due", "Open Passbook to see it."), Notices.publicVersion(n))
     }
 
+    /** A card's bill is on the calendar on its due date and is reminded of like any other bill. One with no due date printed has no day to be on. */
+    @Test fun aCardBillSitsOnItsDueDateAndIsRemindedOf() {
+        val cards = listOf(app.passbook.ui.CardBill("Malabar Rewards", "Malabar", "9876", 11_563_00, today.plusDays(3), BillStatus.Upcoming),
+            app.passbook.ui.CardBill("Nilgiri Card", "Nilgiri", "1234", 2_000_00, null, BillStatus.Upcoming),
+            app.passbook.ui.CardBill("Kaveri Card", "Kaveri", "5555", 900_00, today.minusDays(1), BillStatus.Overdue))
+        val on = app.passbook.ui.CardBills.onCalendar(cards)
+        assertEquals(listOf("Malabar card", "Kaveri card"), on.map { it.name })
+        val due = DueCalendar.ahead(emptyList(), on, today, zone)
+        assertEquals(listOf("Kaveri card was due yesterday", "Malabar card is due in 3 days"), notices(*due.toTypedArray()).map { it.title })
+    }
+
     @Test fun whatIsComingUpIsTheUnpaidEntriesFromYesterdayToThreeDaysAhead() {
         val fibre = state(bill("Lakeside Fibre", 799, "2026-11-14"), pay("Lakeside Fibre", "2026-11-14", 799))
         val others = listOf(DueCalendar.Other("Malabar card", 11_563_00, today.plusDays(10), DueCalendar.Kind.Card))
