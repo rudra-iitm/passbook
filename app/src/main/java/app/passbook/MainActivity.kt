@@ -26,6 +26,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -63,13 +64,48 @@ import app.passbook.ui.TransactionScreen
 
 private const val APP_PREFS = "passbook-app"
 
+/**
+ * When the app catches up by itself: reads mail that was fetched but not read, and refreshes fund prices. It used to run every
+ * time the screen was built, so a change of theme or of font size started a sync. Now it runs when the app is opened (the first
+ * screen of a process, or a fresh one after Back closed the last) and when the owner comes back after being away for longer than
+ * [awayMs]; a screen rebuilt in place is neither. One is kept for the process ([PassbookApp.catchUp]). Times are any clock that
+ * only goes forward, in milliseconds. Pure, so it is tested.
+ */
+class CatchUp(private val awayMs: Long = 10 * 60_000L) {
+    private var ran = false
+    private var leftAt: Long? = null
+
+    /** A screen was built. [restored]: the system is rebuilding one it took down (a new theme, a multi-window resize), not opening the app. */
+    @Synchronized fun opened(restored: Boolean): Boolean {
+        val due = !ran || !restored
+        ran = true
+        // The opening is the catch-up for whatever time went before it. A restored screen keeps the time it was left at, so the
+        // absence is still measured when it comes into sight.
+        if (due) leftAt = null
+        return due
+    }
+
+    /** The screen went out of sight at [now]. A rebuild in place ([rebuilding]) is not the owner leaving. */
+    @Synchronized fun left(now: Long, rebuilding: Boolean) { if (!rebuilding) leftAt = now }
+
+    /** The screen is in sight again at [now]: true when the owner was away long enough for there to be something to catch up on. */
+    @Synchronized fun returned(now: Long): Boolean {
+        val left = leftAt ?: return false
+        leftAt = null
+        return now - left > awayMs
+    }
+}
+
 class PassbookApp : Application(), androidx.work.Configuration.Provider {
     /** WorkManager is set up on first use rather than by androidx.startup before onCreate (see the manifest), with default settings. */
     override val workManagerConfiguration: androidx.work.Configuration get() = androidx.work.Configuration.Builder().build()
 
     /**
      * Demo mode opens a separate database filled with generated data, leaving the real one untouched.
-     * It is chosen at launch (`am start -n app.passbook/.MainActivity --ez demo true`) and lasts for the life of the process.
+     * It is entered from the welcome page or, in a debug build, at launch (`am start -n app.passbook/.MainActivity --ez demo true`).
+     * The choice is written down ([useDemo], [restartWithDemo]), so it holds across restarts until it is left: by "Leave" on
+     * Home's banner, or `--ez demo false`. Closing the app does not leave it. Either value of the flag is followed whatever is
+     * open: when the other kind of data is already in use, the app restarts on the files asked for ([demoFlag]).
      */
     @Volatile var demo: Boolean = false
         private set
@@ -81,15 +117,96 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
     /** Statement PDFs and their rows, in a file of their own. */
     val statements: app.passbook.statements.StatementDb by lazy { synchronized(this) { opened = true }; app.passbook.statements.StatementDb.open(this, statementsFile) }
 
+    val catchUp = CatchUp()
+    /**
+     * For work a screen starts that must not stop with it: the first fill of the sample ledger and the catch-up. On the screen's
+     * own scope a change of theme midway cancelled it, and since a rebuilt screen no longer starts it again, it would stay undone.
+     */
+    val longLived: kotlinx.coroutines.CoroutineScope by lazy { kotlinx.coroutines.MainScope() }
+
+    /** Sample data for an empty sample ledger; generated rows of old versions out of a real one. Safe to run again: each part checks first. */
+    internal suspend fun settleData() {
+        val dao = db.dao()
+        // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
+        // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
+        if (demo) {
+            val sdao = statements.dao()
+            // The two sample files are written one after the other. A sample ledger left without its statements (the app was
+            // closed between the two writes) is made again whole, so the sample never claims statements it does not have.
+            val orphaned = dao.txnCount() > 0 && sdao.allDocs().isEmpty()
+            val seeded = db.withTransaction {
+                if (orphaned) { dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys() }
+                FakeData.seedIfEmpty(dao)
+            }
+            // The sample statements live in the sample statements file, written once the ledger they describe is in place.
+            if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
+        }
+        // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
+        // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
+        else if (dao.emailCountNow() == 0) db.withTransaction {
+            val sql = db.openHelper.writableDatabase
+            val seeded = sql.query("SELECT COUNT(*) FROM FundBuy WHERE orderId LIKE 'DEMO-%'").use { it.moveToFirst() && it.getInt(0) > 0 }
+            if (seeded) {
+                sql.execSQL("DELETE FROM Txn WHERE id IN (SELECT txnId FROM RawRecord WHERE origin LIKE 'alerts@%.example')")
+                sql.execSQL("DELETE FROM RawRecord WHERE txnId NOT IN (SELECT id FROM Txn)")
+                sql.execSQL("DELETE FROM FundBuy WHERE orderId LIKE 'DEMO-%'")
+                sql.execSQL("DELETE FROM Account WHERE name IN ('Kaveri Bank Savings', 'Sahyadri Bank Salary', 'Malabar Card') AND id NOT IN (SELECT accountId FROM Txn)")
+            }
+        }
+    }
+
+    /** Catches up on anything fetched but not yet read, and on fund prices. Both do nothing when there is nothing to do. */
+    internal suspend fun catchUpNow() {
+        if (db.dao().emailCountNow() > 0) SyncWork.now(this, fetch = false)
+        // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
+        app.passbook.prices.Prices.refresh(db.priceDao())
+    }
+
     /**
      * The launch flag's switch: to sample data, or with [on] false back to your own, if no database is open yet. Returns whether
-     * sample data is now in use. The choice is written down as [restartWithDemo] writes it, so it outlives the process. Kept only
-     * in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
+     * sample data is now in use: when that is not what was asked for, a database was already open and nothing was changed
+     * ([demoFlag] then restarts the app). The choice is written down as [restartWithDemo] writes it, so it outlives the process.
+     * Kept only in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
      */
     @Synchronized fun useDemo(on: Boolean = true): Boolean {
         if (!opened && demo != on) { demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions() }
         return demo
     }
+
+    /** What the launch flag leads to. */
+    enum class DemoFlag {
+        /** No flag, or a build that does not take it: nothing changes. */
+        Ignored,
+        /** The data asked for is the data in use, switched to just now or already. */
+        InUse,
+        /** The other kind of data is already open in this process. Only a restart changes the files in use. */
+        Restart,
+    }
+
+    /**
+     * The launch flag's branch of the first screen, decided here apart from acting on it so it is tested. [asked] is the flag's
+     * value, null when the launch carried none. The flag is a developer's tool: a build that is not [debuggable] ignores it, so no
+     * other app can point Passbook at its sample files. Once a database is open (a sync worker, the widget or an earlier screen
+     * opened it) [useDemo] changes nothing, and the flag used to be dropped without a word, leaving the developer looking at the
+     * other ledger. Now the answer is [DemoFlag.Restart], and [log] is told whenever the flag is not simply followed.
+     */
+    fun demoFlag(asked: Boolean?, debuggable: Boolean, log: (String) -> Unit): DemoFlag = when {
+        asked == null -> DemoFlag.Ignored
+        !debuggable -> { log("--ez demo $asked is ignored: this build is not debuggable. Sample data is entered from the welcome page."); DemoFlag.Ignored }
+        useDemo(asked) == asked -> DemoFlag.InUse
+        else -> {
+            log("--ez demo $asked: ${if (asked) "your own" else "sample"} data is already open in this process, and the files in use are never swapped under a running app. " +
+                "Restarting on ${if (asked) "sample data" else "your own data"}. Other launch flags are dropped by the restart: run the command again for them.")
+            DemoFlag.Restart
+        }
+    }
+
+    /**
+     * Whether a launch may hold the sync's reported state at a pretend stage (`--es pretend ...`): a debug build, asked for along
+     * with sample data, and sample data really open. Going by the launch's own flag alone laid pretend states over the real ledger
+     * whenever the flag had not taken effect.
+     */
+    fun pretendAllowed(asked: Boolean?, debuggable: Boolean): Boolean = debuggable && asked == true && demo
 
     /** The owner's own additions, from the files of the data now open ([app.passbook.data.OwnerPrefs]): read again when that changes. */
     fun loadOwnerAdditions() {
@@ -183,8 +300,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); app.passbook.ui.AppLock.onStart() }
-    override fun onStop() { super.onStop(); app.passbook.ui.AppLock.onStop() }
+    override fun onStart() {
+        super.onStart(); app.passbook.ui.AppLock.onStart()
+        val own = application as PassbookApp
+        // Back after a real absence: there may be mail the background sync fetched meanwhile, and prices have moved.
+        if (own.catchUp.returned(android.os.SystemClock.elapsedRealtime())) own.longLived.launch { own.catchUpNow() }
+    }
+    override fun onStop() {
+        super.onStop(); app.passbook.ui.AppLock.onStop()
+        (application as PassbookApp).catchUp.left(android.os.SystemClock.elapsedRealtime(), isChangingConfigurations)
+    }
     override fun onDestroy() { app.passbook.sync.GmailAccounts.ask = null; super.onDestroy() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -194,10 +319,14 @@ class MainActivity : ComponentActivity() {
         // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         // `--ez demo true` enters sample data and stays there, as the welcome page's button does; `--ez demo false` (or Leave on Home) goes back.
-        if (debuggable && intent?.hasExtra("demo") == true) (application as PassbookApp).useDemo(intent.getBooleanExtra("demo", false))
+        // With the other kind of data already open in this process the flag cannot be followed in place: the app restarts on the right files.
+        val own = application as PassbookApp
+        val asked = intent?.takeIf { it.hasExtra("demo") }?.getBooleanExtra("demo", false)
+        val flag = own.demoFlag(asked, debuggable) { said -> android.util.Log.w("Passbook", said); ErrorLog.note("Launch flag", note = said) }
+        if (flag == PassbookApp.DemoFlag.Restart) { own.restartWithDemo(asked == true); return }
         // Also a developer's tool, and only on sample data: holds the sync's reported state at one stage so the real screens can be
         // looked at mid-sync. Nothing is fetched or read; the values exist only in memory and go when the app is closed.
-        if (debuggable && intent?.getBooleanExtra("demo", false) == true) when (intent?.getStringExtra("pretend")) {
+        if (own.pretendAllowed(asked, debuggable)) when (intent?.getStringExtra("pretend")) {
             "connect" -> { SyncState.step.value = app.passbook.sync.SyncStep.Fetching; SyncState.gmail.value = app.passbook.ui.GmailStatus.Connecting }
             "fetch" -> { SyncState.step.value = app.passbook.sync.SyncStep.Fetching; SyncState.gmail.value = app.passbook.ui.GmailStatus.Syncing(7, 12) }
             "read" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.reader.value = app.passbook.ai.Pipeline.Status.Working(5, 12, "rules") }
@@ -253,40 +382,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.
-        lifecycleScope.launch {
-            // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
-            // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
-            if ((application as PassbookApp).demo) {
-                val sdao = (application as PassbookApp).statements.dao()
-                // The two sample files are written one after the other. A sample ledger left without its statements (the app was
-                // closed between the two writes) is made again whole, so the sample never claims statements it does not have.
-                val orphaned = dao.txnCount() > 0 && sdao.allDocs().isEmpty()
-                val seeded = (application as PassbookApp).db.withTransaction {
-                    if (orphaned) { dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys() }
-                    FakeData.seedIfEmpty(dao)
-                }
-                // The sample statements live in the sample statements file, written once the ledger they describe is in place.
-                if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
-            }
-            // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
-            // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
-            else if (dao.emailCountNow() == 0) (application as PassbookApp).db.let { db ->
-                db.withTransaction {
-                    val sql = db.openHelper.writableDatabase
-                    val seeded = sql.query("SELECT COUNT(*) FROM FundBuy WHERE orderId LIKE 'DEMO-%'").use { it.moveToFirst() && it.getInt(0) > 0 }
-                    if (seeded) {
-                        sql.execSQL("DELETE FROM Txn WHERE id IN (SELECT txnId FROM RawRecord WHERE origin LIKE 'alerts@%.example')")
-                        sql.execSQL("DELETE FROM RawRecord WHERE txnId NOT IN (SELECT id FROM Txn)")
-                        sql.execSQL("DELETE FROM FundBuy WHERE orderId LIKE 'DEMO-%'")
-                        sql.execSQL("DELETE FROM Account WHERE name IN ('Kaveri Bank Savings', 'Sahyadri Bank Salary', 'Malabar Card') AND id NOT IN (SELECT accountId FROM Txn)")
-                    }
-                }
-            }
-            if (dao.emailCountNow() > 0) SyncWork.now(this@MainActivity, fetch = false)
-            // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
-            app.passbook.prices.Prices.refresh(priceDao)
-        }
+        // Demo data for an empty app; otherwise catch up on anything fetched but not yet read. Once for each time the app is
+        // opened, not for each time this screen is built: see CatchUp.
+        if (own.catchUp.opened(restored = savedInstanceState != null)) own.longLived.launch { own.settleData(); own.catchUpNow() }
     }
 
     /** The button in Sources. Asks Google here, because only a screen can show its approval prompt; the work itself runs in the background. */
@@ -351,70 +449,57 @@ fun AppRoot(
     }
     LaunchedEffect(route) { pillShown = true }
 
-    // Opens a page from the page that is on screen. A second tap that lands while the first page is still opening comes from
-    // an entry that is no longer resumed and is dropped, so a quick double tap cannot stack the same page twice.
-    fun go(to: String) { if (nav.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) nav.navigate(to) }
-
-    // Jumps from a page to a tab. The pages pushed over the tab they were opened from (Profile can now be opened from any tab) are
-    // popped first and not saved: saved, they became that tab's state and came back (a Profile page with no bars) the next time the
-    // tab was tapped. The tab underneath keeps its own state, saved as the bottom bar saves it, and the tab jumped to has its saved
-    // state restored as usual unless [restore] is false. The bottom bar does not use this: it is shown only on a tab, where nothing is pushed.
-    fun toTab(t: Tab, restore: Boolean = true) {
-        // currentBackStack is marked for the navigation library's own use, but it is the only public view of the whole stack in
-        // navigation 2.8; the tab beneath pushed pages cannot be found from the visible entries alone. Recheck on upgrading navigation.
-        @android.annotation.SuppressLint("RestrictedApi")
-        val under = app.passbook.ui.tabUnder(nav.currentBackStack.value.map { it.destination.route })
-        if (t == under && !restore) {
-            // A fresh copy of the tab underneath, for a request it reads as it opens.
-            nav.popBackStack(Tab.Home.route, inclusive = false, saveState = false)
-            if (t != Tab.Home) nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = false }; launchSingleTop = true; restoreState = false }
-            return
-        }
-        nav.popBackStack(under.route, inclusive = false, saveState = false)
-        if (t == under) return
-        nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = restore }
-    }
+    // The bar, a page's link to a tab, and opening a page all go through TabNav, so Back agrees with how the page was reached.
+    val tabs = remember(nav) { app.passbook.ui.TabNav(nav) }
+    fun go(to: String) = tabs.go(to)
     // The avatar at the top-left of every tab opens these; a page opened from a tab goes back to that tab.
     val profileNav = remember { app.passbook.ui.ProfileNav(profile = { go("profile") }, settings = { go("settings") }) }
 
     Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
         // Tabs are peers, so one fades through to the next. Everything else is a step deeper: it slides in a short way from the
         // trailing edge while fading, and going back plays the same move in reverse. Short distances keep it quick and calm.
-        val tabs = remember { Tab.entries.map { it.route }.toSet() }
+        // A tab's page is known by its registered route, which for Sources carries an argument: Tab.of reads either form.
+        fun isTab(route: String?) = Tab.of(route) != null
         val fade = androidx.compose.animation.core.tween<Float>(220, easing = app.passbook.ui.PbMotion.standard)
         val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
         androidx.compose.animation.SharedTransitionLayout {
         androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this, app.passbook.ui.LocalProfileNav provides profileNav) {
-        NavHost(nav, startDestination = if (start == "ask") Tab.Home.route else start,
+        NavHost(nav, startDestination = if (start == "ask") Tab.Home.route else Tab.of(start)?.page ?: start,
             enterTransition = {
-                if (targetState.destination.route in tabs && initialState.destination.route in tabs) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
+                if (isTab(targetState.destination.route) && isTab(initialState.destination.route)) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
                 else androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.slideInHorizontally(slide) { it / 8 }
             },
             exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
             popEnterTransition = { androidx.compose.animation.fadeIn(fade) },
             popExitTransition = {
-                if (initialState.destination.route in tabs) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                if (isTab(initialState.destination.route)) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
                 else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutHorizontally(slide) { it / 8 }
             },
         ) {
             composable(Tab.Home.route) {
                 HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") }, openBudget = { go("budget") }, open = { go(it) },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
-                    openInvest = { toTab(Tab.Invest) }, openSources = { toTab(Tab.Sources) }, onAdd = { go("manual/0") })
+                    openInvest = { tabs.jump(Tab.Invest) }, openSources = { tabs.jump(Tab.Sources) }, onAdd = { go("manual/0") })
             }
             composable("profile") {
-                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openInvest = { toTab(Tab.Invest) },
+                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openInvest = { tabs.jump(Tab.Invest) },
                     openCards = { go("cards") }, openBills = { go("bills") }, openSettings = { go("settings") }, openDocuments = { go("documents") })
             }
             composable("settings") {
-                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { toTab(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
+                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { tabs.jump(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
             }
             composable("review") {
-                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide, openTxn = { go("txn/$it") }, openPayees = { go("payees") },
-                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); toTab(Tab.Ledger, restore = false) })
+                // Filed and put back through Decisions, as on a transaction's own page: one at a time, each in one database
+                // transaction, on a scope that outlives the page, with an undo that waits for the change it undoes.
+                val db = (rootContext.applicationContext as PassbookApp).db
+                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() },
+                    file = { t, id, all, name -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, id, all, name) } },
+                    undo = { change -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.undo(db, change); change.await() } },
+                    openTxn = { go("txn/$it") }, openPayees = { go("payees") },
+                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); tabs.jump(Tab.Ledger) })
             }
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },
-                openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); toTab(Tab.Ledger, restore = false) }) }
+                openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); tabs.jump(Tab.Ledger) }) }
             composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
             composable("categories") { app.passbook.ui.CategoriesScreen(dao, homeDao, onBack = { nav.popBackStack() }, openCategory = { go("category/this/$it") }) }
             composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
@@ -435,7 +520,7 @@ fun AppRoot(
             composable("backup") { app.passbook.ui.BackupScreen(onBack = { nav.popBackStack() }) }
             composable("networth") {
                 app.passbook.ui.NetWorthScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }, openCards = { go("cards") },
-                    openInvest = { toTab(Tab.Invest) })
+                    openInvest = { tabs.jump(Tab.Invest) })
             }
             composable("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -464,7 +549,14 @@ fun AppRoot(
             composable(Tab.Ledger.route) { androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) } }
             // 0 adds a new entry; any other id edits the entry typed in earlier.
             composable("manual/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onDone = { nav.popBackStack() },
+                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onBack = { nav.popBackStack() },
+                    // Saved: the form gives way to the payment's own page, which says so. An edit goes back to the page it came from;
+                    // a new entry opens its page in the form's place, so Back from there does not return to a filled-in form.
+                    onSaved = { txnId ->
+                        app.passbook.ui.ManualSaved.mark(txnId)
+                        if (nav.previousBackStackEntry?.destination?.route == "txn/{id}") nav.popBackStack()
+                        else nav.navigate("txn/$txnId") { popUpTo("manual/{id}") { inclusive = true } }
+                    },
                     // The entry is gone, so its own page has nothing to show: leave both the form and that page.
                     onDeleted = { nav.popBackStack(); if (nav.currentBackStackEntry?.destination?.route == "txn/{id}") nav.popBackStack() })
             }
@@ -479,11 +571,18 @@ fun AppRoot(
             composable(app.passbook.ui.HoldingKey.ROUTE) { e ->
                 app.passbook.ui.HoldingDetailScreen(dao, priceDao, e.arguments?.getString("key").orEmpty(), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
             }
-            composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, reader, hasKey,
-                openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
-                // The Transactions tile moves to that tab exactly as the bar below would.
-                openLedger = { nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } },
-                openProof = { go("proof/$it") }) }
+            // Sources can be asked to open at one of its parts: "reader" is the Email reader's row, in the block at the foot of the
+            // page (keyed "settings" there). The page's own list does the scrolling; see Screen and LocalOpenAt.
+            composable(Tab.Sources.page, arguments = listOf(navArgument(Tab.SHOW) { defaultValue = "" })) { e ->
+                val at = if (e.arguments?.getString(Tab.SHOW) == "reader") "settings" else null
+                androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalOpenAt provides at) {
+                    SourcesScreen(dao, gmail, onSync, reader, hasKey,
+                        openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
+                        // The Transactions tile moves to that tab exactly as the bar below would.
+                        openLedger = { tabs.select(Tab.Ledger) },
+                        openProof = { go("proof/$it") })
+                }
+            }
             composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }, openProof = { go("proof/-1") }) }
             // The statement proof page: every account (-1), or one account's statements.
             composable("proof/{account}", arguments = listOf(navArgument("account") { type = NavType.LongType })) { e ->
@@ -501,19 +600,14 @@ fun AppRoot(
         }
         // The launcher's "Ask Passbook" shortcut opens Ask over Home, so going back lands on Home rather than leaving the app.
         LaunchedEffect(Unit) { if (start == "ask") nav.navigate("ask") }
-        if (Tab.entries.any { it.route == route }) {
+        val onTab = Tab.of(route)
+        if (onTab != null) {
             app.passbook.ui.BarScrim(Modifier.align(Alignment.BottomCenter))
-            app.passbook.ui.SyncPill(pillShown && route != Tab.Sources.route, dao, onSync,
+            app.passbook.ui.SyncPill(pillShown && onTab != Tab.Sources, dao, onSync,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
             BottomBar(
-                current = route,
-                onSelect = { tab ->
-                    nav.navigate(tab.route) {
-                        popUpTo(Tab.Home.route) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                current = onTab.route,
+                onSelect = { tabs.select(it) },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                 onAsk = { go("ask") },
             )

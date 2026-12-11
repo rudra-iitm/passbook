@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.passbook.PassbookApp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -43,11 +44,71 @@ class SampleModeTest {
         assertEquals(false, writtenDown())
     }
 
-    @Test fun askingForTheDataAlreadyInUseWritesNothing() {
-        // The flag absent or false on an app that is on its own data: the choice on disk is left exactly as it was.
-        context.getSharedPreferences("passbook-app", Context.MODE_PRIVATE).edit().putBoolean("demo", true).commit()
-        val app = app()                       // built, but onCreate not run: still on its own data in memory
-        assertEquals(false, app.useDemo(false))
-        assertEquals(true, writtenDown())
+    // ---- the flag's branch of the first screen ----
+
+    private val said = mutableListOf<String>()
+    private fun flag(app: PassbookApp, asked: Boolean?, debuggable: Boolean = true) = app.demoFlag(asked, debuggable) { said += it }
+
+    @Test fun theFlagIsFollowedWhileNoDatabaseIsOpen() {
+        val app = app()
+        assertEquals(PassbookApp.DemoFlag.InUse, flag(app, true))
+        assertEquals(true, app.demo); assertEquals(true, writtenDown())
+        assertEquals("sample data is really open, so its pretend sync states may be shown", true, app.pretendAllowed(true, debuggable = true))
+        assertEquals(PassbookApp.DemoFlag.InUse, flag(app, false))
+        assertEquals(false, app.demo); assertEquals(false, writtenDown())
+        assertEquals(emptyList<String>(), said)
+    }
+
+    @Test fun aLaunchWithNoFlagChangesNothing() {
+        val app = app()
+        assertEquals(PassbookApp.DemoFlag.Ignored, flag(app, null))
+        assertEquals(false, app.demo); assertEquals(false, writtenDown())
+        assertEquals(false, app.pretendAllowed(null, debuggable = true))
+        assertEquals(emptyList<String>(), said)
+    }
+
+    @Test fun askingForTheDataAlreadyInUseIsNoChangeAndNoRestart() {
+        val app = app()
+        app.db                                // your own ledger, open
+        try {
+            assertEquals(PassbookApp.DemoFlag.InUse, flag(app, false))
+            assertEquals(false, writtenDown()); assertEquals(emptyList<String>(), said)
+        } finally { app.db.close() }
+    }
+
+    // A sync worker, the widget or an earlier screen has the real ledger open. The flag used to be dropped without a word, and the
+    // pretend sync states it came with were laid over the real ledger all the same.
+    @Test fun onceYourOwnLedgerIsOpenTheFlagCannotSwapTheFilesAndAsksForARestart() {
+        val app = app()
+        app.db
+        try {
+            assertEquals("the guard: nothing changes under a running app", false, app.useDemo(true))
+            assertEquals(PassbookApp.DemoFlag.Restart, flag(app, true))
+            assertEquals(false, app.demo); assertEquals("passbook.db", app.ledgerFile)
+            assertEquals("not written down by the refusal; the restart writes it", false, writtenDown())
+            assertTrue(said.single(), said.single().contains("already open") && said.single().contains("Restarting on sample data"))
+            assertEquals("no pretend states over the real ledger", false, app.pretendAllowed(true, debuggable = true))
+        } finally { app.db.close() }
+    }
+
+    // `--ez demo false` is one of the two ways out of sample data. With the sample files open it did nothing until a force-stop.
+    @Test fun leavingSampleDataByTheFlagRestartsOnceTheSampleFilesAreOpen() {
+        val app = app()
+        app.useDemo()
+        app.db                                // the sample ledger, open
+        try {
+            assertEquals("passbook-demo.db", app.ledgerFile)
+            assertEquals(PassbookApp.DemoFlag.Restart, flag(app, false))
+            assertEquals(true, app.demo); assertEquals(true, writtenDown())
+            assertTrue(said.single(), said.single().contains("Restarting on your own data"))
+        } finally { app.db.close() }
+    }
+
+    @Test fun aBuildThatIsNotDebuggableIgnoresTheFlagAndSaysSo() {
+        val app = app()
+        assertEquals(PassbookApp.DemoFlag.Ignored, flag(app, true, debuggable = false))
+        assertEquals(false, app.demo); assertEquals(false, writtenDown())
+        assertEquals(false, app.pretendAllowed(true, debuggable = false))
+        assertTrue(said.single(), said.single().contains("ignored"))
     }
 }

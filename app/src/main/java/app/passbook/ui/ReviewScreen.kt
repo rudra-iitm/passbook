@@ -17,10 +17,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.data.Category
+import app.passbook.data.DecisionUndo
 import app.passbook.data.PassbookDao
 import app.passbook.data.RuleKeys
 import app.passbook.data.Seed
 import app.passbook.data.TxnRow
+import kotlinx.coroutines.launch
 
 /** The rules of the review queue, kept apart from the screen so they can be tested. */
 object ReviewQueue {
@@ -49,6 +51,46 @@ object ReviewQueue {
         val used = rows.filter { (it.amountMinor < 0) == out && it.categoryId != null }.groupingBy { it.categoryId!! }.eachCount()
         return all.filter { if (out) it.kind != "income" else it.kind != "expense" }.sortedByDescending { used[it.id] ?: 0 }   // a stable sort: unused ones keep their listed order
     }
+
+    /** One filing as it is told and counted: [who] under [category], and how many [others] to the same payee left the queue with it. */
+    data class Filed(val who: String, val category: String, val others: Int) {
+        /** How many payments left the queue. */
+        val count: Int get() = 1 + others
+        val text: String get() = "$who under $category" +
+            if (others == 0) "" else ", with ${plural(others, "other payment")} to the same payee that ${if (others == 1) "was" else "were"} waiting"
+    }
+
+    /**
+     * What filing [t] under [category] is told as. [all]: the choice is for every payment to the payee, so the others still waiting
+     * go with it. [name] is what the owner called a payee the bank did not name.
+     */
+    fun filing(rows: List<TxnRow>, t: TxnRow, category: String?, all: Boolean, name: String = ""): Filed {
+        val who = t.payee ?: name.trim().ifEmpty { if (t.amountMinor < 0) "Unknown payee" else "Unknown sender" }
+        return Filed(who, category ?: "it", if (all && t.payeeRaw != null) similar(rows, t).count { it.needsAttention } else 0)
+    }
+
+    /**
+     * What Undo did, in words, from what the filing had changed. [DecisionUndo.rows] is every payment the filing moved: the ones
+     * that were waiting, and any already filed that the payee's rule moved with them. All of them are back as they were.
+     */
+    fun putBack(u: DecisionUndo): String = when (val n = u.rows.size) {
+        0 -> "Nothing had changed."
+        1 -> "1 payment is as it was."
+        else -> "$n payments are as they were."
+    }
+}
+
+/**
+ * The last filing of a sitting and what puts it back. Kept with Review's place in the back stack, not in the page: it outlives a
+ * change of theme and a look at the payment's own page, and goes when Review is left. It is not written to disk, so an app the
+ * system closed comes back without the offer; nothing is lost but the Undo.
+ */
+internal class ReviewSitting : androidx.lifecycle.ViewModel() {
+    /** [seen] is the list the filing was made on: until a newer one arrives the payment is still on screen and is not filed twice. */
+    class Last(val id: Long, val filed: ReviewQueue.Filed, val change: kotlinx.coroutines.Deferred<DecisionUndo>, val seen: List<TxnRow>)
+    var last by mutableStateOf<Last?>(null)
+    /** What the last Undo did, said until the next filing: the words, and whether it worked. */
+    var told by mutableStateOf<Pair<String, Boolean>?>(null)
 }
 
 private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
@@ -56,16 +98,26 @@ private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n 
 /**
  * One transaction at a time: what the bank said, then one tap on a category files it and brings up the next.
  * A payee the bank named can carry the choice to every other payment to it; a payment with nobody named can be given a name.
+ *
+ * One tap can file several payments and write a rule, so the last filing can be put back: [file] saves it and hands back what
+ * undoes it, [undo] runs that and hands back what was restored (see [app.passbook.data.Decisions], which the transaction page
+ * uses too). The offer stays until the next filing or until Review is left.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, Boolean, String?) -> Unit, openTxn: (Long) -> Unit, openList: () -> Unit, openPayees: () -> Unit = {}) {
+fun ReviewScreen(
+    dao: PassbookDao, onBack: () -> Unit,
+    file: (TxnRow, Long, Boolean, String?) -> kotlinx.coroutines.Deferred<DecisionUndo>,
+    undo: (kotlinx.coroutines.Deferred<DecisionUndo>) -> kotlinx.coroutines.Deferred<DecisionUndo>,
+    openTxn: (Long) -> Unit, openList: () -> Unit, openPayees: () -> Unit = {},
+) {
     val c = LocalPb.current
+    val sitting: ReviewSitting = androidx.lifecycle.viewmodel.compose.viewModel()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val loaded by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val rows = loaded
     var skippedIds by rememberSaveable { mutableStateOf(listOf<Long>()) }
     var filed by rememberSaveable { mutableIntStateOf(0) }
-    var lastFiled by rememberSaveable { mutableStateOf<String?>(null) }
 
     val waiting = remember(rows, skippedIds) { ReviewQueue.waiting(rows.orEmpty(), skippedIds.toSet()) }
     val t = waiting.firstOrNull()
@@ -78,7 +130,18 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
                 if (filed > 0) T("${plural(filed, "transaction")} filed", PbType.caption, c.inkMuted)
             }
         }
-        lastFiled?.let { said -> item(key = "last") { Banner("Filed.", said, PillTone.Ok) } }
+        sitting.last?.let { last ->
+            item(key = "last") {
+                UndoLine("Filed. " + last.filed.text + ".") {
+                    // Put back by the same hand that filed it: the rule as it was, and each payment's category, who chose it and its payee.
+                    val done = undo(last.change)
+                    sitting.last = null
+                    filed = (filed - last.filed.count).coerceAtLeast(0)
+                    scope.launch { sitting.told = runCatching { ReviewQueue.putBack(done.await()) to true }.getOrElse { "Something went wrong. Open the payment to check its category." to false } }
+                }
+            }
+        }
+        sitting.told?.let { (said, done) -> item(key = "back") { Banner(if (done) "Put back." else "Not put back.", said, if (done) PillTone.Ok else PillTone.Error) } }
         if (t == null) {
             item(key = "done") {
                 Card {
@@ -97,8 +160,8 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
             Card(padded = false) {
                 ValueRow(
                     t.payee?.let { brandAlias(it) ?: it } ?: if (out) "Unknown payee" else "Unknown sender",
-                    // The bank's first word and the last digits, as on the Transactions list, so the date is never pushed off the line.
-                    t.accountShort + " · " + Dates.shortDateTime(t.postedAt),
+                    // The account under the name every page gives it (the transaction's own page says the same); the line may wrap to a second.
+                    t.accountLabel + " · " + Dates.shortDateTime(t.postedAt),
                     onClick = { openTxn(t.id) }, leading = { MerchantTile(t) },
                     trailing = { Amount(t.amountMinor, PbType.rowAmount, showSign = true, showPaise = t.amountMinor % 100 != 0L, tint = if (!out) c.gain else null) },
                 )
@@ -125,11 +188,14 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
                 }
                 Gap(PbSpace.s3)
                 CategoryPicker(t.categoryId, { id ->
+                    // A second tap before the list has caught up with the first would file the same payment again, and its undo
+                    // would then put back the first filing's result, not what was there before.
+                    if (sitting.last?.let { it.id == t.id && it.seen === rows } == true) return@CategoryPicker
                     val all = t.payeeRaw != null && toSimilar
-                    val who = t.payee ?: name.trim().ifEmpty { if (t.amountMinor < 0) "Unknown payee" else "Unknown sender" }
-                    lastFiled = "$who under ${app.passbook.data.Categories.current.label(id) ?: "it"}" + if (all && similar.isNotEmpty()) ", with ${plural(similar.size, "other payment")} to the same payee that ${if (similar.size == 1) "was" else "were"} waiting" else ""
-                    filed += 1 + if (all) similar.size else 0
-                    onDecide(t, id, all, name)
+                    val told = ReviewQueue.filing(rows, t, app.passbook.data.Categories.current.label(id), all, name)
+                    filed += told.count
+                    sitting.told = null
+                    sitting.last = ReviewSitting.Last(t.id, told, file(t, id, all, name), rows)
                 }, allow = { cat -> choices.any { it.id == cat.id } }, usage = remember(rows, t.id) { ReviewQueue.usage(rows, t) })
                 if (t.payeeRaw != null) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s1)
@@ -142,7 +208,7 @@ fun ReviewScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 QuietButton("Show all as a list", openList)
                 QuietButton("Sort by payee", openPayees)
-                if (waiting.size > 1) QuietButton("Skip for now", { skippedIds = skippedIds - t.id + t.id; lastFiled = null })
+                if (waiting.size > 1) QuietButton("Skip for now", { skippedIds = skippedIds - t.id + t.id; sitting.told = null })
             }
         }
     }

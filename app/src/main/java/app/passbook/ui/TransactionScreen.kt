@@ -41,6 +41,10 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     val c = LocalPb.current
     val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(TxnPeek.row?.takeIf { it.id == id })
     val records by androidx.compose.runtime.remember(dao, id) { dao.records(id) }.collectAsStateWithLifecycle(emptyList())
+    val read = remember(records) { TxnRecords.read(records) }
+    // The entry form lands here after Save and says so through ManualSaved; the word is dropped when this page is left.
+    val savedId by ManualSaved.id.collectAsStateWithLifecycle()
+    androidx.compose.runtime.DisposableEffect(id) { onDispose { ManualSaved.clear(id) } }
     // Tags already in use anywhere, offered on this transaction so a group is one tap to add to.
     val everyRow by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
     val everyExtra by TxnExtras.all.collectAsStateWithLifecycle()
@@ -78,6 +82,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
             return@Screen
         }
         val out = t.amountMinor < 0
+        if (savedId == t.id) item(key = "saved") { Banner("Saved.", "It is in Transactions with your other payments.", PillTone.Ok) }
         item(key = "facts") {
             Column {
             // Who and how much, centred on the page; the card beneath carries the particulars.
@@ -99,7 +104,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 Amount(t.amountMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s3, start = PbSpace.s2, end = PbSpace.s2), showSign = true, showPaise = t.amountMinor % 100 != 0L,
                     tint = if (t.excluded) c.inkFaint else if (!out && !transfer) c.gain else null)
                 // What happened and when, as a plain line: a pill here looked like a button.
-                T(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" } + " · " + Dates.shortDateTime(t.postedAt),
+                T(TxnHeadline.word(t) + " · " + Dates.shortDateTime(t.postedAt),
                     PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
                 // An alert the bank's statements prove never moved money is in no total; the owner can count it all the same, and undo that.
                 if (t.excluded || t.countedByYou) {
@@ -137,9 +142,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 // Where the row stands is said once: in the Record list below when there are sources to list, here otherwise.
                 if (app.passbook.data.Manual.isManual(t.id)) {
                     Rule()
-                    ValueRow("Record", "Typed in by you; not in any email or statement",
+                    ValueRow("Record", TxnRecords.typedIn(records.firstOrNull { it.kind == "manual" }?.let { Dates.longDate(it.receivedAt) }),
                         onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                } else if (records.isEmpty()) {
+                } else if (read.isEmpty()) {
                     Rule()
                     ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
                         trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
@@ -153,14 +158,12 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
         // from every source is kept behind one line at the foot, for checking.
         // The same kind of heading as Attachments, with the same space above it, so the two read as sibling sections.
         if (undo != null) item(key = "undo") {
-            Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-                T(undo?.text.orEmpty(), PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3).announced())
-                QuietButton("Undo", { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null })
-            }
+            UndoLine(undo?.text.orEmpty()) { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null }
         }
         item(key = "yours") { TxnNotes(t, tagNames, dao, open, everyRow) }
-        if (records.isNotEmpty()) section("Record")
-        if (records.isNotEmpty()) item(key = "sources") {
+        // Only what was read is listed. A typed-in entry was read from nowhere: its one Record line is on the card above.
+        if (read.isNotEmpty()) section("Record")
+        if (read.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
             var showText by remember(t.id) { mutableStateOf(false) }
             Column {
@@ -174,7 +177,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         }
                         Rule(Modifier.padding(start = PbSpace.s4))
                     }
-                    records.forEach { r ->
+                    read.forEach { r ->
                         val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
                         val id = emailId
                         Row(
@@ -261,6 +264,90 @@ internal object TxnNote {
         if (categorySource != "you") note else note?.replace(doubt, "")?.trim()?.takeIf { it.isNotEmpty() }
 }
 
+/**
+ * The word under a transaction's amount for what happened to the money. It follows the row's kind, by the rule the Transactions
+ * list counts a day by ([DayHeader.net]): only a row that is not a transfer was spent or received. A payment into an investing
+ * app, filed as Investment and so counted as moved, was headed "Spent". Pure.
+ */
+internal object TxnHeadline {
+    fun word(t: TxnRow): String {
+        val out = t.amountMinor < 0
+        return when {
+            t.isOwnTransfer -> if (out) "Moved out" else "Moved in"
+            t.isRefund -> "Refunded"
+            // Money that changed its place, not its owner. The built-in kinds have a word of their own; any other is "moved".
+            t.categoryKind == "transfer" -> when (t.categoryName) {
+                "Investment" -> if (out) "Invested" else "Taken out of investments"
+                "Card payment" -> "Card bill paid"
+                "Cash withdrawal" -> if (out) "Taken out as cash" else "Moved in"
+                else -> if (out) "Moved out" else "Moved in"
+            }
+            out -> "Spent"
+            else -> "Received"
+        }
+    }
+}
+
+/**
+ * [value] once it has stopped changing for [pauseMs]. For a line that is read aloud when it changes and follows a figure being
+ * typed: shown as typed it was announced at every digit, so "1250" was heard as four amounts. The first value is shown at once.
+ */
+@Composable
+internal fun <T> afterPause(value: T, pauseMs: Long = 800): T {
+    var shown by remember { mutableStateOf(value) }
+    // Each change starts the wait again; a figure typed and taken back within it changes nothing.
+    androidx.compose.runtime.LaunchedEffect(value) { if (shown != value) { kotlinx.coroutines.delay(pauseMs); shown = value } }
+    return shown
+}
+
+/** What was just changed, with the one tap that puts it back. The words are announced as they appear; the transaction page and Review both use it. */
+@Composable
+internal fun UndoLine(text: String, onUndo: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().background(c.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).padding(start = PbSpace.s4, end = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        T(text, PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3).announced())
+        QuietButton("Undo", onUndo)
+    }
+}
+
+/**
+ * The entry form's word to the page it gives way to: the payment with this id was saved a moment ago. Save used to drop the owner
+ * on Home with nothing said. Held in memory only; the payment's page shows it and clears it on the way out.
+ */
+internal object ManualSaved {
+    val id = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    fun mark(txnId: Long) { id.value = txnId }
+    fun clear(txnId: Long) { id.compareAndSet(txnId, null) }
+}
+
+/** What a transaction's page lists as its record. Pure. */
+internal object TxnRecords {
+    /**
+     * The sources that were read to make the row: alert emails and statement lines. A typed-in entry has a record too, kept so the
+     * ledger can be rebuilt, but nothing was read to make it. Listed as a source it repeated the Record line on the card above,
+     * and "Show the text that was read" opened on nothing but the words "Entered by you".
+     */
+    fun read(records: List<app.passbook.data.RawRecord>): List<app.passbook.data.RawRecord> = records.filter { it.kind != "manual" }
+
+    /** The one line a typed-in entry gets, with the day it was typed when that is known. */
+    fun typedIn(day: String?): String = "Typed in by you" + (if (day == null) "" else " on $day") + "; not in any email or statement"
+}
+
+/** Someone else's share of a payment, as typed in whole rupees. Pure. */
+internal object OwedShare {
+    class Read(val minor: Long, val note: String?)
+
+    /**
+     * A share cannot be more than the payment, so a larger figure counts as the whole payment. [Read.note] then says so: the
+     * field kept showing what was typed while "still owed" beneath it gave a smaller figure, with nothing to connect the two.
+     */
+    fun read(typed: String, paymentMinor: Long): Read {
+        val asked = (typed.toLongOrNull() ?: 0) * 100
+        val most = kotlin.math.abs(paymentMinor)
+        return if (asked > most) Read(most, "That is more than the payment: counted as ${Money.plain(most, paise = most % 100 != 0L)}.") else Read(asked, null)
+    }
+}
+
 /** A category change made on this page: what undoes it, the category before it, and what the line offering Undo says. */
 private data class Changed(val change: kotlinx.coroutines.Deferred<app.passbook.data.DecisionUndo>, val before: Long?, val text: String)
 
@@ -318,25 +405,33 @@ private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>, dao
     var who by remember(t.id) { mutableStateOf(x.owedBy) }
     var share by remember(t.id) { mutableStateOf(if (x.owedMinor > 0) (x.owedMinor / 100).toString() else "") }
     var open by remember(t.id) { mutableStateOf(x.note.isNotEmpty() || x.owedMinor > 0) }
-    fun save() = TxnExtras.set(context, t.id, x.copy(note = note.trim(), owedBy = who.trim(), owedMinor = ((share.toLongOrNull() ?: 0) * 100).coerceAtMost(kotlin.math.abs(t.amountMinor))))
+    fun save() = TxnExtras.set(context, t.id, x.copy(note = note.trim(), owedBy = who.trim(), owedMinor = OwedShare.read(share, t.amountMinor).minor))
     Card {
         // Tags are always in reach; the note and a share someone owes open on request.
         Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            TitleField(t, x, every)
+            TitleField(t, x, every, last = !open)
             if (!open) { TagChips(t, suggestions, dao, openPage)
                 // A text button keeps room around its words for touch; pulled back by that much, the words line up with "Tags" above.
                 QuietButton("Add a note or someone's share", { open = true }, Modifier.offset(x = (-12).dp)); return@Card }
-            EntryField(note, { note = it.take(200); save() }, "Note")
+            StepField(note, { note = it.take(200); save() }, "Note", last = t.amountMinor >= 0)
             TagChips(t, suggestions, dao, openPage)
-            Rule()
             if (t.amountMinor < 0) {
+                // One rule, between the tags and the share. Two were drawn here, a hair apart, and one more closed a card with nothing after it.
                 Rule()
                 T("If part of this was for someone else, say who and how much. It is listed under Owed to you until they pay it back.", PbType.caption, c.inkMuted)
-                EntryField(who, { who = it.take(30); save() }, "Who owes you")
-                EntryField(share, { share = it.filter(Char::isDigit).take(9); save() }, "Their share in rupees", number = true)
-                if (x.owedMinor > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                    T(if (x.settled) "Marked as paid back." else "${Money.plain(x.owedMinor)} still owed.", PbType.caption, if (x.settled) c.gain else c.inkMuted, Modifier.weight(1f).announced())
-                    QuietButton(if (x.settled) "Not paid back yet" else "Paid back", { TxnExtras.set(context, t.id, x.copy(settled = !x.settled)) })
+                StepField(who, { who = it.take(30); save() }, "Who owes you")
+                // The share is the last thing on the page, so the keyboard used to cover it and what is said about it. The field,
+                // the note on the figure and the line on what is owed are brought above the keyboard together.
+                Column(Modifier.keepInViewWhileTyping(), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                    StepField(share, { share = it.filter(Char::isDigit).take(9); save() }, "Their share in rupees", number = true, last = true)
+                    // Both lines are read aloud when they change, and the share is saved at every digit. They follow the figure
+                    // once typing has paused, so a screen reader says one amount, not one for each digit. "Paid back" is said at once.
+                    val owed = afterPause(x.owedMinor)
+                    afterPause(OwedShare.read(share, t.amountMinor).note)?.let { T(it, PbType.caption, c.stale, Modifier.announced()) }
+                    if (owed > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                        T(if (x.settled) "Marked as paid back." else "${Money.plain(owed)} still owed.", PbType.caption, if (x.settled) c.gain else c.inkMuted, Modifier.weight(1f).announced())
+                        QuietButton(if (x.settled) "Not paid back yet" else "Paid back", { TxnExtras.set(context, t.id, x.copy(settled = !x.settled)) })
+                    }
                 }
             }
         }
@@ -349,14 +444,34 @@ private fun TxnNotes(t: app.passbook.data.TxnRow, suggestions: List<String>, dao
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TitleField(t: TxnRow, x: TxnExtras.Extra, every: List<TxnRow>) {
+private fun TitleField(t: TxnRow, x: TxnExtras.Extra, every: List<TxnRow>, last: Boolean = true) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
     var draft by remember(t.id) { mutableStateOf(x.title) }
     val payees = remember(every) { every.associate { it.id to it.payee } }
     val offered = remember(extras, draft, t.id) { TxnExtras.titleSuggestions(extras - t.id, t.payee, payees::get, draft).take(6) }
-    EntryField(draft, { draft = it.take(32); TxnExtras.setTitle(context, listOf(t.id), draft) }, "What it was for, such as Cab")
+    StepField(draft, { draft = it.take(32); TxnExtras.setTitle(context, listOf(t.id), draft) }, "What it was for, such as Cab", last = last)
     if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         offered.forEach { s -> Chip(s, onClick = { draft = s; TxnExtras.setTitle(context, listOf(t.id), s) }) }
     }
+}
+
+/**
+ * [EntryField] with the keyboard's action key put to use: Next moves to the field below, and Done on the [last] one puts the
+ * keyboard away. The key used to do nothing here, so the only way on from a field was to reach past the keyboard for the next.
+ */
+@Composable
+private fun StepField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, number: Boolean = false, last: Boolean = false) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.material3.OutlinedTextField(
+        value = value, onValueChange = onChange, singleLine = true, modifier = modifier.fillMaxWidth().keepInViewWhileTyping(),
+        label = { androidx.compose.material3.Text(label) }, textStyle = PbType.body, shape = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false,
+            keyboardType = if (number) androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text,
+            imeAction = if (last) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Next),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+            // Nothing below to move to (the share is not offered on money received): the keyboard goes away, as Done would have it.
+            onNext = { if (!focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Next)) focus.clearFocus() },
+            onDone = { focus.clearFocus() }),
+    )
 }
