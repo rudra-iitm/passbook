@@ -201,6 +201,31 @@ object GoalStore {
         val months = (java.time.temporal.ChronoUnit.MONTHS.between(today.withDayOfMonth(1), g.by.withDayOfMonth(1)).toInt() + 1).coerceAtLeast(1)
         return Progress(haveMinor, left, if (g.targetMinor <= 0) 0f else (haveMinor.toFloat() / g.targetMinor).coerceIn(0f, 1f), months, left / months, left == 0L)
     }
+
+    /**
+     * What a goal's card says about where it stands: the [figure] beside the amounts, the [line] under them, whether the goal is
+     * [done] (drawn as a gain) and whether its date has passed with money still to find ([late]).
+     */
+    data class Words(val figure: String, val line: String, val done: Boolean, val late: Boolean)
+
+    /**
+     * A goal's words. Pure. A goal the bank balance covers is not called done: the balance is shared out across goals, not set
+     * aside for them, so a goal made today can be covered at once without a rupee saved for it, and stops being covered when the
+     * balance falls. Only an amount the owner entered as saved is counted as saved.
+     */
+    fun words(g: Goal, p: Progress, today: LocalDate): Words {
+        val percent = "${(p.share * 100).toInt()}%"
+        val covered = p.reached
+        return when {
+            covered && g.savedMinor == null -> Words("Covered", "Your bank balance covers this today. The money is not set aside, so this can change when you spend.", done = false, late = false)
+            covered -> Words(percent, "Saved in full, by the amount you entered.", done = true, late = false)
+            g.by.isBefore(today) -> Words(percent, "The date has passed with ${Money.plain(p.leftMinor)} to go.", done = false, late = true)
+            else -> Words(percent, "${Money.plain(p.leftMinor)} to go: ${Money.plain(p.perMonthMinor)} a month for ${p.monthsLeft} month${if (p.monthsLeft == 1) "" else "s"}.", done = false, late = false)
+        }
+    }
+
+    /** An account as a goal names it, "Kaveri Bank ··4821": the bank, then the last digits masked the one way every page masks them. */
+    fun accountWords(bank: String, masked: String): String = listOf(bank.trim(), Masked.digits(masked)).filter { it.isNotEmpty() }.joinToString(" ")
 }
 
 /** Transactions as a spreadsheet anyone can open: one row each, amounts in rupees with a sign. */
@@ -307,6 +332,7 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
         goals.forEach { g ->
             item(key = "goal-${g.id}") {
                 val p = GoalStore.progress(g, have(g), today)
+                val w = GoalStore.words(g, p, today)
                 Card(onClick = { editing = g }) {
                     Row { T(g.name, PbType.heading, modifier = Modifier.weight(1f)); T("by " + g.by.format(dayMonthYear), PbType.caption, c.inkMuted) }
                     Gap(PbSpace.s2)
@@ -314,14 +340,10 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
                     Gap(PbSpace.s2)
                     Row {
                         T("${Money.plain(p.haveMinor)} of ${Money.plain(g.targetMinor)}", PbType.body, modifier = Modifier.weight(1f))
-                        T("${(p.share * 100).toInt()}%", PbType.bodyStrong, if (p.reached) c.gain else c.ink)
+                        T(w.figure, PbType.bodyStrong, if (w.done) c.gain else c.ink)
                     }
-                    T(when {
-                        p.reached -> "Covered" + (if (g.savedMinor != null) ", by the amount you entered." else " by what is in the bank now.")
-                        g.by.isBefore(today) -> "The date has passed with ${Money.plain(p.leftMinor)} to go."
-                        else -> "${Money.plain(p.leftMinor)} to go: ${Money.plain(p.perMonthMinor)} a month for ${p.monthsLeft} month${if (p.monthsLeft == 1) "" else "s"}."
-                    }, PbType.caption, if (g.by.isBefore(today) && !p.reached) c.stale else c.inkMuted)
-                    T(if (g.savedMinor != null) "Saved so far as you entered it." else "From " + (if (g.accountId == 0L) "your bank balance" else banks.firstOrNull { it.id == g.accountId }?.let { bankOf(it) + " ··" + it.masked } ?: "an account no longer listed") + ", after goals due earlier.", PbType.caption, c.inkFaint)
+                    T(w.line, PbType.caption, if (w.late) c.stale else c.inkMuted)
+                    T(if (g.savedMinor != null) "Saved so far as you entered it." else "From " + (if (g.accountId == 0L) "your bank balance" else banks.firstOrNull { it.id == g.accountId }?.let { GoalStore.accountWords(bankOf(it), it.masked) } ?: "an account no longer listed") + ", after goals due earlier.", PbType.caption, c.inkFaint)
                 }
             }
         }
@@ -353,10 +375,28 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
                 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                 if (banks.size > 1) androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     ChoiceChip("All accounts", account == 0L, { account = 0 })
-                    banks.take(3).forEach { a -> ChoiceChip(bankOf(a) + " ··" + a.masked, account == a.id, { account = a.id }) }
+                    banks.take(3).forEach { a -> ChoiceChip(GoalStore.accountWords(bankOf(a), a.masked), account == a.id, { account = a.id }) }
                 }
             }
         }
+    }
+}
+
+/**
+ * This financial year and the one before, to choose between. A chip reads "2025-26": two of the long label did not fit side by
+ * side, and the second was cut at the screen's edge. The chip still says the months, and they are written out underneath for the
+ * year chosen. The chips wrap, so neither is cut at any text size.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun TaxYearChoice(thisYear: Int, year: Int, onPick: (Int) -> Unit) {
+    val c = LocalPb.current
+    Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            listOf(thisYear, thisYear - 1).forEach { y -> ChoiceChip(TaxYear.short(y), y == year, { onPick(y) }, says = TaxYear.label(y)) }
+        }
+        // Drawn only: the chip chosen has just said the same words.
+        T(TaxYear.label(year), PbType.caption, c.inkMuted, Modifier.unspoken())
     }
 }
 
@@ -382,17 +422,15 @@ fun TaxScreen(dao: PassbookDao, onBack: () -> Unit) {
     Screen(c.toneNeutral, "Tax year", root = false, onBack = onBack) {
         val all = rows
         if (all == null) { pageSkeleton(); return@Screen }
-        item(key = "year") {
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                listOf(thisYear, thisYear - 1).forEach { y -> ChoiceChip(TaxYear.label(y), y == year, { year = y }) }
-            }
-        }
+        item(key = "year") { TaxYearChoice(thisYear, year) { year = it } }
         val lines = TaxYear.lines(all, buys, year)
         item(key = "lines") {
             Card(padded = false) {
                 lines.forEachIndexed { i, l ->
                     if (i > 0) Rule()
-                    ValueRow(l.title, l.about + if (l.count > 0) " ${l.count} found." else " None found.", trailing = { if (l.count > 0) Amount(l.totalMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint, Modifier.unspoken()) })
+                    // The caption goes below the title at its full length: as the row's second line it is cut at two lines, which at
+                    // large text lost the end of the sentence and the count.
+                    ValueRow(l.title, null, below = { T(TaxYear.found(l), PbType.caption, c.inkMuted) }, trailing = { if (l.count > 0) Amount(l.totalMinor, PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint, Modifier.unspoken()) })
                 }
             }
         }

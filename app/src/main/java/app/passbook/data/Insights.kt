@@ -148,6 +148,12 @@ object TaxYear {
     fun of(day: LocalDate): Int = if (day.monthValue >= 4) day.year else day.year - 1
     fun label(start: Int): String = "April $start to March ${start + 1}"
 
+    /** The year as it is written on a form, "2025-26": short enough for two to sit side by side at any text size. */
+    fun short(start: Int): String = "$start-" + ((start + 1) % 100).toString().padStart(2, '0')
+
+    /** A line's caption: what was looked for, and how many were found. */
+    fun found(l: Line): String = l.about + if (l.count > 0) " ${l.count} found." else " None found."
+
     fun lines(rows: List<TxnRow>, buys: List<FundBuy>, start: Int, zone: ZoneId = MoneyTime.zone): List<Line> {
         fun inYear(ms: Long) = of(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()) == start
         // A refund of a payment belongs to the year of that payment (its cash-flow month), is taken off it, and is never income; nor is one with no payment matched.

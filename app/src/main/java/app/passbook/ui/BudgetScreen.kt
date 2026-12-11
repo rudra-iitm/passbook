@@ -189,7 +189,7 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
         // Nothing spent this month and no limit: a sentence, never a hero-sized ₹0.
         if (spent == 0L && total == null) item(key = "hero") {
             androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().readAsOne().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-                T("Nothing spent in ${Dates.monthName(Dates.currentMonth())} yet", PbType.section)
+                Heading("Nothing spent in ${Dates.monthName(Dates.currentMonth())} yet")
                 Gap(PbSpace.s1)
                 T("Each category below shows last month beside it.", PbType.body, c.inkMuted)
                 Gap(PbSpace.s2)
