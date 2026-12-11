@@ -46,14 +46,14 @@ object Reconcile {
 
     /**
      * Whether [name] can be the owner, whose name is [owner] (lower-case words, as [ownerNames] gives them), however a bank wrote it:
-     * any case, spacing and punctuation, initials ("R P SINGH"), words run together ("RUDRAPRATAP SINGH") and names cut short. Every word of [name]
+     * any case, spacing and punctuation, initials ("T M VARMA"), words run together ("TARUNMOHAN VARMA") and names cut short. Every word of [name]
      * must be one of the owner's words, its initial, or two or three of them joined; a word that is none of these is someone else.
      */
     fun couldBeOwner(name: String, owner: Set<String>): Boolean {
         val words = name.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() && it !in honorific && it !in noise }
         if (words.isEmpty() || owner.isEmpty()) return false
         val joined = owner.flatMap { a -> owner.filter { it != a }.flatMap { b -> listOf(a + b) + owner.filter { it != a && it != b }.map { a + b + it } } }.toSet()
-        // A bank's field is short, and a name is cut wherever it ends ("RUDR", "Rudra Pra", "RUDRAPRA"): a word of three letters or
+        // A bank's field is short, and a name is cut wherever it ends ("TARU", "Tarun Moh", "TARUNMOH"): a word of three letters or
         // more that begins one of the owner's words, or their joined form, is the owner's.
         return words.all { w -> w in owner || w in joined || (w.length == 1 && owner.any { it.startsWith(w) }) ||
             (w.length >= 3 && (owner.any { it.startsWith(w) } || joined.any { it.startsWith(w) })) }
@@ -68,7 +68,7 @@ object Reconcile {
 
     /**
      * True when [payee] is the owner's own name: the same words, or at least two of them with nothing foreign
-     * ("Rudra P Singh" would not pass; "RUDRA PRATAP SINGH" and "Mr Rudra Pratap Singh" do).
+     * ("Tarun M Varma" would not pass; "TARUN MOHAN VARMA" and "Mr Tarun Mohan Varma" do).
      */
     fun isOwner(payee: String?, owners: Set<Set<String>>): Boolean {
         val w = words(payee ?: return false).toSet()

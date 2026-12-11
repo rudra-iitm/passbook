@@ -332,23 +332,23 @@ class LedgerEndToEndTest {
 
     /** Five bank emails that greet the owner by name: enough for the ledger to learn who the owner is. */
     private suspend fun greetings() = db.dao().insertEmails(List(5) { Email(id = "g$it", sender = "alerts@axisbank.com", senderName = "Axis Bank", subject = "Statement",
-        receivedAt = at(1, 8 + it), body = "Dear Rudra Pratap Singh, your monthly summary is ready.", hasAttachment = false, kind = "other", amountMinor = null, accountLast4 = null) })
+        receivedAt = at(1, 8 + it), body = "Dear Tarun Mohan Varma, your monthly summary is ready.", hasAttachment = false, kind = "other", amountMinor = null, accountLast4 = null) })
 
     @Test fun ownTransfersAreFoundWhereverTheMoneyShowsIt() = runBlocking {
         // Each case: what left (account, payee), what arrived (account, payee), whether the owner's names are known, and the answer.
         class Case(val name: String, val outPayee: String?, val inPayee: String?, val inLast4: String, val inKind: String, val namesKnown: Boolean, val paired: Boolean, val outLast4: String = "4821", val outKind: String = "bank")
         val cases = listOf(
-            Case("bank to bank, credit says R P SINGH", null, "R P SINGH", "0937", "bank", true, true),
-            Case("bank to bank, credit says RUDRAPRATAP SINGH", null, "RUDRAPRATAP SINGH", "0937", "bank", true, true),
-            Case("bank to bank, credit says Rudra Pratap Singh", "Rudra Pratap Singh", "Rudra Pratap Singh", "0937", "bank", true, true),
+            Case("bank to bank, credit says T M VARMA", null, "T M VARMA", "0937", "bank", true, true),
+            Case("bank to bank, credit says TARUNMOHAN VARMA", null, "TARUNMOHAN VARMA", "0937", "bank", true, true),
+            Case("bank to bank, credit says Tarun Mohan Varma", "Tarun Mohan Varma", "Tarun Mohan Varma", "0937", "bank", true, true),
             Case("card bill through CRED", "CRED Club", "CRED", "7788", "card", true, true),
             Case("card bill through Amazon Pay", "Amazon Pay", "AMAZON PAY", "7788", "card", true, true),
-            Case("UPI to self, no names learned", "Rudra Pratap Singh", "Rudra Pratap Singh", "0937", "bank", false, true),
-            Case("bank to bank, credit cut short to Rudra Pra", null, "Rudra Pra", "0937", "bank", true, true),
-            Case("bank to bank, credit cut short to RUDR", "beneficiary's account", "RUDR", "0937", "bank", true, true),
+            Case("UPI to self, no names learned", "Tarun Mohan Varma", "Tarun Mohan Varma", "0937", "bank", false, true),
+            Case("bank to bank, credit cut short to Tarun Moh", null, "Tarun Moh", "0937", "bank", true, true),
+            Case("bank to bank, credit cut short to TARU", "beneficiary's account", "TARU", "0937", "bank", true, true),
             Case("card bill by the bank's own card payment, credit says MB", "CreditCard Payment XX 7788", "MB", "7788", "card", true, true),
             Case("debit names the other account's number", "*0937", "SOME BRANCH NAME", "0937", "bank", true, true),
-            Case("a friend with a like-sounding name", null, "Pragya Pr", "0937", "bank", true, false),
+            Case("a friend with a like-sounding name", null, "Mohini Mo", "0937", "bank", true, false),
             Case("a shop and a friend, names learned", "Swiggy", "AMIT KUMAR", "0937", "bank", true, false),
             // With no names learned the friend's name proves nothing, but the outgoing side is a known shop: a purchase is never a transfer.
             Case("a shop and a friend, no names learned", "Swiggy", "AMIT KUMAR", "0937", "bank", false, false),
@@ -365,7 +365,7 @@ class LedgerEndToEndTest {
     }
 
     @Test fun moneyFromANamedPersonIsNotTheOwnersTransfer() = runBlocking {
-        greetings()                                             // the owner is known to be Rudra Pratap Singh, so Ananya is someone else
+        greetings()                                             // the owner is known to be Tarun Mohan Varma, so Ananya is someone else
         alert(15, -500, null, null, last4 = "4821", hour = 13)
         alert(15, 500, "Ananya Iyer", null, last4 = "0937", hour = 18)
         rebuild()

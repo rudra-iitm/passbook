@@ -24,19 +24,19 @@ class ReconcileTest {
     }
 
     @Test fun theOwnerIsRecognisedHoweverABankSpellsTheName() {
-        val owner = setOf("rudra", "pratap", "singh")
-        for (n in listOf("R P SINGH", "RUDRAPRATAP SINGH", "Rudra Pratap Singh", "rudra pratap singh", "SINGH RUDRA PRATAP", "Mr. R.P. Singh", "RUDRA P SINGH", "NEFT CR RUDRA PRATAP SINGH", "SINGH",
+        val owner = setOf("tarun", "mohan", "varma")
+        for (n in listOf("T M VARMA", "TARUNMOHAN VARMA", "Tarun Mohan Varma", "tarun mohan varma", "VARMA TARUN MOHAN", "Mr. T.M. Varma", "TARUN M VARMA", "NEFT CR TARUN MOHAN VARMA", "VARMA",
             // Banks cut a name short to fit their field.
-            "Rudra Pra", "RudraPra", "RUDR", "RUDRA PRATAP SIN"))
+            "Tarun Moh", "TarunMoh", "TARU", "TARUN MOHAN VAR"))
             assertTrue(n, Reconcile.couldBeOwner(n, owner))
-        for (n in listOf("AMIT KUMAR", "Rudra Kumar", "R K SINGH", "Ananya Iyer", "Singh Traders", "Pragya Pr", "Ru", ""))
+        for (n in listOf("AMIT KUMAR", "Tarun Kumar", "T K VARMA", "Ananya Iyer", "Varma Traders", "Mohini Mo", "Ta", ""))
             assertFalse(n, Reconcile.couldBeOwner(n, owner))
     }
 
     @Test fun aNamedCreditIsSomeoneElseOnlyOnceTheOwnersNamesAreKnown() {
-        val known = setOf(setOf("rudra", "pratap", "singh"))
+        val known = setOf(setOf("tarun", "mohan", "varma"))
         assertTrue(Reconcile.isSomeoneElse("AMIT KUMAR", known))
-        assertFalse(Reconcile.isSomeoneElse("R P SINGH", known))
+        assertFalse(Reconcile.isSomeoneElse("T M VARMA", known))
         assertFalse(Reconcile.isSomeoneElse("AMIT KUMAR", emptySet()))   // nothing learned, nothing to contradict
         assertFalse(Reconcile.isSomeoneElse("CRED", known)); assertFalse(Reconcile.isSomeoneElse("AMAZON PAY INDIA", known)); assertFalse(Reconcile.isSomeoneElse("Self", known))
         assertFalse(Reconcile.isSomeoneElse(null, known))

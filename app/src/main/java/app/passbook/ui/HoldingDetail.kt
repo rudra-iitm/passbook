@@ -105,15 +105,7 @@ internal class HoldingDetail(
         const val MIN_POINTS = 3
         private const val SCALE = 4   // NAVs are published to four decimals; a point keeps them all
 
-        private val dayFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
         private val dayYearFmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-
-        /**
-         * TEMPORARY SHIM. The same two lines as `private fun day(d, today)` in InvestmentsScreen.kt, which this file may not edit: a
-         * date without its year when the year is this one. Once that function is `internal`, delete this one; the calls below then
-         * reach it unchanged.
-         */
-        private fun day(d: LocalDate, today: LocalDate): String = d.format(if (d.year == today.year) dayFmt else dayYearFmt)
         private fun dayOf(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
         private fun plural(n: Int) = if (n == 1) "" else "s"
         private fun asOn(doc: StatementDoc?): LocalDate? = doc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }

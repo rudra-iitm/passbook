@@ -83,7 +83,9 @@ class BoughtSince(val buys: List<app.passbook.data.FundBuy>, val valueMinor: Lon
 /** Holdings as the newest Groww statement states them. Nothing is shown until one has been read. */
 fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, history: List<TrendPoint> = emptyList(), since: BoughtSince? = null,
     /** The owner's own values, passed in so the list redraws when one changes. */
-    entered: Map<String, HeldValues.Entered> = HeldValues.all.value) {
+    entered: Map<String, HeldValues.Entered> = HeldValues.all.value,
+    /** Opens a holding's own page ([HoldingKey]). Only a holding with a live price opens it: a tap on any other still asks for today's value. */
+    openHolding: (String) -> Unit = {}) {
     if (holdings.isEmpty() || doc == null) return
     val asOn = day(doc.periodTo)
     val values = holdings.map { HoldingValue(it, asOn, entered[it.isin]) }.sortedByDescending { it.valueMinor }
@@ -187,7 +189,7 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
             Card(padded = false) {
                 group.forEachIndexed { i, v ->
                     if (i > 0) Rule()
-                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", onClick = if (v.live) null else ({ editing = v }), leading = { app.passbook.statements.HoldingNames.of(v.h, live).let { n -> Logo(Brands.fund(n) ?: Brands.merchant(n), n) } }, trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false) })
+                    ValueRow(app.passbook.statements.HoldingNames.of(v.h, live), "${v.h.quantity} ${kind.unit} · ${v.priceLine}", onClick = if (v.live) ({ openHolding(HoldingKey.held(v.h.isin)) }) else ({ editing = v }), leading = { app.passbook.statements.HoldingNames.of(v.h, live).let { n -> Logo(Brands.fund(n) ?: Brands.merchant(n), n) } }, trailing = { Amount(v.valueMinor, PbType.rowAmount, showPaise = false); if (v.live) LineIcon(Glyph.Chevron, LocalPb.current.inkFaint, 20.dp) })
                 }
             }
         }

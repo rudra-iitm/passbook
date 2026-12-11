@@ -69,7 +69,7 @@ internal object PortfolioFigures {
  *   Progress and the result are read here from [Prices.state] and from the stored prices.
  */
 @Composable
-fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () -> Unit) {
+fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () -> Unit, openHolding: (String) -> Unit = {}) {
     val c = LocalPb.current
     // null = not loaded yet, so the first frame holds the final layout instead of flashing "nothing here".
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(initialValue = null as List<FundBuy>?)
@@ -102,7 +102,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         c.toneInvest, "Investments", root = true,
         trailing = { if (!loaded || portfolio.holdings.isNotEmpty()) RefreshControl(busy, enabled = loaded) { requested = true; onRefreshPrices() } },
     ) {
-        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today, held), enteredValues)
+        holdingsSection(held, heldDoc, heldHistory, BoughtSince.of(buys.orEmpty(), heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, priceRows.orEmpty(), today, held), enteredValues, openHolding)
         if (loaded && portfolio.holdings.isEmpty() && held.isNotEmpty()) return@Screen
         if (loaded && portfolio.holdings.isEmpty()) {
             item(key = "empty") {
@@ -113,7 +113,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         item(key = "figure") { Headline(portfolio, buys.orEmpty(), loaded, busy, today) }
         if (!loaded) return@Screen
         section("Funds")
-        item(key = "funds") { Card(padded = false) { portfolio.holdings.forEachIndexed { i, h -> if (i > 0) Rule(); FundRow(h, today) } } }
+        item(key = "funds") { Card(padded = false) { portfolio.holdings.forEachIndexed { i, h -> if (i > 0) Rule(); FundRow(h, today) { openHolding(HoldingKey.fund(h.scheme)) } } } }
         item(key = "depth") {
             val all = buys.orEmpty()
             val zone = MoneyTime.zone
@@ -235,7 +235,7 @@ private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
 
 /** One fund on one row: what it is, how much of it at what price, and what it is worth with the gain beneath. */
 @Composable
-private fun FundRow(h: Valuation.Holding, today: LocalDate) {
+private fun FundRow(h: Valuation.Holding, today: LocalDate, onClick: (() -> Unit)? = null) {
     val c = LocalPb.current
     val units = h.units?.stripTrailingZeros()?.toPlainString()?.let { "$it units" } ?: "Units not read"
     val sub = when (h.state) {
@@ -244,7 +244,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
         Valuation.State.STALE -> "$units · NAV ₹${h.nav?.toPlainString()} as of ${h.navDate?.let { day(it, today) }}, ${h.navAgeDays} days old"
         Valuation.State.NO_PRICE -> "$units · ${h.reason ?: "no price yet"}"
     }
-    ValueRow(h.scheme, sub, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(Brands.fund(h.scheme), h.scheme) }, trailing = {
+    ValueRow(h.scheme, sub, onClick = onClick, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(Brands.fund(h.scheme), h.scheme) }, trailing = {
         Column(horizontalAlignment = Alignment.End) {
             if (h.counted && h.valueMinor != null) {
                 Amount(h.valueMinor, PbType.rowAmount, showPaise = false)
@@ -256,6 +256,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate) {
                 Amount(h.investedMinor, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in")
             }
         }
+        if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
     })
 }
 
@@ -263,6 +264,6 @@ private fun plural(n: Int) = if (n == 1) "" else "s"
 
 private val dayFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val dayYearFmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-private fun day(d: LocalDate, today: LocalDate): String = d.format(if (d.year == today.year) dayFmt else dayYearFmt)
+internal fun day(d: LocalDate, today: LocalDate): String = d.format(if (d.year == today.year) dayFmt else dayYearFmt)
 private fun dayRange(from: LocalDate, to: LocalDate, today: LocalDate): String = if (from == to) day(to, today) else "${day(from, today)} to ${day(to, today)}"
 

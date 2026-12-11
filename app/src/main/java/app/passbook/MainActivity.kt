@@ -474,7 +474,11 @@ fun AppRoot(
                     TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") }, open = { go(it) })
                 }
             }
-            composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices) }
+            composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices, openHolding = { go(app.passbook.ui.HoldingKey.route(it)) }) }
+            // The key arrives already decoded by the navigation library; a second decode would spoil a fund name that holds a percent sign.
+            composable(app.passbook.ui.HoldingKey.ROUTE) { e ->
+                app.passbook.ui.HoldingDetailScreen(dao, priceDao, e.arguments?.getString("key").orEmpty(), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            }
             composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, reader, hasKey,
                 openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
                 // The Transactions tile moves to that tab exactly as the bar below would.
