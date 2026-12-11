@@ -17,12 +17,15 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Everything the bills screens show, worked out once from bills + outgoing payments. */
+/**
+ * Everything the bills screens show, worked out once from bills + outgoing payments. Which list a bill is in follows from its
+ * [BillState.status] alone ([BillStates.statusOf]), so the sections, the totals and the bill's own page cannot disagree.
+ */
 data class BillsUi(
     val today: LocalDate,
-    val overdue: List<BillState>,       // longest overdue first
-    val upcoming: List<BillState>,      // soonest first
-    val paid: List<BillState>,          // most recently paid first
+    val overdue: List<BillState>,       // not paid and past the due date, longest overdue first
+    val upcoming: List<BillState>,      // not paid, due today or later, soonest first
+    val paid: List<BillState>,          // paid for this cycle, most recently paid first
     val suggestions: List<Suggestion>,
     val ignored: List<BillState>,
     val historyFrom: LocalDate?,        // first and last day the ledger covers, so an empty state can say why
@@ -30,17 +33,40 @@ data class BillsUi(
     val paymentCount: Int,
 ) {
     val active: List<BillState> get() = overdue + upcoming + paid
+    private val horizon: LocalDate get() = today.plusDays(HORIZON_DAYS)
+
+    /** Paid for this cycle and due again within [HORIZON_DAYS]: listed under Upcoming for that next date, at the amount expected. */
+    val dueAgain: List<BillState> get() = paid.filter { !it.nextDue.isAfter(horizon) }
 
     /**
-     * Bills whose next payment falls within [HORIZON_DAYS] of today: everything upcoming, plus bills already
-     * paid this cycle that come round again inside the period. Overdue bills are totalled separately.
+     * Bills whose next payment falls within [HORIZON_DAYS] of today: the upcoming ones due in the period, plus [dueAgain].
+     * A bill past its due date is never here: it is overdue, and overdue bills are totalled separately.
      */
-    val dueSoon: List<BillState> get() = (upcoming + paid).filter { !it.nextDue.isAfter(today.plusDays(HORIZON_DAYS)) }
+    val dueSoon: List<BillState> get() = (upcoming + paid).filter { !it.nextDue.isAfter(horizon) }
     val dueSoonMinor: Long get() = dueSoon.sumOf { it.bill.expectedAmountMinor }
     val dueSoonAlreadyPaid: Int get() = dueSoon.count { it.status == BillStatus.Paid }
     val overdueMinor: Long get() = overdue.sumOf { it.bill.expectedAmountMinor }
     val paidMinor: Long get() = paid.sumOf { it.paid?.paidMinor ?: 0L }
     fun find(id: Long): BillState? = active.firstOrNull { it.bill.id == id } ?: ignored.firstOrNull { it.bill.id == id }
+
+    /** One line of the list: the bill, the date the line is about, the amount it shows and its few words. Only a [late] line is coloured. */
+    data class Row(val state: BillState, val due: LocalDate, val amountMinor: Long, val words: String, val late: Boolean)
+    data class Section(val title: String, val rows: List<Row>)
+
+    /**
+     * The list, section by section, every active bill exactly once. "Overdue" is [overdue]. "Upcoming" is [upcoming] and
+     * [dueAgain] together, soonest first, so its lines due within the period are [dueSoon] and add up to [dueSoonMinor].
+     * "Paid this cycle" is the rest of [paid]. A section with nothing in it is left out.
+     */
+    val sections: List<Section> get() {
+        val again = dueAgain.toSet()
+        fun row(s: BillState) = Row(s, s.dueDate, s.paid?.paidMinor ?: s.bill.expectedAmountMinor, BillWords.row(s, today), late = s.status == BillStatus.Overdue)
+        return listOf(
+            Section("Overdue", overdue.map(::row)),
+            Section("Upcoming", (upcoming.map(::row) + again.map { Row(it, it.nextDue, it.bill.expectedAmountMinor, BillWords.rowDueAgain(it, today), late = false) }).sortedBy { it.due }),
+            Section("Paid this cycle", paid.filter { it !in again }.map(::row)),
+        ).filter { it.rows.isNotEmpty() }
+    }
 
     companion object {
         const val HORIZON_DAYS = 30L
@@ -51,7 +77,7 @@ data class BillsUi(
             return BillsUi(
                 today = today,
                 overdue = active.filter { it.status == BillStatus.Overdue }.sortedBy { it.dueDate },
-                upcoming = active.filter { it.status == BillStatus.Upcoming }.sortedBy { it.dueDate },
+                upcoming = active.filter { it.status == BillStatus.Upcoming || it.status == BillStatus.DueToday }.sortedBy { it.dueDate },
                 paid = active.filter { it.status == BillStatus.Paid }.sortedByDescending { it.paid?.postedAt },
                 suggestions = Detector.suggest(txns, bills, today, zone),
                 ignored = states.filter { it.bill.status == Bill.IGNORED },

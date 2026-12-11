@@ -1,6 +1,5 @@
 package app.passbook.ui
 
-import app.passbook.data.MoneyTime
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -8,15 +7,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,13 +38,13 @@ import app.passbook.bills.Bill
 import app.passbook.bills.BillState
 import app.passbook.bills.BillStates
 import app.passbook.bills.BillStatus
+import app.passbook.bills.BillWords
 import app.passbook.bills.BillsDao
 import app.passbook.bills.BillsUi
 import app.passbook.bills.BillsViewModel
 import app.passbook.bills.Cadence
 import app.passbook.bills.Detector
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -52,16 +60,16 @@ fun BillDetailScreen(dao: BillsDao, billId: Long, onBack: () -> Unit, openTxn: (
 
     Screen(c.toneNeutral, "Bill", root = false, onBack = onBack) {
         if (ui == null) {
-            item(key = "loading") { Card { Box(Modifier.fillMaxWidth().height(260.dp)) { T("Reading bill", PbType.caption, c.inkFaint) } } }
+            item(key = "loading") { Card { Box(Modifier.fillMaxWidth().heightIn(min = 260.dp)) { T("Reading bill", PbType.caption, c.inkFaint) } } }
             return@Screen
         }
         if (s == null) {
-            item(key = "gone") { Card { T("This bill is no longer here", PbType.heading); Gap(PbSpace.s2); T("It may have been removed. Go back to the list of bills.", PbType.body, c.inkMuted) } }
+            item(key = "gone") { Card { Heading("This bill is no longer here", PbType.heading); Gap(PbSpace.s2); T("It may have been removed. Go back to the list of bills.", PbType.body, c.inkMuted) } }
             return@Screen
         }
         val ignored = s.bill.status == Bill.IGNORED
 
-        item(key = "facts") { BillFacts(s, ignored) }
+        item(key = "facts") { BillFacts(s, ignored, ui.today) }
 
         if (!ignored) {
             section("Adjust")
@@ -108,8 +116,12 @@ fun BillDetailScreen(dao: BillsDao, billId: Long, onBack: () -> Unit, openTxn: (
     }
 }
 
+/**
+ * Where the bill stands, said once. The chip gives the status, the line under the amount says how far off the due date is, and
+ * the date itself is in the field below with no count of days beside it. All three come from [BillState.status].
+ */
 @Composable
-private fun BillFacts(s: BillState, ignored: Boolean) {
+private fun BillFacts(s: BillState, ignored: Boolean, today: LocalDate) {
     val c = LocalPb.current
     val last = s.history.firstOrNull()
     Card(Modifier.animateContentSize(), padded = false) {
@@ -128,21 +140,17 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
             Amount(s.bill.expectedAmountMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
             if (ignored) T("Not treated as recurring.", PbType.body, c.inkMuted)
             else {
-                T(
-                    when (s.status) { BillStatus.Paid -> "Paid for this cycle"; else -> BillStates.dueWords(s.daysUntilDue).replaceFirstChar { it.uppercase() } },
-                    PbType.bodyStrong, if (s.status == BillStatus.Overdue) c.stale else c.ink,
-                )
-                T(billSentence(s), PbType.caption, c.inkMuted)
+                T(BillWords.headline(s), PbType.bodyStrong, if (s.status == BillStatus.Overdue) c.stale else c.ink)
+                T(BillWords.basis(s, today), PbType.caption, c.inkMuted)
             }
         }
         Rule()
-        Row(Modifier.fillMaxWidth()) {
+        // The line between the two fields is as tall as the taller of them, whatever the text size.
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Field("Repeats", s.cadence.label, Modifier.weight(1f).padding(PbSpace.s4), caption = dueDayWords(s))
-            Box(Modifier.size(1.dp, 88.dp).background(c.hairline))
-            Field(
-                "Next due", if (ignored) "Not tracked" else s.nextDue.format(longFormat), Modifier.weight(1f).padding(PbSpace.s4),
-                caption = if (ignored) " " else java.time.temporal.ChronoUnit.DAYS.between(MoneyTime.today(), s.nextDue).let(BillStates::dueWords),
-            )
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.hairline))
+            val due = BillWords.dueField(s, today)
+            Field(if (ignored) "Next due" else due.label, if (ignored) "Not tracked" else due.value, Modifier.weight(1f).padding(PbSpace.s4), caption = if (ignored) " " else due.caption)
         }
         Rule()
         val remembered = s.bill.lastPaidAt
@@ -163,20 +171,22 @@ private fun BillFacts(s: BillState, ignored: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun BillAdjust(s: BillState, vm: BillsViewModel) {
     val c = LocalPb.current
     val expected = s.bill.expectedAmountMinor
     val step = when { expected < 500_00L -> 10_00L; expected < 5_000_00L -> 50_00L; else -> 100_00L }
     val lastPaid = s.history.firstOrNull()?.paidMinor
+    var typing by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.animateContentSize(), padded = false) {
         Stepper("Expected amount", Detector.rupees(expected), "in steps of ${Detector.rupees(step)}",
             onLess = { vm.setExpectedAmount(s.bill.id, (expected - step).coerceAtLeast(1_00L)) }, onMore = { vm.setExpectedAmount(s.bill.id, expected + step) })
-        if (lastPaid != null && lastPaid != expected) {
-            Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s3)) {
-                Box(Modifier.height(PbSpace.s8), contentAlignment = Alignment.Center) {
-                    Chip("Use last paid, ${Detector.rupees(lastPaid)}", onClick = { vm.setExpectedAmount(s.bill.id, lastPaid) })
-                }
+        // The steps are for a nudge. Any other amount is typed, or taken from the last payment. On two lines when they do not fit on one.
+        FlowRow(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s3), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            Box(Modifier.heightIn(min = PbSpace.s8), contentAlignment = Alignment.Center) { Chip("Type an amount", onClick = { typing = true }) }
+            if (lastPaid != null && lastPaid != expected) Box(Modifier.heightIn(min = PbSpace.s8), contentAlignment = Alignment.Center) {
+                Chip("Use last paid, ${Detector.rupees(lastPaid)}", onClick = { vm.setExpectedAmount(s.bill.id, lastPaid) })
             }
         }
         Rule()
@@ -184,6 +194,29 @@ private fun BillAdjust(s: BillState, vm: BillsViewModel) {
             onLess = { vm.shiftDueDay(s.bill, -1) }, onMore = { vm.shiftDueDay(s.bill, 1) })
         Rule()
         T("Changing these re-checks which payments match. Nothing in your transactions is changed.", PbType.caption, c.inkMuted, Modifier.padding(PbSpace.s4))
+    }
+    if (typing) {
+        // Opens all the way, so Save is on screen from the start rather than below a half-open sheet.
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { typing = false }, containerColor = c.surface, contentColor = c.ink,
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            ExpectedAmountForm(s.bill.name) { vm.setExpectedAmount(s.bill.id, it); typing = false }
+        }
+    }
+}
+
+/**
+ * The expected amount, typed: any figure to the paisa, where − and + only step. Save stays off until what is typed is an amount
+ * ([Money.parse]), so nothing that is not one can be saved. [onSave] is given paise.
+ */
+@Composable
+internal fun ExpectedAmountForm(name: String, onSave: (Long) -> Unit) {
+    val c = LocalPb.current
+    var draft by rememberSaveable { mutableStateOf("") }
+    val typed = Money.parse(draft)
+    SheetForm(actions = { PrimaryButton("Save", { typed?.let(onSave) }, enabled = typed != null) }) {
+        Heading("Expected amount")
+        T("In rupees. A payment within 30% of this amount, or within ₹50 of it, is matched to $name.", PbType.caption, c.inkMuted)
+        EntryField(draft, { draft = it.take(12) }, "Amount in rupees", number = true)
     }
 }
 
@@ -211,14 +244,13 @@ private fun StepButton(sign: String, description: String, onClick: () -> Unit) {
     ) { T(sign, PbType.section, c.accent, Modifier.unspoken()) }
 }
 
-private val longFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
-
-/** "Day 5 of each month", "Every Tuesday", "Day 5, every 3 months". */
+/** "Day 5 of each month", "Every Tuesday", "Day 5, every 3 months", "5 December each year". */
 private fun dueDayWords(s: BillState): String {
     val anchor = LocalDate.ofEpochDay(s.bill.anchorEpochDay)
     return when (s.cadence) {
         Cadence.Weekly -> "Every ${anchor.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)}"
         Cadence.Monthly -> "Day ${anchor.dayOfMonth} of each month"
         Cadence.Quarterly -> "Day ${anchor.dayOfMonth}, every 3 months"
+        Cadence.Yearly -> "${anchor.dayOfMonth} ${anchor.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} each year"
     }
 }

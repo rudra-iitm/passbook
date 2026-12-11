@@ -200,6 +200,29 @@ class CategoriesTest {
         assertEquals(mapOf<String?, Long>("Transport" to 500_00), Spending.byCategory(spends, b))
     }
 
+    // ---- one category's row on the Categories page ----
+
+    @Test fun aCategorysRowCountsThePaymentsItsAmountIsMadeOf() {
+        val b = office.book; val o = office.id
+        // December: three payments filed under Transport itself, two under its subcategory Office travel, one under Shopping.
+        val lines = Categories.rollUp(listOf(cell("2026-12", transport, 300_00, 3), cell("2026-12", o, 200_00, 2), cell("2026-12", shopping, 100_00)), b)
+        // Transport's amount takes in Office travel's, so its count does too: five payments, not the three of its own.
+        assertEquals(Categories.Figure(5, 500_00), Categories.figure(lines, b, transport))
+        assertEquals(Categories.Figure(2, 200_00), Categories.figure(lines, b, o))
+        assertEquals(Categories.Figure(1, 100_00), Categories.figure(lines, b, shopping))
+    }
+
+    @Test fun aCategoryWithNothingSpentInThePeriodHasNoFigure() {
+        val b = office.book; val o = office.id
+        // Only Transport's own payments this month. What was filed under the others in the months before is not this month's.
+        val lines = Categories.rollUp(listOf(cell("2026-12", transport, 300_00, 3)), b)
+        assertEquals(Categories.Figure(3, 300_00), Categories.figure(lines, b, transport))
+        assertNull(Categories.figure(lines, b, o))
+        assertNull(Categories.figure(lines, b, shopping))
+        // A category that is not spending is never in the roll-up.
+        assertNull(Categories.figure(lines, b, Seed.OWN_TRANSFER))
+    }
+
     @Test fun categoriesWithoutChildrenAreAllowedSubcategoryParents() {
         assertFalse(CategoryBook().canHoldChildren(Seed.REFUND))
         assertTrue(CategoryBook().canHoldChildren(transport))

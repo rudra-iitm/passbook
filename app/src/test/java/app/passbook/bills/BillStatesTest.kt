@@ -5,7 +5,9 @@ import app.passbook.bills.Fixtures.day
 import app.passbook.bills.Fixtures.pay
 import app.passbook.bills.Fixtures.zone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BillStatesTest {
@@ -31,14 +33,131 @@ class BillStatesTest {
         assertEquals("due tomorrow", BillStates.dueWords(on("2026-11-04").daysUntilDue))
     }
 
-    @Test fun `not overdue until the grace days have passed`() {
-        assertEquals(BillStatus.Upcoming, on("2026-11-10").status)
-        assertEquals("was due 5 days ago", BillStates.dueWords(on("2026-11-10").daysUntilDue))
-        val late = on("2026-11-11")
+    @Test fun `the one rule gives each of the four states`() {
+        val due = day("2026-11-05")
+        assertEquals(BillStatus.Upcoming, BillStates.statusOf(due, day("2026-11-04"), paid = false))
+        assertEquals(BillStatus.DueToday, BillStates.statusOf(due, due, paid = false))
+        assertEquals(BillStatus.Overdue, BillStates.statusOf(due, day("2026-11-06"), paid = false))
+        for (d in listOf("2026-11-01", "2026-11-05", "2026-11-20")) assertEquals(d, BillStatus.Paid, BillStates.statusOf(due, day(d), paid = true))
+    }
+
+    @Test fun `overdue from the day after the due date, with no days of grace`() {
+        assertEquals(BillStatus.DueToday, on("2026-11-05").status)
+        val yesterday = on("2026-11-06")
+        assertEquals(BillStatus.Overdue, yesterday.status)
+        assertEquals("was due yesterday", BillStates.dueWords(yesterday.daysUntilDue))
+        // The walkthrough's case: five days late it was still called upcoming.
+        val late = on("2026-11-10")
         assertEquals(BillStatus.Overdue, late.status)
+        assertEquals("was due 5 days ago", BillStates.dueWords(late.daysUntilDue))
         assertEquals(day("2026-11-05"), late.dueDate)
         assertEquals(day("2026-11-05"), late.nextDue)
         assertNull(late.paid)
+    }
+
+    /** The walkthrough: Streamly was due on 5 December and is not paid; FibreNet is due on the 12th. [more] adds payments. */
+    private fun walkthrough(today: String, vararg more: BillTxn): BillsUi {
+        val txns = listOf(pay("Streamly", "2026-10-05", 199), pay("Streamly", "2026-11-05", 199), pay("FibreNet Broadband", "2026-10-12", 999), pay("FibreNet Broadband", "2026-11-12", 999)) + more
+        val bills = listOf(bill("Streamly", 199, "2026-11-05", id = 1), bill("FibreNet Broadband", 999, "2026-11-12", id = 2))
+        return BillsUi.build(bills, txns, day(today), zone)
+    }
+    private fun ids(ui: BillsUi, title: String) = ui.sections.firstOrNull { it.title == title }?.rows.orEmpty().map { it.state.bill.id }
+
+    @Test fun `a late bill is overdue in its section, in the totals and on its own page alike`() {
+        val ui = walkthrough("2026-12-10")
+        // The section it sits in.
+        assertEquals(listOf("Overdue", "Upcoming"), ui.sections.map { it.title })
+        assertEquals(listOf(1L), ids(ui, "Overdue")); assertEquals(listOf(2L), ids(ui, "Upcoming"))
+        val row = ui.sections.first().rows.single()
+        assertEquals("was due 5 days ago", row.words); assertTrue(row.late)
+        // The totals above the list: it is in "Overdue now" and out of the next 30 days.
+        assertEquals(19_900L, ui.overdueMinor)
+        assertEquals(listOf(2L), ui.dueSoon.map { it.bill.id }); assertEquals(99_900L, ui.dueSoonMinor)
+        // Its own page.
+        val s = ui.find(1)!!
+        assertEquals("Overdue", s.status.word)
+        assertEquals("Was due 5 days ago", BillWords.headline(s))
+    }
+
+    @Test fun `the day a bill falls late it leaves Upcoming and the 30 day total together`() {
+        val on = walkthrough("2026-12-12"); val after = walkthrough("2026-12-13")
+        assertEquals(BillStatus.DueToday, on.find(2)!!.status)
+        assertTrue(on.dueSoon.any { it.bill.id == 2L })
+        assertEquals("due today", on.sections.single { it.title == "Upcoming" }.rows.single().words)
+        assertEquals(BillStatus.Overdue, after.find(2)!!.status)
+        assertTrue(after.dueSoon.none { it.bill.id == 2L })
+        assertEquals(listOf(1L, 2L), ids(after, "Overdue"))
+        assertEquals(19_900L + 99_900L, after.overdueMinor)
+    }
+
+    @Test fun `on every day each bill is in one section and the sections add up to the totals`() {
+        for (d in (1..31).map { "2026-12-%02d".format(it) }) {
+            val ui = walkthrough(d, pay("FibreNet Broadband", "2026-12-12", 999))
+            val rows = ui.sections.flatMap { it.rows }
+            assertEquals(d, listOf(1L, 2L), rows.map { it.state.bill.id }.sorted())
+            val overdue = ui.sections.firstOrNull { it.title == "Overdue" }?.rows.orEmpty()
+            assertEquals(d, ui.overdue.map { it.bill.id }, overdue.map { it.state.bill.id })
+            assertEquals(d, ui.overdueMinor, overdue.sumOf { it.amountMinor })
+            assertEquals(d, rows.filter { it.state.status == BillStatus.Overdue }, overdue)
+            val inPeriod = ui.sections.firstOrNull { it.title == "Upcoming" }?.rows.orEmpty().filter { !it.due.isAfter(ui.today.plusDays(BillsUi.HORIZON_DAYS)) }
+            assertEquals(d, ui.dueSoon.map { it.bill.id }.sorted(), inPeriod.map { it.state.bill.id }.sorted())
+            assertEquals(d, ui.dueSoonMinor, inPeriod.sumOf { it.amountMinor })
+            // Only a line under Overdue speaks of a due date gone by.
+            assertTrue(d, (rows - overdue.toSet()).none { "was due" in it.words })
+        }
+    }
+
+    @Test fun `a bill paid this cycle and due again in the period says both on its line`() {
+        val ui = walkthrough("2026-12-10", pay("Streamly", "2026-12-05", 199))
+        assertEquals(listOf(1L), ui.paid.map { it.bill.id }); assertEquals(19_900L, ui.paidMinor)
+        val row = ui.sections.single { it.title == "Upcoming" }.rows.single { it.state.bill.id == 1L }
+        assertEquals("paid 5 Dec, due again in 26 days", row.words)
+        assertEquals(day("2027-01-05"), row.due); assertEquals(19_900L, row.amountMinor); assertFalse(row.late)
+        assertEquals(19_900L + 99_900L, ui.dueSoonMinor)
+    }
+
+    @Test fun `a bill's page says where it stands once`() {
+        val ui = walkthrough("2026-12-10"); val today = ui.today
+        fun said(s: BillState) = BillWords.dueField(s, today).let { listOf(s.status.word, BillWords.headline(s), BillWords.basis(s, today), it.label, it.value, it.caption) }
+
+        // Late: the chip, the line under the amount and the date field give one status, and the count of days once.
+        val late = ui.find(1)!!
+        assertEquals(listOf("Overdue", "Was due 5 days ago", "No matching payment found since 25 Nov.", "Due date", "Sat, 5 Dec 2026", "After that, 5 Jan 2027"), said(late))
+        assertEquals(1, said(late).count { "5 days" in it })
+        assertTrue(said(late).none { it == "Due" || it.startsWith("Next due") || it.startsWith("Due 5 Dec") })
+
+        val soon = ui.find(2)!!
+        assertEquals(listOf("Upcoming", "Due in 2 days", "No payment for this due date has been read yet.", "Due date", "Sat, 12 Dec 2026", "After that, 12 Jan 2027"), said(soon))
+
+        val today12 = walkthrough("2026-12-12")
+        assertEquals(listOf("Due today", "Due today"), today12.find(2)!!.let { listOf(it.status.word, BillWords.headline(it)) })
+
+        // Paid: the next due date is new on the page, so how far off it is belongs beside it.
+        val paid = walkthrough("2026-12-10", pay("Streamly", "2026-12-05", 219)).find(1)!!
+        assertEquals(listOf("Paid", "Paid for this cycle", "₹219 on 5 Dec, ₹20 more than expected.", "Next due", "Tue, 5 Jan 2027", "due in 26 days"), said(paid))
+    }
+
+    @Test fun `a suggestion never calls a day gone by next`() {
+        val s = Detector.detect(listOf(pay("Streamly", "2026-10-05", 199), pay("Streamly", "2026-11-05", 199)), day("2026-12-10"), zone).single()
+        assertEquals(day("2026-12-05"), s.nextDue)
+        assertEquals("Next around 5 Dec", BillWords.suggestionNext(s, day("2026-12-04")))
+        assertEquals("Next around 5 Dec", BillWords.suggestionNext(s, day("2026-12-05")))
+        assertEquals("Expected around 5 Dec, not seen yet", BillWords.suggestionNext(s, day("2026-12-10")))
+    }
+
+    @Test fun `a yearly bill comes round once a year`() {
+        val cover = bill("Harbour Cover", 12_000, "2026-03-01", Cadence.Yearly)
+        val paid = listOf(pay("Harbour Cover", "2026-03-01", 12_000, "Bills"))
+        val mid = BillStates.compute(cover, paid, day("2026-06-01"), zone)
+        assertEquals(BillStatus.Paid, mid.status); assertEquals(day("2027-03-01"), mid.nextDue)
+        // The next cycle opens thirty days before its due date.
+        assertEquals(BillStatus.Paid, BillStates.compute(cover, paid, day("2027-01-29"), zone).status)
+        val soon = BillStates.compute(cover, paid, day("2027-02-10"), zone)
+        assertEquals(BillStatus.Upcoming, soon.status); assertEquals(day("2027-03-01"), soon.dueDate); assertEquals(19L, soon.daysUntilDue)
+        assertEquals(BillStatus.Overdue, BillStates.compute(cover, paid, day("2027-03-02"), zone).status)
+        assertEquals(1, Cadence.Yearly.perYear); assertEquals(Cadence.Yearly, Cadence.of("yearly"))
+        // 29 February is clipped in a short year, not drifted.
+        assertEquals(day("2029-02-28"), Cadence.Yearly.step(day("2028-02-29"), 1)); assertEquals(day("2032-02-29"), Cadence.Yearly.step(day("2028-02-29"), 4))
     }
 
     @Test fun `a late payment clears overdue`() {

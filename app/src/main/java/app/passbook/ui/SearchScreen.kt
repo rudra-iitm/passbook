@@ -82,7 +82,7 @@ fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
         if (found.payees.isNotEmpty()) {
             section("Payees")
             item(key = "payees") { Card(padded = false) { found.payees.forEachIndexed { i, g -> if (i > 0) Rule()
-                ValueRow(brandAlias(g.name) ?: g.name, (if (g.rows.size == 1) "1 payment" else "${g.rows.size} payments") + " · " + Money.plain(g.totalMinor), onClick = { open("txn/${g.rows.first().id}") },
+                ValueRow(brandAlias(g.name) ?: g.name, Payees.caption(g), onClick = { open("txn/${g.rows.first().id}") },
                     leading = { Logo(Brands.merchant(g.name), fallback = g.name) }, trailing = { g.categoryName?.let { Chip(it) } }) } } }
         }
         if (found.bills.isNotEmpty()) {

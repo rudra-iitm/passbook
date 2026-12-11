@@ -96,6 +96,8 @@ data class ReaderCount(val readBy: String, val kind: String, val n: Int)
 data class EmailTxnId(val txnId: Long, val origin: String, val receivedAt: Long)
 /** A card bill paid from a bank account ([txnId]) and the card it paid, as "name|masked" ([app.passbook.gmail.Ingest.PAID_INTO]). */
 data class PaidInto(val txnId: Long, val card: String)
+/** A bank payment ([txnId]) and one fund purchase it paid for, by the purchase's order id ([app.passbook.gmail.Ingest.PAID_FOR]). */
+data class PaidFor(val txnId: Long, val orderId: String)
 
 @Entity
 data class RawRecord(
@@ -315,7 +317,11 @@ interface PassbookDao {
     @Query("$TXN_ROW WHERE t.accountId = :accountId AND t.excluded = 0 ORDER BY t.postedAt DESC") fun accountTxns(accountId: Long): Flow<List<TxnRow>>
     @Query("SELECT * FROM Account WHERE id = :id") fun account(id: Long): Flow<Account?>
     /** Where a transaction was read: its emails and statement rows. Which card a bill paid is not one of them, and is left out. */
-    @Query("SELECT * FROM RawRecord WHERE txnId = :id AND kind != '${app.passbook.gmail.Ingest.PAID_INTO}' ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
+    @Query("SELECT * FROM RawRecord WHERE txnId = :id AND kind NOT IN ('${app.passbook.gmail.Ingest.PAID_INTO}', '${app.passbook.gmail.Ingest.PAID_FOR}') ORDER BY receivedAt") fun records(id: Long): Flow<List<RawRecord>>
+    /** Fund purchases, each with the bank payment the ledger paired it with when it was built ([app.passbook.gmail.Ingest.PAID_FOR]). */
+    @Query("SELECT txnId, origin AS orderId FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_FOR}'") fun paidFor(): Flow<List<PaidFor>>
+    /** The counted payments [paidFor] names: the few rows a holding's page reads, where it used to walk every transaction to find them. */
+    @Query("$TXN_ROW WHERE t.excluded = 0 AND t.id IN (SELECT txnId FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_FOR}') ORDER BY t.postedAt DESC") fun fundPayments(): Flow<List<TxnRow>>
     /** Card bills paid from a bank account, each with the card the ledger gave it to ([app.passbook.gmail.Ingest.PAID_INTO]). */
     @Query("SELECT txnId, origin AS card FROM RawRecord WHERE kind = '${app.passbook.gmail.Ingest.PAID_INTO}'") fun paidInto(): Flow<List<PaidInto>>
 

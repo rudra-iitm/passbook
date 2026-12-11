@@ -66,6 +66,7 @@ Passbook's use of information received from Google APIs adheres to the [Google A
 - **In the app:** Settings → Your data → Delete all my data removes every database, file, setting and stored key from the phone and asks Google to withdraw the access you gave. While sample data is open the row explains this and deletes nothing; leave sample data first.
 - **Uninstalling** the app removes everything stored on the phone.
 - **Drive backups** are files in your own Google Drive; delete them there, or from the Backup screen.
+- **After a restore**, what the restore replaced is kept in the app's private storage on your phone for 30 days, so you can put it back from the Backup screen. It is never part of a backup or sent anywhere. It is removed after 30 days, by the next restore, or at once by Delete all my data.
 - **Google access** can also be removed at any time at myaccount.google.com → Security → Third-party access.
 
 Because we hold none of your data, there is nothing for us to delete on our side.

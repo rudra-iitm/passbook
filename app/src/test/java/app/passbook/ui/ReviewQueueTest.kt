@@ -48,4 +48,29 @@ class ReviewQueueTest {
         val incoming = ReviewQueue.choices(used, megaRefund)
         assertTrue(incoming.none { it.kind == "expense" }); assertTrue(incoming.any { it.name == "Refund" })
     }
+
+    @Test fun `a filing says who, under what, and how many others left the queue with it`() {
+        val forAll = ReviewQueue.filing(rows, megaNew, "Groceries", all = true)
+        assertEquals("Mega Mart under Groceries, with 2 other payments to the same payee that were waiting", forAll.text)
+        assertEquals("the count on the page goes up by what left the queue", 3, forAll.count)
+        val one = ReviewQueue.filing(listOf(megaNew, megaOld), megaNew, "Groceries", all = true)
+        assertEquals("Mega Mart under Groceries, with 1 other payment to the same payee that was waiting", one.text)
+        val alone = ReviewQueue.filing(rows, megaNew, "Groceries", all = false)
+        assertEquals("Mega Mart under Groceries", alone.text); assertEquals(1, alone.count)
+        assertEquals("one already filed is not counted as waiting", 2, ReviewQueue.filing(rows + megaOld.copy(id = 9, categoryId = 2, categoryName = "Groceries", categorySource = "you"), megaNew, "Groceries", all = true).others)
+    }
+
+    @Test fun `a payment with nobody named is told by the name the owner gave it, or as unknown`() {
+        assertEquals("Tea stall under Eating out", ReviewQueue.filing(rows, nobody, "Eating out", all = true, name = "  Tea stall ").text)
+        assertEquals("Unknown payee under Eating out", ReviewQueue.filing(rows, nobody, "Eating out", all = false).text)
+        assertEquals("Unknown sender under it", ReviewQueue.filing(rows, nobody.copy(amountMinor = 43500), null, all = false).text)
+        assertEquals("no payee, so no rule and no others", 0, ReviewQueue.filing(rows + row(7, null, -43500), nobody, "Eating out", all = true).others)
+    }
+
+    @Test fun `undo says how many payments it put back, from what the filing changed`() {
+        fun was(vararg ids: Long) = app.passbook.data.DecisionUndo(emptyList(), ids.map { app.passbook.data.TxnChoice(it, null, null, "Mega Mart") })
+        assertEquals("5 payments are as they were.", ReviewQueue.putBack(was(1, 2, 3, 4, 5)))
+        assertEquals("1 payment is as it was.", ReviewQueue.putBack(was(1)))
+        assertEquals("Nothing had changed.", ReviewQueue.putBack(was()))
+    }
 }

@@ -50,9 +50,10 @@ fun HoldingDetailScreen(dao: PassbookDao, prices: PriceDao, key: String, onBack:
     // null = not read yet, so the page holds its shape until every source has answered and never says "no purchases" too soon.
     val buys by remember(dao) { dao.fundBuys() }.collectAsStateWithLifecycle(initialValue = null as List<FundBuy>?)
     val priceRows by remember(prices) { prices.prices() }.collectAsStateWithLifecycle(initialValue = null as List<FundPrice>?)
-    // The page reads only the payments counted as money invested. The ledger is narrowed to those as it arrives, away from the main
-    // thread, so nothing after this holds or walks every transaction. (There is no query that returns only these rows.)
-    val ledger by remember(dao) { dao.allTxns().map { HoldingDetail.investmentDebits(it) }.flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(initialValue = null as List<TxnRow>?)
+    // Which payment paid for which purchase is the ledger's own pairing, written down when it was built, and the only transactions
+    // read are the payments it names: nothing here holds or walks the whole ledger, and nothing is paired a second time.
+    val ledger by remember(dao) { dao.fundPayments() }.collectAsStateWithLifecycle(initialValue = null as List<TxnRow>?)
+    val paid by remember(dao) { dao.paidFor() }.collectAsStateWithLifecycle(initialValue = null as List<app.passbook.data.PaidFor>?)
     val sdao = (LocalContext.current.applicationContext as PassbookApp).let { app -> remember(app) { app.statements.dao() } }
     val held by remember(sdao) { sdao.latestHoldings() }.collectAsStateWithLifecycle(initialValue = null as List<Holding>?)
     // The newest holdings statement may truly be none; wrapped, so "none" and "not read yet" are told apart.
@@ -61,14 +62,14 @@ fun HoldingDetailScreen(dao: PassbookDao, prices: PriceDao, key: String, onBack:
     val names by HoldingNames.names.collectAsStateWithLifecycle()
     val today = remember { MoneyTime.today() }
 
-    val b = buys; val p = priceRows; val l = ledger; val h = held; val s = doc
+    val b = buys; val p = priceRows; val l = ledger; val h = held; val s = doc; val pf = paid
     // Worked out once for each change in what it is made from, and away from the main thread: valuing the portfolio and pairing every
     // purchase with its payment is real work, and done in composition it held up the frame the page opens on. Null until every
     // source has answered and the first page is built; after that the page already up stays while the next is worked out.
-    val built by produceState<Built?>(null, key, b, p, l, h, s, entered, names, today) {
-        if (b != null && p != null && l != null && h != null && s != null) {
+    val built by produceState<Built?>(null, key, b, p, l, pf, h, s, entered, names, today) {
+        if (b != null && p != null && l != null && pf != null && h != null && s != null) {
             val e = entered; val n = names
-            value = withContext(Dispatchers.Default) { Built(HoldingDetail.of(key, b, p, h, s.firstOrNull(), l, today, e, n)) }
+            value = withContext(Dispatchers.Default) { Built(HoldingDetail.of(key, b, p, h, s.firstOrNull(), l, today, e, n, paid = pf)) }
         }
     }
     val loaded = built != null

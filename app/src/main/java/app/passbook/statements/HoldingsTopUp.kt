@@ -1,6 +1,7 @@
 package app.passbook.statements
 
 import app.passbook.data.FundBuy
+import app.passbook.data.TxnRow
 import app.passbook.prices.Matcher
 import java.time.Instant
 import java.time.LocalDate
@@ -38,5 +39,21 @@ object HoldingsTopUp {
         return buys.sortedBy { it.at }.distinctBy { it.orderId }.filter { b ->
             Instant.ofEpochMilli(b.at).atZone(zone).toLocalDate().isAfter(asOn)
         }
+    }
+
+    /** Money that came back from investments after a statement: how many payments, how much in all, and the day of the first. */
+    data class Back(val count: Int, val totalMinor: Long, val first: LocalDate)
+
+    /**
+     * What has come back from investments since a statement dated [asOn]: the ledger's money in filed under Investment (a fund or
+     * shares sold, as the ledger files them) and dated after that day. The statement's lines still hold whatever was sold, at
+     * full value, and the money is in the bank balance as well; nothing read since says which line it was or how many units, so
+     * the page can only say that money came back and what that may mean. Null when none did, and with no statement.
+     */
+    fun backSince(ledger: List<TxnRow>, asOn: LocalDate?, zone: ZoneId): Back? {
+        if (asOn == null) return null
+        val back = ledger.filter { it.amountMinor > 0 && !it.excluded && it.categoryName == "Investment" }
+            .map { Instant.ofEpochMilli(it.postedAt).atZone(zone).toLocalDate() to it.amountMinor }.filter { it.first.isAfter(asOn) }
+        return if (back.isEmpty()) null else Back(back.size, back.sumOf { it.second }, back.minOf { it.first })
     }
 }

@@ -2,9 +2,9 @@ package app.passbook.ui
 
 import app.passbook.data.FundBuy
 import app.passbook.data.MoneyTime
+import app.passbook.data.PaidFor
 import app.passbook.data.TxnRow
 import app.passbook.data.Xirr
-import app.passbook.gmail.Reconcile
 import app.passbook.prices.FundPrice
 import app.passbook.prices.Prices
 import app.passbook.prices.Valuation
@@ -178,25 +178,25 @@ internal class HoldingDetail(
         fun investmentDebits(ledger: List<TxnRow>): List<TxnRow> = ledger.filter { it.amountMinor < 0 && !it.excluded && it.categoryName == "Investment" }
 
         /**
-         * The bank payment each purchase was paid by, where the ledger's own rule pairs them: [Reconcile.matchBuys], the function the
-         * ledger build files a debit as "Paid for <fund>" with, run here over the payments the ledger counts as money invested and
-         * over every purchase read, since one payment can cover purchases of several funds. Nothing is paired by name or by guess:
-         * a purchase the rule leaves alone has no payment. Returns order id to the payment and how many purchases it covered.
+         * The bank payment each purchase was paid by, as the ledger paired them when it was built ([paid], kept with each payment
+         * as [app.passbook.gmail.Ingest.PAID_FOR]). Nothing is paired here. It used to be, by the ledger's rule run again over the
+         * stored rows, and the rows came in another order with another day for each purchase, so two purchases of one amount on one
+         * day could each open the other's payment. A payment no longer counted as money invested ([investmentDebits]) is not
+         * shown. Returns order id to the payment and how many purchases that payment covered, of any fund.
          */
-        fun payments(buys: List<FundBuy>, ledger: List<TxnRow>, zone: ZoneId = MoneyTime.zone): Map<String, Pair<TxnRow, Int>> {
-            val debits = investmentDebits(ledger)
-            val paid = Reconcile.matchBuys(debits.mapIndexed { i, t -> Reconcile.Debit(i, -t.amountMinor, dayOf(t.postedAt, zone)) },
-                buys.distinctBy { it.orderId }.map { Reconcile.Buy(it.orderId, it.scheme, it.amountMinor, dayOf(it.at, zone)) })
-            return paid.flatMap { (i, bought) -> bought.map { it.id to (debits[i] to bought.size) } }.toMap()
+        fun payments(paid: List<PaidFor>, ledger: List<TxnRow>): Map<String, Pair<TxnRow, Int>> {
+            val counted = investmentDebits(ledger).associateBy { it.id }
+            val covered = paid.groupingBy { it.txnId }.eachCount()
+            return paid.mapNotNull { p -> counted[p.txnId]?.let { p.orderId to (it to covered.getValue(p.txnId)) } }.toMap()
         }
 
         /**
          * This fund's purchases ([mine]), newest first. Which of them are counted on top of the holdings statement is decided by the
          * one rule for that ([HoldingsTopUp.pick]): only a purchase dated after the statement; with no statement, none.
          */
-        private fun purchases(mine: List<FundBuy>, all: List<FundBuy>, asOn: LocalDate?, held: List<Holding>, ledger: List<TxnRow>, today: LocalDate, zone: ZoneId): List<Purchase> {
+        private fun purchases(mine: List<FundBuy>, pairs: List<PaidFor>, asOn: LocalDate?, held: List<Holding>, ledger: List<TxnRow>, today: LocalDate, zone: ZoneId): List<Purchase> {
             val top = HoldingsTopUp.pick(mine, asOn, held.map { it.name }, zone).map { it.orderId }.toSet()
-            val paid = payments(all, ledger, zone)
+            val paid = payments(pairs, ledger)
             val statement = asOn?.let { "the statement of ${day(it, today)}" }
             return mine.sortedByDescending { it.at }.map { b ->
                 val units = decimal(b.units); val nav = decimal(b.nav)
@@ -254,11 +254,12 @@ internal class HoldingDetail(
         /**
          * The page for a fund known by its purchases read from email. [h] must be the holding the Investments list drew its row from
          * (one of `Valuation.portfolio(buys, prices, today).holdings`): the headline is that row's figure by that row's rule.
-         * [buys] are every purchase read, [doc] and [held] the newest holdings statement and its lines, [ledger] the counted transactions.
+         * [buys] are every purchase read, [doc] and [held] the newest holdings statement and its lines, [ledger] the counted transactions,
+         * [paid] which payment the ledger paired each purchase with.
          */
         fun ofFund(
             h: Valuation.Holding, buys: List<FundBuy>, doc: StatementDoc?, held: List<Holding>, ledger: List<TxnRow>, today: LocalDate,
-            names: Map<String, String> = emptyMap(), zone: ZoneId = MoneyTime.zone,
+            names: Map<String, String> = emptyMap(), zone: ZoneId = MoneyTime.zone, paid: List<PaidFor> = emptyList(),
         ): HoldingDetail {
             val mine = buys.filter { it.scheme == h.scheme }
             // The row's own rule ([PortfolioFigures.rows]): a value only where the fund is counted, so one worked from an undated price is never drawn.
@@ -271,7 +272,7 @@ internal class HoldingDetail(
             val older = dated && (h.navAgeDays ?: 0) > Valuation.STALE_AFTER_DAYS
             val gain = h.gainMinor?.takeIf { shown != null }?.let { gainOf(it, h.gainPct) }
             val (yearly, yearlyNote) = yearlyReturn(mine, shown, today, zone, h.navDate?.takeIf { h.state == Valuation.State.STALE })
-            val list = purchases(mine, buys, asOn, held, ledger, today, zone)
+            val list = purchases(mine, paid, asOn, held, ledger, today, zone)
             val prices = points(mine, listOfNotNull(if (h.nav != null && h.navDate != null) h.navDate to h.nav else null), zone)
             return HoldingDetail(
                 title = "Fund", name = h.scheme, valueLabel = if (shown != null) "Value" else "Not valued", valueMinor = shown,
@@ -316,7 +317,7 @@ internal class HoldingDetail(
          */
         fun ofStatementLine(
             v: HoldingValue, doc: StatementDoc?, buys: List<FundBuy>, ledger: List<TxnRow>, today: LocalDate,
-            names: Map<String, String> = emptyMap(), zone: ZoneId = MoneyTime.zone,
+            names: Map<String, String> = emptyMap(), zone: ZoneId = MoneyTime.zone, paid: List<PaidFor> = emptyList(),
         ): HoldingDetail {
             val h = v.h
             val kind = HoldingKind.of(h, names)
@@ -325,7 +326,7 @@ internal class HoldingDetail(
             val navDay = h.navDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             val atStatement = !v.live && !v.yours
             val on = asOn?.format(dayYearFmt)
-            val list = purchases(mine, buys, asOn, listOf(h), ledger, today, zone)
+            val list = purchases(mine, paid, asOn, listOf(h), ledger, today, zone)
             val printed = asOn?.let { d -> decimal(h.rate)?.let { d to it } }
             val latest = if (v.live && navDay != null) decimal(h.navText)?.let { navDay to it } else null
             val prices = points(mine, listOfNotNull(printed, latest), zone)
@@ -363,14 +364,15 @@ internal class HoldingDetail(
         fun of(
             key: String, buys: List<FundBuy>, prices: List<FundPrice>, held: List<Holding>, doc: StatementDoc?, ledger: List<TxnRow>, today: LocalDate,
             entered: Map<String, HeldValues.Entered> = emptyMap(), names: Map<String, String> = emptyMap(), zone: ZoneId = MoneyTime.zone,
+            paid: List<PaidFor> = emptyList(),
         ): HoldingDetail? {
             HoldingKey.scheme(key)?.let { scheme ->
-                return Valuation.portfolio(buys, prices, today).holdings.firstOrNull { it.scheme == scheme }?.let { ofFund(it, buys, doc, held, ledger, today, names, zone) }
+                return Valuation.portfolio(buys, prices, today).holdings.firstOrNull { it.scheme == scheme }?.let { ofFund(it, buys, doc, held, ledger, today, names, zone, paid) }
             }
             val isin = HoldingKey.isin(key) ?: return null
             // As the list has it: no statement, no lines.
             if (doc == null) return null
-            return held.firstOrNull { it.isin == isin }?.let { ofStatementLine(HoldingValue(it, asOn(doc), entered[it.isin]), doc, buys, ledger, today, names, zone) }
+            return held.firstOrNull { it.isin == isin }?.let { ofStatementLine(HoldingValue(it, asOn(doc), entered[it.isin]), doc, buys, ledger, today, names, zone, paid) }
         }
     }
 }

@@ -1,6 +1,7 @@
 package app.passbook.ui
 
 import app.passbook.data.FundBuy
+import app.passbook.data.PaidFor
 import app.passbook.data.TxnRow
 import app.passbook.data.Xirr
 import app.passbook.prices.FundPrice
@@ -52,8 +53,8 @@ class HoldingDetailTest {
     private val buys = listOf(j1, j2, j3, l3, s1)
     private val current = price(juniper, "64.2500", "2026-12-09")
 
-    private fun fund(scheme: String, prices: List<FundPrice>, buys: List<FundBuy> = this.buys, doc: StatementDoc? = null, held: List<Holding> = emptyList(), ledger: List<TxnRow> = emptyList()) =
-        HoldingDetail.of(HoldingKey.fund(scheme), buys, prices, held, doc, ledger, today, zone = zone)!!
+    private fun fund(scheme: String, prices: List<FundPrice>, buys: List<FundBuy> = this.buys, doc: StatementDoc? = null, held: List<Holding> = emptyList(), ledger: List<TxnRow> = emptyList(), paid: List<PaidFor> = emptyList()) =
+        HoldingDetail.of(HoldingKey.fund(scheme), buys, prices, held, doc, ledger, today, zone = zone, paid = paid)!!
     private fun held(l: Holding, doc: StatementDoc? = statement(d(10, 31)), buys: List<FundBuy> = this.buys, entered: HeldValues.Entered? = null, names: Map<String, String> = emptyMap()) =
         HoldingDetail.of(HoldingKey.held(l.isin), buys, emptyList(), listOf(l), doc, emptyList(), today, entered?.let { mapOf(l.isin to it) } ?: emptyMap(), names, zone)!!
 
@@ -261,20 +262,38 @@ class HoldingDetailTest {
         assertEquals("Juniper Flexi Cap Fund - Direct Plan - Growth", named.name); assertEquals(3, named.purchases.size)
     }
 
-    @Test fun aPurchaseOpensTheBankPaymentTheLedgersOwnRulePairsItWith() {
+    @Test fun aPurchaseOpensTheBankPaymentTheLedgerPairedItWith() {
         val ledger = listOf(
             paid(-901, d(11, 7), 8_000),                       // one payment for the Juniper and the Larch purchase made that morning
-            paid(-902, d(10, 6), 5_000, category = "Rent"),    // the right amount and day for October's purchase, but not filed as money invested
+            paid(-902, d(10, 6), 5_000, category = "Rent"),    // paired by the ledger, then filed by the owner as something else
             paid(-903, d(9, 5), 5_002),                        // two days before the units were allotted, with ₹2 of stamp duty
             paid(-904, d(10, 6), 5_000, excluded = true),      // an alert the ledger does not count
         )
-        val p = fund(juniper, listOf(current), ledger = ledger)
+        val pairs = listOf(PaidFor(-901, "J3"), PaidFor(-901, "L3"), PaidFor(-902, "J2"), PaidFor(-903, "J1"))
+        val p = fund(juniper, listOf(current), ledger = ledger, paid = pairs)
         assertEquals(listOf(-901L, null, -903L), p.purchases.map { it.payment?.txnId })
         assertEquals("Paid from Tamarind Bank Savings ··3021 on 7 Nov, in one payment of ₹8,000 for 2 purchases", p.purchases[0].payment!!.line)
         assertEquals("Paid from Tamarind Bank Savings ··3021 on 5 Sep", p.purchases[2].payment!!.line)
         // The other fund's page opens the same payment for its half of it.
-        assertEquals(listOf(-901L), fund(larch, listOf(current), ledger = ledger).purchases.map { it.payment?.txnId })
-        assertEquals(mapOf("J1" to -903L, "J3" to -901L, "L3" to -901L), HoldingDetail.payments(buys, ledger, zone).mapValues { it.value.first.id })
+        assertEquals(listOf(-901L), fund(larch, listOf(current), ledger = ledger, paid = pairs).purchases.map { it.payment?.txnId })
+        assertEquals(mapOf("J1" to -903L, "J3" to -901L, "L3" to -901L), HoldingDetail.payments(pairs, ledger).mapValues { it.value.first.id })
+    }
+
+    /**
+     * Regression: the page paired purchases with payments itself, by the ledger's rule run over the stored rows. Those came newest
+     * first and dated another way, so of two purchases of one amount on one day each could open the other's payment, whose own note
+     * names the other fund. The page now shows the ledger's pairing as it is, whatever order the rows arrive in.
+     */
+    @Test fun thePageFollowsTheLedgersPairingAndPairsNothingItself() {
+        val early = paid(-911, d(11, 7), 5_000); val late = paid(-912, d(11, 7), 5_000)
+        // The ledger gave the Juniper purchase the later payment and the Larch one the earlier: not what amounts and days alone would say.
+        val pairs = listOf(PaidFor(-912, "J3"), PaidFor(-911, "L3"))
+        for (ledger in listOf(listOf(early, late), listOf(late, early))) {
+            assertEquals(-912L, fund(juniper, listOf(current), ledger = ledger, paid = pairs).purchases.first { it.orderId == "J3" }.payment!!.txnId)
+            assertEquals(-911L, fund(larch, listOf(current), ledger = ledger, paid = pairs).purchases.single().payment!!.txnId)
+        }
+        // With no pairing kept (a ledger built before pairings were kept, until its next sync), nothing is guessed.
+        assertTrue(fund(juniper, listOf(current), ledger = listOf(early, late)).purchases.all { it.payment == null })
     }
 
     @Test fun withNothingInTheLedgerNoPurchaseHasAPayment() {
@@ -345,13 +364,11 @@ class HoldingDetailTest {
         assertEquals("holding", HoldingKey.goneWord("something else"))
     }
 
-    @Test fun thePageReadsOnlyThePaymentsCountedAsInvestedAndPairsThemAsBefore() {
+    @Test fun onlyAPaymentStillCountedAsMoneyInvestedIsShown() {
         val ledger = listOf(paid(41, d(11, 7), 5_000), paid(42, d(11, 7), 3_000), paid(43, d(11, 8), 900, category = "Groceries"), paid(44, d(10, 7), 5_000, excluded = true))
-        val narrowed = HoldingDetail.investmentDebits(ledger)
-        assertEquals(listOf(41L, 42L), narrowed.map { it.id })
-        // Narrowing first, as the page now does away from the main thread, changes nothing about which payment paid for which purchase.
-        assertEquals(HoldingDetail.payments(buys, ledger, zone).mapValues { it.value.first.id to it.value.second }, HoldingDetail.payments(buys, narrowed, zone).mapValues { it.value.first.id to it.value.second })
-        assertEquals(narrowed, HoldingDetail.investmentDebits(narrowed))
+        assertEquals(listOf(41L, 42L), HoldingDetail.investmentDebits(ledger).map { it.id })
+        val pairs = listOf(PaidFor(41, "J3"), PaidFor(42, "L3"), PaidFor(43, "J2"), PaidFor(44, "J1"))
+        assertEquals(mapOf("J3" to (41L to 1), "L3" to (42L to 1)), HoldingDetail.payments(pairs, ledger).mapValues { it.value.first.id to it.value.second })
     }
 
     @Test fun aKeyThatNamesNothingHeldFindsNoPage() {

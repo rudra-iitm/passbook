@@ -16,7 +16,6 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Properties
 
 /**
  * Saves everything the app holds into one file the owner chooses, and puts such a file back.
@@ -24,8 +23,8 @@ import java.util.Properties
  */
 object BackupRunner {
     internal const val PREFS = "passbook-backup"
-    private const val PROFILE_PREFS = "passbook-profile"
-    private const val NAMES_PREFS = "passbook-holding-names"
+    internal const val PROFILE_PREFS = "passbook-profile"
+    internal const val NAMES_PREFS = "passbook-holding-names"
     /** What the owner has added on top of the ledger: tags, notes and shares; goals; budget limits; routines; their own categories. Each travels as its own file. */
     internal val OWNER_PREFS = listOf("extras.properties" to "passbook-extras", "goals.properties" to "passbook-goals", "budget.properties" to "passbook-budget", "held.properties" to "passbook-held", "stated.properties" to "passbook-stated", "routines.properties" to app.passbook.data.RoutineBook.PREFS, "categories.properties" to app.passbook.data.Categories.PREFS, "payee-aliases.properties" to app.passbook.ask.PayeeAliases.PREFS)
     private val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -84,7 +83,7 @@ object BackupRunner {
             val buys = dao.fundBuys().first()
             val holdings = sdao.latestHoldingsNow()
             val documents = app.db.documentDao().allNow().map { DocumentFiles.file(app, it) }.filter { it.isFile }
-            val pdfs = File(app.filesDir, "statements").listFiles { f -> f.isFile && f.name.endsWith(".pdf") }.orEmpty().sortedBy { it.name }
+            val pdfs = statementPdfs(app.filesDir)
 
             // The databases are copied first, as one quick step; the slow part (writing the zip to wherever the owner chose) then reads the copies.
             checkpoint(app.db); checkpoint(app.statements)
@@ -132,6 +131,33 @@ object BackupRunner {
         }
     }
 
+    /**
+     * The statement PDFs a backup takes: the files in the statements folder itself. Nothing under it and nothing beside it, so
+     * never the copy of earlier data kept before a restore ([BeforeRestore]), which holds PDFs of its own.
+     */
+    internal fun statementPdfs(filesDir: File): List<File> = File(filesDir, "statements").listFiles { f -> f.isFile && f.name.endsWith(".pdf") }.orEmpty().sortedBy { it.name }
+
+    /** The running app as the place a swap works on ([Swap]). */
+    internal fun site(app: PassbookApp) = Site(app, app.getDatabasePath(app.ledgerFile), app.getDatabasePath(app.statementsFile), app.demo,
+        checkpoint = { checkpoint(app.db); checkpoint(app.statements) }, close = { app.db.close(); app.statements.close() })
+
+    /** The largest file a backup can be: the most a backup's zip may hold, with what locking it adds. */
+    internal val MAX_FILE_BYTES = BackupCrypto.lockedBytes(BackupFormat.MAX_TOTAL_BYTES)
+
+    /**
+     * Copies a picked file as it is, locked or not, a buffer at a time, and stops at [max]. Nothing is opened or held here: a
+     * locked file is opened only by [BackupCrypto], which reads it a chunk at a time.
+     */
+    internal fun copyCapped(input: java.io.InputStream, out: java.io.OutputStream, max: Long = MAX_FILE_BYTES) {
+        val buffer = ByteArray(64 * 1024); var total = 0L
+        while (true) {
+            val n = input.read(buffer); if (n < 0) break
+            total += n
+            if (total > max) throw BackupFormat.BadBackup("The backup is larger than a Passbook backup can be.")
+            out.write(buffer, 0, n)
+        }
+    }
+
     private fun picked(context: Context) = File(context.cacheDir, "backup-picked.zip")
 
     /**
@@ -144,15 +170,7 @@ object BackupRunner {
         val copy = picked(app)
         try {
             (app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")).use { input ->
-                copy.outputStream().use { out ->
-                    val buffer = ByteArray(64 * 1024); var total = 0L
-                    while (true) {
-                        val n = input.read(buffer); if (n < 0) break
-                        total += n
-                        if (total > BackupFormat.MAX_TOTAL_BYTES) throw BackupFormat.BadBackup("The backup is larger than a Passbook backup can be.")
-                        out.write(buffer, 0, n)
-                    }
-                }
+                copy.outputStream().use { out -> copyCapped(input, out) }
             }
         } catch (e: Exception) { copy.delete(); throw e }
         Uri.fromFile(copy)
@@ -176,18 +194,16 @@ object BackupRunner {
     }
 
     /**
-     * Replaces what is on the phone with the backup at [uri]. The file is unpacked and checked in full before anything is touched,
-     * and the data being replaced is first copied to `files/backups/before-restore`. On success the databases have been swapped under
-     * the running app, so the caller must restart the process straight away; the sync lock is deliberately left held until it does.
-     */
-    /**
      * Runs [read] over the plain zip in the file at [uri], unlocking it first if it is locked. [password] is what the owner typed
      * for this file; without it the phone's own backup password is tried, which opens backups this phone made.
+     * With [toTheEnd] the file is read to its last byte even if [read] stops sooner ([BackupCrypto.read]).
      */
-    private fun <T> unlocked(app: PassbookApp, uri: Uri, password: String?, read: (java.io.InputStream) -> T): T {
+    private fun <T> unlocked(app: PassbookApp, uri: Uri, password: String?, toTheEnd: Boolean = false, read: (java.io.InputStream) -> T): T {
         val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The chosen file could not be opened.")
-        return try { BackupCrypto.open(input, password ?: Secrets(app).backupPassword).use(read) }
-        catch (e: java.io.IOException) { if (BackupCrypto.wrong(e)) throw BackupCrypto.WrongPassword() else throw e }
+        // Every file looked at or restored is a copy in the app's own storage ([take], or a Drive download), so its size is known.
+        // It decides only whether a backup locked the old way, as one message, can be held in memory at all.
+        val size = uri.path?.takeIf { uri.scheme == "file" }?.let { File(it).length() }?.takeIf { it > 0 }
+        return BackupCrypto.read(input, password ?: Secrets(app).backupPassword, size, toTheEnd, read)
     }
 
     /**
@@ -241,70 +257,30 @@ object BackupRunner {
         } catch (e: Exception) { "The backup's data files are damaged or were changed." }   // a file Room could not bring forward
     }
 
+    /**
+     * Replaces what is on the phone with the backup at [uri]. The file is unpacked and checked in full before anything is touched,
+     * and the data being replaced is first kept whole, where the owner can put it back from ([BeforeRestore]). On success the
+     * databases have been swapped under the running app, so the caller must restart the process straight away; the sync lock is
+     * deliberately left held until it does.
+     */
     suspend fun restore(app: PassbookApp, uri: Uri, password: String? = null): BackupFormat.Manifest = withContext(Dispatchers.IO) {
         if (app.demo) throw SampleOpen()
         if (!SyncState.lock.tryLock()) throw Busy()
         val work = File(app.cacheDir, "backup-in").apply { deleteRecursively(); mkdirs() }
         var swapped = false
         try {
-            val m = unlocked(app, uri, password) { BackupFormat.extract(it, work) }
+            // Read to its end, though the zip reader stops sooner: a locked file is known to be whole only once its last chunk has opened.
+            val m = unlocked(app, uri, password, toTheEnd = true) { BackupFormat.extract(it, work) }
             BackupFormat.refusal(m, PassbookDb.VERSION, StatementDb.VERSION)?.let { throw BackupFormat.BadBackup(it) }
             val ledger = File(work, BackupFormat.LEDGER); val statements = File(work, BackupFormat.STATEMENTS)
             // The databases must be ones the app can open and that hold nothing its own do not: a file Room refuses would stop the
             // app opening at all after the swap, and one with something added could change what the app's own writes do.
             unfit(app, m, ledger, statements, work)?.let { throw BackupFormat.BadBackup(it) }
             forgetOddDocumentNames(ledger)
-
-            val ledgerPath = app.getDatabasePath(app.ledgerFile); val statementsPath = app.getDatabasePath(app.statementsFile)
-            checkpoint(app.db); checkpoint(app.statements)
-            val keep = File(app.filesDir, "backups/before-restore")
-            DbFiles.copyInto(ledgerPath, keep); DbFiles.copyInto(statementsPath, keep)
-
-            // From here the running app's databases are closed, so this stretch runs to its end even if the screen that started it goes
-            // away, and it ends in one of two states only: the backup in place, or the data that was there before put back.
-            swapped = true
-            withContext(kotlinx.coroutines.NonCancellable) {
-                app.db.close(); app.statements.close()
-                val pairs = listOf(ledger to ledgerPath, statements to statementsPath)
-                try {
-                    // Each new database is first copied whole next to its destination, so the swap itself is a rename, not a long copy.
-                    val staged = pairs.map { (from, to) -> File(to.parentFile, to.name + ".restoring").also { from.copyTo(it, overwrite = true) } to to }
-                    for ((tmp, to) in staged) {
-                        DbFiles.family(to).forEach { it.delete() }
-                        if (!tmp.renameTo(to)) throw java.io.IOException("The restored data could not be put in place.")
-                    }
-                } catch (e: Exception) {
-                    // Put back what was there. Each step is tried on its own, and the caller is always told the same thing: the restore
-                    // did not happen and the app must restart on the files now in place.
-                    for ((_, to) in pairs) runCatching {
-                        File(to.parentFile, to.name + ".restoring").delete()
-                        val kept = File(keep, to.name)
-                        if (kept.isFile) { DbFiles.family(to).forEach { it.delete() }; DbFiles.copyInto(kept, to.parentFile!!) }
-                    }
-                    throw RolledBack(e)
-                }
-                // Past this point the restored databases are in place. The files around them are brought in line one by one; a file
-                // that cannot be copied is skipped rather than undoing a restore that has otherwise worked.
-                File(work, BackupFormat.PDF_DIR).listFiles().orEmpty().forEach { f -> runCatching { f.copyTo(File(File(app.filesDir, "statements").apply { mkdirs() }, f.name), overwrite = true) } }
-                // The restored database lists exactly the documents in the backup, so the folder is made to match it.
-                val docs = DocumentFiles.dir(app)
-                // What was there is set aside with the pre-restore copy of the databases, not deleted.
-                val aside = File(keep, "documents").apply { deleteRecursively(); mkdirs() }
-                docs.listFiles().orEmpty().forEach { if (!it.renameTo(File(aside, it.name))) it.delete() }
-                File(work, BackupFormat.DOC_DIR).listFiles().orEmpty().forEach { f -> runCatching { f.copyTo(File(docs, f.name), overwrite = true) } }
-                for ((file, prefs) in listOf("profile.properties" to PROFILE_PREFS, "holding-names.properties" to NAMES_PREFS) + OWNER_PREFS) {
-                    val f = File(work, BackupFormat.PREFS_DIR + file)
-                    if (!f.isFile) continue
-                    runCatching {
-                        val p = Properties().apply { f.inputStream().use { load(it) } }
-                        val shared = app.getSharedPreferences(prefs, Context.MODE_PRIVATE)
-                        val values = BackupFormat.restoredPrefs(BackupFormat.prefsValues(p), shared.all, KEPT_ON_RESTORE[prefs].orEmpty())
-                        val e = shared.edit().clear()
-                        values.forEach { (k, v) -> if (v is Boolean) e.putBoolean(k, v) else e.putString(k, v.toString()) }
-                        e.commit()
-                    }
-                }
-            }
+            // A backup says all there is to say about each folder, so each is named even when the backup brought nothing for it.
+            val incoming = Incoming(ledger, statements, File(work, BackupFormat.PDF_DIR), File(work, BackupFormat.DOC_DIR), File(work, BackupFormat.PREFS_DIR))
+            // Once the swap has begun the running app's databases are closed, so it runs to its end even if the screen that started it goes away.
+            withContext(kotlinx.coroutines.NonCancellable) { Swap.run(site(app), incoming, System.currentTimeMillis()) { swapped = true } }
             m
         } finally {
             work.deleteRecursively()

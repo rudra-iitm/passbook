@@ -115,6 +115,44 @@ class InsightsTest {
         assertEquals(2, Recurring.find(listOf(a, b), outgoing = true, today = LocalDate.of(2026, 3, 20), zone = zone).single().count)
     }
 
+    @Test fun theYearOnAChipIsShortAndALinesCaptionSaysHowManyWereFound() {
+        assertEquals("2025-26", TaxYear.short(2025)); assertEquals("2026-27", TaxYear.short(2026)); assertEquals("1999-00", TaxYear.short(1999))
+        // The long label is still what the chip says aloud and what is written under the chips.
+        assertEquals("April 2025 to March 2026", TaxYear.label(2025))
+        val about = "Fund purchases whose scheme name says ELSS or tax saver."
+        assertEquals("$about 2 found.", TaxYear.found(TaxYear.Line("Tax-saving funds (ELSS)", about, 150_000_00, 2)))
+        assertEquals("$about None found.", TaxYear.found(TaxYear.Line("Tax-saving funds (ELSS)", about, 0, 0)))
+    }
+
+    @Test fun aGoalTheBankBalanceCoversIsNotCalledDone() {
+        val today = LocalDate.of(2026, 12, 10)
+        val trip = GoalStore.Goal(1, "Trip", 50_000_00, LocalDate.of(2027, 12, 10), 0)
+        // Made today with more than its amount in the bank: nothing has been saved for it, so it is not "100%" in the colour of a gain.
+        val covered = GoalStore.words(trip, GoalStore.progress(trip, 50_000_00, today), today)
+        assertEquals("Covered", covered.figure); assertFalse(covered.done); assertFalse(covered.late)
+        assertEquals("Your bank balance covers this today. The money is not set aside, so this can change when you spend.", covered.line)
+        // An amount the owner entered as saved is saved.
+        val saved = trip.copy(savedMinor = 50_000_00)
+        val done = GoalStore.words(saved, GoalStore.progress(saved, 50_000_00, today), today)
+        assertEquals("100%", done.figure); assertTrue(done.done); assertEquals("Saved in full, by the amount you entered.", done.line)
+        // Part of the way: a share, and what each month needs.
+        val part = GoalStore.words(trip, GoalStore.progress(trip, 20_000_00, today), today)
+        assertEquals("40%", part.figure); assertFalse(part.done); assertEquals("₹30,000 to go: ₹2,308 a month for 13 months.", part.line)
+        // Past its date with money still to find.
+        val old = trip.copy(by = LocalDate.of(2026, 11, 30))
+        val late = GoalStore.words(old, GoalStore.progress(old, 20_000_00, today), today)
+        assertTrue(late.late); assertEquals("The date has passed with ₹30,000 to go.", late.line)
+    }
+
+    @Test fun aGoalsAccountIsMaskedTheOneWayEveryPageMasksIt() {
+        // However the bank wrote the number, it is two dots and the last four digits, once.
+        assertEquals("Kaveri Bank ··4821", GoalStore.accountWords("Kaveri Bank", "XX4821"))
+        assertEquals("Kaveri Bank ··4821", GoalStore.accountWords("Kaveri Bank", "··4821"))
+        assertEquals("Kaveri Bank ··4821", GoalStore.accountWords("Kaveri Bank", "4821"))
+        // With no number read, there are no dots left hanging.
+        assertEquals("Kaveri Bank", GoalStore.accountWords("Kaveri Bank", ""))
+    }
+
     private fun goal(id: Long, rupees: Long, month: Int, account: Long = 0, saved: Long? = null) = GoalStore.Goal(id, "g$id", rupees * 100, LocalDate.of(2027, month, 28), account, saved?.times(100))
 
     @Test fun theBalanceIsSharedAcrossGoalsEarliestFirstAndNeverCountedTwice() {

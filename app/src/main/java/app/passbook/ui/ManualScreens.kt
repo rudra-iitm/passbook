@@ -53,9 +53,35 @@ import java.util.Locale
 object ManualForm {
     /** An account an entry can sit under: cash, or one the app already knows. */
     data class Where(val name: String, val kind: String, val masked: String) {
-        val label: String get() = if (masked.isEmpty()) name else "$name " + Masked.digits(masked)
+        /** The account's name as every page says it: the app's one labelling rule ([app.passbook.ask.Resolver.label]), not a copy of it. */
+        val label: String get() = app.passbook.ask.Resolver.label(app.passbook.data.Account(id = 0, name = name, kind = kind, masked = masked, balanceMinor = null, balanceAsOf = null, balanceSource = null, reconciledTo = null))
         companion object { val Cash = Where(Manual.CASH, Manual.KIND_CASH, "") }
     }
+
+    /** Everything the transaction form holds, as typed: compared with what it opened on to tell whether leaving would lose anything. */
+    data class Draft(val outgoing: Boolean = true, val amount: String = "", val payee: String = "", val day: Long = 0, val where: String = Where.Cash.label, val categoryId: Long? = null, val note: String = "") {
+        /** Nothing typed and no category picked. The direction, the day and the account are one tap each to choose again. */
+        val untouched: Boolean get() = amount.isBlank() && payee.isBlank() && note.isBlank() && categoryId == null
+        internal fun tidy() = copy(amount = amount.trim(), payee = payee.trim(), note = note.trim())
+    }
+
+    /**
+     * Whether leaving the form would lose work: [now] against what the form [opened] on (an empty form for a new entry, the saved
+     * entry when editing; null while that is still being read). On a new entry only something typed or a category picked counts;
+     * on a saved one, any difference does. Spaces alone are not something typed.
+     */
+    fun unsaved(opened: Draft?, now: Draft): Boolean = when {
+        opened == null -> false
+        opened.untouched -> !now.untouched
+        else -> opened.tidy() != now.tidy()
+    }
+
+    /** The saved entry as the form shows it, so an untouched edit is equal to what it opened on. */
+    fun draft(m: ManualTxn, zone: ZoneId): Draft = Draft(
+        outgoing = m.amountMinor < 0, amount = java.math.BigDecimal(kotlin.math.abs(m.amountMinor)).movePointLeft(2).stripTrailingZeros().toPlainString(),
+        payee = m.payee, day = Instant.ofEpochMilli(m.postedAt).atZone(zone).toLocalDate().toEpochDay(), where = Where(m.accountName, m.accountKind, m.masked).label,
+        categoryId = m.categoryId, note = m.note.orEmpty(),
+    )
 
     /** What is wrong with a transaction as typed, in words for the form; null when it can be saved. */
     fun problem(amount: String, payee: String, date: LocalDate, today: LocalDate): String? = when {
@@ -123,12 +149,32 @@ private fun DateRow(label: String, date: LocalDate, onPick: (LocalDate) -> Unit,
 }
 
 /**
+ * Asks before a form with work in it is left, by the system's Back or by the page's own arrow. Returns what the arrow should do.
+ * [unsaved] is worked out by the form's own rule; with nothing to lose, Back leaves at once as on any page.
+ */
+@Composable
+private fun askBeforeLeaving(unsaved: Boolean, lost: String, leave: () -> Unit): () -> Unit {
+    val c = LocalPb.current
+    var asking by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = unsaved && !asking) { asking = true }
+    if (asking) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { asking = false }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
+        title = { androidx.compose.material3.Text("Leave without saving?", style = PbType.heading) },
+        text = { androidx.compose.material3.Text(lost, style = PbType.body) },
+        confirmButton = { QuietButton("Leave", danger = true, onClick = { asking = false; leave() }) },
+        dismissButton = { QuietButton("Keep editing", { asking = false }) },
+    )
+    return { if (unsaved) asking = true else leave() }
+}
+
+/**
  * Adds a transaction nothing else reports (cash, mostly), or changes one typed in earlier ([editId]).
- * Nothing is saved until Save; Back leaves without saving.
+ * Nothing is saved until Save. Back leaves without saving, and asks first when there is something typed to lose.
+ * [onSaved] is given the ledger id of the entry, so the owner can be shown the payment that was saved.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit, onDeleted: () -> Unit = onDone) {
+fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onBack: () -> Unit, onSaved: (Long) -> Unit = { onBack() }, onDeleted: () -> Unit = onBack) {
     val c = LocalPb.current
     val app = LocalContext.current.applicationContext as PassbookApp
     val scope = rememberCoroutineScope()
@@ -152,17 +198,23 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
     var saving by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    // What the form opened on. A new entry opens empty; a saved one is read below. Not saved with the fields: after the screen is
+    // rebuilt it is read again, so what counts as a change is still measured against the entry as it is stored.
+    var opened by remember { mutableStateOf(if (editId == null) ManualForm.Draft(day = today.toEpochDay()) else null) }
+
     // Editing: the form starts from the saved entry, once.
     LaunchedEffect(editId) {
-        if (editId == null || loaded) return@LaunchedEffect
+        if (editId == null) return@LaunchedEffect
         val m = app.db.manualDao().get(editId)
-        if (m == null) { missing = true; return@LaunchedEffect }
-        outgoing = m.amountMinor < 0
-        amount = java.math.BigDecimal(kotlin.math.abs(m.amountMinor)).movePointLeft(2).stripTrailingZeros().toPlainString()
-        payee = m.payee; note = m.note.orEmpty(); categoryId = m.categoryId; keepTime = m.postedAt
-        day = Instant.ofEpochMilli(m.postedAt).atZone(zone).toLocalDate().toEpochDay()
-        kept = ManualForm.Where(m.accountName, m.accountKind, m.masked); whereLabel = kept!!.label
-        loaded = true
+        if (m == null) { if (!loaded) missing = true; return@LaunchedEffect }
+        val saved = ManualForm.draft(m, zone)
+        kept = ManualForm.Where(m.accountName, m.accountKind, m.masked)
+        if (!loaded) {
+            outgoing = saved.outgoing; amount = saved.amount; payee = saved.payee; note = saved.note; categoryId = saved.categoryId
+            day = saved.day; whereLabel = saved.where; keepTime = m.postedAt
+            loaded = true
+        }
+        opened = saved
     }
     val choices = remember(places, kept) { (places + listOfNotNull(kept)).distinctBy { it.label } }
     val where = choices.firstOrNull { it.label == whereLabel } ?: ManualForm.Where.Cash
@@ -179,13 +231,17 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
         saving = true
         scope.launch {
             val entry = ManualForm.transaction(editId ?: 0, amount, outgoing, payee, date, where, categoryId, note, Instant.now(), zone, keepTime)
-            app.db.withTransaction {
-                if (editId == null) app.db.manualDao().insert(entry) else app.db.manualDao().update(entry)
+            val id = app.db.withTransaction {
+                val id = if (editId == null) app.db.manualDao().insert(entry) else { app.db.manualDao().update(entry); editId }
                 Manual.apply(dao, app.db.manualDao())
+                id
             }
-            onDone()
+            onSaved(Manual.BASE + id)
         }
     }
+    val leave = askBeforeLeaving(
+        !saving && ManualForm.unsaved(opened, ManualForm.Draft(outgoing, amount, payee, day, where.label, categoryId, note)),
+        if (editId == null) "What you typed here will be lost." else "Your changes to this transaction will be lost.", onBack)
 
     if (confirmDelete && editId != null) androidx.compose.material3.AlertDialog(
         onDismissRequest = { confirmDelete = false }, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
@@ -198,7 +254,7 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
         dismissButton = { QuietButton("Keep it", { confirmDelete = false }) },
     )
 
-    Screen(c.toneTxn, if (editId == null) "Add transaction" else "Edit transaction", root = false, onBack = onDone) {
+    Screen(c.toneTxn, if (editId == null) "Add transaction" else "Edit transaction", root = false, onBack = leave) {
         if (missing) { item(key = "gone") { GoneCard("transaction") }; return@Screen }
         if (!loaded) return@Screen
         item(key = "direction") {
@@ -230,7 +286,7 @@ fun ManualTransactionScreen(dao: PassbookDao, editId: Long?, onDone: () -> Unit,
                     choices.forEach { p -> ChoiceChip(p.label, p.label == where.label, { whereLabel = p.label },
                         // Cash has no bank; it gets a plain round mark so every chip in the set is the same height and shape.
                         leading = { if (p.kind == Manual.KIND_CASH) androidx.compose.foundation.layout.Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.gain.copy(alpha = 0.22f)), contentAlignment = androidx.compose.ui.Alignment.Center) { T("₹", PbType.control, c.gain) }
-                            else p.label.substringBefore(" ··").let { name -> Logo(Brands.bank(name), name, size = 28.dp) } }) }
+                            else Logo(Brands.bank(p.name), p.name, size = 28.dp) }) }
                 }
                 if (where.kind != Manual.KIND_CASH) {
                     Gap(PbSpace.s3)
@@ -268,8 +324,9 @@ fun ManualBillScreen(billsDao: BillsDao, onDone: () -> Unit) {
     var tried by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val problem = ManualForm.billProblem(name, amount)
+    val leave = askBeforeLeaving(!saving && (name.isNotBlank() || amount.isNotBlank()), "What you typed here will be lost.", onDone)
 
-    Screen(c.toneNeutral, "Add a bill", root = false, onBack = onDone) {
+    Screen(c.toneNeutral, "Add a bill", root = false, onBack = leave) {
         item(key = "what") {
             Card {
                 EntryField(name, { name = it.take(60) }, "Who it is paid to")
@@ -283,7 +340,8 @@ fun ManualBillScreen(billsDao: BillsDao, onDone: () -> Unit) {
             Card {
                 Label("How often")
                 Gap(PbSpace.s2)
-                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                // Four choices now that a bill can be yearly: they wrap to a second line where the page is narrow or the text large.
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                     Cadence.entries.forEach { k -> ChoiceChip(k.label, k == cadence, { cadence = k }) }
                 }
             }
