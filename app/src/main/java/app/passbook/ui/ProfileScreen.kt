@@ -254,126 +254,69 @@ fun ProfileScreen(
     }
 }
 
-/** Every place anything goes from this phone, as the "What leaves this phone" sheet lists it. Plain Kotlin, so the list is tested. */
+/**
+ * Every place anything goes from this phone, as the "What leaves this phone" sheet lists it: what goes now, for the switches as they
+ * are ([now]); what each switch still off would start sending ([wouldAdd]); and what is true whatever the switches say ([also]).
+ * Each thing that can leave is in exactly one of the first two. Plain Kotlin, so the lists are tested.
+ */
 object Privacy {
+    /**
+     * The switches as they are. [gmail]: Gmail has been connected. [gemini]: a Gemini key is saved; nothing goes to Gemini without one.
+     * [statements], [askCloud], [fullContext]: the owner's three choices about what Gemini is given, each of which sends nothing
+     * until a key is saved. [drive]: a backup has gone to Drive, or Drive backup is switched on. [logos]: Merchant logos is on.
+     * [funds]: a mutual fund is held, which is the only time fund prices are asked for.
+     */
     data class Switches(val gmail: Boolean = false, val gemini: Boolean = false, val statements: Boolean = false, val askCloud: Boolean = false,
         val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false)
-    fun now(s: Switches): List<String> = destinations(s.gemini, s.statements, s.drive, s.logos, s.askCloud)
-    fun wouldAdd(s: Switches): List<String> = emptyList()
-    fun also(): List<String> = emptyList()
-    /** [askCloud]: the owner let Gemini cloud read questions Ask cannot read on the phone ([app.passbook.ask.AskSettings]); it needs the key too. */
-    fun destinations(gemini: Boolean, statements: Boolean, drive: Boolean, logos: Boolean, askCloud: Boolean = false): List<String> = buildList {
-        add("Gmail: Passbook asks Google for your bank emails and statement attachments, with read-only access you approved.")
-        if (gemini) add("Google's Gemini service: the text of your bank alert emails, to be read, on every sync including those in the background." +
-            if (statements) " Also statement text: the whole of each statement, with account numbers and every row, and the names of what you hold." else " Statements are not sent; that is switched off.")
-        if (gemini && askCloud) add("Google's Gemini service: the words of your questions to Ask Passbook that it cannot read on the phone, with today's date. Not your transactions, balances, payees or routines.")
-        if (drive) add("Google Drive: your backup file, locked with your backup password, when you back up there.")
-        add("AMFI (amfiindia.com): the day's mutual fund prices are downloaded. Nothing about you is sent.")
-        add("Your bank's own website: when a statement email has a link instead of a PDF, that link is opened there to download the statement.")
-        if (logos) add("Google's icon service: the web address of a merchant or bank, to fetch its logo.")
-    }
-}
 
-/** A small labelled group of rows in one card; the heading sits outside the card, as on Home. A blank [label] draws the card alone. */
-internal fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, rows: @Composable () -> Unit) {
-    item(key = "g-${label.ifBlank { "plain" }}") {
-        Column {
-            if (label.isNotBlank()) T(label, PbType.caption.copy(fontWeight = FontWeight.Medium), LocalPb.current.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s2).semantics { heading() })
-            Card(padded = false) { rows() }
+    private const val GMAIL = "Passbook asks Google for your bank emails and statement attachments, with read-only access you approve."
+    private const val BANK_SITE = "when a statement email has a link instead of a PDF, that link is opened there to download the statement."
+    private const val ALERTS = "the text of your bank alert emails, to be read, on every sync including those in the background."
+    private const val STATEMENTS = "the whole text of each statement, with account numbers and every row, and the names of what you hold."
+    private const val QUESTIONS = "the words of a question Ask cannot read on this phone, with today's date."
+    private const val RECORDS = "each question, and the parts of your records needed to answer it: payees, amounts, dates, categories, tags, titles, notes, account names with their last digits, balances and holdings."
+    private const val BACKUP = "your backup file, locked with your backup password"
+    private const val AMFI = "the day's mutual fund prices are downloaded. Nothing about you is sent."
+    private const val ICONS = "the web address of a merchant or bank, to fetch its logo."
+
+    /** What goes from this phone as it is set up now. Empty when nothing does. */
+    fun now(s: Switches): List<String> = buildList {
+        if (s.gmail) {
+            add("Gmail: $GMAIL")
+            add("Your bank's own website: $BANK_SITE")
         }
+        if (s.gemini) add("Google's Gemini service: $ALERTS" + if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
+        if (s.gemini && s.askCloud) add("Google's Gemini service: $QUESTIONS Nothing from your records.")
+        if (s.gemini && s.fullContext) add("Google's Gemini service, with full context on in Ask: $RECORDS")
+        if (s.drive) add("Google Drive: $BACKUP, when you back up there.")
+        if (s.funds) add("AMFI (amfiindia.com): $AMFI")
+        if (s.logos) add("Google's icon service: $ICONS")
     }
-}
 
-/** A setting that is on or off: the whole row flips it, and a switch (not a chevron) says so. [caption] says what "on" means now. */
-@Composable
-internal fun SwitchRow(place: Place, caption: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
-    val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-        .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 62.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-        LineIcon(place.glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
-        Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
-            T(place.title, PbType.body, maxLines = 2)
-            T(caption, PbType.caption, c.inkMuted, maxLines = 2)
-        }
-        // Drawn only: the row above takes the touch, so the switch and its label are one target.
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null,
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised, uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
+    /** What each thing still off would start sending, named as the page that holds it names it. */
+    fun wouldAdd(s: Switches): List<String> = buildList {
+        if (!s.gmail) add("Connect Gmail, on Sources: $GMAIL A statement sent as a link is downloaded from the bank's own website.")
+        // With no key, the three choices below it send nothing however they are set, so saving the key is what would start each one that is on.
+        val wait = if (s.gemini) "" else " Nothing is sent until a key is saved."
+        if (!s.gemini) add("A Gemini key, saved under ${Place.Reader.title}: $ALERTS" +
+            (if (s.statements) " Also $STATEMENTS" else "") +
+            (if (s.askCloud) " Also $QUESTIONS" else "") +
+            (if (s.fullContext) " Also, from Ask, $RECORDS" else ""))
+        if (!s.statements) add("Send statements to Gemini cloud, under ${Place.Reader.title}: $STATEMENTS$wait")
+        if (!s.askCloud) add("${app.passbook.ask.AskSettings.TITLE}: $QUESTIONS Nothing from your records.$wait")
+        if (!s.fullContext) add("${app.passbook.ask.AskSettings.FULL_TITLE}, in Ask: $RECORDS$wait")
+        if (!s.drive) add("Drive backup, on ${Place.Backup.title}: $BACKUP, goes to your own Google Drive.")
+        if (!s.funds) add("Holding a mutual fund: AMFI (amfiindia.com) is asked for prices, and $AMFI")
+        if (!s.logos) add("${Place.Logos.title}: Google's icon service is given $ICONS")
     }
-    if (!last) Rule(Modifier.padding(start = 52.dp))
-}
 
-/**
- * One line of a group: a line icon, what it is, its current value at the trailing edge, and a chevron when it opens something.
- * Without [onClick] it only states a fact (the version). [danger] draws it in the loss colour, for the one row that deletes.
- */
-@Composable
-internal fun SettingRow(
-    place: Place, value: String, onClick: (() -> Unit)?, last: Boolean = false, valueColor: androidx.compose.ui.graphics.Color? = null,
-    danger: Boolean = false, extra: (@Composable () -> Unit)? = null, caption: String? = null,
-) {
-    val c = LocalPb.current
-    val ink = if (danger) c.loss else c.ink
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
-        .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-        LineIcon(place.glyph, ink, 22.dp, Modifier.padding(end = 14.dp))
-        // The name keeps room for its longest word; a long value gives way and ends in "…" rather than squeezing the name out at large text.
-        NameAndValue(Modifier.weight(1f), name = {
-            if (caption == null) T(place.title, PbType.body, ink, maxLines = 2)
-            else Column {
-                T(place.title, PbType.body, ink, maxLines = 2)
-                T(caption, PbType.caption, c.inkMuted, maxLines = 2)
-            }
-        }, value = if (extra == null && value.isEmpty()) null else ({
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
-                if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
-            }
-        }))
-        if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
-    }
-    if (!last) Rule(Modifier.padding(start = 52.dp))
+    /** True whatever the switches say. */
+    fun also(): List<String> = listOf(
+        // The on-device Gemini library (ML Kit) carries Google's usage reporting: events kept in a database and a job that uploads them.
+        // The manifest takes out the three components it needs (see AndroidManifest.xml), so an event is dropped before it is stored.
+        "Passbook has no analytics or advertising code of its own. The Google library that runs on-device Gemini can store and send usage reports to Google; the parts that do that are taken out of this app, so none are stored or sent.",
+        "On-device Gemini belongs to Android, in its AICore app. Passbook hands it text on this phone and gets an answer back. Anything AICore reports about its own use, and the download of its model, is Android's and not part of this list.",
+        "What you send yourself goes only where you send it, when you tap Share: feedback, the coverage report, a statement's layout, a backup file.",
+        "If you delete all your data, Google is asked once to withdraw the Gmail and Drive access you gave.",
+    )
 }
-
-/** A row's name at the start and its value at the end. The value is measured first but never takes the room the name needs for its longest word. */
-@Composable
-private fun NameAndValue(modifier: Modifier, name: @Composable () -> Unit, value: (@Composable () -> Unit)?) {
-    androidx.compose.ui.layout.Layout(content = { name(); value?.invoke() }, modifier = modifier) { ms, c ->
-        val gap = PbSpace.s2.roundToPx()
-        val v = ms.getOrNull(1)?.let { m ->
-            val room = (c.maxWidth - ms[0].minIntrinsicWidth(c.maxHeight) - gap).coerceAtLeast(0)
-            m.measure(androidx.compose.ui.unit.Constraints(maxWidth = room))
-        }
-        val n = ms[0].measure(androidx.compose.ui.unit.Constraints(maxWidth = (c.maxWidth - (v?.let { it.width + gap } ?: 0)).coerceAtLeast(0)))
-        val h = maxOf(n.height, v?.height ?: 0)
-        layout(c.maxWidth, h) {
-            n.place(0, (h - n.height) / 2)
-            v?.place(c.maxWidth - v.width, (h - v.height) / 2)
-        }
-    }
-}
-
-/** One appearance choice, drawn as a little page in that theme (the system choice is half and half). */
-@Composable
-internal fun LookChoice(key: String, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = LocalPb.current
-    Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(width = 64.dp, height = 104.dp).clearAndSetSemantics { }) {
-            val r = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
-            fun page(p: PbColors, left: Float, right: Float) {
-                clipRect(left = left, right = right) {
-                    drawRoundRect(p.bg, cornerRadius = r)
-                    val pad = 8.dp.toPx(); val line = 7.dp.toPx()
-                    drawRoundRect(p.ink, Offset(pad, 16.dp.toPx()), Size(size.width * 0.5f, line), androidx.compose.ui.geometry.CornerRadius(line / 2))
-                    listOf(36, 58, 80).forEach { y -> drawRoundRect(p.surfaceRaised.copy(alpha = 1f).let { if (p === InkColors) androidx.compose.ui.graphics.Color(0xFF2A2A31) else androidx.compose.ui.graphics.Color(0xFFDCDCD8) }, Offset(pad, y.dp.toPx()), Size(size.width - pad * 2, 14.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx())) }
-                }
-            }
-            when (key) { "light" -> page(PaperColors, 0f, size.width); "dark" -> page(InkColors, 0f, size.width); else -> { page(PaperColors, 0f, size.width / 2); page(InkColors, size.width / 2, size.width) } }
-            drawRoundRect(if (selected) c.accent else c.borderControl.copy(alpha = 0.5f), cornerRadius = r, style = Stroke((if (selected) 2.5f else 1f).dp.toPx()))
-        }
-        T(label, PbType.control, if (selected) c.ink else c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
-    }
-}
-
-/** At least 48dp to touch, however small the text inside is. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-internal fun Modifier.androidxMinTouch(): Modifier = this.then(Modifier.minimumInteractiveComponentSize())

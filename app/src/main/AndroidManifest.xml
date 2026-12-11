@@ -34,6 +34,15 @@
         <provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" android:exported="false" tools:node="merge">
             <meta-data android:name="androidx.work.WorkManagerInitializer" android:value="androidx.startup" tools:node="remove" />
         </provider>
+        <!-- Google's usage reporting, which comes in with the on-device Gemini library (com.google.mlkit:genai-prompt, through ML Kit
+             common and Google's "datatransport"): it keeps events in a database on the phone and uploads them to
+             firebaselogging.googleapis.com. Passbook reports nothing about its use to anyone, so the three components that make this
+             possible are taken out of the merged manifest. Without the first, no backend is registered, and an event is dropped before
+             it is stored or scheduled. The other two are the only things that run the upload. ML Kit's own components
+             (MlKitInitProvider, MlKitComponentDiscoveryService) stay: on-device Gemini needs them and they send nothing. -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove" />
         <receiver android:name=".ui.PassbookWidget" android:exported="false" android:label="Passbook">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />

@@ -49,7 +49,8 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
         app.passbook.sync.Notices.setEnabled(context, granted); noticesOn = granted
     }
     val logosOn by Profile.webLogos.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(Unit) { app.passbook.ask.AskSettings.load(context) }
+    // The sheet below lists full context too, and Ask may not have been opened yet in this run.
+    androidx.compose.runtime.LaunchedEffect(Unit) { app.passbook.ask.AskSettings.load(context); app.passbook.ask.AskSettings.loadFull(context) }
     val askCloudOn by app.passbook.ask.AskSettings.cloud.collectAsStateWithLifecycle()
     val connected = emails > 0
     val debuggable = remember { context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 }
@@ -183,12 +184,30 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                     }
                 }
                 else -> {
-                    T("What leaves this phone", PbType.section)
-                    T("What Passbook reads and works out is stored on this phone. These are the only places it talks to, with what each one gets:", PbType.body)
-                    // Worked out from the settings as they are now, so the list names exactly what is switched on.
+                    Heading("What leaves this phone")
+                    T("What Passbook reads and works out is stored on this phone. It talks only to the places below.", PbType.body)
+                    // Worked out from the settings as they are now, so the first list names exactly what is in use and the second what is not.
                     val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
+                    val fullContext by app.passbook.ask.AskSettings.fullContext.collectAsStateWithLifecycle()
                     val drive = app.passbook.backup.DriveBackup.auto(context) || app.passbook.backup.DriveBackup.lastAt(context) != null
-                    Privacy.destinations(gemini = hasKey, statements = sendStatements, drive = drive, logos = logosOn, askCloud = askCloudOn).forEach { T("• $it", PbType.body, c.inkMuted) }
+                    // Fund prices are asked for only when a fund is held, by email or on a statement, in the data now open.
+                    val funds by androidx.compose.runtime.produceState(false) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { dao.fundBuys().first().isNotEmpty() || host.statements.dao().latestHoldingsNow().isNotEmpty() }.getOrDefault(false)
+                        }
+                    }
+                    val switches = Privacy.Switches(gmail = connected, gemini = hasKey, statements = sendStatements, askCloud = askCloudOn, fullContext = fullContext, drive = drive, logos = logosOn, funds = funds)
+                    val now = Privacy.now(switches)
+                    Heading("On now", PbType.bodyStrong)
+                    if (now.isEmpty()) T("Nothing. As it is set up now, nothing leaves this phone.", PbType.body, c.inkMuted)
+                    now.forEach { T("• $it", PbType.body, c.inkMuted) }
+                    val more = Privacy.wouldAdd(switches)
+                    if (more.isNotEmpty()) {
+                        Heading("Off now, and what each would send", PbType.bodyStrong)
+                        more.forEach { T("• $it", PbType.body, c.inkMuted) }
+                    }
+                    Heading("Whatever is switched on", PbType.bodyStrong)
+                    Privacy.also().forEach { T("• $it", PbType.body, c.inkMuted) }
                 }
             }
         }
