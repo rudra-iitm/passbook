@@ -300,15 +300,27 @@ private fun Legend(label: String, color: Color, dashed: Boolean) {
     }
 }
 
+/** What a net worth part is, which decides its dot's colour: money the owner has, money invested, or money owed. */
+internal enum class SplitTone { Have, Invested, Owed }
+
+/**
+ * The tone of each part, by what the part is ([NetWorthShown]'s labels) and never by where it stands: an answer leaves a part out
+ * when there is no figure for it, and by position the next part then took the colour of the one left out.
+ */
+internal fun splitTones(labels: List<String>): List<SplitTone> = labels.map {
+    when (it) { NetWorthShown.INVESTED -> SplitTone.Invested; NetWorthShown.ON_CARDS -> SplitTone.Owed; else -> SplitTone.Have }
+}
+
 /** Net worth's parts as Home's tiles, each opening the page that explains it. */
 @Composable
 private fun SplitTiles(ch: AskChart.Split, act: AskActions) {
     val c = LocalPb.current
-    val tints = listOf(c.gain, c.accent, c.loss)
+    // Home's three colours, given by what each part is ([splitTones]).
+    val tones = splitTones(ch.parts.map { it.label })
     Tiles {
         ch.parts.forEachIndexed { i, p ->
             Tile({ act.open(p.route) }) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(tints[i % tints.size]))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(when (tones[i]) { SplitTone.Have -> c.gain; SplitTone.Invested -> c.accent; SplitTone.Owed -> c.loss }))
                 T(p.label, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
                 Amount(p.minor, PbType.figure, showPaise = false)
             }
