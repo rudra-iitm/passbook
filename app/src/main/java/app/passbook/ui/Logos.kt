@@ -82,37 +82,66 @@ object Brands {
     fun merchant(payee: String?): Brand? = MerchantBrands.match(payee)
 }
 
+/** What a logo tile draws, decided apart from the drawing ([LogoShown.of]) so it is tested. */
+internal sealed interface LogoShown {
+    /** The name's initials on its colour: no brand is known, or logos are switched off. */
+    object Initials : LogoShown
+
+    /** A mark that ships inside the app. */
+    data class Bundled(val res: Int) : LogoShown
+
+    /** An icon asked of the web. The initials show until it arrives and stay if it never does. [own] is the brand's own artwork, set in from the tile's edge. */
+    data class Fetched(val url: String, val own: Boolean) : LogoShown
+
+    companion object {
+        /**
+         * With logos switched off in Settings ("Initials only") every tile is initials, on every page: nothing is asked of any
+         * server, and a mark that ships inside the app is not drawn either. It used to be drawn whatever the switch said, so one
+         * fund house showed its logo beside another's initials. With logos on, a bundled mark is used before the web is asked.
+         */
+        fun of(brand: Brand?, logosOn: Boolean): LogoShown = when {
+            brand == null || !logosOn -> Initials
+            brand.res != null -> Bundled(brand.res)
+            else -> Fetched(brand.icon ?: "https://www.google.com/s2/favicons?domain=${brand.domain}&sz=128", own = brand.icon != null)
+        }
+    }
+}
+
 /**
- * A square logo tile. Shows the brand's icon when one is known and loads; otherwise a monogram
+ * A square logo tile. Shows the brand's icon when one is known, logos are switched on and it loads; otherwise a monogram
  * of [fallback] on a neutral tile, so every row has the same shape whether or not a logo exists. [tint], when given, is the
  * monogram's colour in place of the one [fallback]'s name gives (a brand's own colour); on the light page it is deepened to read.
+ *
+ * Drawn and not spoken: a logo almost always sits beside the name it stands for, and a screen reader would say that name twice, or
+ * read out the monogram's two letters. Give [says] in the rare place a logo stands alone with no name beside it.
  */
 @Composable
-fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier = Modifier, tint: Color? = null) {
+fun Logo(brand: Brand?, fallback: String, size: Dp = 40.dp, modifier: Modifier = Modifier, tint: Color? = null, says: String? = null) {
     val c = LocalPb.current
-    if (brand?.res != null) {
+    val logosOn by Profile.webLogos.collectAsState()
+    val shown = remember(brand, logosOn) { LogoShown.of(brand, logosOn) }
+    val spoken = if (says == null) Modifier.unspoken() else Modifier.says(says)
+    if (shown is LogoShown.Bundled) {
         androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(brand.res), contentDescription = brand.name, contentScale = ContentScale.Fit,
-            modifier = modifier.size(size).clip(RoundedCornerShape(size / 4)).background(Color.White),
+            androidx.compose.ui.res.painterResource(shown.res), contentDescription = null, contentScale = ContentScale.Fit,
+            modifier = modifier.size(size).clip(RoundedCornerShape(size / 4)).background(Color.White).then(spoken),
         )
         return
     }
-    var loaded by remember(brand) { mutableStateOf(false) }
+    // Forgotten when the switch changes: a logo that had loaded must not leave a blank white tile behind once logos are off.
+    var loaded by remember(brand, logosOn) { mutableStateOf(false) }
     // A name with no logo gets a colour of its own, always the same one, so a list of payees is told apart at a glance.
     val known = fallback.any { it.isLetterOrDigit() }
     val hue = tint?.let { if (c === InkColors) it else androidx.compose.ui.graphics.lerp(it, Color.Black, 0.3f) } ?: PbData.hueFor(fallback, c)
-    Box(modifier.size(size).clip(RoundedCornerShape(size / 4)).background(if (loaded) Color.White else if (known) hue.copy(alpha = 0.18f) else c.surfaceRaised), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(RoundedCornerShape(size / 4)).background(if (loaded) Color.White else if (known) hue.copy(alpha = 0.18f) else c.surfaceRaised).then(spoken), contentAlignment = Alignment.Center) {
         if (!loaded) {
             val letters = fallback.trim().split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
             T(letters, PbType.label.copy(fontSize = (size.value * 0.34f).sp, letterSpacing = 0.sp, fontWeight = FontWeight.Bold), if (known) hue else c.inkMuted)
         }
-        // With merchant logos switched off, nothing is asked of any server: the initials above are the tile.
-        val web by Profile.webLogos.collectAsState()
-        if (brand != null && web) {
+        if (shown is LogoShown.Fetched) {
             AsyncImage(
-                model = brand.icon ?: "https://www.google.com/s2/favicons?domain=${brand.domain}&sz=128",
-                contentDescription = brand.name, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(if (brand.icon != null) size / 6 else 0.dp),
+                model = shown.url, contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(if (shown.own) size / 6 else 0.dp),
                 onSuccess = { loaded = true }, onError = { loaded = false },
             )
         }
