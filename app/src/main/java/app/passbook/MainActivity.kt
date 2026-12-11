@@ -212,6 +212,8 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
     fun loadOwnerAdditions() {
         app.passbook.ui.BudgetStore.load(this); app.passbook.ui.HeldValues.load(this)
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
+        // The name and the logos choice are kept apart for sample data, so they are read again for whichever data is now open.
+        app.passbook.ui.Profile.load(this)
     }
 
     /**
@@ -376,7 +378,7 @@ class MainActivity : ComponentActivity() {
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("workflow", "sources", "invest", "ledger", "ask") || (debuggable && (it in setOf("profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts", "orbs") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("sources", "invest", "ledger", "ask") || (debuggable && (it in setOf("workflow", "profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts", "orbs") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
                 }
                 if (shut) app.passbook.ui.LockCover(unlock)
                 }
@@ -429,6 +431,8 @@ fun AppRoot(
     // The owner's own categories ([app.passbook.data.Categories]) are read before the first page is drawn, so no figure is ever shown
     // with a subcategory outside its parent; then the ledger's Category table is checked to hold exactly them.
     val rootContext = androidx.compose.ui.platform.LocalContext.current
+    // The developer's preview of a sync, with made-up figures: only a debuggable build has the page at all.
+    val previewAllowed = remember(rootContext) { app.passbook.ui.workflow.WorkflowPreview.allowed(rootContext.applicationInfo.flags) }
     remember { app.passbook.data.Categories.load(rootContext) }
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.passbook.data.CategoryActions.ensure(rootContext, (rootContext.applicationContext as PassbookApp).db) } }
     val entry by nav.currentBackStackEntryAsState()
@@ -486,7 +490,8 @@ fun AppRoot(
                     openCards = { go("cards") }, openBills = { go("bills") }, openSettings = { go("settings") }, openDocuments = { go("documents") })
             }
             composable("settings") {
-                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { tabs.jump(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
+                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { tabs.jump(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { if (previewAllowed) go("workflow") },
+                    openReader = { tabs.jump(Tab.Sources, show = "reader") })
             }
             composable("review") {
                 // Filed and put back through Decisions, as on a transaction's own page: one at a time, each in one database
@@ -591,7 +596,8 @@ fun AppRoot(
             }
             composable("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { nav.popBackStack() }) }
             composable("senders") { app.passbook.ui.SendersScreen(onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
-            composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }
+            // A developer's page, with made-up figures: a build that is not debuggable has no such route.
+            if (previewAllowed) composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }
             // The assistant orb's variants side by side: a debug build's page only (null, and so not registered, in perf and release).
             app.passbook.ui.orb.orbGallery?.let { gallery -> composable("orbs") { gallery { if (!nav.popBackStack()) nav.navigate(Tab.Home.route) } } }
             composable("emails/{sender}") { e -> EmailsScreen(e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }

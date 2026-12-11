@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit, openBackup: () -> Unit, openPreview: () -> Unit) {
+fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit, openBackup: () -> Unit, openPreview: () -> Unit, openReader: () -> Unit = openSources) {
     val c = LocalPb.current
     val context = LocalContext.current
     val host = context.applicationContext as PassbookApp
@@ -98,7 +98,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                         Place.AskCloud -> {
                             Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s3), verticalAlignment = Alignment.CenterVertically) {
                                 LineIcon(p.glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
-                                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { AskCloudRow(askCloudOn, hasKey, openKey = openSources) { app.passbook.ask.AskSettings.set(context, it) } }
+                                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { AskCloudRow(askCloudOn, hasKey, openKey = openReader) { app.passbook.ask.AskSettings.set(context, it) } }
                             }
                             if (!last) Rule(Modifier.padding(start = 52.dp))
                         }
@@ -111,7 +111,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                         }
                         // On sample data no mail is behind what is shown, so the row says that instead of "Not connected" beside a full ledger.
                         Place.Gmail -> SettingRow(p, SampleWords.gmail(connected, host.demo), openSources, last, valueColor = if (host.demo) null else if (connected) c.gain else c.stale)
-                        Place.Reader -> SettingRow(p, if (hasKey) "Gemini" else "On this phone", openSources, last)
+                        Place.Reader -> SettingRow(p, if (hasKey) "Gemini" else "On this phone", openReader, last)
                         // The date is the real ledger's last backup. Sample data is never backed up, so on it the row says so and shows no date.
                         Place.Backup -> SettingRow(p, SampleWords.backup(backupAt?.let { Dates.dayMonth(it) }, host.demo), openBackup, last, valueColor = if (backupAt == null && !host.demo) c.stale else null)
                         // Last in its group, in the loss colour. On sample data the row stays where it is looked for, deletes nothing and says why.
