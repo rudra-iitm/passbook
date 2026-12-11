@@ -222,7 +222,7 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
                             runCatching { dao.fundBuys().first().isNotEmpty() || host.statements.dao().latestHoldingsNow().isNotEmpty() }.getOrDefault(false)
                         }
                     }
-                    val switches = Privacy.Switches(gmail = connected, gemini = hasKey, statements = sendStatements, askCloud = askCloudOn, fullContext = fullContext, drive = drive, logos = logosOn, funds = funds)
+                    val switches = Privacy.Switches(gmail = connected, gemini = hasKey, statements = sendStatements, askCloud = askCloudOn, fullContext = fullContext, drive = drive, logos = logosOn, funds = funds, sample = host.demo)
                     val now = Privacy.now(switches)
                     Heading("On now", PbType.bodyStrong)
                     if (now.isEmpty()) T("Nothing. As it is set up now, nothing leaves this phone.", PbType.body, c.inkMuted)

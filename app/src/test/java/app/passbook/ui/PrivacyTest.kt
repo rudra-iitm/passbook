@@ -24,6 +24,22 @@ class PrivacyTest {
             .forEach { assertTrue("$it is not offered", off.contains(it)) }
     }
 
+    /**
+     * Sample data stores no mail, so Gmail always counts as not connected there. The list must not then read as if the owner's own
+     * Gmail were not connected: it says no mail is fetched while sample data is open, and what starts again on leaving it. Sources
+     * offers no Connect button on sample data either, so the line does not point to one.
+     */
+    @Test fun onSampleDataTheGmailLineSaysWhatLeavingItWouldStart() {
+        val off = wouldAdd(Switches(sample = true))
+        assertFalse(off.contains("Connect Gmail, on Sources"))
+        assertTrue(off.contains("no mail is fetched while sample data is open"))
+        assertTrue(off.contains("With your own ledger open and Gmail connected, Passbook asks Google for your bank emails"))
+        assertTrue(off.contains("bank's own website"))
+        // The other lines are about switches that act the same on sample data, so they stay as they are.
+        assertEquals(Privacy.wouldAdd(Switches()).drop(1), Privacy.wouldAdd(Switches(sample = true)).drop(1))
+        assertEquals(Privacy.now(Switches(gemini = true, askCloud = true)), Privacy.now(Switches(gemini = true, askCloud = true, sample = true)))
+    }
+
     @Test fun eachDestinationIsNamedAsOnOnlyWhenItIsInUse() {
         assertTrue(now(Switches(gmail = true)).contains("Gmail")); assertTrue(now(Switches(gmail = true)).contains("bank's own website"))
         assertFalse(now(Switches(gmail = true)).contains("Gemini service"))

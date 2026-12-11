@@ -132,10 +132,12 @@ object StartFrom {
     const val ALERT_DAYS = 120
     const val ALERT_MAX = 400
     const val STATEMENT_DAYS = 400
+    /** Holdings statements have a shorter window of their own. */
+    const val HOLDINGS_DAYS = 200
     const val NOT_CHOSEN = "Not chosen"
 
     /** What is read while no day is chosen, as the sheet's first row says it. */
-    fun unchosen(): String = "Bank alerts from the last $ALERT_DAYS days, up to $ALERT_MAX emails. Statements from the last $STATEMENT_DAYS days."
+    fun unchosen(): String = "Bank alerts from the last $ALERT_DAYS days, up to $ALERT_MAX emails. Bank statements from the last $STATEMENT_DAYS days and holdings statements from the last $HOLDINGS_DAYS."
 
     /** The row's value: the day [chosen], as formatted for the page. With none: what is in use, or, before Gmail is first connected ([connecting]), that it is asked then. */
     fun value(chosen: String?, connecting: Boolean = false): String =

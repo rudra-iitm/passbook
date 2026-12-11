@@ -265,9 +265,13 @@ object Privacy {
      * [statements], [askCloud], [fullContext]: the owner's three choices about what Gemini is given, each of which sends nothing
      * until a key is saved. [drive]: a backup has gone to Drive, or Drive backup is switched on. [logos]: Merchant logos is on.
      * [funds]: a mutual fund is held, which is the only time fund prices are asked for.
+     * [sample]: sample data is open. It stores no mail, so [gmail] is always false there, and nothing is fetched from Gmail while it
+     * is open whatever the owner's own ledger is connected to. The Gmail line then says that, and what leaving sample data starts
+     * again, instead of pointing to a Connect button that Sources does not offer on sample data.
      */
     data class Switches(val gmail: Boolean = false, val gemini: Boolean = false, val statements: Boolean = false, val askCloud: Boolean = false,
-        val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false)
+        val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false,
+        val sample: Boolean = false)
 
     private const val GMAIL = "Passbook asks Google for your bank emails and statement attachments, with read-only access you approve."
     private const val BANK_SITE = "when a statement email has a link instead of a PDF, that link is opened there to download the statement."
@@ -295,7 +299,8 @@ object Privacy {
 
     /** What each thing still off would start sending, named as the page that holds it names it. */
     fun wouldAdd(s: Switches): List<String> = buildList {
-        if (!s.gmail) add("Connect Gmail, on Sources: $GMAIL A statement sent as a link is downloaded from the bank's own website.")
+        if (!s.gmail) add((if (s.sample) "Leaving sample data: no mail is fetched while sample data is open. With your own ledger open and Gmail connected, $GMAIL"
+            else "Connect Gmail, on Sources: $GMAIL") + " A statement sent as a link is downloaded from the bank's own website.")
         // With no key, the three choices below it send nothing however they are set, so saving the key is what would start each one that is on.
         val wait = if (s.gemini) "" else " Nothing is sent until a key is saved."
         if (!s.gemini) add("A Gemini key, saved under ${Place.Reader.title}: $ALERTS" +

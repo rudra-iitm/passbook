@@ -21,6 +21,9 @@ class StartFromTest {
         val gmail = File("src/main/java/app/passbook/gmail/Gmail.kt").readText()
         assertTrue(gmail.contains("suspend fun sync(token: String, dao: PassbookDao, days: Int = ${StartFrom.ALERT_DAYS}, max: Int = ${StartFrom.ALERT_MAX},"))
         assertTrue(gmail.contains("suspend fun statementMails(token: String, known: Set<String>, days: Int = ${StartFrom.STATEMENT_DAYS},"))
+        // Holdings statements are looked for over a shorter window of their own, so the words name it too.
+        assertTrue(gmail.contains("suspend fun holdingMails(token: String, known: Set<String>, days: Int = ${StartFrom.HOLDINGS_DAYS},"))
+        assertTrue(gmail.contains("suspend fun linkedStatementMails(token: String, known: Set<String>, days: Int = ${StartFrom.STATEMENT_DAYS},"))
         // With no day chosen the sync calls both with their defaults.
         assertTrue(File("src/main/java/app/passbook/sync/Sync.kt").readText().contains("if (back == null) Gmail.sync(t, dao)"))
         assertTrue(File("src/main/java/app/passbook/statements/Statements.kt").readText().contains("if (days == null) Gmail.statementMails(token, known)"))
@@ -34,6 +37,8 @@ class StartFromTest {
         val row = StartFrom.unchosen()
         assertFalse(row.contains("four months"))
         assertTrue(row.contains("last 120 days")); assertTrue(row.contains("400 emails")); assertTrue(row.contains("last 400 days"))
+        // "Statements from the last 400 days" alone would be wrong for holdings statements, which are looked for over 200.
+        assertTrue(row.contains("Bank statements from the last 400 days")); assertTrue(row.contains("holdings statements from the last 200"))
     }
 
     @Test fun whatIsInUseIsOneOfTheChoicesAndStaysPickedUntilAnotherIs() {
