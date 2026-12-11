@@ -146,7 +146,7 @@ Fold was opened for Home, Transactions, Investments and Bills before the feature
 - **Build:** `app/build/outputs/apk/debug/app-debug.apk` (already installed on the Pixel).
 - **Screenshots:** `docs/overnight/before/` and `docs/overnight/after/`. All are generated demo data, so no real financial details appear.
 - **Source backup from before the session:** `build/backup/src-before-overnight/`.
-- **Demo mode:** `adb shell am force-stop app.passbook`, then `adb shell am start -n app.passbook/.MainActivity --ez demo true`. Force-stop and open normally to return to your data.
+- **Demo mode:** `adb shell am force-stop app.passbook`, then `adb shell am start -n app.passbook/.MainActivity --ez demo true` (debug builds only). The choice is written down, so sample data stays on through a force-stop or a restart. To return to your data, tap "Leave" on Home's banner, or launch with `--ez demo false`. Force-stop first so the launch is a fresh one and the flag is read; if the other kind of data is already open, the app restarts itself on the files asked for and says so in logcat (tag `Passbook`).
 
 ## Before and after
 

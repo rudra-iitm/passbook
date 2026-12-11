@@ -70,7 +70,10 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
 
     /**
      * Demo mode opens a separate database filled with generated data, leaving the real one untouched.
-     * It is chosen at launch (`am start -n app.passbook/.MainActivity --ez demo true`) and lasts for the life of the process.
+     * It is entered from the welcome page or, in a debug build, at launch (`am start -n app.passbook/.MainActivity --ez demo true`).
+     * The choice is written down ([useDemo], [restartWithDemo]), so it holds across restarts until it is left: by "Leave" on
+     * Home's banner, or `--ez demo false`. Closing the app does not leave it. Either value of the flag is followed whatever is
+     * open: when the other kind of data is already in use, the app restarts on the files asked for ([demoFlag]).
      */
     @Volatile var demo: Boolean = false
         private set
@@ -84,13 +87,49 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
 
     /**
      * The launch flag's switch: to sample data, or with [on] false back to your own, if no database is open yet. Returns whether
-     * sample data is now in use. The choice is written down as [restartWithDemo] writes it, so it outlives the process. Kept only
-     * in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
+     * sample data is now in use: when that is not what was asked for, a database was already open and nothing was changed
+     * ([demoFlag] then restarts the app). The choice is written down as [restartWithDemo] writes it, so it outlives the process.
+     * Kept only in memory, it was lost whenever the system closed the app: the next start, or a sync run on its own, was on the real ledger.
      */
     @Synchronized fun useDemo(on: Boolean = true): Boolean {
         if (!opened && demo != on) { demo = on; getSharedPreferences(APP_PREFS, MODE_PRIVATE).edit().putBoolean("demo", on).commit(); loadOwnerAdditions() }
         return demo
     }
+
+    /** What the launch flag leads to. */
+    enum class DemoFlag {
+        /** No flag, or a build that does not take it: nothing changes. */
+        Ignored,
+        /** The data asked for is the data in use, switched to just now or already. */
+        InUse,
+        /** The other kind of data is already open in this process. Only a restart changes the files in use. */
+        Restart,
+    }
+
+    /**
+     * The launch flag's branch of the first screen, decided here apart from acting on it so it is tested. [asked] is the flag's
+     * value, null when the launch carried none. The flag is a developer's tool: a build that is not [debuggable] ignores it, so no
+     * other app can point Passbook at its sample files. Once a database is open (a sync worker, the widget or an earlier screen
+     * opened it) [useDemo] changes nothing, and the flag used to be dropped without a word, leaving the developer looking at the
+     * other ledger. Now the answer is [DemoFlag.Restart], and [log] is told whenever the flag is not simply followed.
+     */
+    fun demoFlag(asked: Boolean?, debuggable: Boolean, log: (String) -> Unit): DemoFlag = when {
+        asked == null -> DemoFlag.Ignored
+        !debuggable -> { log("--ez demo $asked is ignored: this build is not debuggable. Sample data is entered from the welcome page."); DemoFlag.Ignored }
+        useDemo(asked) == asked -> DemoFlag.InUse
+        else -> {
+            log("--ez demo $asked: ${if (asked) "your own" else "sample"} data is already open in this process, and the files in use are never swapped under a running app. " +
+                "Restarting on ${if (asked) "sample data" else "your own data"}. Other launch flags are dropped by the restart: run the command again for them.")
+            DemoFlag.Restart
+        }
+    }
+
+    /**
+     * Whether a launch may hold the sync's reported state at a pretend stage (`--es pretend ...`): a debug build, asked for along
+     * with sample data, and sample data really open. Going by the launch's own flag alone laid pretend states over the real ledger
+     * whenever the flag had not taken effect.
+     */
+    fun pretendAllowed(asked: Boolean?, debuggable: Boolean): Boolean = debuggable && asked == true && demo
 
     /** The owner's own additions, from the files of the data now open ([app.passbook.data.OwnerPrefs]): read again when that changes. */
     fun loadOwnerAdditions() {
@@ -195,10 +234,14 @@ class MainActivity : ComponentActivity() {
         // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         // `--ez demo true` enters sample data and stays there, as the welcome page's button does; `--ez demo false` (or Leave on Home) goes back.
-        if (debuggable && intent?.hasExtra("demo") == true) (application as PassbookApp).useDemo(intent.getBooleanExtra("demo", false))
+        // With the other kind of data already open in this process the flag cannot be followed in place: the app restarts on the right files.
+        val own = application as PassbookApp
+        val asked = intent?.takeIf { it.hasExtra("demo") }?.getBooleanExtra("demo", false)
+        val flag = own.demoFlag(asked, debuggable) { said -> android.util.Log.w("Passbook", said); ErrorLog.note("Launch flag", note = said) }
+        if (flag == PassbookApp.DemoFlag.Restart) { own.restartWithDemo(asked == true); return }
         // Also a developer's tool, and only on sample data: holds the sync's reported state at one stage so the real screens can be
         // looked at mid-sync. Nothing is fetched or read; the values exist only in memory and go when the app is closed.
-        if (debuggable && intent?.getBooleanExtra("demo", false) == true) when (intent?.getStringExtra("pretend")) {
+        if (own.pretendAllowed(asked, debuggable)) when (intent?.getStringExtra("pretend")) {
             "connect" -> { SyncState.step.value = app.passbook.sync.SyncStep.Fetching; SyncState.gmail.value = app.passbook.ui.GmailStatus.Connecting }
             "fetch" -> { SyncState.step.value = app.passbook.sync.SyncStep.Fetching; SyncState.gmail.value = app.passbook.ui.GmailStatus.Syncing(7, 12) }
             "read" -> { SyncState.step.value = app.passbook.sync.SyncStep.Reading; SyncState.reader.value = app.passbook.ai.Pipeline.Status.Working(5, 12, "rules") }
