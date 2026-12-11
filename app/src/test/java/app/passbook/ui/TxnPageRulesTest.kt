@@ -24,4 +24,28 @@ class TxnPageRulesTest {
             assertEquals(typed, minor, r.minor); assertNull(typed, r.note)
         }
     }
+
+    private fun row(amount: Long, category: String?, kind: String?, source: String? = "you") =
+        app.passbook.data.TxnRow(1, 1_780_000_000_000, amount, "Sprout Invest", category?.let { 15L }, category, kind, "Kaveri Bank", "4821", false, "2026-12", "Sprout Invest", source)
+
+    // A payment to an investing app, filed as Investment and so counted as moved, was headed "Spent · 1 Dec".
+    @Test fun `the word under the amount is true for the row's kind`() {
+        assertEquals("Invested", TxnHeadline.word(row(-5_000_00, "Investment", "transfer")))
+        assertEquals("Taken out of investments", TxnHeadline.word(row(5_000_00, "Investment", "transfer")))
+        assertEquals("Card bill paid", TxnHeadline.word(row(-12_400_00, "Card payment", "transfer")))
+        assertEquals("Card bill paid", TxnHeadline.word(row(12_400_00, "Card payment", "transfer")))
+        assertEquals("Taken out as cash", TxnHeadline.word(row(-2_000_00, "Cash withdrawal", "transfer")))
+        // A transfer kind the app has no closer word for, such as a subcategory of the owner's under one of them: moved, never spent.
+        assertEquals("Moved out", TxnHeadline.word(row(-900_00, "Gold savings", "transfer")))
+        assertEquals("Moved in", TxnHeadline.word(row(900_00, "Gold savings", "transfer")))
+    }
+
+    @Test fun `spending, income, refunds and own transfers keep their words`() {
+        assertEquals("Spent", TxnHeadline.word(row(-466_00, "Groceries", "expense")))
+        assertEquals("Spent", TxnHeadline.word(row(-466_00, null, null, source = null)))
+        assertEquals("Received", TxnHeadline.word(row(85_000_00, "Salary", "income")))
+        assertEquals("Refunded", TxnHeadline.word(row(466_00, "Refund", "income")))
+        assertEquals("Moved out", TxnHeadline.word(row(-10_000_00, "Own transfer", "transfer")))
+        assertEquals("Moved in", TxnHeadline.word(row(10_000_00, "Groceries", "expense", source = "transfer")))
+    }
 }

@@ -99,7 +99,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 Amount(t.amountMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s3, start = PbSpace.s2, end = PbSpace.s2), showSign = true, showPaise = t.amountMinor % 100 != 0L,
                     tint = if (t.excluded) c.inkFaint else if (!out && !transfer) c.gain else null)
                 // What happened and when, as a plain line: a pill here looked like a button.
-                T(when { transfer && out -> "Moved out"; transfer -> "Moved in"; t.isRefund -> "Refunded"; out -> "Spent"; else -> "Received" } + " · " + Dates.shortDateTime(t.postedAt),
+                T(TxnHeadline.word(t) + " · " + Dates.shortDateTime(t.postedAt),
                     PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
                 // An alert the bank's statements prove never moved money is in no total; the owner can count it all the same, and undo that.
                 if (t.excluded || t.countedByYou) {
@@ -256,6 +256,30 @@ internal object TxnNote {
     private val doubt = Regex("\\s*The reader thought this was (an investment|a card payment)\\. Confirm it in Review\\.")
     fun shown(note: String?, categorySource: String?): String? =
         if (categorySource != "you") note else note?.replace(doubt, "")?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * The word under a transaction's amount for what happened to the money. It follows the row's kind, by the rule the Transactions
+ * list counts a day by ([DayHeader.net]): only a row that is not a transfer was spent or received. A payment into an investing
+ * app, filed as Investment and so counted as moved, was headed "Spent". Pure.
+ */
+internal object TxnHeadline {
+    fun word(t: TxnRow): String {
+        val out = t.amountMinor < 0
+        return when {
+            t.isOwnTransfer -> if (out) "Moved out" else "Moved in"
+            t.isRefund -> "Refunded"
+            // Money that changed its place, not its owner. The built-in kinds have a word of their own; any other is "moved".
+            t.categoryKind == "transfer" -> when (t.categoryName) {
+                "Investment" -> if (out) "Invested" else "Taken out of investments"
+                "Card payment" -> "Card bill paid"
+                "Cash withdrawal" -> if (out) "Taken out as cash" else "Moved in"
+                else -> if (out) "Moved out" else "Moved in"
+            }
+            out -> "Spent"
+            else -> "Received"
+        }
+    }
 }
 
 /**
