@@ -56,7 +56,9 @@ object Money {
     /** For screen readers. Says the paise when the figure on screen shows them and they are not zero. */
     fun spoken(minor: Long, paise: Boolean = false): String {
         val p = abs(minor) % 100
-        return (if (minor < 0) "minus " else "") + groupIndian(if (paise) abs(minor) / 100 else rupees(minor)) + " rupees" + (if (paise && p != 0L) " and $p paise" else "")
+        val whole = if (paise) abs(minor) / 100 else rupees(minor)
+        // One of them is a rupee, and one paisa a paisa: "1 rupees" is heard as a slip every time it is said.
+        return (if (minor < 0) "minus " else "") + groupIndian(whole) + (if (whole == 1L) " rupee" else " rupees") + (if (paise && p != 0L) " and $p " + (if (p == 1L) "paisa" else "paise") else "")
     }
 }
 
@@ -79,13 +81,19 @@ object Spoken {
     fun amount(minor: Long, paise: Boolean = false, sign: Boolean = false, hidden: Boolean = false): String =
         if (hidden) HIDDEN else (if (sign && minor > 0) "plus " else "") + Money.spoken(minor, paise)
 
-    // A sign counts only at the start of a word ("Oct-₹500" has none); the digits keep their commas but not one that follows them.
-    private val money = Regex("(?:(?<![\\w.])([+−-])\\s?)?₹\\s?([0-9]+(?:,[0-9]+)*)(?:\\.([0-9]+))?(?:(Cr|L|K)(?![A-Za-z]))?")
-    private val masked = Regex("[·•]{2,}\\s?([A-Za-z0-9]+)")
+    // A sign counts only at the start of a word ("Oct-₹500" has none) and only when it touches the ₹, as the app writes its own
+    // negatives ("−₹250"): in "Rent - ₹18,000" the hyphen sets the name apart from its amount, and it was being said as money
+    // taken away. The digits keep their commas but not one that follows them.
+    private val money = Regex("(?:(?<![\\w.])([+−-]))?₹\\s?([0-9]+(?:,[0-9]+)*)(?:\\.([0-9]+))?(?:(Cr|L|K)(?![A-Za-z]))?")
+    // Dots are a masked number only with digits after them (a letter or three may come first, "··X821"): "•• Savings" is a word.
+    private val masked = Regex("[·•]{2,}\\s?([A-Za-z]{0,3}[0-9][A-Za-z0-9]*)")
     private val up = Regex("▲\\s*\\+?\\s*")
     private val down = Regex("▼\\s*[−-]?\\s*")
+    // Between two numbers with nothing else there the sign is a range ("3−5 days"), not something taken away.
+    private val range = Regex("(?<=[0-9])−(?=[0-9])")
     private val minus = Regex("−\\s?(?=[0-9])")
-    private val dot = Regex("\\s*·+\\s*")
+    // A run of dots and the spaces among them is one pause, so dots left with no digits after them ("Kaveri ···· · Groceries") add no second comma.
+    private val dot = Regex("\\s*(?:[·•]+\\s*)+")
 
     /**
      * A line as drawn, as it should be said: "−₹250 · Kaveri ··4821" is "minus 250 rupees, Kaveri ending 4821". A figure becomes an
@@ -102,14 +110,17 @@ object Spoken {
         s = money.replace(s) { m ->
             val (sign, whole, part, scale) = m.destructured
             val words = when (scale) { "Cr" -> " crore"; "L" -> " lakh"; "K" -> " thousand"; else -> "" }
+            // One is a rupee, as [Money.spoken] has it. "1 lakh" and "1.5" are rupees.
+            val rupees = if (whole == "1" && words.isEmpty()) " rupee" else " rupees"
             (when (sign) { "" -> ""; "+" -> "plus "; else -> "minus " }) + when {
                 // Two decimals are paise, said only when there are some; any other fraction (a fund's price, "1.4L") is read as written.
-                part.length == 2 && words.isEmpty() -> whole + " rupees" + (part.toInt().takeIf { it != 0 }?.let { " and $it paise" } ?: "")
+                part.length == 2 && words.isEmpty() -> whole + rupees + (part.toInt().takeIf { it != 0 }?.let { " and $it " + if (it == 1) "paisa" else "paise" } ?: "")
                 part.isNotEmpty() -> "$whole.$part$words rupees"
-                else -> "$whole$words rupees"
+                else -> "$whole$words$rupees"
             }
         }
         s = masked.replace(s) { "ending " + it.groupValues[1].takeLast(4) }
+        s = range.replace(s, " to ")
         s = minus.replace(s, "minus ")
         s = dot.replace(s, ", ")
         return s.trim().trim(',').trim()
@@ -123,17 +134,23 @@ object Spoken {
      * highest when those fall in between. "Balance from 12 Sep to 10 Dec: 1,10,000 rupees at the start, 1,24,000 rupees at the end;
      * lowest 98,000 rupees on 3 Oct, highest 1,31,000 rupees on 20 Nov." A day outside [today]'s year is said with its year.
      */
-    fun trend(what: String, points: List<TrendPoint>, today: LocalDate = MoneyTime.today()): String {
+    fun trend(what: String, points: List<TrendPoint>, today: LocalDate = MoneyTime.today()): String = trend(what, points, today) { amount(it) }
+
+    /**
+     * The same sentence for a chart whose values are not paise: [said] puts one value into words. A fund's price is kept to four
+     * decimals, and said as an amount it would come out a hundred times too large.
+     */
+    fun trend(what: String, points: List<TrendPoint>, today: LocalDate = MoneyTime.today(), said: (Long) -> String): String {
         fun day(p: TrendPoint): String = Instant.ofEpochMilli(p.at).atZone(MoneyTime.zone).toLocalDate().let { it.format(if (it.year == today.year) dayOnly else dayAndYear) }
         val first = points.firstOrNull() ?: return "$what: nothing to show yet."
         val last = points.last()
-        if (points.size == 1) return "$what on ${day(first)}: ${amount(first.value)}."
+        if (points.size == 1) return "$what on ${day(first)}: ${said(first.value)}."
         val low = points.minBy { it.value }; val high = points.maxBy { it.value }
         val between = listOfNotNull(
-            if (low.value < minOf(first.value, last.value)) "lowest ${amount(low.value)} on ${day(low)}" else null,
-            if (high.value > maxOf(first.value, last.value)) "highest ${amount(high.value)} on ${day(high)}" else null,
+            if (low.value < minOf(first.value, last.value)) "lowest ${said(low.value)} on ${day(low)}" else null,
+            if (high.value > maxOf(first.value, last.value)) "highest ${said(high.value)} on ${day(high)}" else null,
         )
-        return "$what from ${day(first)} to ${day(last)}: ${amount(first.value)} at the start, ${amount(last.value)} at the end" + (if (between.isEmpty()) "" else "; " + between.joinToString(", ")) + "."
+        return "$what from ${day(first)} to ${day(last)}: ${said(first.value)} at the start, ${said(last.value)} at the end" + (if (between.isEmpty()) "" else "; " + between.joinToString(", ")) + "."
     }
 }
 

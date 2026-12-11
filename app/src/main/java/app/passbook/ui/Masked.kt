@@ -10,6 +10,9 @@ object Masked {
         return if (tail.isEmpty()) "" else "··$tail"
     }
 
+    /** A name with the account's digits after it, as one label: "Kaveri Bank ··4821". The name alone when there are no digits to show. */
+    fun named(name: String, masked: String): String = (name.trim() + " " + digits(masked)).trim()
+
     /** The same number as a screen reader says it: "ending 4821". The dots are drawn, never spoken. Nothing for a number with no digits. */
     fun spoken(masked: String): String {
         val tail = masked.filter { it.isLetterOrDigit() }.takeLast(4)
