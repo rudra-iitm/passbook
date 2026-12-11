@@ -56,4 +56,17 @@ class SyncPolicyTest {
         assertEquals("No internet connection.", o.headline())
         assertEquals(false, o.ok)
     }
+
+    /**
+     * Regression: a sync run while sample data was open wrote the readers' versions into the settings the owner's own ledger
+     * shares, so their real mail and statements were never read again by an improved reader. Each such mark must sit behind the
+     * sample check, as the ledger rules' mark already did.
+     */
+    @Test fun `a sync on sample data marks no reader as up to date`() {
+        val lines = java.io.File("src/main/java/app/passbook/sync/Sync.kt").readLines()
+        val marks = lines.filter { it.contains("putInt(\"emailReader\"") || it.contains("putInt(\"statementReader\"") }
+        assertEquals(2, marks.size)
+        marks.forEach { org.junit.Assert.assertTrue(it.trim(), it.contains("!sample")) }
+        org.junit.Assert.assertTrue(lines.any { it.contains("host.demo || !app.passbook.gmail.LedgerRules.copyDue(stored)") })
+    }
 }

@@ -327,10 +327,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         }
 
+        // Sample data holds no mail of the owner's. These settings are one file for both, so a reader's version written down
+        // while sample data is open would stop the owner's own mail and statements being read again by the improved reader.
+        val sample = (applicationContext as PassbookApp).demo
         if (again) dao.clearReadings()
         // A reader that has improved reads again what it read before, once per new version of the rules.
-        else if (prefs.getInt("emailReader", 1) < app.passbook.gmail.Readers.VERSION) app.passbook.ai.Pipeline.readAgainByRules(dao)
-        prefs.edit().putInt("emailReader", app.passbook.gmail.Readers.VERSION).apply()
+        else if (!sample && prefs.getInt("emailReader", 1) < app.passbook.gmail.Readers.VERSION) app.passbook.ai.Pipeline.readAgainByRules(dao)
+        if (!sample) prefs.edit().putInt("emailReader", app.passbook.gmail.Readers.VERSION).apply()
         SyncState.step.value = SyncStep.Reading
         SyncState.reader.value = Pipeline.Status.Working(0, 0, "starting")
         val read = Pipeline.run(dao, secrets.geminiKey, secrets.model) { SyncState.reader.value = it }
@@ -339,7 +342,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Statements: open what was downloaded, read what is open, then hand everything read so far to the ledger.
         val sdao = (applicationContext as PassbookApp).statements.dao()
         val statementNote = try {
-            if (prefs.getInt("statementReader", 0) < Statements.READER) { sdao.markAllForReading(); prefs.edit().putInt("statementReader", Statements.READER).apply() }
+            if (!sample && prefs.getInt("statementReader", 0) < Statements.READER) { sdao.markAllForReading(); prefs.edit().putInt("statementReader", Statements.READER).apply() }
             Statements.unlock(applicationContext, sdao, secrets) { done, total -> SyncState.phase.value = SyncPhase(SyncPhase.Kind.Preparing, done, total) }
             // Statement text goes to Gemini cloud only when the owner switched that on; the setting is read afresh for every run.
             val cloudStatements = app.passbook.ai.GeminiConsent.sendStatements(applicationContext)
