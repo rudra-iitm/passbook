@@ -340,7 +340,8 @@ fun ManualBillScreen(billsDao: BillsDao, onDone: () -> Unit) {
             Card {
                 Label("How often")
                 Gap(PbSpace.s2)
-                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                // Four choices now that a bill can be yearly: they wrap to a second line where the page is narrow or the text large.
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                     Cadence.entries.forEach { k -> ChoiceChip(k.label, k == cadence, { cadence = k }) }
                 }
             }

@@ -514,7 +514,7 @@ fun AppRoot(
             }
             composable("search") { app.passbook.ui.SearchScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
             composable("ask?q={q}", arguments = listOf(navArgument("q") { defaultValue = "" })) { e -> app.passbook.ui.AskScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }, initial = e.arguments?.getString("q").orEmpty()) }
-            composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }) }
+            composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }) }
             composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
             composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }
             composable("owed") { app.passbook.ui.OwedScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
@@ -547,7 +547,7 @@ fun AppRoot(
                 CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") },
                     openCategory = { go("category/${e.arguments?.getString("period") ?: "this"}/$it") })
             }
-            composable("bills") { app.passbook.ui.BillsScreen(billsDao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }) }
+            composable("bills") { app.passbook.ui.BillsScreen(billsDao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }, openCards = { go("cards") }) }
             composable("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 app.passbook.ui.BillDetailScreen(billsDao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
             }

@@ -228,18 +228,18 @@ class ExecutorTest {
     @Test fun aLateBillIsWordedAsTheBillsPageWordsItFromTheStateThatPageShows() {
         val txns = f.rows.filter { it.amountMinor < 0 }.map { BillTxn(it.id, it.postedAt, it.amountMinor, it.payee, it.payeeRaw, it.categoryName, it.categoryKind, it.categorySource, it.mode, it.accountName, it.masked) }
         fun monthly(id: Long, name: String, rupees: Long, day: Int) = Bill(id, name, name.lowercase(), rupees * 100, "monthly", LocalDate.of(2026, 11, day).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
-        // Today is 20 November. The shoe shop's instalment was due on the 5th: 15 days ago, past a monthly bill's 5 days of grace, so
-        // the Bills page lists it under Overdue. The cab pass was due on the 17th: late, but still within its grace, so the page
-        // lists it as upcoming with "was due 3 days ago". The pharmacy is due on the 25th.
+        // Today is 20 November. The shoe shop's instalment was due on the 5th and the cab pass on the 17th: both are late, and a bill
+        // is overdue from the day after it was due, so the Bills page lists both under Overdue. The pharmacy is due on the 25th.
         val ui = BillsUi.build(listOf(monthly(3, "Brightloom", 2_400, 5), monthly(4, "Swift Cabs", 320, 17), monthly(5, "Lotus Pharmacy", 999, 25)), txns, f.today, f.zone)
         val l = Ledger(f.rows, f.accounts, f.today, f.zone, bills = ui)
         fun about(name: String) = answer(AskQuery(Intent.Bills, filters = Filters(payees = listOf(name))), l).sentence
-        val shoes = ui.overdue.single(); val cabs = ui.upcoming.single { it.bill.name == "Swift Cabs" }
-        assertEquals(BillStatus.Overdue, shoes.status); assertEquals(BillStatus.Upcoming, cabs.status)
+        val shoes = ui.overdue.single { it.bill.name == "Brightloom" }; val cabs = ui.overdue.single { it.bill.name == "Swift Cabs" }
+        assertEquals(BillStatus.Overdue, shoes.status); assertEquals(BillStatus.Overdue, cabs.status)
+        assertEquals(listOf("Lotus Pharmacy"), ui.upcoming.map { it.bill.name })
         assertEquals("was due 15 days ago", BillStates.dueWords(shoes.daysUntilDue))
         assertEquals("Brightloom, ₹2,400, was due 15 days ago (5 Nov 2026) and is overdue.", about("brightloom"))
-        // Late and not yet overdue: the same words for when it was due, and no claim the Bills page does not make.
-        assertEquals("Swift Cabs, ₹320, was due 3 days ago (17 Nov 2026).", about("swift cabs"))
+        // Three days late is overdue as well, on the Bills page and here: there are no days of grace in which the two could differ.
+        assertEquals("Swift Cabs, ₹320, was due 3 days ago (17 Nov 2026) and is overdue.", about("swift cabs"))
         assertEquals("Lotus Pharmacy, ₹999, is due in 5 days (25 Nov 2026).", about("lotus pharmacy"))
         for (s in listOf(about("brightloom"), about("swift cabs"), about("lotus pharmacy"))) assertFalse(s, s.contains("since"))
     }
