@@ -65,12 +65,32 @@ class NetWorthAskTest {
 
     @Test fun aCardInCreditWithNothingElseOwedIsStillNamed() {
         // ₹1,000 in bank and a card holding ₹250 after a refund. The net worth page lists "Held for you on cards"; so does the answer.
+        // Nothing is invested and nothing is owed, so the sentence names neither: "plus ₹0 invested" and "less ₹0 on cards" name
+        // parts that are not there.
         val accounts = listOf(bank.copy(balanceMinor = 1_000_00), card.copy(balanceMinor = 250_00))
         val n = of(accounts, InvestedValue(0, 0, 0))
         val a = ledger(accounts, n).asked()
         assertEquals(1_250_00L, (a.figure as Figure.Money).minor)
-        assertEquals("Your net worth is ₹1,250: ₹1,000 in bank, plus ₹0 invested, plus ₹250 held for you on cards, less ₹0 on cards.", a.sentence)
+        assertEquals("Your net worth is ₹1,250: ₹1,000 in bank, plus ₹250 held for you on cards.", a.sentence)
+        assertFalse(a.sentence, a.sentence.contains("₹0"))
+        // The lines under it are still the net worth page's lines, every one of them.
         assertEquals(n.shown.lines(), a.items.map { it.label to it.minor })
+    }
+
+    /** A part that comes to nothing is left out of the sentence, whichever part it is; with nothing at all, only the figure is said. */
+    @Test fun aPartThatComesToNothingIsNotNamedInTheSentence() {
+        fun said(bankMinor: Long, cardMinor: Long, investedMinor: Long): String {
+            val accounts = listOf(bank.copy(balanceMinor = bankMinor), card.copy(balanceMinor = cardMinor))
+            return ledger(accounts, of(accounts, InvestedValue(investedMinor, 0, 0))).asked().sentence
+        }
+        assertEquals("Your net worth is ₹84,300: ₹84,300 in bank.", said(84_300_00, 0, 0))
+        assertEquals("Your net worth is ₹90,300: ₹84,300 in bank, plus ₹6,000 invested.", said(84_300_00, 0, 6_000_00))
+        assertEquals("Your net worth is ₹6,000: ₹6,000 invested.", said(0, 0, 6_000_00))
+        assertEquals("Your net worth is ₹5,950: ₹6,000 invested, less ₹50 on cards.", said(0, -50_00, 6_000_00))
+        assertEquals("Your net worth is −₹50: ₹50 owed on cards.", said(0, -50_00, 0))
+        assertEquals("Your net worth is ₹0.", said(0, 0, 0))
+        // A part is nothing when the figure the pages draw for it is ₹0: 40 paise in bank reads ₹0 on Home, and is not named.
+        assertEquals("Your net worth is ₹6,000: ₹6,000 invested.", said(40, 0, 6_000_00))
     }
 
     @Test fun fundsHeldAndNoneValuedAreNotValuedYetNeverNothingInvested() {
@@ -90,9 +110,11 @@ class NetWorthAskTest {
         assertEquals(listOf(NetWorthShown.IN_BANK, NetWorthShown.ON_CARDS), split.parts.map { it.label })
         val pack = ContextPack.build(l).getJSONObject("net_worth")
         assertTrue(pack.isNull("invested")); assertEquals(2, pack.getInt("investments_not_valued")); assertEquals(51L, pack.getLong("total"))
-        // Nothing held at all is a true ₹0, and is said.
+        // Nothing held at all is a true ₹0: the line under the answer says it, and the sentence does not name a part that is not there.
         val none = of(accounts, InvestedValue(0, 0, 0))
-        assertEquals("Your net worth is ₹51: ₹101 in bank, plus ₹0 invested, less ₹50 on cards.", ledger(accounts, none).asked().sentence)
+        val nothing = ledger(accounts, none).asked()
+        assertEquals("Your net worth is ₹51: ₹101 in bank, less ₹50 on cards.", nothing.sentence)
+        assertEquals(0L, nothing.items.single { it.label == NetWorthShown.INVESTED }.minor)
     }
 
     @Test fun whatACardHoldsForTheOwnerIsSaidSoThePartsStillAddUp() {
@@ -126,7 +148,7 @@ class NetWorthAskTest {
         val n = of(accounts, InvestedValue(0, 0, 0))
         val a = ledger(accounts, n).asked()
         assertEquals(n.totalShownMinor, (a.figure as Figure.Money).minor)
-        assertEquals("Your net worth is −₹50: ₹0 invested, less ₹50 on cards.", a.sentence)
+        assertEquals("Your net worth is −₹50: ₹50 owed on cards.", a.sentence)
         assertNull(a.items.single { it.label == NetWorthShown.IN_BANK }.minor)
         assertTrue(a.note!!.contains("1 account has no known balance"))
     }

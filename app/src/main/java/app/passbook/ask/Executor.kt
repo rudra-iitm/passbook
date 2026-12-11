@@ -585,8 +585,13 @@ object Executor {
                     Item(NetWorthShown.INVESTED, invested, if (invested == null) "Not valued yet, so not counted" else "From the ${n.investedFrom}" + n.priceNote()),
                     held?.let { Item(NetWorthShown.HELD_ON_CARDS, it) }, Item(NetWorthShown.ON_CARDS, cards?.let { -it }, if (cards == null) "Not known yet" else null))
                 // What a card holds for the owner is in the headline, so it is said, as the net worth page lists it: the parts add up.
-                val have = listOfNotNull(bank?.let { "${rs(it)} in bank" }, invested?.let { "${rs(it)} invested" }, held?.let { "${rs(it)} held for you on cards" })
-                val made = if (have.isEmpty()) cards?.let { "${rs(it)} owed on cards" } else have.joinToString(", plus ") + (cards?.let { ", less ${rs(it)} on cards" } ?: "")
+                // A part that comes to nothing is not named in the sentence: "plus ₹0 invested" with nothing held and "less ₹0 on
+                // cards" with no card or nothing owed name parts that are not there, and leaving them out changes no sum. The lines
+                // and tiles under the sentence still give every part, as the net worth page and Home do.
+                fun some(minor: Long?) = minor?.takeIf { it != 0L }
+                val have = listOfNotNull(some(bank)?.let { "${rs(it)} in bank" }, some(invested)?.let { "${rs(it)} invested" }, held?.let { "${rs(it)} held for you on cards" })
+                val owed = some(cards)
+                val made = if (have.isEmpty()) owed?.let { "${rs(it)} owed on cards" } else have.joinToString(", plus ") + (owed?.let { ", less ${rs(it)} on cards" } ?: "")
                 val total = shown.totalMinor
                 Outcome.Answered(Answer(c.q, Figure.Money(total, signed = total < 0), "Your net worth is ${if (total < 0) "−" else ""}${rs(kotlin.math.abs(total))}" + (made?.let { ": $it." } ?: ".") +
                     (if (invested == null) " Your investments are not valued yet, so they are not in it." else ""), counted, items = items, note = leftOut))

@@ -134,6 +134,6 @@ class FundScreenEqualityTest {
         val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n)).answered
         assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
         assertEquals(null, worth.items.single { it.label == app.passbook.ui.NetWorthShown.INVESTED }.minor)
-        assertEquals("Your net worth is ₹84,300: ₹84,300 in bank, less ₹0 on cards. Your investments are not valued yet, so they are not in it.", worth.sentence)
+        assertEquals("Your net worth is ₹84,300: ₹84,300 in bank. Your investments are not valued yet, so they are not in it.", worth.sentence)
     }
 }
