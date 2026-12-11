@@ -37,7 +37,29 @@ class PrivacyTest {
         assertTrue(off.contains("bank's own website"))
         // The other lines are about switches that act the same on sample data, so they stay as they are.
         assertEquals(Privacy.wouldAdd(Switches()).drop(1), Privacy.wouldAdd(Switches(sample = true)).drop(1))
-        assertEquals(Privacy.now(Switches(gemini = true, askCloud = true)), Privacy.now(Switches(gemini = true, askCloud = true, sample = true)))
+    }
+
+    /**
+     * No mail is fetched while sample data is open, so with a Gemini key saved no alert email and no statement is read by Gemini
+     * there. Regression: the sheet still listed "the text of your bank alert emails ... on every sync" as going now. It is what
+     * leaving sample data starts again, and is listed as that.
+     */
+    @Test fun onSampleDataWithAKeyNoMailIsSaidToGoToGeminiNow() {
+        val s = Switches(gemini = true, statements = true, sample = true)
+        assertFalse(now(s).contains("bank alert emails")); assertFalse(now(s).contains("each statement")); assertFalse(now(s).contains("every sync"))
+        assertEquals(emptyList<String>(), Privacy.now(s))
+        val leaving = Privacy.wouldAdd(s).single { it.contains("bank alert emails") }
+        assertTrue(leaving, leaving.startsWith("Leaving sample data")); assertTrue(leaving.contains("Gemini")); assertTrue(leaving.contains("each statement"))
+        // With statements switched off, that line says so, and the switch itself is still offered once.
+        val off = Privacy.wouldAdd(s.copy(statements = false))
+        assertTrue(off.single { it.contains("bank alert emails") }.contains("Statements are not sent"))
+        assertEquals(1, off.count { it.contains("each statement") })
+        // A question asked on sample data is read as any other is, so what Ask sends is still listed as going now.
+        val asking = now(Switches(gemini = true, askCloud = true, fullContext = true, sample = true))
+        assertTrue(asking.contains("the words of a question")); assertTrue(asking.contains("parts of your records"))
+        assertFalse(asking.contains("bank alert emails"))
+        // With your own ledger open nothing changes.
+        assertTrue(now(Switches(gemini = true)).contains("bank alert emails, to be read, on every sync"))
     }
 
     @Test fun eachDestinationIsNamedAsOnOnlyWhenItIsInUse() {
@@ -77,9 +99,10 @@ class PrivacyTest {
     @Test fun everyDestinationIsEitherOnNowOrOfferedNeverBothNorNeither() {
         val marks = mapOf("gmail" to "bank emails", "funds" to "AMFI", "gemini" to "bank alert emails", "statements" to "each statement",
             "askCloud" to "question Ask", "fullContext" to "parts of your records", "drive" to "backup file", "logos" to "icon service")
-        for (bits in 0 until 256) {
+        for (bits in 0 until 512) {
             fun bit(i: Int) = bits and (1 shl i) != 0
-            val s = Switches(bit(0), bit(1), bit(2), bit(3), bit(4), bit(5), bit(6), bit(7))
+            val s = Switches(bit(0), bit(1), bit(2), bit(3), bit(4), bit(5), bit(6), bit(7), sample = bit(8))
+            if (s.sample && s.gmail) continue   // sample data stores no mail, so Gmail never counts as connected there
             for ((what, mark) in marks) {
                 val a = now(s).contains(mark); val b = wouldAdd(s).contains(mark)
                 assertTrue("$what in neither list for $s", a || b)

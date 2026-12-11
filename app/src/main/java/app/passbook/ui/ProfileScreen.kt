@@ -273,7 +273,9 @@ object Privacy {
      * [funds]: a mutual fund is held, which is the only time fund prices are asked for.
      * [sample]: sample data is open. It stores no mail, so [gmail] is always false there, and nothing is fetched from Gmail while it
      * is open whatever the owner's own ledger is connected to. The Gmail line then says that, and what leaving sample data starts
-     * again, instead of pointing to a Connect button that Sources does not offer on sample data.
+     * again, instead of pointing to a Connect button that Sources does not offer on sample data. With no mail fetched, none is
+     * read by Gemini there either: with a key saved, the alert emails and statements are listed as what leaving sample data starts
+     * again, not as going now. What Ask sends is the same on sample data, so those lines do not change.
      */
     data class Switches(val gmail: Boolean = false, val gemini: Boolean = false, val statements: Boolean = false, val askCloud: Boolean = false,
         val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false,
@@ -295,7 +297,7 @@ object Privacy {
             add("Gmail: $GMAIL")
             add("Your bank's own website: $BANK_SITE")
         }
-        if (s.gemini) add("Google's Gemini service: $ALERTS" + if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
+        if (s.gemini && !s.sample) add("Google's Gemini service: $ALERTS" + if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
         if (s.gemini && s.askCloud) add("Google's Gemini service: $QUESTIONS Nothing from your records.")
         if (s.gemini && s.fullContext) add("Google's Gemini service, with full context on in Ask: $RECORDS")
         if (s.drive) add("Google Drive: $BACKUP, when you back up there.")
@@ -307,6 +309,9 @@ object Privacy {
     fun wouldAdd(s: Switches): List<String> = buildList {
         if (!s.gmail) add((if (s.sample) "Leaving sample data: no mail is fetched while sample data is open. With your own ledger open and Gmail connected, $GMAIL"
             else "Connect Gmail, on Sources: $GMAIL") + " A statement sent as a link is downloaded from the bank's own website.")
+        // A key is saved, and no mail is read while sample data is open: what Gemini is given to read starts again with the owner's own ledger.
+        if (s.sample && s.gemini) add("Leaving sample data, with your Gemini key saved: no mail is read while sample data is open. With your own ledger open and Gmail connected, Google's Gemini service is given $ALERTS" +
+            if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
         // With no key, the three choices below it send nothing however they are set, so saving the key is what would start each one that is on.
         val wait = if (s.gemini) "" else " Nothing is sent until a key is saved."
         if (!s.gemini) add("A Gemini key, saved under ${Place.Reader.title}: $ALERTS" +

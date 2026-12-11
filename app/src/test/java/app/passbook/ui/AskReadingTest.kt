@@ -46,6 +46,22 @@ class AskReadingTest {
         assertFalse(t.contains("goes to Google"))
     }
 
+    /**
+     * With the stand-in answering, a reply to a question Ask asked back, and a question the script fails on, are read as they are with
+     * full context off. With Gemini cloud on and a key saved, the words of such a question can go to Google, so the sheet must
+     * not say that nothing is sent. Regression: it said so whatever the cloud switch was set to.
+     */
+    @Test fun theDebugStandInDoesNotSayNothingIsSentWhenAQuestionsWordsCanGo() {
+        val t = said(cloudOn = true, hasKey = true, fullOn = true, scripted = true)
+        assertFalse(t, t.contains("Nothing is sent", ignoreCase = true))
+        assertTrue(t, t.contains("None of your records are sent")); assertTrue(t, t.contains("only the words of your question and today's date"))
+        assertTrue(t.contains("debug")); assertFalse(t.contains("goes to Google"))
+        // With the cloud switch off, or with no key, nothing can go, and it says so.
+        assertTrue(said(cloudOn = true, fullOn = true, scripted = true).contains("Nothing is sent"))
+        assertTrue(said(hasKey = true, fullOn = true, scripted = true).contains("Nothing is sent"))
+        assertFalse(said(hasKey = true, fullOn = true, scripted = true).contains("only the words"))
+    }
+
     @Test fun withFullContextOffEachReaderIsSaidAsItIsNow() {
         said().let {
             assertTrue(it.contains("fixed rules")); assertTrue(it.contains("On-device Gemini is not ready on this phone")); assertTrue(it.contains("Gemini cloud is off"))

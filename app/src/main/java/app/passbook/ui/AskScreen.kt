@@ -407,7 +407,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
             AskCloudRow(cloudOn, hasKey, openKey = { settings = false; open("reader") }, fullContext = { settings = false; consent = true }) { AskSettings.set(context, it) }
             // Debug builds only: full context answered by a scripted stand-in on this phone, to look at it without a key.
             if (AskSettings.debugStandIn != null) ToggleRow("Scripted model (debug build only)", standIn, { AskSettings.debugModel.value = it },
-                caption = "Full context without a key: a fixed script on this phone stands in for Gemini. Nothing is sent.")
+                caption = "Full context without a key: a fixed script on this phone stands in for Gemini. None of your records are sent.")
         }
     }
     LaunchedEffect(settings) { if (!settings) keyCheck++ }
@@ -873,8 +873,13 @@ object AskReading {
      * saved. [fullOn]: the owner agreed to full context. [scripted]: a debug build's stand-in is answering in place of Gemini.
      */
     fun lines(onDevice: Boolean, cloudOn: Boolean, hasKey: Boolean, fullOn: Boolean, scripted: Boolean = false): List<String> = when {
-        fullOn && scripted -> listOf(
-            "Full context is on with the scripted model, a debug stand-in: a fixed script on this phone answers in place of Gemini. Nothing is sent.",
+        // A reply to a question Ask asked back, and a question the script fails on, are read as with full context off. With the cloud
+        // switch on and a key saved, the words of such a question can then go to Google, so "Nothing is sent" is said only otherwise.
+        fullOn && scripted -> listOfNotNull(
+            "Full context is on with the scripted model, a debug stand-in: a fixed script on this phone answers in place of Gemini. " +
+                if (cloudOn && hasKey) "None of your records are sent." else "Nothing is sent.",
+            if (cloudOn && hasKey) "Your reply to a question Ask asks you, and a question the script fails on, are read as they are with full context off: on this phone first, and last by Gemini cloud, which is given only the words of your question and today's date."
+            else null,
             "Every figure is worked out on this phone from your records.")
         fullOn && hasKey -> listOf(
             "Full context is on. Each question goes to Google's Gemini with your own key, along with the parts of your records needed to answer it.",
