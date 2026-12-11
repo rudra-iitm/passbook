@@ -25,6 +25,19 @@ class TxnPageRulesTest {
         }
     }
 
+    private fun record(kind: String, origin: String, text: String) = RawRecord(txnId = 1_000_007, kind = kind, origin = origin, receivedAt = 1_780_000_000_000, locator = null, rawText = text)
+
+    // "Show the text that was read" on a typed-in payment opened on the words "Entered by you", under a second "Record" heading.
+    @Test fun `a typed-in entry has nothing that was read`() {
+        assertTrue(TxnRecords.read(listOf(record("manual", "Entered by you", "Added on 5 Dec 2026"))).isEmpty())
+    }
+
+    @Test fun `an alert email and a statement line are what was read`() {
+        val email = record("email", "alerts@kaveribank.example", "Rs 466 spent at Mega Mart")
+        val line = record("statement", "kaveri-nov.pdf", "05/11 MEGA MART 466.00")
+        assertEquals(listOf(email, line), TxnRecords.read(listOf(email, line)))
+    }
+
     private fun row(amount: Long, category: String?, kind: String?, source: String? = "you") =
         app.passbook.data.TxnRow(1, 1_780_000_000_000, amount, "Sprout Invest", category?.let { 15L }, category, kind, "Kaveri Bank", "4821", false, "2026-12", "Sprout Invest", source)
 
@@ -47,5 +60,10 @@ class TxnPageRulesTest {
         assertEquals("Refunded", TxnHeadline.word(row(466_00, "Refund", "income")))
         assertEquals("Moved out", TxnHeadline.word(row(-10_000_00, "Own transfer", "transfer")))
         assertEquals("Moved in", TxnHeadline.word(row(10_000_00, "Groceries", "expense", source = "transfer")))
+    }
+
+    @Test fun `a typed-in entry says so in one line, with the day when it is known`() {
+        assertEquals("Typed in by you on Sat, 5 Dec 2026; not in any email or statement", TxnRecords.typedIn("Sat, 5 Dec 2026"))
+        assertEquals("Typed in by you; not in any email or statement", TxnRecords.typedIn(null))
     }
 }

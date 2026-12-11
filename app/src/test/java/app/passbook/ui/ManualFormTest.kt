@@ -72,4 +72,36 @@ class ManualFormTest {
         assertEquals(LocalDate.of(2026, 12, 12).toEpochDay(), b.anchorEpochDay)
         assertEquals(Bill.ACTIVE, b.status); assertEquals(Bill.MANUAL, b.createdFrom)
     }
+
+    private val empty = ManualForm.Draft(day = today.toEpochDay())
+
+    @Test fun `leaving a new entry asks only when something was typed or a category picked`() {
+        assertEquals(false, ManualForm.unsaved(empty, empty))
+        assertEquals("spaces are not something typed", false, ManualForm.unsaved(empty, empty.copy(payee = "  ", note = " ")))
+        // One tap each to choose again, so they alone are not work to lose.
+        assertEquals(false, ManualForm.unsaved(empty, empty.copy(outgoing = false, day = today.minusDays(3).toEpochDay(), where = "Kaveri Bank ··4821")))
+        assertEquals(true, ManualForm.unsaved(empty, empty.copy(amount = "480")))
+        assertEquals(true, ManualForm.unsaved(empty, empty.copy(payee = "Tea stall")))
+        assertEquals(true, ManualForm.unsaved(empty, empty.copy(note = "for the picnic")))
+        assertEquals(true, ManualForm.unsaved(empty, empty.copy(categoryId = 3)))
+    }
+
+    @Test fun `leaving an edit asks when anything differs from the saved entry`() {
+        val saved = ManualForm.draft(ManualForm.transaction(7, "480", true, "Tea stall", today, ManualForm.Where("Kaveri Bank", "bank", "XX4821"), 3, "picnic", now, ist), ist)
+        assertEquals(ManualForm.Draft(true, "480", "Tea stall", today.toEpochDay(), "Kaveri Bank ··4821", 3, "picnic"), saved)
+        assertEquals("opened and left alone", false, ManualForm.unsaved(saved, saved))
+        assertEquals(false, ManualForm.unsaved(saved, saved.copy(payee = "Tea stall ")))
+        assertEquals(true, ManualForm.unsaved(saved, saved.copy(amount = "500")))
+        assertEquals("on a saved entry the day and the direction are changes too", true, ManualForm.unsaved(saved, saved.copy(day = saved.day - 1)))
+        assertEquals(true, ManualForm.unsaved(saved, saved.copy(outgoing = false)))
+        assertEquals(true, ManualForm.unsaved(saved, saved.copy(categoryId = null)))
+        assertEquals("the saved entry has not been read yet: nothing to compare with, nothing typed", false, ManualForm.unsaved(null, saved))
+    }
+
+    @Test fun `an account is named on the form as it is everywhere else`() {
+        val account = app.passbook.data.Account(4, "Malabar Card", "card", "XX9012", null, null, null, null)
+        assertEquals(app.passbook.ask.Resolver.label(account), ManualForm.Where(account.name, account.kind, account.masked).label)
+        assertEquals("Malabar Card ··9012", ManualForm.Where(account.name, account.kind, account.masked).label)
+        assertEquals("Cash", ManualForm.Where.Cash.label)
+    }
 }

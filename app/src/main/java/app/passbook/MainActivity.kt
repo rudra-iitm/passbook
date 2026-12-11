@@ -549,7 +549,14 @@ fun AppRoot(
             composable(Tab.Ledger.route) { androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) } }
             // 0 adds a new entry; any other id edits the entry typed in earlier.
             composable("manual/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onDone = { nav.popBackStack() },
+                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onBack = { nav.popBackStack() },
+                    // Saved: the form gives way to the payment's own page, which says so. An edit goes back to the page it came from;
+                    // a new entry opens its page in the form's place, so Back from there does not return to a filled-in form.
+                    onSaved = { txnId ->
+                        app.passbook.ui.ManualSaved.mark(txnId)
+                        if (nav.previousBackStackEntry?.destination?.route == "txn/{id}") nav.popBackStack()
+                        else nav.navigate("txn/$txnId") { popUpTo("manual/{id}") { inclusive = true } }
+                    },
                     // The entry is gone, so its own page has nothing to show: leave both the form and that page.
                     onDeleted = { nav.popBackStack(); if (nav.currentBackStackEntry?.destination?.route == "txn/{id}") nav.popBackStack() })
             }

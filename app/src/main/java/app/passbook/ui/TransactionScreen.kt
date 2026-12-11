@@ -41,6 +41,10 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     val c = LocalPb.current
     val row: TxnRow? by androidx.compose.runtime.remember(dao, id) { dao.txn(id) }.collectAsStateWithLifecycle(TxnPeek.row?.takeIf { it.id == id })
     val records by androidx.compose.runtime.remember(dao, id) { dao.records(id) }.collectAsStateWithLifecycle(emptyList())
+    val read = remember(records) { TxnRecords.read(records) }
+    // The entry form lands here after Save and says so through ManualSaved; the word is dropped when this page is left.
+    val savedId by ManualSaved.id.collectAsStateWithLifecycle()
+    androidx.compose.runtime.DisposableEffect(id) { onDispose { ManualSaved.clear(id) } }
     // Tags already in use anywhere, offered on this transaction so a group is one tap to add to.
     val everyRow by androidx.compose.runtime.remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
     val everyExtra by TxnExtras.all.collectAsStateWithLifecycle()
@@ -78,6 +82,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
             return@Screen
         }
         val out = t.amountMinor < 0
+        if (savedId == t.id) item(key = "saved") { Banner("Saved.", "It is in Transactions with your other payments.", PillTone.Ok) }
         item(key = "facts") {
             Column {
             // Who and how much, centred on the page; the card beneath carries the particulars.
@@ -137,9 +142,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 // Where the row stands is said once: in the Record list below when there are sources to list, here otherwise.
                 if (app.passbook.data.Manual.isManual(t.id)) {
                     Rule()
-                    ValueRow("Record", "Typed in by you; not in any email or statement",
+                    ValueRow("Record", TxnRecords.typedIn(records.firstOrNull { it.kind == "manual" }?.let { Dates.longDate(it.receivedAt) }),
                         onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
-                } else if (records.isEmpty()) {
+                } else if (read.isEmpty()) {
                     Rule()
                     ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
                         trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
@@ -156,8 +161,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
             UndoLine(undo?.text.orEmpty()) { undo?.let { u -> picked = u.before; app.passbook.data.Decisions.scope.launch { app.passbook.data.Decisions.undo(db, u.change) } }; undo = null }
         }
         item(key = "yours") { TxnNotes(t, tagNames, dao, open, everyRow) }
-        if (records.isNotEmpty()) section("Record")
-        if (records.isNotEmpty()) item(key = "sources") {
+        // Only what was read is listed. A typed-in entry was read from nowhere: its one Record line is on the card above.
+        if (read.isNotEmpty()) section("Record")
+        if (read.isNotEmpty()) item(key = "sources") {
             val context = androidx.compose.ui.platform.LocalContext.current
             var showText by remember(t.id) { mutableStateOf(false) }
             Column {
@@ -171,7 +177,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         }
                         Rule(Modifier.padding(start = PbSpace.s4))
                     }
-                    records.forEach { r ->
+                    read.forEach { r ->
                         val emailId by androidx.compose.runtime.produceState<String?>(null, r.id) { value = if (r.kind == "email") dao.emailIdFor(r.origin, r.receivedAt) else null }
                         val id = emailId
                         Row(
@@ -302,6 +308,29 @@ internal fun UndoLine(text: String, onUndo: () -> Unit) {
         T(text, PbType.body, modifier = Modifier.weight(1f).padding(vertical = PbSpace.s3).announced())
         QuietButton("Undo", onUndo)
     }
+}
+
+/**
+ * The entry form's word to the page it gives way to: the payment with this id was saved a moment ago. Save used to drop the owner
+ * on Home with nothing said. Held in memory only; the payment's page shows it and clears it on the way out.
+ */
+internal object ManualSaved {
+    val id = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    fun mark(txnId: Long) { id.value = txnId }
+    fun clear(txnId: Long) { id.compareAndSet(txnId, null) }
+}
+
+/** What a transaction's page lists as its record. Pure. */
+internal object TxnRecords {
+    /**
+     * The sources that were read to make the row: alert emails and statement lines. A typed-in entry has a record too, kept so the
+     * ledger can be rebuilt, but nothing was read to make it. Listed as a source it repeated the Record line on the card above,
+     * and "Show the text that was read" opened on nothing but the words "Entered by you".
+     */
+    fun read(records: List<app.passbook.data.RawRecord>): List<app.passbook.data.RawRecord> = records.filter { it.kind != "manual" }
+
+    /** The one line a typed-in entry gets, with the day it was typed when that is known. */
+    fun typedIn(day: String?): String = "Typed in by you" + (if (day == null) "" else " on $day") + "; not in any email or statement"
 }
 
 /** Someone else's share of a payment, as typed in whole rupees. Pure. */
