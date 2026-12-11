@@ -78,35 +78,50 @@ object Reconcile {
 
     /** A fund house names itself by its group and a fund word: "HDFC MF", "ICICI Prudential AMC", "SBI Funds Management". */
     private const val FUND = """(?:mf|amc|mutual\s*funds?|asset\s*management|funds?\s*management|investment\s*managers)"""
-    private val rail = Regex("""(?i)\b(?:""" +
-        // Any fund house, by the words it uses for itself; "MF" counts only as the last word ("HDFC MF", "ICICI Prudential MF/123").
-        """mutual\s*funds?|asset\s*management|funds\s*management|investment\s*managers|mf\s*(?:$|/|-|\d)""" +
+    // A bank's field is short and a name is cut wherever it ends. These are the words that say "fund" and "clearing corporation",
+    // with as much of each as must be left for it still to be that word. The same words serve money going in and money coming back.
+    /** "Mutual Fund", down to "MUTUAL FU"; "Mutual Finance" is not one. */
+    private const val MUTUAL = """mutual\s*fu(?:n(?:ds?)?)?"""
+    /** "Indian Clearing Corporation" is "INDIAN CLEARING CORP" on most statements; NSE's is "NSE Clearing" or "NSCCL". */
+    private const val CLEARING = """indian\s*clearing|clearing\s*corp\w*|iccl|nse\s*clearing|nsccl"""
+    /** "MF" as the last word of a name, or before a folio or order number: "HDFC MF", "ICICI Prudential MF/123", "Axis MF 4471". Not "MF Traders". */
+    private const val MF = """mf(?=\s*(?:$|[/-]|\d))"""
+    private val rail = Regex("""(?i)\b(?:(?:""" +
+        // Any fund house, by the words it uses for itself.
+        """$MUTUAL|asset\s*management|funds\s*management|investment\s*managers""" +
         // Fund houses whose own name says it, with or without a fund word after it.
         """|nippon\s*india|mirae\s*asset|ppfas|parag\s*parikh|canara\s*robeco|franklin\s*templeton|invesco|dsp|""" +
         // Groups that also sell insurance or run a bank: a fund house only with a fund word.
         """(?:hdfc|icici\s*prudential|sbi|axis|kotak(?:\s*mahindra)?|uti|motilal\s*oswal|aditya\s*birla\s*sun\s*life|tata|edelweiss|quant|bandhan|hsbc)\s*$FUND""" +
         // Clearing corporations, exchanges' fund platforms, registrars and investing apps.
-        """|indian\s*clearing\s*corporation|clearing\s*corporation|iccl|nse\s*clearing|nsccl|bse\s*star\s*mf|billdesk\W*mf|zerodha|coin\s*by\s*zerodha|groww|kuvera|indmoney|smallcase|cams|kfintech|kfin\s*technologies|et\s*money""" +
-        """)\b""")
+        """|$CLEARING|bse\s*star\s*mf|billdesk\W*mf|zerodha|coin\s*by\s*zerodha|groww|kuvera|indmoney|smallcase|cams|kfintech|kfin\s*technologies|et\s*money""" +
+        """)\b|$MF)""")
     /**
      * Money to a fund house, a clearing corporation or an investing platform is an investment, whatever else is known about it. Checked
      * before the merchant table, so "ICICI Prudential MF" is an investment though "ICICI Prudential" (its life insurer) is a bill.
      */
     fun isInvestmentRail(payee: String?): Boolean = payee != null && rail.containsMatchIn(payee)
 
-    /** Who pays money back out of investments: a fund by its fund words, a registrar, a clearing corporation or an investing app. */
-    private val back = Regex("""(?i)\b(?:mutual\s*funds?|mf\s*(?:$|/|-|\d)|redemption|indian\s*clearing\s*corporation|clearing\s*corporation|iccl|nse\s*clearing|nsccl|""" +
-        """bse\s*star\s*mf|zerodha|groww|kuvera|indmoney|cams|kfintech|kfin\s*technologies|et\s*money)\b""")
-    /** Money in that is earned, not returned: a dividend (IDCW) or a salary. */
-    private val earned = Regex("""(?i)\b(?:idcw|dividends?|div\s*payout|sal|salary|payroll)\b""")
+    /**
+     * Who pays money back out of investments: a fund by its fund words, a registrar, a clearing corporation or an investing app.
+     * A fund's pooled account for money back is often written short: "MF RED A/C", "MF REDEM POOL".
+     */
+    private val back = Regex("""(?i)\b(?:(?:$MUTUAL|mf\s*red\w*|redemption|$CLEARING|bse\s*star\s*mf|zerodha|groww|kuvera|indmoney|cams|kfintech|kfin\s*technologies|et\s*money)\b|$MF)""")
+    /**
+     * Money in that is not a holding sold. Earned: a dividend (IDCW, or "DIV" as banks cut it), pay and what goes with it (the
+     * investing apps and registrars have staff too), and what a fund or its registrar pays a distributor. Or simply not an
+     * investment: card points and cashback are "redeemed" as well.
+     */
+    private val earned = Regex("""(?i)\b(?:idcw|div(?:idends?)?|interest|sal|salary|payroll|stipend|bonus|incentive|reimb\w*|commission|brokerage|cashback|rewards?)\b""")
 
     /**
      * Money back from investments: a fund sold, paid out by the fund house, its registrar, or the clearing corporation an investing
      * app uses. The other side of [isInvestmentRail], and narrower on purpose: a company called "... Asset Management" also pays its
      * staff, so for money in only a fund word ("Mutual Fund", "MF"), a registrar, a clearing corporation or an investing app counts,
-     * and a dividend or a salary never does.
+     * and a dividend or a salary never does. [platform]: the payee is a broker or investing app the merchant table already files
+     * payments to under Investment (Upstox, Angel One), so what it pays back is the same money returning.
      */
-    fun isFromInvestments(payee: String?): Boolean = payee != null && back.containsMatchIn(payee) && !earned.containsMatchIn(payee)
+    fun isFromInvestments(payee: String?, platform: Boolean = false): Boolean = payee != null && (platform || back.containsMatchIn(payee)) && !earned.containsMatchIn(payee)
 
     class Buy(val id: String, val scheme: String, val amountMinor: Long, val day: LocalDate)
     class Debit(val key: Int, val amountMinor: Long, val day: LocalDate)   // amountMinor is positive: what left the account

@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 8   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income
+    const val RULES = 9   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -35,11 +35,19 @@ object Ingest {
     private const val LATE_CARD_CREDIT_DAYS = 5L
     private val debitCard = Regex("debit\\s+card", RegexOption.IGNORE_CASE)
 
-    /** [matched]: statement rows that confirmed an alert, per statement. [added]: rows no alert had announced. */
+    /**
+     * [matched]: statement rows that confirmed an alert, per statement. [added]: rows no alert had announced. These two,
+     * [transactions] and [accounts] count what the ledger shows: nothing dated before the owner's first day.
+     */
     data class Result(val emails: Int, val transactions: Int, val accounts: Int, val fundBuys: Int, val matched: Map<String, Int> = emptyMap(), val added: Map<String, Int> = emptyMap(),
         val unsettled: List<app.passbook.ai.PayeeJudge.Question> = emptyList(), val settled: List<app.passbook.ai.PayeeJudge.Example> = emptyList(),
         /** Per account ("name|masked"), where its stated balances and the payments read between them disagree. */
-        val drifts: Map<String, List<Reconcile.Drift>> = emptyMap())
+        val drifts: Map<String, List<Reconcile.Drift>> = emptyMap(),
+        /**
+         * Per account ("name|masked"), the first and last day after its balance was stated from which no mail has been read: a
+         * payment on one of those days is missing from the balance, and the account's own balance source says so.
+         */
+        val unread: Map<String, Pair<LocalDate, LocalDate>> = emptyMap())
 
     /** One line of a read statement. [amountMinor] is signed like the ledger. */
     class StatementLine(val day: LocalDate, val amountMinor: Long, val description: String, val payee: String?, val category: String?, val mode: String?, val reference: String?, val balanceMinor: Long?, val number: Int,
@@ -71,9 +79,14 @@ object Ingest {
         var absent: Boolean = false
         /** A statement that adds up covers its day but not every day it could have posted on, so nothing is proved yet. */
         var unproved: Statement? = null
+        /** Money back from investments, filed as a transfer by rule ([MONEY_BACK] is its note). */
+        var paidBack: Boolean = false
     }
 
     const val UNCHECKED_ROW = "From a statement that does not add up; this row is unchecked."
+
+    /** The note on money back from investments. It says how the row is counted, so it is left off a row the owner has filed themselves. */
+    const val MONEY_BACK = "Money back from investments, such as a fund sold, so it is not counted as money in. If it was income, change its category."
 
     /** The note on an alert that statements which add up prove never moved money ([app.passbook.data.NotCounted]). */
     const val NOT_IN_STATEMENT = "Not in your bank's statement for these days, ${app.passbook.data.NotCounted.MARK}, so it is not counted. The payment may have failed, or been announced twice."
@@ -97,7 +110,20 @@ object Ingest {
         // email's text, which anyone can write, and an unknown sender must never be able to open an account in the ledger.
         Institutions.of(sender)?.let { if (kind == "card" && !it.endsWith("Card")) "$it Card" else it }
 
-    /** [from]: the owner's chosen first day. Payments dated before it are left out, whether an alert or a statement row announced them. */
+    /** What an account's balance source adds when no mail was read for the days [first] to [last], which come after its balance was stated. */
+    private fun unreadNote(first: LocalDate, last: LocalDate): String =
+        if (first == last) "No mail of ${first.format(dayMonth)} has been read, so a payment on that day is not in this figure"
+        else "No mail from ${first.format(dayMonth)} to ${last.format(dayMonth)} has been read, so payments on those days are not in this figure"
+
+    /**
+     * [from]: the owner's chosen first day. Payments dated before it are left out of the ledger, whether an alert or a statement row
+     * announced them, and that is all the day does. The ledger is worked out from every stored email and statement row, as it would
+     * be with no first day, and only then are the earlier payments left out of what is stored. So what an account holds never
+     * depends on the day (a balance is what the bank stated plus every payment after that, shown or not), and neither does what a
+     * payment that stays is: the half of an own transfer that arrived on the first day is still a transfer, and money back for a
+     * payment made before it is still a refund. Where mail between the day a balance was stated and the first day was never
+     * fetched, the balance cannot be right, and its source says so ([Result.unread]).
+     */
     suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null, from: LocalDate? = null,
         /** Balances the owner has typed in from their bank's own app, by account ("name|masked"). */
         stated: Map<String, Reconcile.Stated> = emptyMap(),
@@ -135,10 +161,17 @@ object Ingest {
                 "fund" -> Readers.FundBuy(x.scheme ?: return@mapNotNull null, x.amountMinor ?: return@mapNotNull null, (x.units ?: "0").toBigDecimal(), (x.nav ?: "0").toBigDecimal(), x.orderId ?: x.emailId, x.source.orEmpty()).also { fundDay[it] = x.day }
                 else -> null
             }
-            reading?.takeIf { from == null || it !is Readers.BankTxn || it.day >= from }?.let { Triple(e, it, anchor) }
+            reading?.let { Triple(e, it, anchor) }
+        }
+        // Dated before the owner's first day: worked out like every other payment and counted in balances, but not stored in the ledger.
+        fun hidden(p: Pending) = from != null && p.reading.day < from
+        // "3 alerts since", and how many of those the ledger does not show, so the figure can be squared with the rows on the page.
+        fun alertsSince(since: List<Pending>): String {
+            val n = since.size; val early = since.count(::hidden)
+            return "$n alert${if (n == 1) "" else "s"} since" + when { early == 0 -> ""; n == 1 -> ", before your start day"; early == n -> ", all before your start day"; else -> ", $early of them before your start day" }
         }
         // A bank that prints the balance on every alert (Canara) gives two facts in one email: the payment, stored as its reading, and
-        // the balance after it, read again from the email here ([Readers.alertBalance]). It is taken only beside a payment kept above.
+        // the balance after it, read again from the email here ([Readers.alertBalance]). It is taken only beside a payment read above.
         val alertBalances = readings.mapNotNull { (e, r, anchor) ->
             if (r !is Readers.BankTxn || !Readers.exact(e.sender)) return@mapNotNull null
             val b = Readers.alertBalance(e.sender, e.subject, e.body) ?: return@mapNotNull null
@@ -202,7 +235,6 @@ object Ingest {
             val open = pending.filter { it.accountId == accountId && it.line == null && !it.fromStatement }.toMutableList()
             val local = HashMap<String, Int>()
             for (row in s.rows) {
-                if (from != null && row.day < from) continue
                 // Two statements of one account word the same row differently, so a row is known by its day and amount alone;
                 // the count per statement keeps genuine repeats (two ₹40 payments on one day).
                 val k = "$accountId|${row.day}|${row.amountMinor}"
@@ -220,7 +252,8 @@ object Ingest {
                 val hit = same.firstOrNull(::sameRef)
                     ?: same.filter { days(it) <= 3 && !(s.readBy == "rules" && refOf(it) != null && (row.reference?.length ?: 0) >= 6) }.minByOrNull(::days)
                 if (hit != null) {
-                    hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); matched.merge(s.docId, 1, Int::plus)
+                    // Rows are counted for the statement's page only where their payment is one the ledger shows.
+                    hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); if (!hidden(hit)) matched.merge(s.docId, 1, Int::plus)
                     // An alert that named nobody (Canara's "DEBITED to your account") gains the statement's payee and reference. What the
                     // alert itself said is never replaced, and the transaction keeps the id its email gave it.
                     if (hit.reading.payee == null && row.payee != null || hit.reading.reference == null && row.reference != null)
@@ -233,7 +266,7 @@ object Ingest {
                         Seed.categories.firstOrNull { it.name == row.category }?.id, s.readBy, s, row, fromStatement = true, standing = Reconcile.isStanding(row.description))
                     // A statement whose printed totals do not add up had a row misread somewhere. Each row is still printed on it and is
                     // often the only record of that money: it is added, and its note (written below) says it is unchecked.
-                    added.merge(s.docId, 1, Int::plus)
+                    if (!hidden(pending.last())) added.merge(s.docId, 1, Int::plus)
                 }
             }
             local.forEach { (k, n) -> counted[k] = maxOf(counted[k] ?: 0, n) }
@@ -270,12 +303,18 @@ object Ingest {
             val p = out.reading.payee ?: return false; val dest = accounts.getValue(into.accountId)
             return dest.masked.filter { it.isDigit() }.let { it.length >= 4 && p.contains(it) } || (dest.kind == "card" && Reconcile.isPaymentRail(p))
         }
+        // Money back from investments into a bank account: paid by a fund, a registrar or a clearing corporation, or by a broker or
+        // investing app that payments to are already filed under Investment by the merchant table. Worked out once, for the two
+        // places below that ask.
+        fun investing(payee: String) = (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) }) == "Investment"
+        val paidBack = pending.filterTo(HashSet()) { p -> p.reading.amountMinor > 0 && accounts.getValue(p.accountId).kind == "bank" && p.reading.payee?.let { Reconcile.isFromInvestments(it, investing(it)) } == true }
         // An alert proved never to have moved money pairs with nothing below: it would take a real payment's place.
         val incoming = pending.filter { it.reading.amountMinor > 0 && !it.absent }.toMutableList()
-        // Cash from a machine went into a pocket, never into another account.
+        // Cash from a machine went into a pocket, never into another account. And a fund or a clearing corporation is never the
+        // owner's other account, whether or not the owner's names are known yet: what it pays in is not the other half of anything.
         for (out in pending.filter { it.reading.amountMinor < 0 && !it.absent && accounts.getValue(it.accountId).kind != "card" && it.reading.mode != "ATM" && !shop(it.reading.payee) }) {
             val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L &&
-                (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
+                it !in paidBack && (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.
             val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
             out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
@@ -298,10 +337,7 @@ object Ingest {
         // Money back from investments (a fund sold) is the other side of a purchase: it moves out of investments, as a purchase moved
         // in, and is not income. Into a bank account only, and only by the narrower test, so a salary from a fund house stays income.
         // Filed by rule, so the owner's own choice for the payee still wins on every rebuild.
-        for (p in pending) if (p.reading.amountMinor > 0 && !p.absent && p.source != "transfer" && accounts.getValue(p.accountId).kind == "bank" && Reconcile.isFromInvestments(p.reading.payee)) {
-            p.categoryId = INVESTMENT; p.source = "rule"
-            p.note = "Money back from investments, such as a fund sold, so it is not counted as money in. If it was income, change its category."
-        }
+        for (p in pending) if (p in paidBack && !p.absent && p.source != "transfer") { p.categoryId = INVESTMENT; p.source = "rule"; p.paidBack = true }
 
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
         val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
@@ -371,10 +407,12 @@ object Ingest {
         val refunds = Reconcile.refunds(pending.mapIndexedNotNull { i, p -> if (p.absent) null else Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
             free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
         val refundOf = LinkedHashMap<Pending, Pending>()   // a matched refund, and the payment it returns ([settleRefund])
+        // The day of the payment a refund returns, said in the refund's note; the ledger may not show that payment.
+        fun paidOn(p: Pending) = p.reading.day.format(dayMonth) + if (hidden(p)) " (before your start day)" else ""
         for ((back, paid) in refunds) {
             refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
-            pending[back].note = "Refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
+            pending[back].note = "Refund of the payment on ${paidOn(pending[paid])}."
             if (pending[paid].note == null) pending[paid].note = "Refunded in full on ${pending[back].reading.day.format(dayMonth)}."
         }
         // Less than was paid coming back from the same place is part of that payment returned.
@@ -383,14 +421,14 @@ object Ingest {
         for ((back, paid) in Reconcile.partRefunds(moves, refunds)) {
             refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
-            pending[back].note = "Part refund of the payment on ${pending[paid].reading.day.format(dayMonth)}."
+            pending[back].note = "Part refund of the payment on ${paidOn(pending[paid])}."
         }
         // A payment the bank took and gave back, where the credit names nobody.
         for ((back, paid) in Reconcile.reversals(pending.mapIndexedNotNull { i, p -> if (p.absent) null else Reconcile.Raw(i, p.accountId, p.reading.amountMinor, p.reading.day, p.reading.payee != null,
             p.line?.description ?: p.reading.source, free = !(p.categoryId != null && p.source in settledBy)) })) {
             refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
-            pending[back].note = "The payment on ${pending[paid].reading.day.format(dayMonth)} was returned."
+            pending[back].note = "The payment on ${paidOn(pending[paid])} was returned."
             if (pending[paid].note == null) pending[paid].note = "Returned by the bank on ${pending[back].reading.day.format(dayMonth)}."
         }
         // Cash from a machine is cash moved, not money spent.
@@ -404,9 +442,10 @@ object Ingest {
         }
 
         // Payees nothing above could place go to the payee judge; payees placed firmly are its examples of how this ledger is sorted.
+        // A payee paid only before the owner's first day is on no page, so the judge is not asked about it.
         val asked = judged.keys
         val unsettled = pending.indices.filter { decisions[it].unsettled && decisions[it].key != null && pending[it].source != "refund" }
-            .groupBy { (if (pending[it].reading.amountMinor < 0) "out|" else "in|") + decisions[it].key }.filter { it.key !in asked }
+            .groupBy { (if (pending[it].reading.amountMinor < 0) "out|" else "in|") + decisions[it].key }.filter { it.key !in asked && it.value.any { i -> !hidden(pending[i]) } }
             .map { (group, at) ->
                 val amounts = at.map { abs(pending[it].reading.amountMinor) }.sorted()
                 app.passbook.ai.PayeeJudge.Question(group, decisions[at.first()].payee ?: decisions[at.first()].key!!, at.size, amounts[amounts.size / 2],
@@ -447,6 +486,9 @@ object Ingest {
         // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
         // up confirms it (reconciledTo). One with no totals to check, or whose totals do not add up, still gives its closing balance,
         // which may be the only one known, and says which it is.
+        // "Alerts since" are all of them, whether or not the owner's first day leaves them out of the ledger: here and in the two
+        // blocks after this one, a balance is what was stated plus everything that moved after it.
+        val statedOn = HashMap<Long, LocalDate>()   // the day a statement or the owner gave the balance an account now stands on
         for ((accountId, list) in statements.filter { it.closingMinor != null && it.to != null && statementAccount[it.docId] != null }.groupBy { statementAccount.getValue(it.docId) }) {
             val s = list.maxWith(compareBy<Statement> { it.to!! }.thenBy { it.balanced == true })
             val a = accounts.getValue(accountId)
@@ -458,7 +500,8 @@ object Ingest {
             val from = when (s.balanced) { true -> "statement"; false -> "statement that does not add up"; null -> "statement (not checked)" }
             accounts[accountId] = if (a.balanceAsOf != null && a.balanceAsOf > end) a.copy(reconciledTo = end.takeIf { checked })
             else a.copy(balanceMinor = s.closingMinor!! + since.sumOf { it.reading.amountMinor } + paid, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: end,
-                balanceSource = (if (since.isEmpty()) from else "$from plus ${since.size} alerts since") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
+                balanceSource = (if (since.isEmpty()) from else "$from plus ${alertsSince(since)}") + (if (paid > 0) ", less payments from your bank" else ""), reconciledTo = end.takeIf { checked })
+                .also { statedOn[accountId] = s.to!! }
         }
 
         // A balance stated in an alert email, where no newer statement replaced it: payments made after it are added. When an alert
@@ -473,7 +516,7 @@ object Ingest {
             val day = alertDay.getValue(id)
             val since = pending.filter { it.accountId == id && !it.absent && (it.reading.day > day || it.reading.day == day && (it.reading.at ?: 0L) > at) }.ifEmpty { continue }
             accounts[id] = a.copy(balanceMinor = a.balanceMinor!! + since.sumOf { it.reading.amountMinor }, balanceAsOf = since.maxOf { it.postedAt },
-                balanceSource = "alert email plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
+                balanceSource = "alert email plus ${alertsSince(since)}")
         }
 
         // A balance the owner typed in from their bank's own app outranks one worked out here, from the moment they gave it:
@@ -490,7 +533,24 @@ object Ingest {
             val now = sign * said.balanceMinor + since.sumOf { it.reading.amountMinor }
             if (before != null && before != sign * said.balanceMinor) corrections[key] = listOf(Reconcile.Drift(a.reconciledTo ?: said.at, said.at, before, sign * said.balanceMinor))
             accounts[a.id] = a.copy(balanceMinor = now, balanceAsOf = since.maxOfOrNull { it.postedAt } ?: said.at,
-                balanceSource = "the balance you entered" + if (since.isEmpty()) "" else " plus ${since.size} alert${if (since.size == 1) "" else "s"} since")
+                balanceSource = "the balance you entered" + if (since.isEmpty()) "" else " plus ${alertsSince(since)}")
+            statedOn[a.id] = Instant.ofEpochMilli(said.at).atZone(IST).toLocalDate()
+        }
+
+        // A balance is right only if every payment after the day it was stated has been read. Mail is fetched from the owner's first
+        // day on, so mail before that is in hand only if an earlier, wider sync stored it: the oldest stored email shows how far back
+        // that reaches. A statement can close before any of it (a card's cycle that ended on the 24th, with the first day on the
+        // 1st): what moved in the days between is not known, the balance leaves it out, and its source says so in plain words.
+        // With no first day chosen, how far back mail was asked for is not known here, and nothing is said. A balance from an alert
+        // email is itself mail that was read, so it has no such gap.
+        val unread = LinkedHashMap<String, Pair<LocalDate, LocalDate>>()
+        val readFrom = from?.let { first -> minOf(first, emails.minOfOrNull { Instant.ofEpochMilli(it.receivedAt).atZone(IST).toLocalDate() } ?: first) }
+        if (readFrom != null) for ((id, day) in statedOn) {
+            val a = accounts.getValue(id)
+            if (!day.plusDays(1).isBefore(readFrom)) continue
+            val gap = day.plusDays(1) to readFrom.minusDays(1)
+            unread["${a.name}|${a.masked}"] = gap
+            accounts[id] = a.copy(balanceSource = "${a.balanceSource}. ${unreadNote(gap.first, gap.second)}")
         }
 
         // The id each email's transaction has now. An id is first made from the transaction's facts ([app.passbook.data.TxnIds]); once
@@ -500,9 +560,17 @@ object Ingest {
         val keptIds = dao.emailTxnIds().groupBy { "${it.origin}|${it.receivedAt}" }.filterValues { it.size == 1 }.mapValues { it.value.single().txnId }
         dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys()
         dao.insertCategories(categories.rows())   // the built-in list exactly as before, then the owner's own
-        dao.insertAccounts(accounts.values.toList())
+        // With a first day chosen, an account heard from only before it, with no balance and no statement, has nothing to show
+        // and is not listed. One that a payment still shown was paid into stays, so that payment's card is there to be named.
+        val shown = pending.filterNot(::hidden)
+        val listed = if (from == null) accounts.values.toList() else (shown.map { it.accountId } + statementAccount.values + paidInto.filterKeys { !hidden(it) }.values).toSet()
+            .let { live -> accounts.values.filter { it.balanceMinor != null || it.id in live } }
+        dao.insertAccounts(listed)
+        // What the owner has decided themselves, by the keys their decisions are kept under ([app.passbook.data.RuleKeys]).
+        val ownerKeys = rules.filter { it.origin == "you" }.mapTo(HashSet()) { it.key }
         // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
-        // else has turned up, and an open page, a note or a decision stays with its transaction.
+        // else has turned up, and an open page, a note or a decision stays with its transaction. Ids are given to every payment,
+        // those before the first day too, so a payment has the same id wherever that day is put.
         val twins = HashMap<String, Int>(); val givenIds = HashSet<Long>(); val idOf = HashMap<Pending, Long>()
         val inherited = HashMap<Pending, Long>()
         for (p in pending) if (!p.fromStatement) keptIds["${p.sender}|${p.receivedAt}"]?.let { if (givenIds.add(it)) inherited[p] = it }
@@ -512,11 +580,16 @@ object Ingest {
             var nth = twins.merge("${of.name}|${of.masked}|${p.postedAt}|${r.amountMinor}", 1, Int::plus)!!
             var stable = inherited[p] ?: app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, nth)
             if (p !in inherited) while (!givenIds.add(stable)) stable = app.passbook.data.TxnIds.of(of.name, of.masked, p.postedAt, r.amountMinor, ++nth + 1000)
+            if (hidden(p)) continue
+            // The owner's own word about this payment or its payee is applied below and replaces the rule's filing; the rule's note,
+            // which says the money is not counted as money in, would then be untrue.
+            val ownerFiled = app.passbook.data.RuleKeys.txnId(stable) in ownerKeys || app.passbook.data.RuleKeys.txn(of.name, of.masked, p.postedAt, r.amountMinor) in ownerKeys ||
+                r.payee?.let { app.passbook.data.RuleKeys.payee(r.amountMinor < 0, it) in ownerKeys } == true
             val id = dao.insertTxn(
                 Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
                     excluded = p.absent,
-                    note = listOfNotNull(p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
+                    note = listOfNotNull(MONEY_BACK.takeIf { p.paidBack && !ownerFiled }, p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },
                         p.unproved?.let { "No matching row in the ${it.label}. The payment may have failed or been reversed." }).joinToString(" ").ifEmpty { null })
             )
             idOf[p] = id
@@ -544,17 +617,19 @@ object Ingest {
         if (routines != null) routines.keep(app.passbook.data.RoutineBook.apply(dao, routines.routines, emptyMap()).filed)
         // A matched refund takes the category and cash-flow month its payment has now, after every rule and choice above, so it is
         // taken off that spending (app.passbook.data.Spending). A refund the owner has filed themselves is left as they filed it.
-        for ((back, paid) in refundOf) dao.settleRefund(idOf.getValue(back), idOf.getValue(paid), REFUND)
+        // Where the payment is before the owner's first day and so not in the ledger, its refund stays under Refund in its own month:
+        // it is not money in, and it must not lower the spending that is shown, none of which it returns.
+        for ((back, paid) in refundOf) dao.settleRefund(idOf[back] ?: continue, idOf[paid] ?: continue, REFUND)
         // A choice kept for a category that is no longer there (a backup restored without the owner's categories) files nothing: such a
         // row waits for a category in Review rather than pointing at none. With every category present this changes no row.
         dao.dropMissingCategories()
-        // The banks' own balances, set against the payments read between them.
+        // The banks' own balances, set against the payments read between them, those before the owner's first day included.
         val drifts = read.mapNotNull { (e, r) -> (r as? Readers.Balance)?.let { b -> (accountIds["${b.institution}|${b.last4}"] ?: return@mapNotNull null) to Reconcile.Stated(e.receivedAt, b.balanceMinor) } }
             .groupBy({ it.first }, { it.second }).mapNotNull { (accountId, stated) ->
                 val a = accounts.getValue(accountId)
                 Reconcile.drift(stated, pending.filter { it.accountId == accountId && !it.absent }.map { Reconcile.Moved(it.postedAt, it.reading.amountMinor) }).takeIf { it.isNotEmpty() }?.let { "${a.name}|${a.masked}" to it }
             }.toMap() + corrections
-        return Result(emails.size, pending.size, accounts.size, buys.size, matched, added, unsettled, settled, drifts)
+        return Result(emails.size, shown.size, listed.size, buys.size, matched, added, unsettled, settled, drifts, unread)
     }
 }
 

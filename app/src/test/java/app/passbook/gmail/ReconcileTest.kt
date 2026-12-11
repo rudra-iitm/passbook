@@ -70,6 +70,28 @@ class ReconcileTest {
         assertFalse(Reconcile.isFromInvestments(null))
     }
 
+    @Test fun moneyBackFromAFundIsKnownHoweverTheBankCutsOrShortensTheName() {
+        // A bank's field is short: "Corporation" is cut, "Mutual Fund" loses its last letters, "Redemption" becomes "Red".
+        for (n in listOf("INDIAN CLEARING CORP", "Indian Clearing Corp Ltd", "INDIAN CLEARING CORPORAT", "Nippon India Mutual Fun", "SBI MUTUAL FU", "Mirae Asset MF Red A/c",
+            "HDFC MF REDEM POOL", "HDFC MF 12345", "Kotak MF - Growth"))
+            assertTrue(n, Reconcile.isFromInvestments(n))
+        // A dividend written short, what a fund pays a distributor or an investing app pays its staff, and points or cashback redeemed.
+        for (n in listOf("ICICI Prudential Mutual Fund Div", "HDFC Mutual Fund Brokerage", "CAMS Commission", "Cashback Redemption", "Reward Points Redemption",
+            "Zerodha Broking Reimbursement", "Zerodha Broking Interest", "Groww Stipend", "Mutual Finance Ltd", "Indian Cleaning Co", "MF Traders"))
+            assertFalse(n, Reconcile.isFromInvestments(n))
+        // A broker the merchant table files payments to under Investment is told to this test by the caller; what it earns its staff is still earned.
+        assertFalse(Reconcile.isFromInvestments("Upstox Securities Pvt Ltd"))
+        assertTrue(Reconcile.isFromInvestments("Upstox Securities Pvt Ltd", platform = true))
+        assertFalse(Reconcile.isFromInvestments("Upstox Salary", platform = true))
+        assertFalse(Reconcile.isFromInvestments(null, platform = true))
+    }
+
+    @Test fun aPaymentToAFundOrClearingCorporationIsAnInvestmentHoweverTheNameIsCut() {
+        for (n in listOf("INDIAN CLEARING CORP", "ACH D- INDIAN CLEARING CORP-000123", "Nippon India Mutual Fun", "HDFC MF 12345"))
+            assertTrue(n, Reconcile.isInvestmentRail(n))
+        for (n in listOf("Mutual Finance Ltd", "Indian Cleaning Co", "MF Traders")) assertFalse(n, Reconcile.isInvestmentRail(n))
+    }
+
     @Test fun investmentRails() {
         assertTrue(Reconcile.isInvestmentRail("Indian Clearing Corporation Ltd"))
         assertTrue(Reconcile.isInvestmentRail("Mutual Funds Iccl"))
