@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.data.Category
 import app.passbook.data.DecisionUndo
 import app.passbook.data.PassbookDao
+import app.passbook.data.PutBack
 import app.passbook.data.RuleKeys
 import app.passbook.data.Seed
 import app.passbook.data.TxnRow
@@ -69,15 +70,33 @@ object ReviewQueue {
         return Filed(who, category ?: "it", if (all && t.payeeRaw != null) similar(rows, t).count { it.needsAttention } else 0)
     }
 
+    /** What Undo did, as the page says it: the words in bold, the sentence after them, and the colour that goes with them. */
+    data class Told(val title: String, val words: String, val tone: PillTone)
+
     /**
-     * What Undo did, in words, from what the filing had changed. [DecisionUndo.rows] is every payment the filing moved: the ones
-     * that were waiting, and any already filed that the payee's rule moved with them. All of them are back as they were.
+     * What Undo did, in words ([PutBack]). [PutBack.rows] is every payment that is back as it was: the ones that were waiting, and
+     * any already filed that the payee's rule had moved with them. A payment or a rule changed after the filing (the payment filed
+     * again on its own page, the payee's rule changed from Payees) is left as it is now, and that is said: "Put back." alone
+     * would claim more than was done.
      */
-    fun putBack(u: DecisionUndo): String = when (val n = u.rows.size) {
-        0 -> "Nothing had changed."
-        1 -> "1 payment is as it was."
-        else -> "$n payments are as they were."
+    fun putBack(p: PutBack): Told {
+        val back = when (p.rows) { 0 -> null; 1 -> "1 payment is as it was."; else -> "${p.rows} payments are as they were." }
+        val left = when {
+            p.rowsLeft > 0 && p.ruleLeft -> "${plural(p.rowsLeft, "payment")} and the rule this filing made were changed after it and are left as they are now."
+            p.rowsLeft == 1 -> "1 payment was changed after this filing and is left as it is now."
+            p.rowsLeft > 1 -> "${p.rowsLeft} payments were changed after this filing and are left as they are now."
+            p.ruleLeft -> "The rule this filing made was changed after it and is left as it is now."
+            else -> null
+        }
+        return when {
+            left == null -> Told("Put back.", back ?: "Nothing had changed.", PillTone.Ok)
+            back == null -> Told("Nothing put back.", left, PillTone.Stale)
+            else -> Told("Put back.", "$back $left", PillTone.Stale)
+        }
     }
+
+    /** Said when the undo itself failed: the ledger may be either way, so the owner is sent to look. */
+    val notPutBack = Told("Not put back.", "Something went wrong. Open the payment to check its category.", PillTone.Error)
 }
 
 /**
@@ -89,8 +108,8 @@ internal class ReviewSitting : androidx.lifecycle.ViewModel() {
     /** [seen] is the list the filing was made on: until a newer one arrives the payment is still on screen and is not filed twice. */
     class Last(val id: Long, val filed: ReviewQueue.Filed, val change: kotlinx.coroutines.Deferred<DecisionUndo>, val seen: List<TxnRow>)
     var last by mutableStateOf<Last?>(null)
-    /** What the last Undo did, said until the next filing: the words, and whether it worked. */
-    var told by mutableStateOf<Pair<String, Boolean>?>(null)
+    /** What the last Undo did, said until the next filing. */
+    var told by mutableStateOf<ReviewQueue.Told?>(null)
 }
 
 private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
@@ -100,15 +119,15 @@ private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n 
  * A payee the bank named can carry the choice to every other payment to it; a payment with nobody named can be given a name.
  *
  * One tap can file several payments and write a rule, so the last filing can be put back: [file] saves it and hands back what
- * undoes it, [undo] runs that and hands back what was restored (see [app.passbook.data.Decisions], which the transaction page
- * uses too). The offer stays until the next filing or until Review is left.
+ * undoes it, [undo] runs that and hands back what was put back and what a later choice kept as it is (see
+ * [app.passbook.data.Decisions], which the transaction page uses too). The offer stays until the next filing or until Review is left.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReviewScreen(
     dao: PassbookDao, onBack: () -> Unit,
     file: (TxnRow, Long, Boolean, String?) -> kotlinx.coroutines.Deferred<DecisionUndo>,
-    undo: (kotlinx.coroutines.Deferred<DecisionUndo>) -> kotlinx.coroutines.Deferred<DecisionUndo>,
+    undo: (kotlinx.coroutines.Deferred<DecisionUndo>) -> kotlinx.coroutines.Deferred<PutBack>,
     openTxn: (Long) -> Unit, openList: () -> Unit, openPayees: () -> Unit = {},
 ) {
     val c = LocalPb.current
@@ -133,15 +152,16 @@ fun ReviewScreen(
         sitting.last?.let { last ->
             item(key = "last") {
                 UndoLine("Filed. " + last.filed.text + ".") {
-                    // Put back by the same hand that filed it: the rule as it was, and each payment's category, who chose it and its payee.
+                    // Put back by the same hand that filed it: the rule as it was, and each payment's category, who chose it and its
+                    // payee, wherever nothing has changed them since.
                     val done = undo(last.change)
                     sitting.last = null
                     filed = (filed - last.filed.count).coerceAtLeast(0)
-                    scope.launch { sitting.told = runCatching { ReviewQueue.putBack(done.await()) to true }.getOrElse { "Something went wrong. Open the payment to check its category." to false } }
+                    scope.launch { sitting.told = runCatching { ReviewQueue.putBack(done.await()) }.getOrElse { ReviewQueue.notPutBack } }
                 }
             }
         }
-        sitting.told?.let { (said, done) -> item(key = "back") { Banner(if (done) "Put back." else "Not put back.", said, if (done) PillTone.Ok else PillTone.Error) } }
+        sitting.told?.let { said -> item(key = "back") { Banner(said.title, said.words, said.tone) } }
         if (t == null) {
             item(key = "done") {
                 Card {

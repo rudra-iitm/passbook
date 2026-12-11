@@ -201,34 +201,75 @@ suspend fun PassbookDao.decide(t: TxnRow, categoryId: Long, applyToSimilar: Bool
 /** One transaction's category, who chose it, and its payee: what a category decision can change on a row. */
 data class TxnChoice(val id: Long, val categoryId: Long?, val categorySource: String?, val payee: String?)
 
-/** What a category decision changed, kept so [undoDecision] can put back exactly what was there. */
+/**
+ * One rule key a category decision may have written or removed: the rule it held [before], and the rule the decision left there
+ * ([after]). Null: none. [forPayee]: the key is the payee's, the rule every payment to it follows; the others are for one payment.
+ */
+data class RuleChange(val key: String, val before: PayeeRule?, val after: PayeeRule?, val forPayee: Boolean = false)
+
+/**
+ * What a category decision changed, kept so [undoDecision] can put back what was there. What the decision left is kept beside
+ * what was there before: an undo puts a rule or a row back only while it still reads as the decision left it. One that reads
+ * differently was changed by a later choice (the payment filed again on its own page, the payee's rule changed from Payees),
+ * which is not this decision's to take away.
+ */
 data class DecisionUndo(
-    /** Every rule key the decision may have written or removed, with the rule it held before (null: there was none). */
-    val rules: List<Pair<String, PayeeRule?>>,
+    /** Every rule key the decision may have written or removed. */
+    val rules: List<RuleChange>,
     /** The rows the decision changed, as they were before it. */
     val rows: List<TxnChoice>,
+    /** The same rows as the decision left them, by id. */
+    val left: Map<Long, TxnChoice>,
 )
+
+/**
+ * What [undoDecision] did. [rows]: payments that are as they were before the decision. [rowsLeft]: payments the decision had
+ * changed that were changed again since, and so stay as they are now. [ruleLeft]: the same, for the payee's rule it wrote.
+ */
+data class PutBack(val rows: Int, val rowsLeft: Int = 0, val ruleLeft: Boolean = false)
 
 /** [decide], returning what undoes it. Run inside one transaction, so the "before" is the state the decision was made on. */
 suspend fun PassbookDao.decideUndoable(t: TxnRow, categoryId: Long, applyToSimilar: Boolean = true, name: String? = null): DecisionUndo {
-    val keys = listOfNotNull(RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor), RuleKeys.txnId(t.id), t.payeeRaw?.let { RuleKeys.payee(t.amountMinor < 0, it) })
+    val payee = t.payeeRaw?.let { RuleKeys.payee(t.amountMinor < 0, it) }
+    val keys = listOfNotNull(RuleKeys.txn(t.accountName, t.masked, t.postedAt, t.amountMinor), RuleKeys.txnId(t.id), payee)
     val rulesBefore = keys.map { it to rule(it) }
     val before = txnChoices().associateBy { it.id }
     decide(t, categoryId, applyToSimilar, name)
-    val changed = txnChoices().filter { before[it.id] != it }.mapNotNull { before[it.id] }
-    return DecisionUndo(rulesBefore, changed)
-}
-
-/** Puts back what [decideUndoable] changed: its rules as they were (the new one gone, a replaced one back), then each row it touched. */
-suspend fun PassbookDao.undoDecision(u: DecisionUndo) {
-    for ((key, was) in u.rules) if (was == null) deleteRule(key) else upsertRule(was)
-    for (r in u.rows) setTxnChoice(r.id, r.categoryId, r.categorySource, r.payee)
+    val changed = txnChoices().filter { it.id in before && before[it.id] != it }
+    return DecisionUndo(rulesBefore.map { (key, was) -> RuleChange(key, was, rule(key), key == payee) }, changed.map { before.getValue(it.id) }, changed.associateBy { it.id })
 }
 
 /**
- * Category changes made from a transaction's page, and their undo. One lock serialises them, and an undo waits for the change it
- * undoes, so an Undo tapped before the change was saved cannot run first and then be overwritten by it. Each runs in one database
- * transaction, on a scope that outlives the page, so leaving the page does not cut a change short.
+ * Puts back what [decideUndoable] changed, where it still stands: its rules as they were (the new one gone, a replaced one back),
+ * then each row it touched. A rule or a row that no longer reads as the decision left it was changed since, and is left alone.
+ * Putting it back all the same undid the later choice too: a payment filed again on its own page went back to having no category
+ * while its own rule stayed, and a payee's rule changed from Payees was deleted and its payments emptied.
+ *
+ * The choices made for one payment alone are then applied once more. One made since can stand on a row that still reads as the
+ * decision left it (the same category, chosen again for that one payment); its rule is kept, so the row has to follow it.
+ */
+suspend fun PassbookDao.undoDecision(u: DecisionUndo): PutBack {
+    var ruleLeft = false
+    for (r in u.rules) {
+        if (r.before == r.after) continue   // a key the decision looked at and did not change: nothing of its own is there to take back
+        // A rule for one payment that was changed since is that payment's later choice; the payment is counted below, by how it reads.
+        if (rule(r.key) != r.after) { if (r.forPayee) ruleLeft = true; continue }
+        if (r.before == null) deleteRule(r.key) else upsertRule(r.before)
+    }
+    val now = txnChoices().associateBy { it.id }
+    for (r in u.rows) if (now[r.id] != null && now[r.id] == u.left[r.id]) setTxnChoice(r.id, r.categoryId, r.categorySource, r.payee)
+    applyTxnChoices(); applyTxnIdChoices()
+    // Counted from how the rows read at the end. A payment the ledger no longer holds is neither back nor left.
+    val then = txnChoices().associateBy { it.id }
+    val kept = u.rows.filter { it.id in then }
+    val back = kept.count { then[it.id] == it }
+    return PutBack(back, kept.size - back, ruleLeft)
+}
+
+/**
+ * Category changes made from a transaction's page and from Review, and their undo. One lock serialises them, and an undo waits for
+ * the change it undoes, so an Undo tapped before the change was saved cannot run first and then be overwritten by it. Each runs in
+ * one database transaction, on a scope that outlives the page, so leaving the page does not cut a change short.
  */
 object Decisions {
     val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
@@ -241,9 +282,10 @@ object Decisions {
     suspend fun count(db: PassbookDb, id: Long, counted: Boolean) =
         lock.withLock { db.withTransaction { if (counted) db.dao().countAnyway(id) else db.dao().dontCount(id) } }
 
-    suspend fun undo(db: PassbookDb, change: kotlinx.coroutines.Deferred<DecisionUndo>) {
+    /** Undoes [change] once it is saved, and says what was put back and what a later choice kept as it is ([PutBack]). */
+    suspend fun undo(db: PassbookDb, change: kotlinx.coroutines.Deferred<DecisionUndo>): PutBack {
         val u = change.await()
-        lock.withLock { db.withTransaction { db.dao().undoDecision(u) } }
+        return lock.withLock { db.withTransaction { db.dao().undoDecision(u) } }
     }
 }
 
