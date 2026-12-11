@@ -13,7 +13,7 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 | Priority | State |
 |---|---|
 | P0 financial correctness, security, build | Done in code and unit-tested, with the open risks listed below. Not yet run against a real ledger |
-| P1 core experience, design system, performance | Design batches 1 and 2 merged. Startup measured; baseline profile not done |
+| P1 core experience, design system, performance | Design batches 1 and 2 merged. Baseline profile module merged (profile to be regenerated after the 11 Dec merges). Accessibility pass merged |
 | P2 polish | Batch 2 covered most audit P2s; QA pass done (no crashes; 2 wrong-money, 4 broken, 9 unpolished found; all but four minor ones fixed) |
 | P3 intelligence | Refund netting and fund-buy counting done. Stable ids still a design |
 | P4 launch | Drafts written; Android 16 target done; the rest waits on the owner (signing key, Google verification, testers) |
@@ -24,7 +24,7 @@ All work is on `overnight/polish` (nothing pushed, no PR). Security and design b
 1. Owner to look through Review on the phone (4 items put there by the new rules) and confirm the figures read right.
 2. Baseline profile and a macrobenchmark module; measure startup on a real phone. Debug build on the loaded emulator took 16 s to first frame once; the shrunk build about 2 s.
 3. Stable transaction ids (F8) with the next schema change; readers to record a fund allotment date.
-4. QA leftovers: ±₹1 between net worth and its rounded parts; Home's net cash flow leaves out money invested; a one-point chart on the 1st of a month; black window for 2–3 s after rotation; sample mode started by the adb flag is lost on process death (entering it from the welcome page is kept).
+4. QA leftovers from 1 Dec: all five fixed on 11 Dec (net worth parts, the invested note, one-point charts, rotation, sample mode by flag). The 11 Dec walkthrough's own list is in the section for that day.
 5. An unmatched credit filed as "Refund" counts as money in (category kind "income"). Decide whether that is wanted.
 6. Toolchain: AGP 9.x, compileSdk 37, Material3 1.5.0 stable, current Compose BOM.
 7. Owner-only launch steps in `docs/launch/PLAY_CONSOLE.md`.
@@ -296,10 +296,29 @@ Prompted by "Start implementing" after the readiness report. The "Now" items nee
 
 **Checked on the emulator (sample data):** Settings, About shows Coverage report and Send feedback; the report lists the sample banks with counts; Send feedback opens the share sheet with only the version and Android release in its text. Not checked at runtime: the restore warning (sample mode refuses restore), the policy row (no URL yet), and redemptions on real mail.
 
+## 11 December: parallel pass
+
+Prompted by "Work extensively to improve the overall app… parallelize work". The lead dispatched agents in git worktrees, one per independent area with strict file ownership, reviewed each diff, merged, and ran the whole suite. All Gradle runs on this 8 GB machine go one at a time through a lock script.
+
+**First wave, merged:**
+- **Restore hardening** (`35824ad`, lead, after an independent review found the trigger-and-view check could be passed): a restored database must hold only ordinary tables and indexes, must equal a database this build has just made (an older one is first brought forward on the unpacked copy), and must pass SQLite's integrity check. The picked file is copied into the app once, so what is described and what is restored are the same bytes. The warning also shows for a file locked with a password other than this phone's. A restore cannot switch web logos on. Sample-data backups and statements too old to keep are refused; the description has a size cap and there may be only one.
+- **Coverage report counts** (`5d9e512`, lead): a bank's other mail (offers, codes, statement emails) is no longer a missed alert. Read, missed, other and not-yet-read are counted apart.
+- **Redacted statement layout export** (`0a82d80`, `7e998b2`): Sources, Statements, "Share this statement's layout", under the newest statement of each bank this build cannot check on the phone. Every digit becomes 0, every amount one shape, every word is masked except column headings and bank words; first 120 and last 40 lines. Shown in full before sharing. It cannot hide the length of words and numbers or the months of dates. Hidden in sample mode. **This is what unblocks the HDFC reader: one tester's export is enough to write it.**
+- **Ledger** (`da33638`, `adb36bf`, `23e5e33`; findings 25 and 32): the start day only hides; fund and broker payouts under cut-short names are Investment; short dividends, commissions and cashback "redemptions" are income again; a clearing-corporation payout never pairs as an own transfer. `Ingest.RULES` 9.
+- **Ask equals the screens** (`bffedfa`, `7977c8f`; finding 26): six screen-equality classes; card questions now go by the Cards page's rule.
+- **Home** (`955613a` to `d32e0ee`): one `NetWorthShown` makes every shown figure; "₹X moved into investments is not in this" under net cash flow; one-point and empty charts; rotation no longer rebuilds the activity; sample mode by launch flag is kept; the Invested tile never shows a false ₹0.
+- **Accessibility** (`c651f42` to `d45dee5`): rows read as one stop, figures and masked numbers spoken as words (`Spoken`), headings, live regions, charts told in a sentence. Two kept screenshots still match pixel for pixel. Not yet heard through TalkBack.
+- **Holding detail** (`ccfb007`, `556ae31`, wired in `59a4628`): a fund row opens its own page: value, units, money put in, each purchase with the bank payment that paid for it, where the figures come from.
+- **Startup** (`45ab533`): baseline profile module, preference files read together, WorkManager built on first use.
+- The owner's own name in test fixtures and comments was replaced by an invented one (`59a4628`).
+
+**Emulator walkthrough (report only, sample data, 5 Dec build):** no crash or ANR. One wrong-money defect (the card page dates a figure that includes later spending), five trust or flow defects (a late bill not overdue for five days and Ask disagreeing; sample mode writing the real profile name; the developer preview showing another product's copy; ML Kit telemetry not listed under "What leaves this phone"; two privacy lines that contradict each other in Ask's sheet), and about thirty smaller ones. A second wave of agents is fixing these; their results are recorded below once merged.
+
 ## Skills and agents used
 
 - Skills invoked: superpowers (using-superpowers, test-driven-development in agent briefs), gstack `qa` (loaded; pass not yet run).
 - 4–5 Dec: superpowers (using-superpowers, test-driven-development, verification-before-completion), gstack `qa` (loaded; emulator walkthroughs done by the lead). Agents: market and policy research, financial correctness audit, security and privacy audit, card fixes (worktree), Ask fixes (worktree); the lead reviewed both diffs before merging.
+- 11 Dec: superpowers (dispatching-parallel-agents). First wave: layout export, ledger start day, Ask screen equality, Home leftovers, accessibility, holding detail (all worktrees), an emulator QA walkthrough (report only) and an independent review of the 5 Dec work. The lead reviewed each diff before merging and fixed the review's restore and coverage findings.
 - Agents (Opus unless noted): competitor research, Play policy research, financial audit, security audit, design audit on emulator, financial fixes round 1, security fixes (worktree), design batch 1 (worktree), independent review of the financial fixes, financial fixes round 2, design batch 2 (worktree), refunds/fund buys/widget lock, QA pass on the emulator. The lead reviewed the security branch, both merges and round 2's ledger changes.
 
 ## Verification log
@@ -323,3 +342,4 @@ Prompted by "Start implementing" after the readiness report. The "Now" items nee
 | 5 Dec | Lead's fixes, before the helpers' merge (`e64479a`) | 981 tests, 2 skipped, 0 failures (`--rerun`) |
 | 5 Dec | Both helpers merged, sensitive copy in Ask | 1,001 tests, 2 skipped, 0 failures (`--rerun`); `lintDebug` 0 errors, 106 warnings; debug (67 MB), `perf` (16.9 MB) and unsigned release (15.6 MB) build. Emulator, sample data: Home net worth = bank + invested − cards; Cards ₹23,641 = Home's On cards = Ask's ₹23,640.75; Investments ₹26,191 = its two funds; clipboard preview hides an Ask copy; Backup page refuses in sample mode. Real mode (empty test ledger): new password dialog refuses a mismatch; a locked backup saved (`PBKENC2`, 600,000 in the header) and restored, and the app restarted on it. No crash in the log |
 | 5 Dec | Coverage report, feedback, restore checks and fund redemptions (`5bbaf88`) | 1,021 tests, 2 skipped, 0 failures; `lintDebug` 0 errors, 106 warnings (none new); debug build succeeds. Emulator, sample data: the About rows, the coverage report, and Send feedback opening the share sheet with only the version and Android release in its text |
+| 11 Dec | First wave merged (`59a4628`): restore hardening, coverage counts, layout export, ledger start day, Ask cards, Home, accessibility, holding detail | 1,187 tests, 2 skipped, 0 failures; `lintDebug` 0 errors, 110 warnings (the 4 new ones are style notes in new code); debug build succeeds (65.6 MB). Emulator, sample data: sample mode survives force-stop; net worth ₹4,29,850 = ₹4,27,223 + ₹26,268 − ₹23,641; a fund opens its page and a purchase opens its ₹8,000 bank payment; rotation keeps the same activity and scroll position with no black window; "₹8,000 moved into investments is not in this" under net cash flow; the coverage report shows the new lines and says it counts sample data; Leave returns to the empty real ledger. Not checked at runtime: the layout export row (hidden in sample mode), any restore path, TalkBack |
