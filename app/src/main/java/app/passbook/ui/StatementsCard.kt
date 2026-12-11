@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import app.passbook.PassbookApp
 import app.passbook.ai.GeminiConsent
 import app.passbook.ai.Secrets
 import app.passbook.gmail.Institutions
+import app.passbook.statements.LayoutExport
 import app.passbook.statements.StatementDoc
 import app.passbook.statements.Statements
 import app.passbook.sync.SyncWork
@@ -62,6 +64,11 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
     val sendOn by GeminiConsent.statements.collectAsStateWithLifecycle()
     val heldBack = remember(sendOn) { Statements.notReadWhy(Secrets(app).geminiKey != null, sendOn) }
     val real = docs.filter { it.filename.isNotEmpty() }
+    // A statement this build cannot check on the phone carries one more row: a way to send the developer its layout and nothing else.
+    // Not while sample data is open: its statements are invented, and would show a layout no bank prints.
+    val layoutWanted = remember(docs, app.demo) { if (app.demo) emptySet() else LayoutExport.offered(docs) }
+    var layoutOf by remember { mutableStateOf<StatementDoc?>(null) }
+    layoutOf?.let { StatementLayoutSheet(it, onDismiss = { layoutOf = null }) }
     // The Statements page with nothing found yet says so as a page, not as a nearly empty card.
     if (full && real.isEmpty()) { EmptyState(Glyph.Doc, "No statements yet", "Statement emails with a PDF attached are picked up at the next sync, opened on this phone and checked against their own totals.", PbData.hues(c)[1]); return }
 
@@ -142,6 +149,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
                     }
                     if (opens) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
                 }
+                if (d.id in layoutWanted) ShareLayoutRow { layoutOf = d }
                 Rule()
             }
         }
@@ -152,6 +160,59 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
         if (real.size > 3 && !full) {
             Gap(PbSpace.s2)
             QuietButton(if (showAll) "Show fewer" else "Show all ${real.size}", { showAll = !showAll })
+        }
+    }
+}
+
+/** Under a statement this build cannot check on the phone: opens what would be shared of it, where the owner reads it before sending. */
+@Composable
+private fun ShareLayoutRow(onClick: () -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "See what would be shared", onClick = onClick).padding(bottom = PbSpace.s3),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        Column(Modifier.weight(1f)) {
+            T("Share this statement's layout", PbType.bodyStrong)
+            T("So a reader for your bank can be written. Your figures and names are not in it.", PbType.caption, c.inkMuted)
+        }
+        LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
+    }
+}
+
+/**
+ * What would be shared of [doc], shown in full before anything can be: how the statement is set out, with every figure and name taken
+ * out ([LayoutExport]). It is made from the text already kept on this phone, so the PDF is not opened again and no password is asked
+ * for. Nothing leaves the phone until the owner taps the button, and then through the app they pick.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun StatementLayoutSheet(doc: StatementDoc, onDismiss: () -> Unit) {
+    val c = LocalPb.current
+    val context = LocalContext.current
+    val version = remember {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "${info.versionName.orEmpty()} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
+        }.getOrDefault("")
+    }
+    // Worked out once when the sheet opens, off the main thread.
+    val layout by androidx.compose.runtime.produceState<String?>(null, doc.id) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { LayoutExport.text(doc.text.orEmpty(), version, LayoutExport.bankOf(doc)) }
+    }
+    // Opens at full height: there is a page of text to read before the button.
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            T("Statement layout", PbType.section)
+            T("How this statement is set out, and nothing it says: every digit is shown as 0 and every word is masked, except column headings and bank words. It lets the developer write a reader for your bank without seeing your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
+            val text = layout
+            if (text == null) T("Preparing…", PbType.body, c.inkMuted)
+            else {
+                SourceBlock("What is shared", text)
+                PrimaryButton("Share layout", {
+                    val subject = "Passbook statement layout ($version)"
+                    Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
+                })
+            }
         }
     }
 }
