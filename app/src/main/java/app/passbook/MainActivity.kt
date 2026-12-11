@@ -64,6 +64,38 @@ import app.passbook.ui.TransactionScreen
 
 private const val APP_PREFS = "passbook-app"
 
+/**
+ * When the app catches up by itself: reads mail that was fetched but not read, and refreshes fund prices. It used to run every
+ * time the screen was built, so a change of theme or of font size started a sync. Now it runs when the app is opened (the first
+ * screen of a process, or a fresh one after Back closed the last) and when the owner comes back after being away for longer than
+ * [awayMs]; a screen rebuilt in place is neither. One is kept for the process ([PassbookApp.catchUp]). Times are any clock that
+ * only goes forward, in milliseconds. Pure, so it is tested.
+ */
+class CatchUp(private val awayMs: Long = 10 * 60_000L) {
+    private var ran = false
+    private var leftAt: Long? = null
+
+    /** A screen was built. [restored]: the system is rebuilding one it took down (a new theme, a multi-window resize), not opening the app. */
+    @Synchronized fun opened(restored: Boolean): Boolean {
+        val due = !ran || !restored
+        ran = true
+        // The opening is the catch-up for whatever time went before it. A restored screen keeps the time it was left at, so the
+        // absence is still measured when it comes into sight.
+        if (due) leftAt = null
+        return due
+    }
+
+    /** The screen went out of sight at [now]. A rebuild in place ([rebuilding]) is not the owner leaving. */
+    @Synchronized fun left(now: Long, rebuilding: Boolean) { if (!rebuilding) leftAt = now }
+
+    /** The screen is in sight again at [now]: true when the owner was away long enough for there to be something to catch up on. */
+    @Synchronized fun returned(now: Long): Boolean {
+        val left = leftAt ?: return false
+        leftAt = null
+        return now - left > awayMs
+    }
+}
+
 class PassbookApp : Application(), androidx.work.Configuration.Provider {
     /** WorkManager is set up on first use rather than by androidx.startup before onCreate (see the manifest), with default settings. */
     override val workManagerConfiguration: androidx.work.Configuration get() = androidx.work.Configuration.Builder().build()
@@ -84,6 +116,51 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
     val db: PassbookDb by lazy { synchronized(this) { opened = true }; PassbookDb.open(this, ledgerFile) }
     /** Statement PDFs and their rows, in a file of their own. */
     val statements: app.passbook.statements.StatementDb by lazy { synchronized(this) { opened = true }; app.passbook.statements.StatementDb.open(this, statementsFile) }
+
+    val catchUp = CatchUp()
+    /**
+     * For work a screen starts that must not stop with it: the first fill of the sample ledger and the catch-up. On the screen's
+     * own scope a change of theme midway cancelled it, and since a rebuilt screen no longer starts it again, it would stay undone.
+     */
+    val longLived: kotlinx.coroutines.CoroutineScope by lazy { kotlinx.coroutines.MainScope() }
+
+    /** Sample data for an empty sample ledger; generated rows of old versions out of a real one. Safe to run again: each part checks first. */
+    internal suspend fun settleData() {
+        val dao = db.dao()
+        // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
+        // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
+        if (demo) {
+            val sdao = statements.dao()
+            // The two sample files are written one after the other. A sample ledger left without its statements (the app was
+            // closed between the two writes) is made again whole, so the sample never claims statements it does not have.
+            val orphaned = dao.txnCount() > 0 && sdao.allDocs().isEmpty()
+            val seeded = db.withTransaction {
+                if (orphaned) { dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys() }
+                FakeData.seedIfEmpty(dao)
+            }
+            // The sample statements live in the sample statements file, written once the ledger they describe is in place.
+            if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
+        }
+        // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
+        // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
+        else if (dao.emailCountNow() == 0) db.withTransaction {
+            val sql = db.openHelper.writableDatabase
+            val seeded = sql.query("SELECT COUNT(*) FROM FundBuy WHERE orderId LIKE 'DEMO-%'").use { it.moveToFirst() && it.getInt(0) > 0 }
+            if (seeded) {
+                sql.execSQL("DELETE FROM Txn WHERE id IN (SELECT txnId FROM RawRecord WHERE origin LIKE 'alerts@%.example')")
+                sql.execSQL("DELETE FROM RawRecord WHERE txnId NOT IN (SELECT id FROM Txn)")
+                sql.execSQL("DELETE FROM FundBuy WHERE orderId LIKE 'DEMO-%'")
+                sql.execSQL("DELETE FROM Account WHERE name IN ('Kaveri Bank Savings', 'Sahyadri Bank Salary', 'Malabar Card') AND id NOT IN (SELECT accountId FROM Txn)")
+            }
+        }
+    }
+
+    /** Catches up on anything fetched but not yet read, and on fund prices. Both do nothing when there is nothing to do. */
+    internal suspend fun catchUpNow() {
+        if (db.dao().emailCountNow() > 0) SyncWork.now(this, fetch = false)
+        // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
+        app.passbook.prices.Prices.refresh(db.priceDao())
+    }
 
     /**
      * The launch flag's switch: to sample data, or with [on] false back to your own, if no database is open yet. Returns whether
@@ -223,8 +300,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); app.passbook.ui.AppLock.onStart() }
-    override fun onStop() { super.onStop(); app.passbook.ui.AppLock.onStop() }
+    override fun onStart() {
+        super.onStart(); app.passbook.ui.AppLock.onStart()
+        val own = application as PassbookApp
+        // Back after a real absence: there may be mail the background sync fetched meanwhile, and prices have moved.
+        if (own.catchUp.returned(android.os.SystemClock.elapsedRealtime())) own.longLived.launch { own.catchUpNow() }
+    }
+    override fun onStop() {
+        super.onStop(); app.passbook.ui.AppLock.onStop()
+        (application as PassbookApp).catchUp.left(android.os.SystemClock.elapsedRealtime(), isChangingConfigurations)
+    }
     override fun onDestroy() { app.passbook.sync.GmailAccounts.ask = null; super.onDestroy() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -297,40 +382,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // Demo data for an empty app; otherwise catch up on anything fetched but not yet read.
-        lifecycleScope.launch {
-            // Seeded in one transaction: the screens see the demo ledger appear once, whole, and a launch cut short leaves nothing half written.
-            // Generated data goes only into the sample database. The real one starts empty and holds nothing but what was read or typed in.
-            if ((application as PassbookApp).demo) {
-                val sdao = (application as PassbookApp).statements.dao()
-                // The two sample files are written one after the other. A sample ledger left without its statements (the app was
-                // closed between the two writes) is made again whole, so the sample never claims statements it does not have.
-                val orphaned = dao.txnCount() > 0 && sdao.allDocs().isEmpty()
-                val seeded = (application as PassbookApp).db.withTransaction {
-                    if (orphaned) { dao.clearRecords(); dao.clearTxns(); dao.clearAccounts(); dao.clearCategories(); dao.clearFundBuys() }
-                    FakeData.seedIfEmpty(dao)
-                }
-                // The sample statements live in the sample statements file, written once the ledger they describe is in place.
-                if (seeded.isNotEmpty() && sdao.allDocs().isEmpty()) seeded.forEach { (doc, rows) -> sdao.saveReading(doc, rows) }
-            }
-            // Earlier versions put generated rows into the real database of an install that had no mail yet. They are taken out
-            // once, by their own markers, leaving anything typed in by hand; such an install then sees the welcome page.
-            else if (dao.emailCountNow() == 0) (application as PassbookApp).db.let { db ->
-                db.withTransaction {
-                    val sql = db.openHelper.writableDatabase
-                    val seeded = sql.query("SELECT COUNT(*) FROM FundBuy WHERE orderId LIKE 'DEMO-%'").use { it.moveToFirst() && it.getInt(0) > 0 }
-                    if (seeded) {
-                        sql.execSQL("DELETE FROM Txn WHERE id IN (SELECT txnId FROM RawRecord WHERE origin LIKE 'alerts@%.example')")
-                        sql.execSQL("DELETE FROM RawRecord WHERE txnId NOT IN (SELECT id FROM Txn)")
-                        sql.execSQL("DELETE FROM FundBuy WHERE orderId LIKE 'DEMO-%'")
-                        sql.execSQL("DELETE FROM Account WHERE name IN ('Kaveri Bank Savings', 'Sahyadri Bank Salary', 'Malabar Card') AND id NOT IN (SELECT accountId FROM Txn)")
-                    }
-                }
-            }
-            if (dao.emailCountNow() > 0) SyncWork.now(this@MainActivity, fetch = false)
-            // Fund prices are otherwise fetched only after a sync; this keeps Investments from opening on "not checked yet". A no-op when checked recently.
-            app.passbook.prices.Prices.refresh(priceDao)
-        }
+        // Demo data for an empty app; otherwise catch up on anything fetched but not yet read. Once for each time the app is
+        // opened, not for each time this screen is built: see CatchUp.
+        if (own.catchUp.opened(restored = savedInstanceState != null)) own.longLived.launch { own.settleData(); own.catchUpNow() }
     }
 
     /** The button in Sources. Asks Google here, because only a screen can show its approval prompt; the work itself runs in the background. */
