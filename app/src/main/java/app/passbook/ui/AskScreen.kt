@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,7 +128,9 @@ private object AskMemory {
     var agent: app.passbook.ask.AgentMemory? = null
     /** "Turn on full context" is offered under a refusal once a session, not every time. */
     var offeredFull = false
-    fun clear() { turns.clear(); revealed.clear(); agent = null }
+    /** When each answer was worked out, by turn: an answer left standing says so once it is no longer fresh ([AskStamp]). */
+    val answeredAt = androidx.compose.runtime.mutableStateMapOf<Int, Long>()
+    fun clear() { turns.clear(); revealed.clear(); answeredAt.clear(); agent = null }
 }
 
 /** Each holding as the Investments page values it: statement lines at their live or entered price, else funds bought by email. */
@@ -211,7 +214,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     // The consent screen for full context, opened from the settings sheet or from a refusal's chip.
     var consent by remember { mutableStateOf(false) }
     var keyCheck by remember { mutableIntStateOf(0) }
-    // Read again whenever a sheet closes: the key may have just been saved under Reader.
+    // Read again whenever a sheet closes: the key may have just been saved under Email reader.
     LaunchedEffect(consent, keyCheck) { hasKey = withContext(Dispatchers.IO) { runCatching { app.passbook.ai.Secrets(context).geminiKey != null }.getOrDefault(false) } }
     val scripted = standIn && AskSettings.debugStandIn != null
     val fullReady = AskSettings.fullContextReady(fullOn, hasKey || scripted)
@@ -231,7 +234,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     var sheetRows by remember { mutableStateOf<List<TxnRow>?>(null) }
     val list = rememberLazyListState()
     // The conversation's tallest visible height so far: with the keyboard down, so a question keeps its place when the keyboard goes.
-    var viewportPx by remember { mutableIntStateOf(0) }
+    var viewportPx by rememberTallest()
 
     fun update(id: Int, f: (Turn) -> Turn) { val i = turns.indexOfFirst { it.id == id }; if (i >= 0) turns[i] = f(turns[i]) }
     // Full context: Gemini with the owner's own key, or in a debug build the scripted stand-in. Asked only while the owner's consent stands.
@@ -252,6 +255,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
                     is AskEvent.Stage -> update(turn.id) { t -> t.copy(steps = t.steps.filter { it.key != e.step.key } + e.step) }
                     is AskEvent.Finished -> {
                         update(turn.id) { t -> t.copy(outcome = e.outcome, source = e.source, blocks = e.blocks) }
+                        AskMemory.answeredAt[turn.id] = System.currentTimeMillis()
                         if ((e.outcome as? Outcome.CantAnswer)?.suggestions?.contains(AskFlow.FULL_CONTEXT) == true) AskMemory.offeredFull = true
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                     }
@@ -323,7 +327,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
             // Where every other page puts its back button and title, so moving to and from Ask nothing jumps.
             Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).padding(start = PbSpace.s4, end = PbSpace.s2, top = PbSpace.s4).heightIn(min = PbSpace.s8),
                 verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Back" }) { LineIcon(Glyph.Back, c.accent) }
+                IconAction(Glyph.Back, "Back", onBack, tint = c.accent, size = 24.dp)
                 Column(Modifier.weight(1f)) {
                     T("Ask Passbook", PbType.title, modifier = Modifier.semantics { heading() }, maxLines = 1)
                     // Said plainly whenever questions go to Gemini with the owner's records.
@@ -333,10 +337,10 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
                         T(AskSettings.FULL_LABEL + if (scripted) " (scripted, debug)" else "", PbType.caption, c.accent, maxLines = 1)
                     }
                 }
-                if (turns.isNotEmpty()) androidx.compose.material3.IconButton(onClick = {
+                if (turns.isNotEmpty()) IconAction(Glyph.Plus, "New chat", {
                     if (turns.count { it.outcome is Outcome.Answered || it.outcome is Outcome.Composed } >= 3) confirmNew = true else { job?.cancel(); AskMemory.clear() }
-                }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "New chat" }) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
-                androidx.compose.material3.IconButton(onClick = { settings = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "How questions are read" }) { LineIcon(Glyph.Gear, c.inkMuted, 22.dp) }
+                }, tint = c.ink, size = 22.dp)
+                IconAction(Glyph.Gear, "How questions are read", { settings = true }, size = 22.dp)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).onSizeChanged { viewportPx = maxOf(viewportPx, it.height) }, state = list,
                 contentPadding = PaddingValues(top = PbSpace.s2, bottom = PbSpace.s5), verticalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
@@ -360,7 +364,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     }
 
     if (confirmNew) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmNew = false }, containerColor = c.surface,
-        title = { androidx.compose.material3.Text("Start a new chat?", style = PbType.section) },
+        title = { Heading("Start a new chat?") },
         text = { androidx.compose.material3.Text("This conversation is only kept while the app is open; it is cleared now and not saved anywhere.", style = PbType.body, color = c.inkMuted) },
         confirmButton = { QuietButton("New chat", { confirmNew = false; job?.cancel(); AskMemory.clear() }) },
         dismissButton = { QuietButton("Keep it", { confirmNew = false }) })
@@ -368,7 +372,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     // The rows behind an answer, all of them, each opening its transaction.
     sheetRows?.let { all ->
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheetRows = null }, containerColor = c.surface, contentColor = c.ink) {
-            T(if (all.size == 1) "1 transaction" else "${all.size} transactions", PbType.section, modifier = Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s2))
+            Heading(if (all.size == 1) "1 transaction" else "${all.size} transactions", modifier = Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s2))
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = PbSpace.s6)) {
                 items(all, key = { it.id }) { r -> TxnLine(r) { sheetRows = null; open("txn/${r.id}") } }
             }
@@ -380,7 +384,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { routineDraft = null }, containerColor = c.surface, contentColor = c.ink,
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s4).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                T("A routine from this question", PbType.section, modifier = Modifier.padding(start = PbSpace.s1))
+                Heading("A routine from this question", modifier = Modifier.padding(start = PbSpace.s1))
                 T("It files every payment that fits, to anyone. Change what you like; nothing is filed until you apply.", PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1))
                 RoutineForm(dao, draft, onDone = { routineDraft = null })
             }
@@ -390,22 +394,13 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     if (settings) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = c.surface) {
         // Scrolls, so every switch stays reachable with large text.
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("How questions are read", PbType.section)
-            T("1. On this phone, by fixed rules. Works offline on every phone.", PbType.body, c.inkMuted)
-            T("2. By on-device Gemini, when this phone has it. Nothing leaves the phone.", PbType.body, c.inkMuted)
-            T("3. By Gemini cloud, only if you turn it on below.", PbType.body, c.inkMuted)
-            T(if (fullOn) "With full context on, Gemini answers with the parts of your records it needs; every figure is still worked out on this phone and checked."
-                else "Whichever reads it, the figures are always worked out on this phone from your records. No model sees them.", PbType.caption, c.inkMuted)
+            Heading("How questions are read")
+            // Said for the switches as they are now, so no line here can contradict the switch under it ([AskReading]).
+            AskReading.lines(onDevice, cloudOn, hasKey, fullOn, scripted).forEach { T(it, PbType.body, c.inkMuted) }
             AskCloudRow(cloudOn, hasKey, openKey = { settings = false; open("reader") }, fullContext = { settings = false; consent = true }) { AskSettings.set(context, it) }
             // Debug builds only: full context answered by a scripted stand-in on this phone, to look at it without a key.
-            if (AskSettings.debugStandIn != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Switch) { AskSettings.debugModel.value = !standIn },
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    T("Scripted model (debug build only)", PbType.body)
-                    T("Full context without a key: a fixed script on this phone stands in for Gemini. Nothing is sent.", PbType.caption, c.inkMuted)
-                }
-                androidx.compose.material3.Switch(checked = standIn, onCheckedChange = { AskSettings.debugModel.value = it })
-            }
+            if (AskSettings.debugStandIn != null) ToggleRow("Scripted model (debug build only)", standIn, { AskSettings.debugModel.value = it },
+                caption = "Full context without a key: a fixed script on this phone stands in for Gemini. Nothing is sent.")
         }
     }
     LaunchedEffect(settings) { if (!settings) keyCheck++ }
@@ -423,7 +418,7 @@ fun FullContextConsent(hasKey: Boolean, openKey: (() -> Unit)?, onAgree: () -> U
     val c = LocalPb.current
     androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
-        title = { androidx.compose.material3.Text("Let Gemini see your records?", style = PbType.heading) },
+        title = { Heading("Let Gemini see your records?", PbType.heading) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             androidx.compose.material3.Text(AskSettings.FULL_SENT, style = PbType.body, color = c.ink)
             androidx.compose.material3.Text(AskSettings.FULL_TIER, style = PbType.body)
@@ -431,7 +426,7 @@ fun FullContextConsent(hasKey: Boolean, openKey: (() -> Unit)?, onAgree: () -> U
             androidx.compose.material3.Text(AskSettings.FULL_OFF, style = PbType.body)
             if (!hasKey) Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
                 T("Full context needs your own Gemini key first.", PbType.body, c.stale)
-                openKey?.let { QuietButton("Set your key under Reader", it) }
+                openKey?.let { QuietButton("Set your key under Email reader", it) }
             }
         } },
         confirmButton = { if (hasKey) QuietButton("Turn on full context", onAgree) },
@@ -446,7 +441,8 @@ private fun FullContextRow(hasKey: Boolean, openConsent: () -> Unit) {
     LaunchedEffect(Unit) { AskSettings.loadFull(context) }
     val on by AskSettings.fullContext.collectAsStateWithLifecycle()
     val since by AskSettings.fullContextAt.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Switch) { if (on) AskSettings.setFullContext(context, false) else openConsent() }.padding(vertical = PbSpace.s2),
+    // One control that says whether it is on; the switch drawn at its end only shows the state.
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(on, role = Role.Switch, onValueChange = { if (it) openConsent() else AskSettings.setFullContext(context, false) }).padding(vertical = PbSpace.s2),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
         Column(Modifier.weight(1f)) {
             T(AskSettings.FULL_TITLE, PbType.body, maxLines = 2)
@@ -454,7 +450,7 @@ private fun FullContextRow(hasKey: Boolean, openConsent: () -> Unit) {
                 else "Off. Let Gemini answer with your records, so it knows your payees, tags and accounts. Asks first.", PbType.caption, c.inkMuted)
             if (on && !hasKey) T("No Gemini key is saved, so nothing is sent until you save one.", PbType.caption, c.stale)
         }
-        androidx.compose.material3.Switch(checked = on, onCheckedChange = { if (it) openConsent() else AskSettings.setFullContext(context, false) },
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = null,
             colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised,
                 uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
     }
@@ -731,13 +727,18 @@ private fun ActionRow(t: Turn, copyText: String, again: () -> Unit, share: (Stri
     var copied by remember(t.id) { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.IconButton(onClick = { copySensitive(context, "Passbook answer", copyText); copied = true }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = if (copied) "Copied" else "Copy answer" }) {
-            LineIcon(if (copied) Glyph.Check else Glyph.Copy, if (copied) c.gain else c.inkMuted, 20.dp)
-        }
-        androidx.compose.material3.IconButton(onClick = { share(copyText) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Share answer" }) { LineIcon(Glyph.Share, c.inkMuted, 20.dp) }
-        androidx.compose.material3.IconButton(onClick = again, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Ask again" }) { LineIcon(Glyph.History, c.inkMuted, 20.dp) }
+        IconAction(if (copied) Glyph.Check else Glyph.Copy, if (copied) "Copied" else "Copy answer", { copySensitive(context, "Passbook answer", copyText); copied = true }, tint = if (copied) c.gain else c.inkMuted)
+        IconAction(Glyph.Share, "Share answer", { share(copyText) })
+        IconAction(Glyph.History, "Ask again", again)
         Spacer(Modifier.weight(1f))
         t.source?.let { T(it.footer.substringBefore(" —"), PbType.caption, c.inkFaint, Modifier.padding(end = PbSpace.s1), maxLines = 1) }
+    }
+    // The conversation stays while the app runs, which can be days, and the records move on under it. An answer that is no longer
+    // fresh says quietly when it was worked out; "Ask again" beside it works it out anew.
+    val at = AskMemory.answeredAt[t.id]
+    if (at != null) {
+        val now by androidx.compose.runtime.produceState(System.currentTimeMillis()) { while (true) { delay(60_000); value = System.currentTimeMillis() } }
+        AskStamp.label(at, now)?.let { T(it, PbType.caption, c.inkFaint, Modifier.padding(start = PbSpace.s3, bottom = PbSpace.s1), maxLines = 1) }
     }
 }
 
@@ -762,7 +763,7 @@ private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit
                         if (e.key == Key.Enter && !e.isShiftPressed) { if (e.type == KeyEventType.KeyDown) send(); true } else false
                     }.semantics { contentDescription = "Question" })
             }
-            if (value.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onChange("") }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Clear question" }) { LineIcon(Glyph.Close, c.inkMuted, 18.dp) }
+            if (value.isNotEmpty()) IconAction(Glyph.Close, "Clear question", { onChange("") }, size = 18.dp)
             val canSend = ready && value.isNotBlank()
             val (fill, ink) = when { thinking -> c.ink to c.bg; canSend -> c.accent to c.onAccent; else -> c.surfaceRaised to c.inkFaint }
             Box(Modifier.size(PbSpace.s8).clip(CircleShape).background(fill)
@@ -794,8 +795,10 @@ fun AskCloudRow(on: Boolean, hasKey: Boolean,
     val c = LocalPb.current
     val context = LocalContext.current
     var asking by remember { mutableStateOf(false) }
+    // The switch is kept in the owner's own settings, with no copy for sample data, so on sample data it shows how it is set and cannot be changed.
+    val sample = (context.applicationContext as? PassbookApp)?.demo == true
     Column {
-        AskWordsRow(on, hasKey, onChange)
+        AskWordsRow(on, hasKey, sample, onChange)
         Rule()
         // Full context: the owner's records go to Gemini too, only after the consent screen.
         FullContextRow(hasKey) { if (fullContext != null) fullContext() else asking = true }
@@ -805,17 +808,19 @@ fun AskCloudRow(on: Boolean, hasKey: Boolean,
 }
 
 @Composable
-private fun AskWordsRow(on: Boolean, hasKey: Boolean, onChange: (Boolean) -> Unit) {
+private fun AskWordsRow(on: Boolean, hasKey: Boolean, sample: Boolean, onChange: (Boolean) -> Unit) {
     val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = hasKey || on, role = Role.Switch) { onChange(!on) }.padding(vertical = PbSpace.s2),
+    val can = AskReading.canSwitchWords(on, hasKey, sample)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(on, enabled = can, role = Role.Switch, onValueChange = onChange).padding(vertical = PbSpace.s2),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
         Column(Modifier.weight(1f)) {
             // Drawn as Settings draws its other switches, so the row sits there as one of them.
             T(AskSettings.TITLE, PbType.body, maxLines = 2)
             T(AskSettings.CONSENT, PbType.caption, c.inkMuted)
-            if (!hasKey && !on) T("Save your Gemini key under Reader first.", PbType.caption, c.stale)
+            if (sample) T(AskReading.SAMPLE_SWITCH, PbType.caption, c.stale)
+            else if (!hasKey && !on) T("Save your Gemini key under Email reader first.", PbType.caption, c.stale)
         }
-        androidx.compose.material3.Switch(checked = on, onCheckedChange = if (hasKey || on) onChange else null, enabled = hasKey || on,
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = null, enabled = can,
             colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised,
                 uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
     }
@@ -831,5 +836,70 @@ internal fun AskThisRow(text: String, onClick: () -> Unit) {
     Card(padded = false) {
         ValueRow("Ask Passbook: ${text.trim()}", "Worked out on this phone from your records", onClick = onClick,
             leading = { IconTile(Glyph.Ask, c.accent) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+    }
+}
+
+/** The conversation's tallest visible height so far, in pixels: see where it is used. It starts again when the screen changes shape. */
+@Composable
+internal fun rememberTallest(): androidx.compose.runtime.MutableIntState {
+    // Turning the phone no longer starts the activity again (the manifest handles the change in place), so nothing else resets this.
+    // Left as it was, a portrait height kept in landscape padded the newest answer with about two screens of nothing to scroll through.
+    // The keyboard does not change these numbers, so a question still keeps its place when the keyboard goes.
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current
+    return remember(screen.screenWidthDp, screen.screenHeightDp) { mutableIntStateOf(0) }
+}
+
+/**
+ * What the "How questions are read" sheet says, for the switches as they are. With full context on and a key saved, every question
+ * goes to Gemini with the parts of the owner's records needed to answer it ([app.passbook.ask.AskPipeline.agent]), so nothing here
+ * may then say that no model sees them. With it off, a model is only ever given the words of the question
+ * ([app.passbook.ask.Prompt]). Plain Kotlin, so every combination is tested.
+ */
+object AskReading {
+    const val SAMPLE_SWITCH = "Not changed while sample data is open: this switch is for your own questions. Leave sample data to change it."
+
+    /** Whether the cloud switch for a question's words can be flipped: with a key (or to turn it off), and never on sample data. */
+    fun canSwitchWords(on: Boolean, hasKey: Boolean, sample: Boolean): Boolean = !sample && (hasKey || on)
+
+    /**
+     * [onDevice]: on-device Gemini can answer now. [cloudOn]: the cloud switch for a question's words. [hasKey]: a Gemini key is
+     * saved. [fullOn]: the owner agreed to full context. [scripted]: a debug build's stand-in is answering in place of Gemini.
+     */
+    fun lines(onDevice: Boolean, cloudOn: Boolean, hasKey: Boolean, fullOn: Boolean, scripted: Boolean = false): List<String> = when {
+        fullOn && scripted -> listOf(
+            "Full context is on with the scripted model, a debug stand-in: a fixed script on this phone answers in place of Gemini. Nothing is sent.",
+            "Every figure is worked out on this phone from your records.")
+        fullOn && hasKey -> listOf(
+            "Full context is on. Each question goes to Google's Gemini with your own key, along with the parts of your records needed to answer it.",
+            "If Gemini cannot be reached, the question is read on this phone instead, and the answer says so.",
+            "Every figure is still worked out on this phone, and each figure in Gemini's answer is checked against your records before it is shown.")
+        fullOn -> listOf("Full context is switched on, but no Gemini key is saved, so nothing is sent. Until one is saved, questions are read on this phone.") +
+            phone(onDevice) + "Every figure is worked out on this phone from your records."
+        else -> phone(onDevice) + cloud(cloudOn, hasKey) +
+            "Whichever reads a question, the figures are worked out on this phone from your records. No model is given your transactions, balances or payees."
+    }
+
+    private fun phone(onDevice: Boolean) = listOf(
+        "First on this phone, by fixed rules. This works offline on every phone.",
+        if (onDevice) "Then by on-device Gemini, for what the rules cannot read. It runs on this phone and nothing leaves it."
+        else "On-device Gemini is not ready on this phone, so it is not used.")
+
+    private fun cloud(cloudOn: Boolean, hasKey: Boolean) = when {
+        cloudOn && hasKey -> "Last by Gemini cloud, for what neither can read: only the words of your question and today's date go to Google."
+        cloudOn -> "Gemini cloud is switched on, but no Gemini key is saved, so nothing is sent."
+        else -> "Gemini cloud is off, so nothing about a question leaves this phone."
+    }
+}
+
+/** The quiet line under an answer that says when it was worked out, once that is no longer plain from its being just asked. */
+object AskStamp {
+    /** For this long, on the day it was asked, an answer is plainly new and carries no line. */
+    const val FRESH_MS = 60 * 60_000L
+
+    /** "Worked out 8:05 am", "Worked out yesterday, 9:40 pm" or "Worked out 12 Nov, 9:40 pm"; null while the answer is fresh. */
+    fun label(at: Long, now: Long, zone: java.time.ZoneId = app.passbook.data.MoneyTime.zone): String? {
+        fun day(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        if (day(at) == day(now) && now - at < FRESH_MS) return null
+        return "Worked out " + SourcesHero.checked(at, now, zone)
     }
 }

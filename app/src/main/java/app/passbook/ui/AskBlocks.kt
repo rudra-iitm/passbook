@@ -409,7 +409,7 @@ private fun BankChip(text: String, bank: String, document: Boolean, onClick: () 
         .clickable(role = Role.Button, onClick = onClick).padding(start = 8.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(24.dp)) {
-            Logo(Brands.bank(bank), fallback = bank, size = 20.dp, modifier = Modifier.align(Alignment.Center))
+            Logo(Brands.bank(bank), fallback = bank, size = 20.dp, modifier = Modifier.align(Alignment.Center).unspoken())
             if (document) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).clip(CircleShape).background(c.surface), contentAlignment = Alignment.Center) { LineIcon(Glyph.Doc, c.inkMuted, 10.dp) }
         }
         T(text, PbType.control, c.ink, maxLines = 1)
@@ -421,9 +421,9 @@ private fun BankChip(text: String, bank: String, document: Boolean, onClick: () 
 internal fun RowMarkTile(m: app.passbook.ask.RowMark, size: androidx.compose.ui.unit.Dp = 36.dp) {
     val c = LocalPb.current
     when (m) {
-        is app.passbook.ask.RowMark.Payee -> Logo(Brands.merchant(m.name), fallback = m.name, size = size)
-        is app.passbook.ask.RowMark.Fund -> Logo(Brands.fund(m.name) ?: Brands.merchant(m.name), fallback = m.name, size = size)
-        is app.passbook.ask.RowMark.Bank -> Logo(Brands.bank(m.account), fallback = m.account, size = size)
+        is app.passbook.ask.RowMark.Payee -> Logo(Brands.merchant(m.name), fallback = m.name, size = size, modifier = Modifier.unspoken())
+        is app.passbook.ask.RowMark.Fund -> Logo(Brands.fund(m.name) ?: Brands.merchant(m.name), fallback = m.name, size = size, modifier = Modifier.unspoken())
+        is app.passbook.ask.RowMark.Bank -> Logo(Brands.bank(m.account), fallback = m.account, size = size, modifier = Modifier.unspoken())
         is app.passbook.ask.RowMark.Category -> {
             val book = app.passbook.data.Categories.book.collectAsStateWithLifecycle().value
             val id = book.own.firstOrNull { it.name.equals(m.name, true) }?.id ?: app.passbook.data.Seed.categories.firstOrNull { it.name.equals(m.name, true) }?.id
