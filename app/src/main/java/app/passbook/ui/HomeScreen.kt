@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -190,8 +191,10 @@ fun HomeScreen(
                 T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
                 T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
             }
-            Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)).clickable(role = Role.Button, onClickLabel = "Ask or search", onClick = { open("search") }).semantics { contentDescription = "Ask or search" }, contentAlignment = Alignment.Center) {
-                LineIcon(Glyph.Search, c.ink, 22.dp)
+            // Drawn 44dp across, as the avatar opposite it is; what takes the touch is 48dp. The 2dp it gains on each side is moved
+            // out past the row's end, so the disc sits exactly where it did.
+            Box(Modifier.offset(x = 2.dp).size(PbSpace.s8).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Ask or search", onClick = { open("search") }).semantics { contentDescription = "Ask or search" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) { LineIcon(Glyph.Search, c.ink, 22.dp) }
             }
         }
     }) {
@@ -259,11 +262,13 @@ fun HomeScreen(
         } }
         if (!periodEmpty) item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
+                // Money in less money out as the two figures below read, so the three agree to the rupee. Drawn as the figure and
+                // said as where the chart ends: one value for both, so what is heard is what is seen.
+                val shownNet = Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Label("Net cash flow · $name")
-                        // Money in less money out as the two figures below read, so the three agree to the rupee.
-                        PendingAmount(Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor).takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
+                        PendingAmount(shownNet.takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
                         // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend,
                         // and in the same words as the cash flow page ([FlowWords]).
                         FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
@@ -274,7 +279,7 @@ fun HomeScreen(
                         "Money out: what you paid and spent, less refunds matched to the payment they return.",
                         "Refunds with no payment matched to them are not money in, since nothing was earned; they are counted on their own line, and in the net" +
                             (flow.refundsMinor.takeIf { it != 0L }?.let { ": ${Money.plain(it)} this time." } ?: "."),
-                        "Invested: what went into funds and other investments. It is not counted in money out, so net cash flow is before it" +
+                        "Put in: what went into funds and other investments in this period. It is not counted in money out, so net cash flow is before it" +
                             (investedMinor?.takeIf { it != 0L }?.let { "; with it, ${Money.plain(flow.netMinor - it)}." } ?: "."),
                         "Transfers between your own accounts and card payments are left out on both sides.",
                         "Covers $counted accounts, with $asOf.",
@@ -291,8 +296,7 @@ fun HomeScreen(
                     }
                     LineChart(
                         points, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(),
-                        description = if (days.isEmpty()) "Net cash flow chart, no transactions in $name"
-                        else "Net cash flow chart, ${days.first().day.short()} to ${days.last().day.short()}, one point for each of ${plural(days.size, "day")} with transactions, ending at ${Money.spoken(flow.netMinor)}",
+                        description = FlowWords.homeChart(name, days.firstOrNull()?.day?.short(), days.lastOrNull()?.day?.short(), days.size, shownNet),
                         emptyText = if (flowRows != null) "No transactions in this period" else null,
                     )
                 }
@@ -305,7 +309,8 @@ fun HomeScreen(
                 androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s3), verticalArrangement = Arrangement.spacedBy(PbSpace.s3), maxItemsInEachRow = 3) {
                     Stat(flow.inMinor.takeIf { flowRows != null }, "Money in", Modifier.weight(1f).widthIn(min = statMin), tint = c.gain)
                     Stat(flow.outMinor.takeIf { flowRows != null }, "Money out", Modifier.weight(1f).widthIn(min = statMin), tint = c.loss)
-                    Stat(investedMinor, "Invested", Modifier.weight(1f).widthIn(min = statMin), tint = c.accent)
+                    // "Put in", not "Invested": this is money that went into investments in the period, never what they are worth.
+                    Stat(investedMinor, "Put in", Modifier.weight(1f).widthIn(min = statMin), tint = c.accent)
                 }
                 if (flowRows != null && flow.refundsMinor != 0L) {
                     Gap(PbSpace.s2)
@@ -371,7 +376,7 @@ fun HomeScreen(
             } else {
                 val p = app.passbook.prices.Valuation.portfolio(buys, fundPrices, MoneyTime.today())
                 // Counted as the Investments page counts them, an older price included and dated.
-                InvestWidget("Purchases read from email", PortfolioFigures.headlineMinor(p), "${Money.plain(p.investedCountedMinor)} invested" + (PortfolioFigures.olderNote(p, MoneyTime.today())?.let { " · includes $it" } ?: ""),
+                InvestWidget("Purchases read from email", PortfolioFigures.headlineMinor(p), "${Money.plain(p.investedCountedMinor)} put in" + (PortfolioFigures.olderNote(p, MoneyTime.today())?.let { " · includes $it" } ?: ""),
                     p.holdings.filter { it.counted && it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
@@ -403,7 +408,7 @@ private fun HomeHero(n: NetWorth, line: Proof.Line?, openNetWorth: () -> Unit, o
         ) {
             T("Net worth", PbType.control, c.inkMuted)
             Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
-            if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+            n.headlineNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
             // A card in credit counts with what you have but is none of the three tiles below, so it is said here: figure and tiles add up.
             n.shown.heldNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
         }
@@ -565,10 +570,10 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
             }
         }
         item(key = "closing") {
-            // Proof that the rows add up to the figure above.
+            // Proof that the categories add up to the figure above.
             val sum = rows.sumOf { it.totalMinor }
-            val text = "${rows.size} ${if (rows.size == 1) "category" else "categories"} · rows add up to ${Money.plain(sum, paise = true)}, the figure above" +
-                (if (rows.any { it.parts.isNotEmpty() }) ". Subcategories are counted inside their category; tap one to see its split." else "")
+            val text = (if (rows.size == 1) "1 category. It comes" else "${rows.size} categories. They add up") + " to ${Money.plain(sum, paise = true)}, the figure above." +
+                (if (rows.any { it.parts.isNotEmpty() }) " Subcategories are counted inside their category; tap one to see its split." else "")
             if (chosenSlice != null) QuietButton("Show every category", { chosenSlice = null })
             T(text, PbType.caption, c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
         }
@@ -618,7 +623,7 @@ fun CategoryScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, catego
                     Amount(rows.sumOf { it.amountMinor }, PbType.amountLg, showPaise = false)
                 }
                 Gap(PbSpace.s2)
-                T(if (parts.isNotEmpty()) "The rows below, its own and its subcategories', add up to this amount." else "The rows below add up to this amount.", PbType.caption, c.inkMuted)
+                T(if (parts.isNotEmpty()) "The transactions below, its own and its subcategories', add up to this amount." else "The transactions below add up to this amount.", PbType.caption, c.inkMuted)
             }
         }
         if (parts.isNotEmpty() && line != null) {
