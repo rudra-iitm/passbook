@@ -5,7 +5,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,7 +25,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -101,8 +105,11 @@ fun DocumentsScreen(onBack: () -> Unit) {
     editing?.let { d -> DocumentSheet(d, onDismiss = { editing = null }, onOpenFailed = { problem = "No app on this phone could open that file, or the file is missing." }) }
 
     Screen(c.toneNeutral, "Documents", root = false, onBack = onBack, trailing = {
-        androidx.compose.material3.FilledTonalIconButton(onClick = { if (!adding) pick.launch(documentTypes) }, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Add documents" },
-            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.surfaceRaised)) { if (adding) Loader(22.dp, c.ink) else LineIcon(Glyph.Plus, c.ink, 22.dp) }
+        // The app's one icon button, on the same raised disc as before. While files are being copied in, the disc holds the turning
+        // coin and says so; it is not a button then, since a second press would do nothing.
+        val disc = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(c.surfaceRaised)
+        if (adding) Box(disc.size(PbSpace.s8).says("Adding documents"), contentAlignment = Alignment.Center) { Loader(22.dp, c.ink) }
+        else IconAction(Glyph.Plus, "Add documents", { pick.launch(documentTypes) }, disc, tint = c.ink, size = 22.dp)
     }) {
         if (docs == null) return@Screen
         said?.let { (strong, rest) -> item(key = "said") { Banner(strong, rest, PillTone.Ok) } }
@@ -158,7 +165,7 @@ fun DocumentSheet(doc: Document, onDismiss: () -> Unit, onOpenFailed: () -> Unit
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T(doc.title, PbType.section, maxLines = 2)
+            Heading(doc.title, maxLines = 2)
             T(documentLine(doc) + " · added ${Dates.dayMonth(doc.addedAt)}", PbType.caption, c.inkMuted)
             PrimaryButton("Open", { if (!DocumentFiles.open(context, doc)) { onOpenFailed(); onDismiss() } })
             Rule()

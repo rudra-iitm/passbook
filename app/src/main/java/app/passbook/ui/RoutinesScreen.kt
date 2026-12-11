@@ -210,15 +210,16 @@ fun RoutineForm(dao: PassbookDao, initial: Routine, onDone: () -> Unit) {
             Gap(PbSpace.s4)
             Label("Days")
             Gap(PbSpace.s2)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                DayOfWeek.entries.forEach { d -> DayToggle(d, d in days) { on -> days = if (on) days + d else days - d } }
+            // Seven across share the width: each takes its seventh, so its touch area runs edge to edge with its neighbours'.
+            Row(Modifier.fillMaxWidth()) {
+                DayOfWeek.entries.forEach { d -> DayToggle(d, d in days, Modifier.weight(1f)) { on -> days = if (on) days + d else days - d } }
             }
         }
         Card(padded = false) {
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { more = !more }.padding(horizontal = PbSpace.s4).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     T("How it was paid, and to whom", PbType.body)
-                    T(listOf(mode ?: "Any way", account?.let { it.substringBefore('|') + " ··" + it.substringAfter('|').takeLast(4) } ?: "any account", if (peopleOnly) "people only" else "shops too").joinToString(" · "), PbType.caption, c.inkMuted, maxLines = 1)
+                    T(listOf(mode ?: "Any way", account?.let { Masked.named(it.substringBefore('|'), it.substringAfter('|')) } ?: "any account", if (peopleOnly) "people only" else "shops too").joinToString(" · "), PbType.caption, c.inkMuted, maxLines = 1)
                 }
                 LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
             }
@@ -229,16 +230,10 @@ fun RoutineForm(dao: PassbookDao, initial: Routine, onDone: () -> Unit) {
                 }
                 FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     ChoiceChip("Any account", account == null, { account = null })
-                    accounts.forEach { a -> val key = "${a.name}|${a.masked}"; ChoiceChip("${a.name} ··${a.masked.takeLast(4)}", account == key, { account = key }) }
+                    accounts.forEach { a -> val key = "${a.name}|${a.masked}"; ChoiceChip(Masked.named(a.name, a.masked), account == key, { account = key }) }
                 }
-                Row(Modifier.fillMaxWidth().toggleable(peopleOnly, role = Role.Switch, onValueChange = { peopleOnly = it }).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
-                        T("Only payments to people", PbType.body)
-                        T("Never a shop the app knows, nor a payee you have filed yourself.", PbType.caption, c.inkMuted)
-                    }
-                    androidx.compose.material3.Switch(checked = peopleOnly, onCheckedChange = null,
-                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised, uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
-                }
+                // The app's one switch row: the whole line is the switch, read in one stop with its caption.
+                ToggleRow("Only payments to people", peopleOnly, { peopleOnly = it }, Modifier.heightIn(min = 54.dp), caption = "Never a shop the app knows, nor a payee you have filed yourself.")
             }
         }
         if (problem != null) T(problem, PbType.caption, c.stale)
@@ -278,14 +273,20 @@ private fun AddWindow(onAdd: (Window) -> Unit, onCancel: () -> Unit) {
     }
 }
 
-/** A day of the week as a round toggle: filled when the routine runs that day. */
+/**
+ * A day of the week as a round toggle: filled when the routine runs that day. The circle is drawn 40dp across; what takes the
+ * touch is the cell around it, 48dp tall and as wide as [modifier] makes it (a seventh of the row), so a finger a little off the
+ * circle still lands on the day it meant. Seven 48dp squares do not fit across a narrow phone; a seventh of the row does.
+ */
 @Composable
-private fun DayToggle(d: DayOfWeek, on: Boolean, onChange: (Boolean) -> Unit) {
+private fun DayToggle(d: DayOfWeek, on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     val c = LocalPb.current
     val name = d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)
-    Box(Modifier.size(40.dp).clip(CircleShape).background(if (on) c.ink else c.surfaceRaised).toggleable(on, role = Role.Checkbox, onValueChange = onChange)
-        .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
-        T(name.take(1), PbType.control, if (on) c.bg else c.ink)
+    Box(modifier.heightIn(min = PbSpace.s8).toggleable(on, role = Role.Checkbox, onValueChange = onChange).semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(if (on) c.ink else c.surfaceRaised), contentAlignment = Alignment.Center) {
+            // The name is said by the cell; the letter is only its picture.
+            T(name.take(1), PbType.control, if (on) c.bg else c.ink, Modifier.unspoken())
+        }
     }
 }
 
@@ -375,7 +376,7 @@ fun RoutineFromPayment(dao: PassbookDao, t: TxnRow) {
             Routines.fromPayment(t.amountMinor, t.postedAt, t.mode, cat, now = 0)
         }
         Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s4).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("A routine from this payment", PbType.section, modifier = Modifier.padding(start = PbSpace.s1))
+            Heading("A routine from this payment", modifier = Modifier.padding(start = PbSpace.s1))
             T("It files every payment like this one, to anyone. Change what you like; nothing is filed until you apply.", PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s1))
             RoutineForm(dao, start, onDone = { open = false })
         }

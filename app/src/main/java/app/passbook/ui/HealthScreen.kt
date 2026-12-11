@@ -94,7 +94,7 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
                     drifts.forEachIndexed { i, e ->
                         if (i > 0) Rule()
                         val d = e.drift
-                        ValueRow(e.account.replace("|", " ··"), "Between ${Dates.shortDateTime(d.fromAt)} and ${Dates.shortDateTime(d.toAt)} the bank's balance changed by ${Money.plain(d.changedMinor)}; the payments read in that time come to ${Money.plain(d.seenMinor)}.",
+                        ValueRow(Masked.named(e.account.substringBefore('|'), e.account.substringAfter('|', "")), "Between ${Dates.shortDateTime(d.fromAt)} and ${Dates.shortDateTime(d.toAt)} the bank's balance changed by ${Money.plain(d.changedMinor)}; the payments read in that time come to ${Money.plain(d.seenMinor)}.",
                             trailing = { Pill(Money.plain(kotlin.math.abs(d.gapMinor)) + if (d.gapMinor < 0) " more went out" else " more came in", PillTone.Stale) })
                     }
                 }
@@ -123,7 +123,7 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
                 Card(padded = false) {
                     gaps.entries.forEachIndexed { i, (a, list) ->
                         if (i > 0) Rule()
-                        ValueRow(bankOf(a) + " ··" + a.masked, list.joinToString(", ") { it.format(months) }, onClick = { openAccount(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint) })
+                        ValueRow(Masked.named(bankOf(a), a.masked), list.joinToString(", ") { it.format(months) }, onClick = { openAccount(a.id) }, leading = { Logo(Brands.bank(a.name), a.name) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint) })
                     }
                 }
             }
