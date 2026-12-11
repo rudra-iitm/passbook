@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import kotlinx.coroutines.launch
 
 
@@ -203,11 +204,19 @@ object TabStack {
 /**
  * How the app moves between its tabs and the pages opened over them, in one place so the bar, a page's link to a tab and Back agree.
  *
- * The bar swaps the tab over Home and keeps each tab's place. A page's link to a tab (Profile's Investments, Settings' Gmail and
- * Email reader, Review's list) opens that tab's page over the page it was tapped on, so Back returns to that page. Such a link used
- * to swap tabs like the bar: the page it was tapped on was thrown away and Back went Home.
+ * The bar swaps the tab over the page the app started on and keeps each tab's place. That page is Home, unless a launch asked for
+ * another (`--es open sources`). A page's link to a tab (Profile's Investments, Settings' Gmail and Email reader, Review's list)
+ * opens that tab's page over the page it was tapped on, so Back returns to that page. Such a link used to swap tabs like the bar:
+ * the page it was tapped on was thrown away and Back went Home.
  */
 class TabNav(private val nav: androidx.navigation.NavHostController) {
+    /**
+     * The page the app started on, which every swap of tabs is made over ([TabStack]). It used to be Home by name. Started on
+     * another page, Home is not on the stack, so nothing was swapped: each tab chosen was put on top of the last, and Back walked
+     * through them all before leaving.
+     */
+    private fun start(): Int = nav.graph.findStartDestination().id
+
     // currentBackStack is marked for the navigation library's own use, but it is the only public view of the whole stack in
     // navigation 2.8; what is open over the bar's tab cannot be told from the visible entries alone. Recheck on upgrading navigation.
     @android.annotation.SuppressLint("RestrictedApi")
@@ -230,7 +239,7 @@ class TabNav(private val nav: androidx.navigation.NavHostController) {
         // The tab's own page, opened by a link, is already what is on screen: choosing it again changes nothing, as on any tab.
         if (over > 0 && Tab.of(routes.last()) == tab) return
         repeat(over) { nav.popBackStack() }
-        nav.navigate(tab.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true }
+        nav.navigate(tab.route) { popUpTo(start()) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
 
     /**
@@ -247,7 +256,7 @@ class TabNav(private val nav: androidx.navigation.NavHostController) {
             TabStack.over(routes) > 0 -> if (show.isNotEmpty() || Tab.of(routes.last()) != tab) nav.navigate(to)
             show.isEmpty() -> select(tab)
             // On the bar's own tab, with a part asked for: the tab is opened afresh, since a page restored as it was left reads no request.
-            else -> nav.navigate(to) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = false }
+            else -> nav.navigate(to) { popUpTo(start()) { saveState = true }; launchSingleTop = true; restoreState = false }
         }
     }
 }

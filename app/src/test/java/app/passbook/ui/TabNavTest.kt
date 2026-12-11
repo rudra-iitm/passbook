@@ -121,12 +121,44 @@ class TabNavTest {
     }
 
     // `--es open sources` starts the app on that tab; its page is registered under a route with an argument.
+    // Regression: the bar swapped tabs over Home by name. Started anywhere else, Home is not on the stack, so nothing was swapped:
+    // each tab chosen was put on top of the last, and Back walked through them all before leaving.
     @Test fun `the app can start on Sources`() {
         open("sources")
         assertEquals(listOf("sources"), stack())
         assertEquals("", show())
         tap { select(Tab.Ledger) }
         assertEquals(listOf("sources", "ledger"), stack())
+        tap { select(Tab.Invest) }
+        assertEquals("tabs swap over the tab the app started on; they do not pile up", listOf("sources", "invest"), stack())
+        tap { select(Tab.Home) }
+        assertEquals(listOf("sources", "home"), stack())
+        back()
+        assertEquals("Back from a tab goes to the tab the app started on, and from there it leaves", listOf("sources"), stack())
+        tap { select(Tab.Ledger) }; tap { select(Tab.Sources) }
+        assertEquals("the tab the app started on, chosen again, is the start itself", listOf("sources"), stack())
+    }
+
+    @Test fun `started on another tab, a link to a part of Sources swaps like the bar`() {
+        open("ledger")
+        tap { jump(Tab.Sources, show = "reader") }
+        assertEquals(listOf("ledger", "sources"), stack())
+        assertEquals("reader", show())
+        tap { jump(Tab.Sources, show = "reader") }
+        assertEquals("asked for again, it is opened afresh in place", listOf("ledger", "sources"), stack())
+        tap { select(Tab.Invest) }
+        assertEquals(listOf("ledger", "invest"), stack())
+        back()
+        assertEquals(listOf("ledger"), stack())
+    }
+
+    // A debug launch can start on a page that is not a tab (`--es open review`): the bar's tabs swap over that page.
+    @Test fun `started on a page that is not a tab, the bar's tabs swap over it`() {
+        open("review")
+        tap { select(Tab.Ledger) }; tap { select(Tab.Invest) }
+        assertEquals(listOf("review", "invest"), stack())
+        back()
+        assertEquals(listOf("review"), stack())
     }
 
     @Test fun `a tab is known by either form of its route`() {
