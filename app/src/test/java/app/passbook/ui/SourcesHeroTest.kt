@@ -22,8 +22,42 @@ class SourcesHeroTest {
     private fun hero(
         connected: Boolean = true, busy: Boolean = false, step: SyncStep = SyncStep.Idle, gmail: GmailStatus = GmailStatus.Idle,
         reader: Pipeline.Status = Pipeline.Status.Idle, phase: SyncPhase? = null, approval: Boolean = false, outcome: SyncOutcome? = null,
-        locked: Int = 0, lastSync: Long? = now - 2 * min,
-    ) = SourcesHero.of(connected, busy, step, gmail, reader, phase, approval, outcome, locked, lastSync, now, zone)
+        locked: Int = 0, lastSync: Long? = now - 2 * min, sample: Boolean = false,
+    ) = SourcesHero.of(connected, busy, step, gmail, reader, phase, approval, outcome, locked, lastSync, now, zone, sample)
+
+    /**
+     * Sample data has no mail behind it. Regression: beside 125 sample payments the page said "Not connected" and offered "Connect
+     * Gmail", a button that in fact leaves sample data; and Settings showed the real ledger's last backup as if it were the sample's.
+     */
+    @Test fun onSampleDataThePageSaysSoAndOffersToLeaveItNotToConnect() {
+        val h = hero(connected = false, lastSync = null, sample = true)
+        assertEquals("Sample data", h.title); assertEquals(Action.Leave, h.action); assertEquals(Tone.Calm, h.tone)
+        assertEquals("Leave sample data", h.action!!.label)
+        assertTrue(h.caption.contains("made up")); assertTrue(h.caption.contains("leave sample data", ignoreCase = true))
+        // Off sample data nothing changes.
+        assertEquals(Action.Connect, hero(connected = false, lastSync = null).action)
+    }
+
+    /** A debug build's pretend run on sample data still shows each of its states (see PretendSources). */
+    @Test fun aPretendRunOnSampleDataKeepsItsOwnStates() {
+        assertEquals("Up to date", hero(sample = true).title)
+        assertEquals("Syncing", hero(connected = false, busy = true, lastSync = null, sample = true).title)
+        assertEquals(Action.Approve, hero(approval = true, sample = true).action)
+    }
+
+    /** What the owner's own Gmail last reported is not sample data's to show: approval wanted or a failed sync stays off the sample's page. */
+    @Test fun theRealLedgersTroublesAreNotShownOverSampleData() {
+        assertEquals("Sample data", hero(connected = false, approval = true, lastSync = null, sample = true).title)
+        assertEquals("Sample data", hero(connected = false, outcome = SyncOutcome(now - min, true, failure = "No internet connection."), lastSync = null, sample = true).title)
+        assertEquals("Sample data", hero(connected = false, gmail = GmailStatus.Failed("Google sign-in could not be reached.", ""), lastSync = null, sample = true).title)
+    }
+
+    @Test fun settingsRowsDoNotPassTheRealLedgersStateOffAsTheSamples() {
+        assertEquals("Sample data", SampleWords.gmail(connected = false, sample = true))
+        assertEquals("Not connected", SampleWords.gmail(connected = false, sample = false)); assertEquals("Connected", SampleWords.gmail(connected = true, sample = false))
+        assertEquals("Not for sample data", SampleWords.backup("5 Dec", sample = true))
+        assertEquals("5 Dec", SampleWords.backup("5 Dec", sample = false)); assertEquals("Never", SampleWords.backup(null, sample = false))
+    }
 
     @Test fun checkedLatelyIsUpToDateWithWhenItWasAndWhenItIsNext() {
         val h = hero()

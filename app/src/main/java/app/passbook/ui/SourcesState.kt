@@ -17,6 +17,8 @@ import java.util.Locale
 object SourcesHero {
     enum class Action(val label: String) {
         Connect("Connect Gmail"), SyncNow("Sync now"), Approve("Approve Gmail access"), Retry("Try again"), Password("Enter statement password"),
+        /** On sample data, in place of Connect: connecting from there leaves sample data, so the button says that. */
+        Leave("Leave sample data"),
     }
     enum class Tone { Calm, Busy, Attention }
 
@@ -38,12 +40,18 @@ object SourcesHero {
     /**
      * Something going on wins; then whatever needs the owner, worst first; then how recent the last check is.
      * [busy] covers a tap that the system has not picked up yet. [locked] is the count of statements waiting for a password.
+     * [sample]: sample data is open. It has no mail behind it and none is fetched into it, so with nothing connected the page says
+     * that and offers the way out, rather than "Not connected" and a Connect button beside a full ledger. Whatever the owner's own
+     * Gmail last reported (approval wanted, a failed sync) is not sample data's to show either. A debug build's pretend run on sample
+     * data is always either going or connected ([PretendSources]), so every one of its states is still shown as it is.
      */
     fun of(
         connected: Boolean, busy: Boolean, step: SyncStep, gmail: GmailStatus, reader: Pipeline.Status, phase: SyncPhase?,
         needsApproval: Boolean, outcome: SyncOutcome?, locked: Int, lastSync: Long?, now: Long, zone: ZoneId = app.passbook.data.MoneyTime.zone,
+        sample: Boolean = false,
     ): State {
         if (busy || step != SyncStep.Idle || gmail is GmailStatus.Connecting) return working(step, gmail, reader, phase)
+        if (sample && !connected) return State(SampleWords.TITLE, SampleWords.CAPTION, Action.Leave, Tone.Calm)
         if (needsApproval) return State(NEEDS_YOU, "Google asks you to approve access again", Action.Approve, Tone.Attention)
         if (gmail is GmailStatus.Failed) return State(NEEDS_YOU, gmail.what.trimEnd('.'), if (connected) Action.Retry else Action.Connect, Tone.Attention)
         if (outcome != null && !outcome.ok) return State(NEEDS_YOU, "The last sync failed" + (outcome.failure?.takeIf { it.isNotBlank() }?.let { ": ${it.trimEnd('.')}" } ?: ""), Action.Retry, Tone.Attention)
@@ -108,4 +116,58 @@ object SourcesHero {
         if (!hasKey) "Read-only. Read on this phone; nothing is sent to a server."
         else "Read-only. The text of your bank alert emails is sent to Google's Gemini service to be read, on every sync, including those that run in the background." +
             if (sendStatements) " So is the whole text of each statement." else ""
+}
+
+/**
+ * "Start from" on Sources, in words that match what the sync does. With no day chosen the sync reads a moving window, and that
+ * window is what the row says and what the sheet offers as its first choice, already picked, until a day is chosen. It used to
+ * say "the last four months" while the sheet offered 1, 3, 6 or 12 with 3 picked, so Save changed it without a word.
+ */
+object StartFrom {
+    /**
+     * The sync's own numbers when no day is given: how far back [app.passbook.gmail.Gmail.sync] looks for alerts and how many
+     * emails at most, and how far back statements are looked for. StartFromTest reads them out of those files, so the words here
+     * cannot drift from them unnoticed.
+     */
+    const val ALERT_DAYS = 120
+    const val ALERT_MAX = 400
+    const val STATEMENT_DAYS = 400
+    const val NOT_CHOSEN = "Not chosen"
+
+    /** What is read while no day is chosen, as the sheet's first row says it. */
+    fun unchosen(): String = "Bank alerts from the last $ALERT_DAYS days, up to $ALERT_MAX emails. Statements from the last $STATEMENT_DAYS days."
+
+    /** The row's value: the day [chosen], as formatted for the page. With none: what is in use, or, before Gmail is first connected ([connecting]), that it is asked then. */
+    fun value(chosen: String?, connecting: Boolean = false): String =
+        chosen ?: if (connecting) "Asked when you connect Gmail" else "$NOT_CHOSEN: bank alerts from the last $ALERT_DAYS days"
+
+    /** Whether the sheet lists "Not chosen" first. Not when connecting for the first time, where a day is asked for; and not once a day is chosen, since the sync keeps no way back to none. */
+    fun offersUnchosen(current: java.time.LocalDate?, connecting: Boolean): Boolean = current == null && !connecting
+
+    /** What the sheet opens with picked: the day in use, or none; when connecting for the first time, the last three months. */
+    fun first(current: java.time.LocalDate?, connecting: Boolean, today: java.time.LocalDate): java.time.LocalDate? =
+        current ?: if (connecting) startChoices(today)[1].second else null
+}
+
+/**
+ * What the pages about mail say while sample data is open. Sample data is made up: no mail is behind it, none is fetched into it
+ * ([app.passbook.sync.SyncWork] stops before fetching), and the owner's own backup, key and start day are not the sample's. Plain
+ * Kotlin, so the words are tested.
+ */
+object SampleWords {
+    const val TITLE = "Sample data"
+    const val CAPTION = "These accounts and payments are made up, so there is no mail behind them. To connect your own Gmail, leave sample data first."
+    /** Under "Emails read" on the tile. */
+    const val NO_MAIL = "none in sample data"
+    const val SENDERS = "Sample data has no mail behind it, so no senders are listed. With your own Gmail connected, each bank and Groww appears here with how much of its mail was read."
+    const val PRIVACY = "No mail is fetched or read while sample data is open."
+    /** In place of the reader's key and its switches. */
+    const val READER = "The Gemini key and what is sent to Gemini are settings of your own ledger. They are not changed while sample data is open. Leave sample data from the banner on Home to change them."
+    /** Under the Sources settings card, in place of the rows it leaves out. */
+    const val OWN_SETTINGS = "Start from and Gmail accounts are settings of your own ledger, so they are not shown while sample data is open."
+
+    /** The Gmail row on Settings. */
+    fun gmail(connected: Boolean, sample: Boolean): String = when { sample -> TITLE; connected -> "Connected"; else -> "Not connected" }
+    /** The Backup row on Settings. [last]: the day of the owner's last backup, which is of their own ledger and never of the sample. */
+    fun backup(last: String?, sample: Boolean): String = if (sample) "Not for sample data" else last ?: "Never"
 }
