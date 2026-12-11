@@ -50,6 +50,40 @@ private fun title(d: StatementDoc): String {
     return bank + (if (card) " card" else " account") + (d.last4?.let { " " + Masked.digits(it) } ?: "")
 }
 
+/**
+ * What the statements card needs that takes reading each statement's whole text to know. Made once per change to the list, off the
+ * main thread ([of]); the card only looks things up in it while it draws.
+ */
+internal class StatementFacts(
+    /** For each waiting statement these facts were made from, by id: whether the phone reads it by its own rules, with no Gemini ([Statements.readsOnPhone]). */
+    private val readOnPhone: Map<String, Boolean>,
+    /** The statements that carry the offer to share their layout ([LayoutExport.offered]), by id. None while sample data is open. */
+    val layoutWanted: Set<String>,
+) {
+    /**
+     * Whether the phone reads the waiting statement [id] itself. Null for one these facts were not made from: it arrived after
+     * they were worked out, and the answer for it is on its way.
+     */
+    fun onPhone(id: String): Boolean? = readOnPhone[id]
+
+    companion object {
+        fun of(docs: List<StatementDoc>, demo: Boolean): StatementFacts = StatementFacts(
+            docs.filter { it.status == StatementDoc.TEXT }.associate { it.id to Statements.readsOnPhone(it) },
+            if (demo) emptySet() else LayoutExport.offered(docs))
+
+        /**
+         * The line under a statement that has been opened and is waiting to be read. [heldBack] is why Gemini is not reading
+         * statements, or null when it is. [onPhone] is whether the phone reads this one itself, and null until that is known: then
+         * the line says only what is certain, and never for a moment that a statement the phone can read is not being read.
+         */
+        fun waitingLine(pages: Int, heldBack: String?, onPhone: Boolean?, syncBusy: Boolean): String = "Opened · " + (if (pages == 1) "1 page" else "$pages pages") + when {
+            heldBack != null && onPhone == null -> ""
+            heldBack != null && onPhone == false -> " · $heldBack"
+            else -> " · waiting to be read" + if (syncBusy) "" else " at the next sync"
+        }
+    }
+}
+
 /** Statements that arrived by email: which are read, which add up, and which still need a password from the owner. */
 @Composable
 fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> Unit)? = null) {
@@ -64,9 +98,17 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
     val sendOn by GeminiConsent.statements.collectAsStateWithLifecycle()
     val heldBack = remember(sendOn) { Statements.notReadWhy(Secrets(app).geminiKey != null, sendOn) }
     val real = docs.filter { it.filename.isNotEmpty() }
+    // What takes reading a whole statement to know: whether the phone reads a waiting one itself, and which carry the offer to share
+    // their layout. Worked out once each time the list changes, away from the main thread, and kept. It used to be asked while each
+    // row was drawn, so every redraw of the card (a sync tick, a keystroke in the password box) parsed every waiting statement again.
+    val facts by androidx.compose.runtime.produceState<StatementFacts?>(null, docs, app.demo) {
+        // Read here, on the main thread; only the plain list and flag cross to the worker.
+        val list = docs; val demo = app.demo
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { StatementFacts.of(list, demo) }
+    }
     // A statement this build cannot check on the phone carries one more row: a way to send the developer its layout and nothing else.
     // Not while sample data is open: its statements are invented, and would show a layout no bank prints.
-    val layoutWanted = remember(docs, app.demo) { if (app.demo) emptySet() else LayoutExport.offered(docs) }
+    val layoutWanted = facts?.layoutWanted.orEmpty()
     var layoutOf by remember { mutableStateOf<StatementDoc?>(null) }
     layoutOf?.let { StatementLayoutSheet(it, onDismiss = { layoutOf = null }) }
     // The Statements page with nothing found yet says so as a page, not as a nearly empty card.
@@ -75,7 +117,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                T("Statements", PbType.heading)
+                Heading("Statements", PbType.heading)
                 val readCount = real.count { it.status == StatementDoc.READ }
                 T(when {
                     real.isEmpty() -> "None yet"
@@ -130,8 +172,8 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
                         T(title(d), PbType.bodyStrong, maxLines = 1)
                         val line = when (d.status) {
                             StatementDoc.READ -> if (d.accountKind == Statements.HOLDINGS) listOfNotNull(d.periodTo?.let { "As on " + LocalDate.parse(it).format(dayMonthYear) }, "${d.rows} holdings").joinToString(" · ")
-                                else listOfNotNull(period(d), "${d.rows} rows").joinToString(" · ")
-                            StatementDoc.TEXT -> if (heldBack != null && !Statements.readsOnPhone(d)) "Opened · ${d.pages} pages · $heldBack" else "Opened · ${d.pages} pages · waiting to be read" + if (syncBusy) "" else " at the next sync"
+                                else listOfNotNull(period(d), if (d.rows == 1) "1 transaction" else "${d.rows} transactions").joinToString(" · ")
+                            StatementDoc.TEXT -> StatementFacts.waitingLine(d.pages, heldBack, facts?.onPhone(d.id), syncBusy)
                             StatementDoc.LOCKED -> "Received ${Dates.shortDateTime(d.receivedAt)} · locked"
                             StatementDoc.WRONG -> "Received ${Dates.shortDateTime(d.receivedAt)} · password did not work"
                             else -> "Received ${Dates.shortDateTime(d.receivedAt)}"
@@ -202,7 +244,7 @@ private fun StatementLayoutSheet(doc: StatementDoc, onDismiss: () -> Unit) {
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T("Statement layout", PbType.section)
+            Heading("Statement layout")
             T("How this statement is set out, and nothing it says: every digit is shown as 0 and every word is masked, except column headings and bank words. It lets the developer write a reader for your bank without seeing your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
             val text = layout
             if (text == null) T("Preparing…", PbType.body, c.inkMuted)

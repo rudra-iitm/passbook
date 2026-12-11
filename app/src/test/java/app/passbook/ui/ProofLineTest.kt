@@ -75,4 +75,18 @@ class ProofLineTest {
         assertNull(Proof.confirmed(null))
         assertNull(Coverage.reach(Coverage.perAccount(all, txns, emptyList())!!.getValue(teal)))
     }
+
+    @Test fun aStatementsCountsAreSaidInSentencesNotInRowsAndAlerts() {
+        assertEquals("76 transactions match an alert. 12 more came from the statement alone. No alert is missing from the statement.", ProofWords.counts(76, 12, 0))
+        assertEquals("1 transaction matches an alert. 1 more came from the statement alone. 1 alert is not in the statement.", ProofWords.counts(1, 1, 1))
+        assertEquals("0 transactions match an alert. None came from the statement alone. 3 alerts are not in the statement.", ProofWords.counts(0, 0, 3))
+    }
+
+    @Test fun anAccountSaysHowManyOfItsTransactionsAStatementHasConfirmed() {
+        assertEquals("76 of 88 transactions are in a statement", ProofWords.inStatements(76, 88))
+        assertEquals("All 88 transactions are in a statement", ProofWords.inStatements(88, 88))
+        assertEquals("None of the 88 transactions is in a statement yet", ProofWords.inStatements(0, 88))
+        assertEquals("Its 1 transaction is in a statement", ProofWords.inStatements(1, 1)); assertEquals("Its 1 transaction is not in a statement yet", ProofWords.inStatements(0, 1))
+        assertNull(ProofWords.inStatements(0, 0))
+    }
 }

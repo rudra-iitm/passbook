@@ -157,7 +157,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
             val daily = remember(shown) { dailyClose(shown) }
             // Said in one sentence from the same points: where the line starts and ends, and its lowest and highest between.
             val said = remember(daily, card, a.balanceMinor == null) { Spoken.trend(if (card) "Amount owed" else if (a.balanceMinor == null) "Net change" else "Balance", daily) }
-            Card { TrendChart(daily, said, height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }) }
+            // In steps: a balance stays where it was until the next payment and then jumps. A straight line between two known days
+            // would draw a balance on the days between that the account never had.
+            Card { TrendChart(daily, said, height = 220.dp, color = if (card) c.accent else c.gain, solid = true, axis = true, onSelect = { held = it }, steps = true) }
         }
         item(key = "details") {
             Card {
@@ -200,7 +202,10 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
                     else -> "${mineDocs.size} read · no totals to check"
                 }, subtitleColor = if (mineDocs.any { it.balanced == false }) c.stale else null, onClick = { openProof(a.id) },
                     leading = { ProofMark(when { mineDocs.any { it.balanced == false } -> ProofTone.Off; provedTo != null -> ProofTone.Ok; else -> ProofTone.Unknown }) },
-                    trailing = { if (rows.isNotEmpty()) T("$inStatement of ${rows.size} rows", PbType.caption, c.inkMuted); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
+                    // Said as a sentence on a line of its own ("76 of 88 transactions are in a statement"); "76 of 88 rows" at the
+                    // row's end said neither what was counted nor what it was counted against.
+                    below = { ProofWords.inStatements(inStatement, rows.size)?.let { T(it, PbType.caption, c.inkMuted) } },
+                    trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
             }
         }
         if (rows.isNotEmpty()) {
