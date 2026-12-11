@@ -65,8 +65,11 @@ class AgentScreenEqualityTest {
                 assertEquals("$name $m", c.totalMinor, figure(tool(l, "query_total", JSONObject().put("period", period).put("filters", JSONObject().put("category", JSONArray().put(name))))))
             }
         }
-        assertEquals(n.totalMinor, figure(tool(l, "get_net_worth", JSONObject())))
-        assertEquals(n.totalMinor, paise(pack.getJSONObject("net_worth").get("total")))
+        // Net worth as Home's hero draws it, and its parts as Home's tiles do.
+        assertEquals(n.totalShownMinor, figure(tool(l, "get_net_worth", JSONObject())))
+        assertEquals(n.totalShownMinor, paise(pack.getJSONObject("net_worth").get("total")))
+        // A tile with no figure on Home (the sample's funds have no price here) is null in the pack, never 0.
+        assertEquals(n.tiles().map { it.second }, listOf("bank", "invested", "cards_owed").map { k -> pack.getJSONObject("net_worth").let { if (it.isNull(k)) null else paise(it.get(k)) } })
         assertEquals(n.bankMinor, figure(tool(l, "get_balance", JSONObject())))
         assertEquals(NetWorth.owedMinor(accounts), figure(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
     }

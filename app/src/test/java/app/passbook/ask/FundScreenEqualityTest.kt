@@ -96,10 +96,10 @@ class FundScreenEqualityTest {
         // Asked without net worth to hand (it is still being worked out), the figure is the same.
         assertEquals(figure, Executor.ask(AskQuery(Intent.Holdings), ledger(null)).paise)
 
-        // Net worth: Home's hero to the paisa, with the same Invested inside it.
+        // Net worth: Home's hero as it is drawn, with Home's "Invested" tile inside it (the Investments page's headline).
         val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l).answered
-        assertEquals(n.totalMinor, (worth.figure as Figure.Money).minor)
-        assertEquals(n.investedMinor, worth.items.single { it.label == "Invested" }.minor)
+        assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
+        assertEquals(shown, worth.items.single { it.label == "Invested" }.minor)
         assertTrue(worth.items.single { it.label == "Invested" }.detail!!.contains("includes 1 holding at an older price"))
 
         // The gain: the page's own, on the funds that are counted, what was paid for them set against what they are worth.
@@ -124,6 +124,22 @@ class FundScreenEqualityTest {
         val pack = ContextPack.build(l)
         assertEquals(p.valueMinor, paiseOf(pack.getJSONObject("holdings").get("value")))
         assertEquals(p.excluded, pack.getJSONObject("holdings").getInt("not_valued"))
-        assertEquals(n.investedMinor, paiseOf(pack.getJSONObject("net_worth").get("invested")))
+        assertEquals(shown, paiseOf(pack.getJSONObject("net_worth").get("invested")))
+
+    }
+
+    /** Funds are held and none has a price: the Investments page and Home show no figure for them, and Ask's net worth says so, never ₹0 invested. */
+    @Test fun fundsHeldWithNoPriceAreNotValuedYetOnHomeAndInAsk() = runBlocking {
+        b.open(Account(1, "Juniper Bank Savings", "bank", "5512", 84_300_00, b.at(day(12, 9)), "alert email", null))
+        b.dao.insertFundBuys(listOf(FundBuy("ORD-7101", heron, 3_000_00, "20.5", "146.3415", b.at(day(10, 2)), "")))
+        val checked = b.at(day(12, 10))
+        b.db.priceDao().upsert(listOf(FundPrice(heron, null, null, null, null, null, FundPrice.UNMATCHED, checked, null)))
+        val p = portfolio(); val n = netWorth(p)
+        assertEquals(null, PortfolioFigures.headlineMinor(p))
+        assertEquals(null, n.tiles().single { it.first == "Invested" }.second)
+        val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n)).answered
+        assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
+        assertEquals(null, worth.items.single { it.label == "Invested" }.minor)
+        assertEquals("Your net worth is ₹84,300: ₹84,300 in bank, less ₹0 on cards. Your investments are not valued yet, so they are not in it.", worth.sentence)
     }
 }

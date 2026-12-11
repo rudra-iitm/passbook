@@ -10,6 +10,7 @@ import app.passbook.ui.Dates
 import app.passbook.ui.LedgerQuery
 import app.passbook.ui.Money
 import app.passbook.ui.NetWorth
+import app.passbook.ui.NetWorthShown
 import app.passbook.ui.needsAttention
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -556,11 +557,26 @@ object Executor {
             }
             BalanceOf.NetWorth -> {
                 val n = c.ledger.netWorth ?: return Outcome.CantAnswer("Net worth is still being worked out. Ask again in a moment.", emptyList())
-                val items = listOfNotNull(Item("In bank", n.bankMinor), Item("Invested", n.investedMinor, "From the ${n.investedFrom}" + n.priceNote()),
-                    if (n.cardCreditMinor > 0) Item("Held for you on cards", n.cardCreditMinor) else null, Item("On cards", -n.owedMinor))
-                Outcome.Answered(Answer(c.q, Figure.Money(n.totalMinor, signed = n.totalMinor < 0), "Your net worth is ${if (n.totalMinor < 0) "−" else ""}${rs(kotlin.math.abs(n.totalMinor))}: ${rs(n.bankMinor)} in bank, plus ${rs(n.investedMinor)} invested, less ${rs(n.owedMinor)} on cards.",
-                    "Net worth: bank balances known, plus investments, less what cards say is owed", items = items,
-                    note = if (n.unknown > 0) "${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else null))
+                val counted = "Net worth: bank balances known, plus investments, less what cards say is owed"
+                val leftOut = if (n.unknown > 0) "${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else null
+                // No account has a known balance: Home gives no figure, since ₹0 would be read as having nothing. Neither does this.
+                if (n.balanceUnknown) return Outcome.Answered(Answer(c.q, Figure.Words(NetWorth.UNKNOWN_TITLE), "Your net worth is not known yet: no account has a known balance.", counted, note = leftOut))
+                // Every figure here is the one Home and the net worth page draw ([NetWorthShown]): each part is its rows as they read,
+                // and the headline is the parts added up. The exact paise are on no screen, and read as a whole figure they can come
+                // to a rupee more or less than the screen this answer is set beside. A part the screens give no figure for (funds
+                // held and none valued, no bank balance known) has none here either, and is never said as ₹0.
+                val shown = n.shown; val tiles = n.tiles().toMap()
+                val bank = tiles[NetWorthShown.IN_BANK]; val invested = n.investedFigureMinor; val cards = tiles[NetWorthShown.ON_CARDS]
+                val held = shown.heldOnCardsMinor.takeIf { it != 0L }
+                val items = listOfNotNull(Item(NetWorthShown.IN_BANK, bank, if (bank == null) "Not known yet" else null),
+                    Item(NetWorthShown.INVESTED, invested, if (invested == null) "Not valued yet, so not counted" else "From the ${n.investedFrom}" + n.priceNote()),
+                    held?.let { Item(NetWorthShown.HELD_ON_CARDS, it) }, Item(NetWorthShown.ON_CARDS, cards?.let { -it }, if (cards == null) "Not known yet" else null))
+                // What a card holds for the owner is in the headline, so it is said, as the net worth page lists it: the parts add up.
+                val have = listOfNotNull(bank?.let { "${rs(it)} in bank" }, invested?.let { "${rs(it)} invested" }, held?.let { "${rs(it)} held for you on cards" })
+                val made = if (have.isEmpty()) cards?.let { "${rs(it)} owed on cards" } else have.joinToString(", plus ") + (cards?.let { ", less ${rs(it)} on cards" } ?: "")
+                val total = shown.totalMinor
+                Outcome.Answered(Answer(c.q, Figure.Money(total, signed = total < 0), "Your net worth is ${if (total < 0) "−" else ""}${rs(kotlin.math.abs(total))}" + (made?.let { ": $it." } ?: ".") +
+                    (if (invested == null) " Your investments are not valued yet, so they are not in it." else ""), counted, items = items, note = leftOut))
             }
             BalanceOf.CardOwed -> owedOn(accounts.filter { it.kind == "card" })
             BalanceOf.Account -> {

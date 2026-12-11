@@ -117,7 +117,8 @@ class ScreenEqualityTest {
         val accounts = db.dao().accounts().first()
         val invested = InvestedValue.of(Valuation.portfolio(db.dao().fundBuys().first(), db.priceDao().prices().first(), today))
         val n = NetWorth.of(accounts, invested, "purchases read from email", emptyList())
-        assertEquals(n.totalMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n))))
+        // The figure Home's hero and the net worth page draw: the parts as they read, added up. The exact total is on no screen.
+        assertEquals(n.totalShownMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n))))
         assertEquals(NetWorth.owedMinor(accounts), money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), ledger(n))))
         assertEquals(n.bankMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.All), ledger(n))))
     }

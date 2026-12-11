@@ -93,12 +93,17 @@ class CardScreenEqualityTest {
         assertEquals("1 card has no known balance and is left out.", asked.note)
         // Net worth takes the same figure off, and counts what the card in credit holds with what the owner has.
         val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l).answered
-        assertEquals(n.totalMinor, (worth.figure as Figure.Money).minor)
-        assertEquals(-n.owedMinor, worth.items.single { it.label == "On cards" }.minor)
+        // The figure is Home's headline, and the line for cards is Home's "On cards" tile: the Cards page's total, taken off.
+        assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
+        assertEquals(-shown, worth.items.single { it.label == "On cards" }.minor)
         assertEquals(held.heldMinor, worth.items.single { it.label == "Held for you on cards" }.minor)
+        assertEquals(n.shown.heldOnCardsMinor, worth.items.single { it.label == "Held for you on cards" }.minor)
+        assertEquals("the lines add up to the figure", n.totalShownMinor, worth.items.sumOf { it.minor ?: 0L })
+        assertTrue(worth.sentence, worth.sentence.contains("plus ${Executor.rs(held.heldMinor!!)} held for you on cards, less ${Executor.rs(shown)} on cards."))
         // Full context: the tool and the context pack carry the same figure.
         assertEquals(n.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
-        assertEquals(n.owedMinor, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("cards_owed")))
+        assertEquals(shown, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("cards_owed")))
+        assertEquals(held.heldMinor, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("held_on_cards")))
     }
 
     /** "The balance on my cards" is a question about what is owed: a card in credit must not cancel another card's debt. */

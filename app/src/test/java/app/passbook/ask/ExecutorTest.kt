@@ -170,8 +170,11 @@ class ExecutorTest {
         val n = NetWorth.of(f.accounts, InvestedValue(10_000_00, 0, 0), "purchases read from email", emptyList())
         val l = Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n)
         val nw = answer(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l)
-        assertEquals(n.totalMinor, money(nw))
-        assertEquals(1_23_456_78L + 5_000_00L + 10_000_00L - 12_345_00L, money(nw))
+        // The figure Home and the net worth page draw: each balance as it reads (₹1,23,457 and ₹5,000), plus ₹10,000 invested, less
+        // ₹12,345 on the card. The exact ₹1,26,111.78 is drawn on no screen.
+        assertEquals(n.totalShownMinor, money(nw))
+        assertEquals(1_23_457_00L + 5_000_00L + 10_000_00L - 12_345_00L, money(nw))
+        assertEquals("Your net worth is ₹1,26,112: ₹1,28,457 in bank, plus ₹10,000 invested, less ₹12,345 on cards.", nw.sentence)
         assertTrue(nw.note!!.contains("1 account has no known balance"))
         assertEquals(1_28_456_78L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.All), l)))
         assertEquals(12_345_00L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l)))
