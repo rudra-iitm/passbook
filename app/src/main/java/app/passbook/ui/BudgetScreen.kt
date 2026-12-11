@@ -20,9 +20,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.ai.Spend
+import app.passbook.bills.RegularPayment
+import app.passbook.bills.RegularPayments
 import app.passbook.data.HomeDao
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.Instant
@@ -71,6 +74,38 @@ object Budgets {
         val left = limit - spent
         // The month's total if every day goes as the days so far have: spending to date, scaled to the whole month.
         return Pace(spent, limit, left, daysLeft, if (left > 0) left / daysLeft else 0, spent * days / today.dayOfMonth)
+    }
+
+    /**
+     * Where the month is heading. Rent paid on the 1st says nothing about the days after it, so regular payments are kept out of the
+     * daily pace. [total] is what is [spent], plus [daysToCome] days at [perDay] (the pace so far of everything that is not a
+     * regular payment), plus [dueMinor], the regular payments still expected this month. [regularPaid] is what has gone on regular
+     * payments so far this month.
+     */
+    data class Projection(val spent: Long, val regularPaid: Long, val perDay: Long, val daysToCome: Int, val dueMinor: Long) {
+        val total: Long get() = spent + perDay * daysToCome + dueMinor
+    }
+
+    fun projection(spent: Long, regularPaid: Long, regularDue: Long, today: LocalDate): Projection =
+        Projection(spent, regularPaid, (spent - regularPaid).coerceAtLeast(0) / today.dayOfMonth, YearMonth.from(today).lengthOfMonth() - today.dayOfMonth, regularDue)
+
+    /** The same, from the month's spending [rows] and the regular payments going out ([RegularPayments.of]). */
+    fun projection(rows: List<Spend>, regular: List<RegularPayment>, today: LocalDate): Projection {
+        val month = RegularPayments.month(regular, rows.filter { it.amountMinor > 0 }.map { it.postedAt to it.amountMinor }, YearMonth.from(today))
+        return projection(spent(rows), month.paidMinor, month.dueMinor, today)
+    }
+
+    /** The projection in words: the figure, then one line on how it is worked out. Nothing when no day and no regular payment is still to come. */
+    fun projectionWords(p: Projection): List<String> {
+        if (p.daysToCome == 0 && p.dueMinor == 0L) return emptyList()
+        val pace = "${if (p.daysToCome == 1) "1 day" else "${p.daysToCome} days"} at ${Money.plain(p.perDay)} a day"
+        val due = "${Money.plain(p.dueMinor)} in regular payments still due"
+        return listOf("On course for about ${Money.plain(p.total)} this month.", when {
+            p.daysToCome == 0 -> "Spent so far, plus $due."
+            p.dueMinor > 0 -> "Spent so far, plus $pace of day-to-day spending, plus $due."
+            p.regularPaid > 0 -> "Spent so far, plus $pace of day-to-day spending. Regular payments already made are left out of that rate."
+            else -> "Spent so far, plus $pace."
+        })
     }
 
     /** One category: this month so far, last month by the same day of the month, and last month in full. */
@@ -128,6 +163,9 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
     val extras by TxnExtras.all.collectAsStateWithLifecycle()
     val txns by androidx.compose.runtime.produceState<List<app.passbook.data.TxnRow>?>(null, dao) { if (dao != null) dao.allTxns().collect { value = it } }
     val accounts by androidx.compose.runtime.produceState<List<app.passbook.data.Account>>(emptyList(), dao) { if (dao != null) dao.accounts().collect { value = it } }
+    // The regular payments going out, as the Regular money page lists them: tracked bills and found rhythms, each once.
+    val bills = rememberTrackedBills(today)
+    val regular = remember(txns, bills) { val all = txns; if (all == null || bills == null) null else RegularPayments.of(app.passbook.data.Recurring.find(all, outgoing = true, today = today), bills) }
     val tagBudgets = remember(tagLimits, extras, txns, accounts) {
         val all = txns ?: return@remember emptyList()
         val names = extras.values.flatMap { it.tags }.distinctBy { it.lowercase() }
@@ -164,9 +202,14 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
                     Gap(PbSpace.s3)
                     Meter(spent, total)
                     Gap(PbSpace.s3)
-                    T("${Money.plain(spent)} of ${Money.plain(total)} spent", PbType.body, c.inkMuted)
-                    T(if (p.left >= 0) "${Money.plain(p.perDay)} a day for the ${if (p.daysLeft == 1) "last day" else "${p.daysLeft} days left"}" else "Over the limit by ${Money.plain(-p.left)}", PbType.bodyStrong, if (p.left < 0) c.stale else c.ink)
-                    if (today.dayOfMonth >= 5) T("At this month's pace so far the month would end at about ${Money.plain(p.projected)}.", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
+                    // Everything under the figure is centred with it, on however many lines the text size gives it.
+                    T("${Money.plain(spent)} of ${Money.plain(total)} spent", PbType.body.copy(textAlign = TextAlign.Center), c.inkMuted)
+                    T(if (p.left >= 0) "${Money.plain(p.perDay)} a day for the ${if (p.daysLeft == 1) "last day" else "${p.daysLeft} days left"}" else "Over the limit by ${Money.plain(-p.left)}", PbType.bodyStrong.copy(textAlign = TextAlign.Center), if (p.left < 0) c.stale else c.ink)
+                    // Early in the month a pace is noise. And it waits for the regular payments to be known: without them it would
+                    // stretch rent paid on the 1st across every day to come.
+                    if (today.dayOfMonth >= 5 && regular != null) Budgets.projectionWords(Budgets.projection(now, regular, today)).forEach {
+                        T(it, PbType.caption.copy(textAlign = TextAlign.Center), c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
+                    }
                 }
                 Gap(PbSpace.s3)
                 QuietButton(if (total == null) "Set a monthly limit" else "Change the limit", { editing = BudgetStore.TOTAL })
