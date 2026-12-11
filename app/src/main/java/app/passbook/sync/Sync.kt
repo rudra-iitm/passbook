@@ -406,8 +406,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun publish(outcome: SyncOutcome) {
         saveOutcome(applicationContext, outcome)
         app.passbook.ui.PassbookWidget.refresh(applicationContext)
-        // Notices are a convenience on top of the sync; whatever goes wrong here must never fail it.
-        try {
+        // Notices are a convenience on top of the sync; whatever goes wrong here must never fail it. None is posted from sample
+        // data: a notice on the lock screen would name a payee and an amount that are nobody's.
+        if (!(applicationContext as PassbookApp).demo) try {
             val rows: List<app.passbook.data.TxnRow> = kotlinx.coroutines.runBlocking { (applicationContext as PassbookApp).db.dao().allTxns().first() }
             val month = app.passbook.ui.Dates.monthKey(app.passbook.ui.Dates.currentMonth())
             app.passbook.ui.BudgetStore.load(applicationContext)

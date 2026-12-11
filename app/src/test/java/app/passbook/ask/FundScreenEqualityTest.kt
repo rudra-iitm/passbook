@@ -78,7 +78,7 @@ class FundScreenEqualityTest {
         // The screens agree with each other: the Investments headline and Home's "Invested" tile draw one figure, the rows added up.
         val shown = PortfolioFigures.headlineMinor(p)
         assertNotNull(shown)
-        assertEquals(shown, n.tiles().single { it.first == "Invested" }.second)
+        assertEquals(shown, n.tiles().single { it.first == app.passbook.ui.NetWorthShown.INVESTED }.second)
         assertEquals(shown, Rounded.total(PortfolioFigures.rows(p).filterNotNull()))
 
         val asked = Executor.ask(AskQuery(Intent.Holdings), l).answered
@@ -99,8 +99,8 @@ class FundScreenEqualityTest {
         // Net worth: Home's hero as it is drawn, with Home's "Invested" tile inside it (the Investments page's headline).
         val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l).answered
         assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
-        assertEquals(shown, worth.items.single { it.label == "Invested" }.minor)
-        assertTrue(worth.items.single { it.label == "Invested" }.detail!!.contains("includes 1 holding at an older price"))
+        assertEquals(shown, worth.items.single { it.label == app.passbook.ui.NetWorthShown.INVESTED }.minor)
+        assertTrue(worth.items.single { it.label == app.passbook.ui.NetWorthShown.INVESTED }.detail!!.contains("includes 1 holding at an older price"))
 
         // The gain: the page's own, on the funds that are counted, what was paid for them set against what they are worth.
         val gain = Executor.ask(AskQuery(Intent.Holdings, holdings = HoldingsShow.Gain), l).answered
@@ -136,10 +136,10 @@ class FundScreenEqualityTest {
         b.db.priceDao().upsert(listOf(FundPrice(heron, null, null, null, null, null, FundPrice.UNMATCHED, checked, null)))
         val p = portfolio(); val n = netWorth(p)
         assertEquals(null, PortfolioFigures.headlineMinor(p))
-        assertEquals(null, n.tiles().single { it.first == "Invested" }.second)
+        assertEquals(null, n.tiles().single { it.first == app.passbook.ui.NetWorthShown.INVESTED }.second)
         val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n)).answered
         assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
-        assertEquals(null, worth.items.single { it.label == "Invested" }.minor)
+        assertEquals(null, worth.items.single { it.label == app.passbook.ui.NetWorthShown.INVESTED }.minor)
         assertEquals("Your net worth is ₹84,300: ₹84,300 in bank, less ₹0 on cards. Your investments are not valued yet, so they are not in it.", worth.sentence)
     }
 }

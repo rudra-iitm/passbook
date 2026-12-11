@@ -14,7 +14,7 @@ import android.content.Context
  */
 object PrefsPrefetch {
     private val files = listOf(
-        "passbook-app", "passbook-sync", "passbook-holding-names", "passbook-profile", "passbook-secrets", "passbook-budget",
+        "passbook-app", "passbook-sync", "passbook-holding-names", "passbook-profile", "passbook-profile-sample", "passbook-secrets", "passbook-budget",
         "passbook-held", "passbook-health", "passbook-extras", "passbook-goals", "passbook-backup",
     )
 

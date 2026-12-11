@@ -11,7 +11,7 @@ import java.util.Locale
 /**
  * How well Passbook read this phone's mail, as counts only, so a beta tester can send it with none of their amounts, names or account numbers in it.
  *
- * Per bank: emails read as a payment, balance or fund order; emails that looked like an alert and were read as nothing (the misses);
+ * Per bank: emails read as a payment, balance or fund order; emails that looked like an alert and could not be read (the misses);
  * the bank's other mail (offers, codes, statement emails), which is stored but is not an alert; and emails not read yet. Then
  * statements that add up, do not, give no totals to check, are locked, or are not read. No amount, payee, account number, email address, subject or email text is in
  * it. A bank is named only by [Institutions.of] on the sender's address, or for a statement added by hand by the known bank chosen for
@@ -96,7 +96,7 @@ object CoverageReport {
             // The text of mail from a sender this build does not know is not kept, so there is nothing to read or miss.
             if (b.name == OTHER) appendLine("  Emails: ${b.emails}. Their text is not kept, so none are read.")
             else {
-                appendLine("  Emails: ${b.emails}. Read as a payment, balance or fund order: ${b.read}. Looked like an alert but read as nothing: ${b.missed}. Other mail: ${b.other}. Not read yet: ${b.notYet}.")
+                appendLine("  Emails: ${b.emails}. Read as a payment, balance or fund order: ${b.read}. Looked like an alert but could not be read: ${b.missed}. Other mail: ${b.other}. Not read yet: ${b.notYet}.")
                 b.readShare?.let { appendLine("  Alerts read: $it%.") }
             }
             append("  Statements: ${b.statements}.")

@@ -1107,7 +1107,7 @@ private fun AddStatement() {
         Gap(PbSpace.s3)
         T("Which bank is it from?", PbType.body)
         Gap(PbSpace.s2)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
             banks.forEach { b -> Chip(b, selected = b == bank, onClick = { bank = b }) }
         }
         Gap(PbSpace.s3)

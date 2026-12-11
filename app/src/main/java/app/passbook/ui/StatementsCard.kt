@@ -247,13 +247,15 @@ private fun StatementLayoutSheet(doc: StatementDoc, onDismiss: () -> Unit) {
             Heading("Statement layout")
             T("How this statement is set out, and nothing it says: every digit is shown as 0 and every word is masked, except column headings and bank words. It lets the developer write a reader for your bank without seeing your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
             val text = layout
+            var unopened by remember { mutableStateOf(false) }
             if (text == null) T("Preparing…", PbType.body, c.inkMuted)
             else {
                 SourceBlock("What is shared", text)
                 PrimaryButton("Share layout", {
                     val subject = "Passbook statement layout ($version)"
-                    Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
+                    unopened = !Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
                 })
+                if (unopened) T("No app on this phone could open the layout. Nothing was sent.", PbType.body, c.stale, Modifier.announced())
             }
         }
     }

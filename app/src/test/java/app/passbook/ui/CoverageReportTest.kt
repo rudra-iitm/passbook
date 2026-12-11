@@ -92,9 +92,9 @@ class CoverageReportTest {
         ), listOf(doc("statements@canarabank.com", balanced = true)))
         val text = CoverageReport.text(banks, "0.1 (1)", "16", LocalDate.of(2026, 12, 5), gemini = true)
         assertTrue(text, text.startsWith("Passbook coverage report\nVersion 0.1 (1) · Android 16 · 5 Dec 2026\n"))
-        assertTrue(text, text.contains("HDFC Bank · exact alert reader · statements checked only with a Gemini key\n  Emails: 4. Read as a payment, balance or fund order: 3. Looked like an alert but read as nothing: 0. Other mail: 1. Not read yet: 0.\n  Alerts read: 100%.\n  Statements: 0."))
+        assertTrue(text, text.contains("HDFC Bank · exact alert reader · statements checked only with a Gemini key\n  Emails: 4. Read as a payment, balance or fund order: 3. Looked like an alert but could not be read: 0. Other mail: 1. Not read yet: 0.\n  Alerts read: 100%.\n  Statements: 0."))
         assertTrue(text.contains("ICICI Bank · general alert reader · statements checked only with a Gemini key"))
-        assertTrue(text, text.contains("Canara Bank · exact alert reader · statements checked on this phone\n  Emails: 0. Read as a payment, balance or fund order: 0. Looked like an alert but read as nothing: 0. Other mail: 0. Not read yet: 0.\n  Statements: 1. Add up: 1. Do not add up: 0."))
+        assertTrue(text, text.contains("Canara Bank · exact alert reader · statements checked on this phone\n  Emails: 0. Read as a payment, balance or fund order: 0. Looked like an alert but could not be read: 0. Other mail: 0. Not read yet: 0.\n  Statements: 1. Add up: 1. Do not add up: 0."))
         assertTrue(text.contains("Email reader: this phone's rules, and Gemini with the tester's own key"))
     }
 
@@ -135,7 +135,7 @@ class CoverageReportTest {
             "Passbook coverage report", "Version 0\\.1 \\(1\\) · Android 16 · 5 Dec 2026", "Counts only: no amounts, names, account numbers, addresses or email text\\.",
             "Email reader: (this phone only|this phone's rules, and Gemini with the tester's own key)", "Sample data: these are counts of the app's sample ledger, not of anyone's mail\\.", "",
             "($known) · (exact|general|no) alert reader · statements checked (on this phone|only with a Gemini key)", "Other senders",
-            "  Emails: \\d+\\. Read as a payment, balance or fund order: \\d+\\. Looked like an alert but read as nothing: \\d+\\. Other mail: \\d+\\. Not read yet: \\d+\\.",
+            "  Emails: \\d+\\. Read as a payment, balance or fund order: \\d+\\. Looked like an alert but could not be read: \\d+\\. Other mail: \\d+\\. Not read yet: \\d+\\.",
             "  Emails: \\d+\\. Their text is not kept, so none are read\\.", "  Alerts read: \\d+%\\.",
             "  Statements: \\d+\\.( Add up: \\d+\\. Do not add up: \\d+\\. No totals to check: \\d+\\. Locked: \\d+\\. Not read: \\d+\\.( Fund holdings: \\d+\\.)?)?",
         ).map { Regex(it) }

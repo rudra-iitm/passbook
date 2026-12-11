@@ -213,8 +213,8 @@ fun ProfileScreen(
                 g.places.forEachIndexed { i, p ->
                     val last = i == g.places.lastIndex
                     when (p) {
-                        Place.Accounts -> SettingRow(p, banks.size.toString(), { open("accounts") }, last, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
-                        Place.Cards -> SettingRow(p, cards.size.toString(), openCards, last, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp) } })
+                        Place.Accounts -> SettingRow(p, banks.size.toString(), { open("accounts") }, last, extra = { banks.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp, says = it) } })
+                        Place.Cards -> SettingRow(p, cards.size.toString(), openCards, last, extra = { cards.map { it.name }.distinctBy { Brands.bank(it)?.name ?: it }.take(3).forEach { Logo(Brands.bank(it), it, size = 24.dp, says = it) } })
                         Place.Investments -> SettingRow(p, if (fundCount == 1) "1 fund" else "$fundCount funds", openInvest, last)
                         Place.Bills -> SettingRow(p, bills.count { it.status == Bill.ACTIVE }.let { if (it == 0) "None tracked" else "$it tracked" }, openBills, last)
                         Place.Budget -> SettingRow(p, "", { open("budget") }, last)
