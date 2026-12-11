@@ -1005,7 +1005,7 @@ private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (Strin
             }), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
                     T("Send statements to Gemini cloud", PbType.body)
-                    T(if (sendStatements) "Statement text, with account numbers and every row, is read by Gemini cloud." else "Off. Statements are opened on this phone but not read, except Canara Bank pass sheets, which the phone reads itself.", PbType.caption, c.inkMuted)
+                    T(if (sendStatements) "Statement text, every row, is read by Gemini cloud. Account, card, PAN and phone numbers are taken out first." else "Off. Statements are opened on this phone but not read, except Canara Bank pass sheets, which the phone reads itself.", PbType.caption, c.inkMuted)
                 }
                 androidx.compose.material3.Switch(checked = sendStatements, onCheckedChange = null,
                     colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
@@ -1051,7 +1051,7 @@ private fun GeminiQuestion(withStatements: Boolean, onUse: (statementsToo: Boole
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             androidx.compose.material3.Text(
                 if (withStatements) "With a key saved, Passbook sends the text of your bank alert emails to Google's Gemini service to be read. This happens on every sync, including the ones that run in the background while the app is closed."
-                else "Passbook will send the whole text of each statement to Google's Gemini service to be read: account numbers, every row, and the names of what you hold. This happens on every sync that finds a new statement, including in the background.",
+                else "Passbook will send the text of each statement to Google's Gemini service to be read: every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out before it is sent, leaving their last four digits, and put back on this phone. This happens on every sync that finds a new statement, including in the background.",
                 style = PbType.body)
             Gap(PbSpace.s3)
             androidx.compose.material3.Text("With a free-tier key, Google may use that text to improve its products. With a paid key, it does not.", style = PbType.body)
@@ -1060,7 +1060,7 @@ private fun GeminiQuestion(withStatements: Boolean, onUse: (statementsToo: Boole
                 Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(statementsToo, role = Role.Switch, onValueChange = { statementsToo = it }), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
                         T("Also send statements", PbType.body)
-                        T("The whole text of each statement, with account numbers and every row, and the names of what you hold.", PbType.caption, c.inkMuted)
+                        T("The text of each statement with every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out first.", PbType.caption, c.inkMuted)
                     }
                     androidx.compose.material3.Switch(checked = statementsToo, onCheckedChange = null,
                         colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))

@@ -284,7 +284,7 @@ object Privacy {
     private const val GMAIL = "Passbook asks Google for your bank emails and statement attachments, with read-only access you approve."
     private const val BANK_SITE = "when a statement email has a link instead of a PDF, that link is opened there to download the statement."
     private const val ALERTS = "the text of your bank alert emails, to be read, on every sync including those in the background."
-    private const val STATEMENTS = "the whole text of each statement, with account numbers and every row, and the names of what you hold."
+    private const val STATEMENTS = "the text of each statement with every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out first; only their last four digits go."
     private const val QUESTIONS = "the words of a question Ask cannot read on this phone, with today's date."
     private const val RECORDS = "each question, and the parts of your records needed to answer it: payees, amounts, dates, categories, tags, titles, notes, account names with their last digits, balances and holdings."
     private const val BACKUP = "your backup file, locked with your backup password"

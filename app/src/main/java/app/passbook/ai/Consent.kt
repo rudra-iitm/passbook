@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * What the owner agreed may go to Google's Gemini service once a key is saved. Alert email text goes whenever there is a key (the
- * owner is told so before the key is saved); statement text, with account numbers and every row, and the names of holdings go only
+ * owner is told so before the key is saved); statement text with every row (its account, card, PAN and phone numbers taken out first, [app.passbook.statements.StatementRedact]) and the names of holdings go only
  * when "Send statements to Gemini cloud" is on. Kept on this phone with the key and never in a backup.
  */
 object GeminiConsent {

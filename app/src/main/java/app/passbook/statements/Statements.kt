@@ -177,6 +177,9 @@ object Statements {
         dao.allDocs().filter { it.sender == sender && it.status == StatementDoc.WRONG }.forEach { dao.upsert(it.copy(status = StatementDoc.LOCKED, note = null)) }
     }
 
+    /** Told to the reader with every statement: what the stand-ins [StatementRedact] left in place of numbers are, and to copy them. */
+    private const val STAND_INS = "Account, card, PAN, phone and long reference numbers were replaced before this text was sent, by stand-ins such as [N3-6789] or [PAN1]. The digits after the dash are the number's own last four. Wherever such a number belongs in your answer (a reference, a narration), copy its stand-in exactly as written, brackets included."
+
     private fun prompt(part: String, n: Int, of: Int) = """
 You read part $n of $of of a bank account or credit card statement from India (text taken from a PDF, columns may run together) and return what it says as one JSON object.
 The object has: institution (the bank's name), account_kind (bank | card), last4 (the last four digits of the account or card number), period_from and period_to (YYYY-MM-DD), opening_balance (for a card: the previous balance or previous amount due), closing_balance (for a card: the total amount due), rows.
@@ -184,6 +187,7 @@ rows is an array with one object per transaction line, in the order printed: dat
 Only real transaction lines are rows. Opening and closing balance lines, totals, summaries, reward points, limits and notices are not rows.
 A number followed by [withdrawal], [deposit] or [balance] was printed in that column: [withdrawal] is out, [deposit] is in, [balance] is the running balance. Do not include the tag in any field.
 Copy every number exactly as printed. Never calculate, round or guess. Leave a field empty if this part does not print it.
+$STAND_INS
 For an out row choose category from: ${Categories.outgoing.joinToString(", ")}. For an in row choose from: ${Categories.incoming.joinToString(", ")}. Leave it empty if unsure. Money sent to a person is "Family and friends".
 
 STATEMENT TEXT:
@@ -202,13 +206,17 @@ $part
 
     private class CloudDown(val why: String) : Exception(why)
 
-    private suspend fun ask(key: String, models: MutableList<String>, prompt: String, onWait: (String) -> Unit): String {
+    /**
+     * The one place statement text leaves the phone. It takes only text that has been through [StatementRedact] (nothing else has
+     * this type), sends that, and gives back the answer with the numbers put back in on the phone.
+     */
+    private suspend fun ask(key: String, models: MutableList<String>, prompt: StatementRedact.Sendable, onWait: (String) -> Unit): String {
         var last = ""
         while (models.isNotEmpty()) {
             val model = models.first()
             for (pause in listOf(0L, 5_000L, 15_000L, 35_000L)) {
                 if (pause > 0) { onWait("Gemini cloud is busy; trying again in ${pause / 1000}s"); delay(pause) }
-                try { return GeminiCloud.ask(key, model, prompt) }
+                try { return prompt.restore(GeminiCloud.ask(key, model, prompt.text)) }
                 catch (e: GeminiCloud.Failed) {
                     last = "$model: ${e.code} ${e.message}"
                     when (e.code) {
@@ -311,7 +319,8 @@ $part
                 parts.forEachIndexed { i, part ->
                     onProgress("Reading statement ${done + 1} of ${todo.size} · part ${i + 1} of ${parts.size}")
                     onPart((done + i.toFloat() / parts.size) / todo.size, (Institutions.of(doc.sender) ?: "Statement") + if (doc.subject.contains("card", ignoreCase = true)) " card" else "")
-                    val p = parse(ask(key, models, prompt(part, i + 1, parts.size)) { onProgress(it) })
+                    // Sent without its account, card, PAN and phone numbers; the rows that come back are checked against the part as printed.
+                    val p = parse(ask(key, models, StatementRedact.redact(part).wrap { prompt(it, i + 1, parts.size) }) { onProgress(it) })
                     if (p == null) { unreadable++; return@forEachIndexed }
                     // Header fields are taken from the first part that prints them; the closing balance from the last.
                     head = head.copy(
@@ -376,15 +385,16 @@ $part
             val text = doc.text!!.replace('\u000C', '\n')
             onProgress("Reading holdings statement")
             val answer = try {
-                ask(key, models, """
+                ask(key, models, StatementRedact.redact(text.take(30000)).wrap { safe -> """
 You read a demat holdings statement from India (text taken from a PDF) and return its HOLDINGS BALANCE table as one JSON object.
 The object has: as_on (the date the holdings are stated for, YYYY-MM-DD), total_value (the table's printed total), holdings.
 holdings is an array with one object per line of the table: isin (12 characters; if it wraps onto the next line, join the pieces), name (as printed), quantity (the current balance), rate, value.
 Copy every number exactly as printed. Never calculate, round or guess. Do not include lines from the transaction section.
+$STAND_INS
 
 STATEMENT TEXT:
-${text.take(30000)}
-""".trim()) { onProgress(it) }
+$safe
+""".trim() }) { onProgress(it) }
             } catch (e: CloudDown) { return e.why }
             val o = runCatching { JSONObject(answer) }.getOrNull()
             val a = o?.optJSONArray("holdings")
@@ -423,12 +433,12 @@ ${text.take(30000)}
         if (missing.isEmpty()) return 0
         val models = (listOf(model) + GeminiCloud.FALLBACK_MODELS).distinct().toMutableList()
         val answer = try {
-            ask(key, models, """
+            ask(key, models, StatementRedact.redact(missing.joinToString("\n") { "${it.isin}: ${it.name}" }).wrap { list -> """
 These are securities from an Indian demat holdings statement, printed as cramped abbreviations. For each, write the security's full proper name.
 Return one JSON object: {"names": [{"isin": "...", "name": "..."}]}. Only expand the abbreviation; if you are not sure what it stands for, return an empty name. Do not add share class suffixes such as "-EQ".
 
-${missing.joinToString("\n") { "${it.isin}: ${it.name}" }}
-""".trim()) { }
+$list
+""".trim() }) { }
         } catch (e: CloudDown) { return 0 }
         val a = runCatching { JSONObject(answer).optJSONArray("names") }.getOrNull() ?: return 0
         val byIsin = missing.associateBy { it.isin }
