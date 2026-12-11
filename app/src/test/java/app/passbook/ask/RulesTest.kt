@@ -84,6 +84,13 @@ class RulesTest {
         "balance in teal" to AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "teal")),
         "balance of card ending 2718" to AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "2718")),
         "how much do I owe on my cards" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed),
+        "what do I owe on my cards" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed),
+        "What do I owe on my credit cards?" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed),
+        "how much do I owe on my card ending 8043" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed, filters = Filters(account = "8043")),
+        "what do I owe on the card ending in 8043" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed, filters = Filters(account = "8043")),
+        "how much do I owe on my orbit card" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed, filters = Filters(account = "orbit")),
+        // Read as a question about that account; whether it is a card is the ledger's to say (it answers that 5512 is not one).
+        "how much do I owe on 5512" to AskQuery(Intent.Balance, balance = BalanceOf.CardOwed, filters = Filters(account = "5512")),
         "what's due" to AskQuery(Intent.Bills, bills = BillsShow.Next),
         "which bills are overdue" to AskQuery(Intent.Bills, bills = BillsShow.Overdue),
         "bills paid this cycle" to AskQuery(Intent.Bills, bills = BillsShow.Paid),
@@ -124,6 +131,8 @@ class RulesTest {
         "send ₹500 to Venkat", "why did I spend so much", "how much did I spend on Swiggy compared to Zomato", "what is 2 + 2", "how much did I spend in Narnia",
         "convert 100 dollars to rupees", "how much is bitcoin worth", "remind me to pay rent", "how much did I spend last month and this month", "hello", "",
         "what is my credit score", "spending next month",
+        // Money owed to a person or for a thing is not in the ledger: never answered with what the cards owe.
+        "how much do I owe Asha", "what do I owe Asha", "how much do I owe Venkat", "what do I owe on rent", "how much do I owe for rent this month",
     )
 
     @Test fun commonPhrasingsAreUnderstoodExactly() {

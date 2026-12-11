@@ -121,6 +121,10 @@ class CardScreenEqualityTest {
             assertEquals(words, CardView.outstandingMinor(cards), Rounded.total(a.items.mapNotNull { it.minor }))
         }
         assertEquals(owed, figureOf(tool(l, "get_balance", JSONObject().put("account", "cards"))))
+        // So is "what do I owe on my cards", typed, which the rules did not read at all.
+        val what = Rules.parse("what do I owe on my cards", today, Rules.Known.of(l))
+        assertEquals(Rules.Understood(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed)), what)
+        assertEquals(owed, Executor.ask((what as Rules.Understood).query, l).paise)
         // "How much do I owe on my cards", typed, is the same figure.
         val owe = (Rules.parse("how much do I owe on my cards", today, Rules.Known.of(l)) as Rules.Understood).query
         assertEquals(owed, Executor.ask(owe, l).paise)
@@ -184,9 +188,17 @@ class CardScreenEqualityTest {
         assertEquals(larchRow.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("account", "Larch"))))
         // A tool call that asks what cards owe and names one card is about that card, not all of them.
         assertEquals(larchRow.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true).put("account", "8043"))))
+        // "My card ending 8043", which the rules did not read: that card's row.
+        val ending = Rules.parse("how much do I owe on my card ending 8043", today, Rules.Known.of(l))
+        assertEquals(Rules.Understood(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed, filters = Filters(account = "8043"))), ending)
+        assertEquals(larchRow.owedMinor, Executor.ask((ending as Rules.Understood).query, l).paise)
         // A bank account asked about is still its balance, as the Accounts page has it.
         val bank = b.accounts().single { it.kind == "bank" }
         assertEquals(Figure.Money(bank.balanceMinor!!), balanceOf(l, "5512").answered.figure)
+        // Asked what is owed on it, there is no answer with a figure: its balance is money the owner has, never money owed.
+        val notACard = balanceOf(l, "5512", BalanceOf.CardOwed)
+        assertEquals(Outcome.CantAnswer::class, notACard::class)
+        assertEquals("Juniper Bank Savings ··5512 is not a card. What is owed is only said for cards; ask for its balance instead.", (notACard as Outcome.CantAnswer).message)
     }
 
     /** With no card's balance known, Home shows a dash for "On cards" and no figure on its cards widget: Ask says it is not known, never ₹0. */

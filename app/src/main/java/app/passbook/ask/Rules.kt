@@ -286,9 +286,10 @@ object Rules {
     }
 
     private fun accounts(x: Scan) {
+        // One account by its last digits first ("on my card ending 8043"), so "on my card" is not taken for every card and the digits left over.
+        x.take("\\b(?:on|from|in|using|with|via|through|of) (?:my |the )?(?:account |card )?(?:ending (?:in |with )?)?(?:xx|\\*+)?(\\d{4})\\b") { m -> x.account = m.groupValues[1]; true }
         x.take("\\b(?:only |just )?(?:on|from|in|using|with|via|through) (?:my |the )?cards?\\b(?: only)?") { x.account = "card"; true }
         x.take("\\b(?:only |just )?(?:on|from|in|using|with|via|through) (?:my |the )?(?:bank|banks|bank accounts?|savings(?: accounts?)?)\\b(?: only)?") { x.account = "bank"; true }
-        x.take("\\b(?:on|from|in|using|with|via|through|of) (?:my |the )?(?:account |card )?(?:ending (?:in |with )?)?(?:xx|\\*+)?(\\d{4})\\b") { m -> x.account = m.groupValues[1]; true }
         if (x.known.accountWords.isNotEmpty()) x.take("\\b(?:on|from|in|using|with|via|through|of) (?:my |the )?([a-z]+)(?: (?:bank|card|account|savings|salary))*\\b") { m ->
             if (m.groupValues[1] in x.known.accountWords) { x.account = m.groupValues[1]; true } else false
         }
@@ -532,7 +533,7 @@ object Rules {
         val net = has("\\b(saved|save|savings|net|cash_flow|surplus)\\b")
         when {
             has("\\bnet_worth\\b") -> { intent = Intent.Balance; balance = BalanceOf.NetWorth }
-            has("\\b(how much (?:do |did )?i owe|owed? on (?:my |the )?cards?|card (?:dues|outstanding|owed|debt)|outstanding on (?:my )?cards?|cards? owe)") -> { intent = Intent.Balance; balance = BalanceOf.CardOwed }
+            has("\\b((?:how much|what) (?:do |did )?i owe|owed? on (?:my |the )?cards?|card (?:dues|outstanding|owed|debt)|outstanding on (?:my )?cards?|cards? owe)") -> { intent = Intent.Balance; balance = BalanceOf.CardOwed }
             has("\\b(balances?|how much (?:money )?(?:do |is )?(?:i have|there) in|how much is in)\\b") || (has("\\bhow much (?:money )?(?:do )?i have\\b") && x.account != null) -> { intent = Intent.Balance }
             has("\\b(overdue|due|upcoming bills?|bills? (?:due|paid|coming)|unpaid bills?|next bill|bills? this cycle)\\b") -> { intent = Intent.Bills; bills = if (has("\\b(overdue|late)\\b")) BillsShow.Overdue else if (has("\\bpaid\\b")) BillsShow.Paid else BillsShow.Next }
             has("\\b(holdings?|portfolio|my funds|funds? (?:worth|value)|investments? (?:worth|value)|value of (?:my )?investments|worth of (?:my )?investments|returns? on|gains? on|profit on|(?:how|what) (?:much )?(?:are|is) my (?:investments|funds|portfolio))") ->

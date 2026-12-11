@@ -553,8 +553,11 @@ object Executor {
         // Cards the question named ("my Larch card", "the balance on my cards"): what is owed on them, whether it asked for a balance or for what is owed.
         if ((of == BalanceOf.Account || of == BalanceOf.CardOwed) && named != null && named.isNotEmpty() && named.all { it.kind == "card" })
             return if (named.size == 1) oneCard(named[0], of == BalanceOf.CardOwed) else owedOn(named)
-        // What is owed, asked of an account that is not a card, is that account's balance.
-        return when (if (of == BalanceOf.CardOwed && named != null) BalanceOf.Account else of) {
+        // What is owed is asked of cards only. The names are matched to cards alone when the question is resolved ([Resolver.resolve]);
+        // should an account that is not a card still be among them, its balance is never said as money owed: there is no answer.
+        if (of == BalanceOf.CardOwed && named != null && named.any { it.kind != "card" })
+            return Outcome.CantAnswer(Resolver.notACard(named.filter { it.kind != "card" }, c.q.filters.account.orEmpty()), Suggest.near(c.q))
+        return when (of) {
             BalanceOf.All -> {
                 val banks = accounts.filter { it.kind == "bank" }
                 val known = banks.mapNotNull { it.balanceMinor }

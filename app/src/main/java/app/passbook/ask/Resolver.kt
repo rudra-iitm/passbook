@@ -72,6 +72,17 @@ object Resolver {
         }.takeIf { digits.isNotEmpty() || rest.isNotEmpty() }.orEmpty()
     }
 
+    /** Words that name a kind of account ("cards", "bank"), not one account. */
+    private fun namesAKind(text: String): Boolean = text.trim().lowercase().let { it.startsWith("card") || it.startsWith("credit card") || it.startsWith("bank") || it == "savings" }
+
+    /**
+     * Said when a question about what is owed names accounts ([found], by the [words] it used) and none of them is a card. A bank
+     * balance is money the owner has; it is never given as money owed.
+     */
+    fun notACard(found: List<Account>, words: String): String =
+        if (found.size == 1 && !namesAKind(words)) "${label(found[0])} is not a card. What is owed is only said for cards; ask for its balance instead."
+        else "No card matches ${quote(words.trim())}. What is owed is only said for cards."
+
     fun resolve(q: AskQuery, ledger: Ledger, suggest: () -> List<String>): Result {
         val f = q.filters
         var r = Resolved()
@@ -152,10 +163,14 @@ object Resolver {
             r = r.copy(tags = chosen.map { it.lowercase() }.toSet(), tagNames = chosen)
         }
         if (f.account != null) {
-            val m = matchAccounts(f.account, ledger.accounts)
-            val kind = f.account.trim().lowercase().let { it.startsWith("card") || it.startsWith("credit card") || it.startsWith("bank") || it == "savings" }
+            val all = matchAccounts(f.account, ledger.accounts)
+            val kind = namesAKind(f.account)
+            // What is owed is asked of cards only. A bank account the words also fit is not meant ("juniper" is then the Juniper card,
+            // not the Juniper savings account); when they fit no card there is nothing owed to say, and no balance is given in its place.
+            val m = if (q.intent == Intent.Balance && q.balance == BalanceOf.CardOwed) all.filter { it.kind == "card" } else all
             when {
-                m.isEmpty() -> return Missing(Outcome.CantAnswer("I can't find an account matching ${quote(f.account)}.", suggest()))
+                all.isEmpty() -> return Missing(Outcome.CantAnswer("I can't find an account matching ${quote(f.account)}.", suggest()))
+                m.isEmpty() -> return Missing(Outcome.CantAnswer(notACard(all, f.account), suggest()))
                 m.size > 1 && !kind -> return Ask(Outcome.Clarify("Which account: " + orList(m.map(::label), m.size) + "?",
                     m.map { Choice(label(it), q.copy(filters = f.copy(account = label(it)))) }))
                 else -> r = r.copy(accounts = m, accountWords = when {
