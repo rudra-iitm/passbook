@@ -192,11 +192,15 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
      * value, null when the launch carried none. The flag is a developer's tool: a build that is not [debuggable] ignores it, so no
      * other app can point Passbook at its sample files. Once a database is open (a sync worker, the widget or an earlier screen
      * opened it) [useDemo] changes nothing, and the flag used to be dropped without a word, leaving the developer looking at the
-     * other ledger. Now the answer is [DemoFlag.Restart], and [log] is told whenever the flag is not simply followed.
+     * other ledger. Now the answer is [DemoFlag.Restart], and [log] is told whenever a debuggable build does not simply follow the flag.
+     *
+     * A build that is not debuggable tells [log] nothing. It used to say each time that the flag was ignored, and [log] writes to
+     * the record of what went wrong ([ErrorLog]), which is trimmed to a size. Any app on the phone can send this flag, so any app
+     * could write there as often as it liked, and push the real entries out.
      */
     fun demoFlag(asked: Boolean?, debuggable: Boolean, log: (String) -> Unit): DemoFlag = when {
         asked == null -> DemoFlag.Ignored
-        !debuggable -> { log("--ez demo $asked is ignored: this build is not debuggable. Sample data is entered from the welcome page."); DemoFlag.Ignored }
+        !debuggable -> DemoFlag.Ignored
         useDemo(asked) == asked -> DemoFlag.InUse
         else -> {
             log("--ez demo $asked: ${if (asked) "your own" else "sample"} data is already open in this process, and the files in use are never swapped under a running app. " +
@@ -327,8 +331,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        // The launch flag is a developer's tool (screenshots, checks). In a build that is not debuggable it is ignored, so no other app
-        // can point Passbook at its sample files; there, sample data is entered only from the welcome page.
+        // The launch flag is a developer's tool (screenshots, checks). In a build that is not debuggable it is ignored and nothing is
+        // written for it, so no other app can point Passbook at its sample files or add to its log; there, sample data is entered
+        // only from the welcome page.
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         // `--ez demo true` enters sample data and stays there, as the welcome page's button does; `--ez demo false` (or Leave on Home) goes back.
         // With the other kind of data already open in this process the flag cannot be followed in place: the app restarts on the right files.

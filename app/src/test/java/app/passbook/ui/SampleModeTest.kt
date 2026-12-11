@@ -104,11 +104,13 @@ class SampleModeTest {
         } finally { app.db.close() }
     }
 
-    @Test fun aBuildThatIsNotDebuggableIgnoresTheFlagAndSaysSo() {
+    // Any app on the phone can start Passbook with this flag. A build that ignores it used to say so in the activity log each
+    // time, so another app could write there, as often as it liked, in a build the owner's own records are in.
+    @Test fun aBuildThatIsNotDebuggableIgnoresTheFlagAndWritesNothingForIt() {
         val app = app()
-        assertEquals(PassbookApp.DemoFlag.Ignored, flag(app, true, debuggable = false))
+        for (asked in listOf(true, false)) assertEquals(PassbookApp.DemoFlag.Ignored, flag(app, asked, debuggable = false))
         assertEquals(false, app.demo); assertEquals(false, writtenDown())
         assertEquals(false, app.pretendAllowed(true, debuggable = false))
-        assertTrue(said.single(), said.single().contains("ignored"))
+        assertEquals("the flag was written about in a build that ignores it", emptyList<String>(), said)
     }
 }
