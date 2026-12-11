@@ -133,7 +133,10 @@ private object AskMemory {
     fun clear() { turns.clear(); revealed.clear(); answeredAt.clear(); agent = null }
 }
 
-/** Each holding as the Investments page values it: statement lines at their live or entered price, else funds bought by email. */
+/**
+ * Each holding as the Investments page values it: statement lines at their live or entered price, else funds bought by email. One
+ * valued at a price older than today's comes with that price's day ([HoldingLine.olderPriceAsOf]), so an answer can say it.
+ */
 internal fun askHoldings(held: List<app.passbook.statements.Holding>, heldDoc: app.passbook.statements.StatementDoc?, buys: List<app.passbook.data.FundBuy>,
     prices: List<app.passbook.prices.FundPrice>, entered: Map<String, HeldValues.Entered>, today: LocalDate,
     names: Map<String, String> = app.passbook.statements.HoldingNames.names.value): List<HoldingLine> {
@@ -141,10 +144,14 @@ internal fun askHoldings(held: List<app.passbook.statements.Holding>, heldDoc: a
         val asOn = heldDoc?.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val since = BoughtSince.of(buys, asOn, prices, today, held)
         // Named as the Investments tab names them: the readable name where one is known, the statement's own words made tidy otherwise.
-        return held.map { HoldingLine(app.passbook.statements.HoldingNames.of(it, names), HoldingValue(it, asOn, entered[it.isin]).valueMinor, null) } +
+        // A line at the statement's own rate is a figure of the statement's day, handed over so the answer can say it. A live price is
+        // today's and a value the owner entered is theirs: neither is an older price.
+        return held.map { val v = HoldingValue(it, asOn, entered[it.isin]); HoldingLine(app.passbook.statements.HoldingNames.of(it, names), v.valueMinor, null, asOn.takeIf { !v.live && !v.yours }) } +
             (if (since.buys.isNotEmpty()) listOf(HoldingLine(app.passbook.ask.Present.SINCE, since.valueMinor, since.paidMinor)) else emptyList())
     }
-    return app.passbook.prices.Valuation.portfolio(buys, prices, today).holdings.map { h -> HoldingLine(h.scheme, h.valueMinor?.takeIf { h.counted }, h.investedMinor) }
+    // A fund counted at a price older than today's comes with that price's day, as the Investments page says it.
+    val p = app.passbook.prices.Valuation.portfolio(buys, prices, today)
+    return p.holdings.map { h -> HoldingLine(h.scheme, h.valueMinor?.takeIf { h.counted }, h.investedMinor, h.navDate.takeIf { h in p.older }) }
 }
 
 /** Each read statement of each account, as the days it covers: what an answer's statement chips are made from. */
