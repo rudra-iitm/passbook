@@ -212,6 +212,8 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
     fun loadOwnerAdditions() {
         app.passbook.ui.BudgetStore.load(this); app.passbook.ui.HeldValues.load(this)
         app.passbook.ui.TxnExtras.load(this); app.passbook.ui.GoalStore.load(this)
+        // What the last build of this ledger found wrong with its balances: the Ledger health page lists it, with bank and amounts.
+        app.passbook.ui.DriftStore.load(this)
         // The name and the logos choice are kept apart for sample data, so they are read again for whichever data is now open.
         app.passbook.ui.Profile.load(this)
     }
@@ -251,7 +253,6 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         app.passbook.ui.AppLock.onCreate()
         loadOwnerAdditions()
         app.passbook.sync.GmailAccounts.load(this)
-        app.passbook.ui.DriftStore.load(this)
         // WorkManager builds itself (its database, its schedulers) on first use. Its first uses are here and in loadSyncState's queue
         // watcher, both off the main thread, since nothing on screen waits for them. Both jobs keep one already queued, so order is moot.
         Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this) }, "schedule-work").start()
