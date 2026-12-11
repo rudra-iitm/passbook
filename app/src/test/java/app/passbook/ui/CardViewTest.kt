@@ -31,29 +31,43 @@ class CardViewTest {
         LocalDate.of(2026, 12, 20), LocalDate.of(2026, 11, 30), 150_000_00, null)
     private fun card(paise: Long?, asOf: Long?, id: Long = 3, name: String = "Malabar Card", masked: String = "7716") = Account(id, name, "card", masked, paise, asOf, "statement plus alerts since", null)
 
-    @Test fun theFigureOnTheCardIsDatedToTheNewestPaymentItCounts() {
-        // The statement to 30 November says ₹23,110 is due. ₹531 was spent on 1 December and the balance counts it: ₹23,641.
-        // The account's own date is still the evening of 30 November.
+    @Test fun theFigureOnTheCardIsDatedAsTheLedgerDatedIt() {
+        // The statement to 30 November says ₹23,110 is due. ₹531 was spent on 1 December and the balance counts it: ₹23,641. The
+        // ledger dates a balance to the newest payment it counts, so the account's own date is 1 December, 14:05.
         val spent = row("2026-12-01", -531, "Corner Depot", time = "14:05")
-        val v = CardView(card(-23_641_00, at("2026-11-30", "21:31")), listOf(row("2026-11-12", -900, "Brindle Books"), spent), listOf(statement(23_110)), today, zone)
+        val v = CardView(card(-23_641_00, spent.postedAt), listOf(row("2026-11-12", -900, "Brindle Books"), spent), listOf(statement(23_110)), today, zone)
         assertEquals(23_641_00L, v.owedMinor)
         // What is due and what is unbilled still add up to what is outstanding: the figure the pager, Home and net worth use.
         assertEquals(23_110_00L, v.remainingDueMinor); assertEquals(531_00L, v.unbilledMinor)
         assertEquals(v.owedMinor, v.remainingDueMinor + v.unbilledMinor)
-        // So that figure is true on 1 December. On 30 November it was ₹23,110, and dating it there would show the wrong figure for the day.
+        // The page says the ledger's day and nothing else.
         assertEquals(spent.postedAt, v.owedAsOf)
         assertEquals("Outstanding · as of 1 Dec", v.heroLabel)
     }
 
-    @Test fun aBillPaidFromABankAccountDatesTheFigureToo() {
-        // ₹23,110 was due; ₹10,000 of it left Kaveri Bank for the card on 5 December. The card's balance took it off, and the
-        // account's own date did not move from the statement's last day.
-        val paid = row("2026-12-05", -10_000, "Malabar Card ··7716", "Card payment", "transfer", account = "Kaveri Bank Savings", masked = "4821", time = "08:40")
-        val v = CardView(card(-13_110_00, at("2026-11-30", "23:59")), emptyList(), listOf(statement(23_110)), today, zone, listOf(paid))
-        assertEquals(13_110_00L, v.remainingDueMinor)
-        assertEquals(v.owedMinor, v.remainingDueMinor + v.unbilledMinor)
-        assertEquals(paid.postedAt, v.owedAsOf)
-        assertEquals("Outstanding · as of 5 Dec", v.heroLabel)
+    /**
+     * A row the balance does not hold never moves the day. The page used to take the newest row on the card, and the newest bill
+     * paid into it from a bank, whatever the balance was made of: the amount stayed and the day moved, to one the figure was never
+     * true on.
+     */
+    @Test fun aRowTheBalanceDoesNotHoldDoesNotMoveTheDay() {
+        val closed = at("2026-11-30", "23:59")
+        // A ₹2,000 purchase the owner typed in on 8 December: a typed-in row changes no balance.
+        val typedIn = row("2026-12-08", -2_000, "Brindle Books").copy(id = app.passbook.data.Manual.BASE + 1)
+        val a = CardView(card(-23_110_00, closed), listOf(typedIn), listOf(statement(23_110)), today, zone)
+        assertEquals(closed, a.owedAsOf); assertEquals("Outstanding · as of 30 Nov", a.heroLabel)
+        // A balance the owner entered on the morning of the 5th, and ₹4,000 paid to the card from Kaveri Bank on the 9th: a balance
+        // the owner entered does not take a later bill off, so it is still the figure of the 5th.
+        val entered = at("2026-12-05", "09:00")
+        val paid = row("2026-12-09", -4_000, "Malabar Card ··7716", "Card payment", "transfer", account = "Kaveri Bank Savings", masked = "4821", time = "18:00")
+        val b = CardView(Account(3, "Malabar Card", "card", "7716", -10_000_00, entered, "the balance you entered", null), emptyList(), listOf(statement(23_110)), today, zone, listOf(paid))
+        assertEquals(entered, b.owedAsOf); assertEquals("Outstanding · as of 5 Dec", b.heroLabel)
+        // The bill still counts towards what the statement asked for: only the day of the figure is not its day.
+        assertEquals(19_110_00L, b.remainingDueMinor)
+        // A payment the statement does not list, which the owner chose to count all the same: counted in spending, not in the balance.
+        val countedAnyway = row("2026-12-02", -750, "Lantern Cabs", "Transport").copy(countedByYou = true)
+        val c = CardView(card(-23_110_00, closed), listOf(countedAnyway), listOf(statement(23_110)), today, zone)
+        assertEquals(closed, c.owedAsOf); assertEquals("Outstanding · as of 30 Nov", c.heroLabel)
     }
 
     @Test fun aBalanceNewerThanEveryPaymentKeepsItsOwnDate() {
@@ -65,13 +79,6 @@ class CardViewTest {
         // With no balance known there is no figure, so there is no day to give it, whatever is on the card.
         val unknown = CardView(card(null, null), rows, emptyList(), today, zone)
         assertNull(unknown.owedAsOf); assertEquals("Outstanding", unknown.heroLabel)
-    }
-
-    @Test fun aBalanceIsAsNewAsTheNewestThingItCounts() {
-        assertNull(CardAsOf.of(null, listOf(5L)))
-        assertEquals(9L, CardAsOf.of(9L, emptyList()))
-        assertEquals(9L, CardAsOf.of(9L, listOf(3L, 5L)))
-        assertEquals(12L, CardAsOf.of(9L, listOf(3L, 12L)))
     }
 
     @Test fun totalOutstandingIsNotKnownWhenNoCardsBalanceIs() {

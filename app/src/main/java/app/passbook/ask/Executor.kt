@@ -510,9 +510,9 @@ object Executor {
         val accounts = c.ledger.accounts
         fun has(a: app.passbook.data.Account) = a.balanceMinor?.let { rs(it) } ?: "not known"
         fun accountItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor, if (a.balanceMinor == null) "Balance not known yet" else a.balanceAsOf?.let { "as of " + Dates.shortDateTime(it) })
-        // A card's figure is dated as its own page dates it ([app.passbook.ui.CardAsOf]): to the newest payment the balance counts,
-        // never to an earlier day on which the figure was a different one.
-        fun asOf(a: app.passbook.data.Account) = app.passbook.ui.CardAsOf.of(a.balanceAsOf, c.ledger.countedOn(a))?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
+        // A card's figure is dated as its own page dates it ([app.passbook.ui.CardView.owedAsOf]): the account's own date, which the
+        // ledger sets to the newest payment the balance counts. A row the balance does not hold never moves it.
+        fun asOf(a: app.passbook.data.Account) = a.balanceAsOf?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
         /** A card as its row on the Cards page has it ([CardBalance]): what it owes, what it holds for the owner when it is in credit, or that no balance is known. */
         fun cardItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor?.let(CardBalance::owedMinor),
             if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(CardBalance.heldMinor(a.balanceMinor))} held for you" else "owed")

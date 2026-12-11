@@ -65,7 +65,7 @@ class CardScreenEqualityTest {
     /** The Cards page's cards, built as the page builds them. */
     private suspend fun page(): List<CardView> = cardViews(b.accounts(), b.dao.allTxns().first(), emptyList(), b.dao.paidInto().first(), today, MoneyTime.zone)
     private suspend fun netWorth(): NetWorth = NetWorth.of(b.accounts(), InvestedValue.of(Valuation.portfolio(b.dao.fundBuys().first(), b.db.priceDao().prices().first(), today)), "purchases read from email", emptyList())
-    private suspend fun ledger() = Ledger(b.rows(), b.accounts(), today, netWorth = netWorth(), titles = emptyMap(), paidInto = b.dao.paidInto().first())
+    private suspend fun ledger() = Ledger(b.rows(), b.accounts(), today, netWorth = netWorth(), titles = emptyMap())
     private fun balanceOf(l: Ledger, account: String, of: BalanceOf = BalanceOf.Account) = Executor.ask(AskQuery(Intent.Balance, balance = of, filters = Filters(account = account)), l)
 
     @Test fun owedOnCardsIsTheCardsPagesAndHomesFigure() = runBlocking {
@@ -218,14 +218,14 @@ class CardScreenEqualityTest {
     }
 
     /**
-     * The figure on a card's own page and Ask's answer about that card are one figure, dated to one day: the day of the newest payment
-     * the figure counts. The statement to 30 November says ₹23,110 is due; ₹531 was spent on 1 December and the balance counts it,
-     * while the account's own date is still the evening of 30 November. On 30 November the figure was ₹23,110, so "₹23,641 as of
-     * 30 Nov" would be a figure that was never true.
+     * The figure on a card's own page and Ask's answer about that card are one figure, dated to one day: the account's own date,
+     * which the ledger sets to the newest payment the figure counts (app.passbook.ui.CardFigureLedgerDateTest runs the build itself).
+     * The statement to 30 November says ₹23,110 is due; ₹531 was spent on 1 December and the balance counts it, so the build dates
+     * the account to that payment. Neither place adds a day of its own: a row the balance does not hold moves nothing.
      */
-    @Test fun oneCardsFigureIsDatedToTheNewestPaymentItCountsOnItsPageAndInAsk() = runBlocking {
+    @Test fun oneCardsFigureIsDatedToOneDayOnItsPageAndInAsk() = runBlocking {
         val nov30 = LocalDate.of(2026, 11, 30)
-        val malabar = Account(2, "Malabar Card", "card", "7716", -23_641_00, b.at(nov30, LocalTime.of(21, 31)), "statement plus alerts since", null)
+        val malabar = Account(2, "Malabar Card", "card", "7716", -23_641_00, b.at(dec(1), LocalTime.of(14, 5)), "statement plus 1 alert since", null)
         b.open(Account(1, "Juniper Bank Savings", "bank", "5512", 84_300_00, b.at(dec(14)), "alert email", null), malabar)
         b.add(2, LocalDate.of(2026, 11, 12), -900_00, "Brindle Books", shopping, mode = "CARD")
         b.add(2, dec(1), -531_00, "Corner Depot", shopping, LocalTime.of(14, 5), mode = "CARD")
@@ -245,11 +245,11 @@ class CardScreenEqualityTest {
         assertEquals("You owe ₹23,641 on ${Resolver.label(malabar)}, as of ${Dates.shortDateTime(v.owedAsOf!!)}.", a.sentence)
         assertTrue(a.sentence, a.sentence.contains("as of 1 Dec, 2:05 pm"))
 
-        // A bill paid from the bank on 5 December, which the ledger gave to this card: the balance takes it off (the ledger build does
-        // that, so the account is rewritten here as the build would leave it), and the figure is then true on the 5th.
+        // A bill paid from the bank on 5 December, which the ledger gave to this card: the balance takes it off and is dated to it. The
+        // ledger build does both, so the account is rewritten here as the build would leave it.
         val paid = b.add(1, dec(5), -10_000_00, "Malabar Card ··7716", cardBill, LocalTime.of(8, 40), mode = "NEFT")
         b.dao.insertRecords(listOf(RawRecord(txnId = paid, kind = Ingest.PAID_INTO, origin = "Malabar Card|7716", receivedAt = b.at(dec(5)), locator = null, rawText = "Paid into Malabar Card 7716")))
-        b.db.openHelper.writableDatabase.execSQL("UPDATE Account SET balanceMinor = -1364100 WHERE id = 2")
+        b.db.openHelper.writableDatabase.execSQL("UPDATE Account SET balanceMinor = -1364100, balanceAsOf = ${b.at(dec(5), LocalTime.of(8, 40))} WHERE id = 2")
         val after = card()
         assertEquals(13_641_00L, after.owedMinor)
         assertEquals(after.owedMinor, after.remainingDueMinor + after.unbilledMinor)
@@ -257,6 +257,13 @@ class CardScreenEqualityTest {
         val then = balanceOf(ledger(), "7716", BalanceOf.CardOwed).answered
         assertEquals("You owe ₹13,641 on ${Resolver.label(malabar)}, as of ${Dates.shortDateTime(after.owedAsOf!!)}.", then.sentence)
         assertTrue(then.sentence, then.sentence.contains("as of 5 Dec, 8:40 am"))
+
+        // A ₹2,000 purchase the owner typed in on 8 December changes no balance (the build lays such a row over the ledger after the
+        // balances are worked out): the figure is the same, and so is its day, in both places.
+        b.add(2, dec(8), -2_000_00, "Tamarind Stores", shopping, mode = "CARD")
+        val same = card()
+        assertEquals(13_641_00L, same.owedMinor); assertEquals("Outstanding · as of 5 Dec", same.heroLabel)
+        assertEquals(then.sentence, balanceOf(ledger(), "7716", BalanceOf.CardOwed).answered.sentence)
     }
 
     /** With no card at all, Home's "On cards" is ₹0 and so is Ask's answer. */

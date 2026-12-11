@@ -1,6 +1,7 @@
 package app.passbook.ui
 
 import app.passbook.data.Account
+import app.passbook.data.Manual
 import app.passbook.data.PaidInto
 import app.passbook.data.TxnRow
 import org.junit.Assert.assertEquals
@@ -15,8 +16,10 @@ import java.time.ZoneId
 
 /**
  * The day a card's figure is true on, in the three places that draw it: the card's own page, Home's cards widget and the card's
- * account page. One rule ([CardAsOf], through [CardView.owedAsOf]) for all three. The cards, the bank and the shops are invented;
- * times are Indian, and today is 10 December 2026.
+ * account page. One rule for all three: the account's own date ([CardView.owedAsOf]), which the ledger sets to the newest payment
+ * the balance counts (CardFigureLedgerDateTest runs that build). None of them works a day out from the rows it is shown: a row
+ * the balance does not hold would move the day and leave the amount, a figure dated to a day it was never true on. The cards, the
+ * bank and the shops are invented; times are Indian, and today is 10 December 2026.
  */
 class CardFigureDateTest {
     private val zone = ZoneId.of("Asia/Kolkata")
@@ -27,55 +30,57 @@ class CardFigureDateTest {
         TxnRow(++next, at(day, time), rupees * 100, payee, null, category, kind, account.name, account.masked, false, day.take(7), payee, null, "CARD")
 
     private val bank = Account(1, "Kaveri Bank Savings", "bank", "4821", 80_000_00, at("2026-12-05", "08:40"), "alerts", null)
-    // The statement to 30 November said ₹23,110 was owed. The stored date is still that evening.
-    private val malabar = Account(3, "Malabar Card", "card", "7716", -13_641_00, at("2026-11-30", "21:31"), "statement plus alerts since", null)
+    // The statement to 30 November said ₹23,110 was owed. Since then the balance has counted ₹531 spent on the card on 1 December and
+    // ₹10,000 of the bill paid from the bank on the 5th, and the ledger dated it to that bill, the newest thing in it.
+    private val malabar = Account(3, "Malabar Card", "card", "7716", -13_641_00, at("2026-12-05", "08:40"), "statement plus 1 alert since, less payments from your bank", null)
     private val larch = Account(4, "Larch Card", "card", "8043", 1_500_00, at("2026-12-09", "09:00"), "statement", null)
     private val unread = Account(5, "Tamarind Card", "card", "6120", null, null, null, null)
 
-    // Since then the balance has counted ₹531 spent on the card on 1 December and ₹10,000 of the bill paid from the bank on the 5th.
     private val spent = row("2026-12-01", -531, "Corner Depot", "Shopping", "expense", malabar, "14:05")
     private val billPaid = row("2026-12-05", -10_000, "Malabar Card ··7716", "Card payment", "transfer", bank, "08:40")
-    private val all = listOf(spent, billPaid, row("2026-12-03", -240, "Brindle Books", "Shopping", "expense", larch))
+    // A ₹2,000 purchase the owner typed in on the 8th. It stands on the card, and no balance holds it.
+    private val typedIn = row("2026-12-08", -2_000, "Brindle Books", "Shopping", "expense", malabar).copy(id = Manual.BASE + 7)
+    private val all = listOf(typedIn, spent, billPaid, row("2026-12-10", -240, "Brindle Books", "Shopping", "expense", larch))
     private val paid = listOf(PaidInto(billPaid.id, "${malabar.name}|${malabar.masked}"))
     private val accounts = listOf(bank, malabar, larch, unread)
 
-    @Test fun everyCardIsDatedAsItsOwnPageDatesIt() {
-        val dates = cardsAsOf(accounts, all, paid, today, zone)
-        val pages = cardViews(accounts, all, emptyList(), paid, today, zone).associate { it.account.id to it.owedAsOf }
-        assertEquals(pages, dates)
-        // The bill paid from the bank is the newest thing the figure counts, though it is no row of the card's own.
-        assertEquals(billPaid.postedAt, dates[malabar.id])
-        // A balance newer than every payment keeps its own time; a card with no figure has no day; a bank account is not among them.
-        assertEquals(larch.balanceAsOf, dates[larch.id]); assertNull(dates[unread.id]); assertFalse(dates.containsKey(bank.id))
+    @Test fun theThreePlacesSayOneDayAndItIsTheAccountsOwn() {
+        val pages = cardViews(accounts, all, emptyList(), paid, today, zone).associateBy { it.account.id }
+        // ₹13,641 is what was owed on 5 December. The purchase typed in on the 8th is on the page, and the day does not follow it.
+        assertEquals(malabar.balanceAsOf, pages.getValue(malabar.id).owedAsOf)
+        assertEquals("Outstanding · as of 5 Dec", pages.getValue(malabar.id).heroLabel)
+        assertEquals("5 Dec", cardWidgetCaption(malabar))
+        assertEquals(malabar.balanceAsOf, accountFigureAt(null, malabar.balanceAsOf, typedIn.postedAt))
+        // A card in credit: a payment on it the day after its balance was stated does not move the day either.
+        assertEquals(larch.balanceAsOf, pages.getValue(larch.id).owedAsOf)
+        assertEquals("Held for you · as of 9 Dec", pages.getValue(larch.id).heroLabel)
+        assertEquals("in credit · 9 Dec", cardWidgetCaption(larch))
+        // With no figure there is no day to give it.
+        assertNull(pages.getValue(unread.id).owedAsOf); assertEquals("Outstanding", pages.getValue(unread.id).heroLabel)
+        assertEquals("needs a statement", cardWidgetCaption(unread))
+        assertEquals("needs a statement", cardWidgetCaption(unread.copy(balanceAsOf = at("2026-12-01"))))
     }
 
-    @Test fun homesWidgetDatesACardsFigureToTheNewestPaymentItCounts() {
-        val dates = cardsAsOf(accounts, all, paid, today, zone)
-        // ₹13,641 is what was owed on 5 December. On 30 November, the stored date, it was ₹23,110.
-        assertEquals("5 Dec", cardWidgetCaption(malabar, dates[malabar.id]))
-        assertEquals("in credit · 9 Dec", cardWidgetCaption(larch, dates[larch.id]))
-        assertEquals("needs a statement", cardWidgetCaption(unread, dates[unread.id]))
-        // Without the bill paid from the bank the newest thing counted is the payment on the card itself.
-        assertEquals("1 Dec", cardWidgetCaption(malabar, cardsAsOf(accounts, all, emptyList(), today, zone)[malabar.id]))
+    @Test fun theAccountPageSaysThePointHeldElseTheBalancesOwnDay() {
+        // A point held on the chart is the day asked about. Else the balance's own day, for a card as for a bank account. With no
+        // balance known, the figure is the net change to the last point of the series, and is dated to it.
+        assertEquals(at("2026-12-02"), accountFigureAt(at("2026-12-02"), malabar.balanceAsOf, typedIn.postedAt))
+        assertEquals(bank.balanceAsOf, accountFigureAt(null, bank.balanceAsOf, at("2026-12-09")))
+        assertEquals(at("2026-12-01"), accountFigureAt(null, null, at("2026-12-01")))
+        assertNull(accountFigureAt(null, null, null))
     }
 
-    @Test fun theAccountPageDatesACardsFigureTheSameWay() {
-        val day = cardsAsOf(listOf(malabar), all, paid, today, zone)[malabar.id]
-        assertEquals(billPaid.postedAt, day)
-        assertEquals(day, accountFigureAt(null, day, malabar.balanceAsOf, spent.postedAt))
-        // A point held on the chart is the day asked about; a bank account has no card's day and keeps its balance's own.
-        assertEquals(at("2026-12-02"), accountFigureAt(at("2026-12-02"), day, malabar.balanceAsOf, spent.postedAt))
-        assertEquals(bank.balanceAsOf, accountFigureAt(null, null, bank.balanceAsOf, at("2026-12-01")))
-        assertEquals(at("2026-12-01"), accountFigureAt(null, null, null, at("2026-12-01")))
-    }
-
-    /** Neither place dates a card's figure with the stored date on its own any more: both go through the card page's helper. */
-    @Test fun bothPlacesAskTheCardPagesHelper() {
-        fun src(page: String) = File("src/main/java/app/passbook/ui/$page").readText()
-        assertTrue(src("HomeScreen.kt").contains("cardsAsOf(accounts, allRows, paid)"))
-        assertTrue(src("HomeWidgets.kt").contains("cardWidgetCaption(a, asOf[a.id])"))
-        assertFalse(src("HomeWidgets.kt").contains("(a.balanceAsOf?.let { Dates.dayMonth(it) } ?: \"needs a statement\")"))
-        assertTrue(src("AccountScreens.kt").contains("cardsAsOf(listOf(a), everyRow.orEmpty(), paid)"))
-        assertTrue(src("AccountScreens.kt").contains("accountFigureAt(held?.at, cardAsOf, a.balanceAsOf, series.lastOrNull()?.at)"))
+    /** No place works the day out for itself any more, from rows or from bills paid: each reads the account's own date. */
+    @Test fun noPlaceDatesACardsFigureByTheRowsItHolds() {
+        fun src(file: String) = File("src/main/java/app/passbook/$file").readText()
+        listOf("ui/CardScreens.kt", "ui/HomeScreen.kt", "ui/HomeWidgets.kt", "ui/AccountScreens.kt", "ui/AskScreen.kt", "ask/Executor.kt", "ask/Answer.kt").forEach { f ->
+            listOf("CardAsOf", "cardsAsOf", "countedOn").forEach { gone -> assertFalse("$gone in $f", src(f).contains(gone)) }
+        }
+        assertTrue(src("ui/CardScreens.kt").contains("val owedAsOf: Long? = account.balanceAsOf.takeIf { account.balanceMinor != null }"))
+        assertTrue(src("ui/HomeWidgets.kt").contains("T(cardWidgetCaption(a), "))
+        assertTrue(src("ui/AccountScreens.kt").contains("accountFigureAt(held?.at, a.balanceAsOf, series.lastOrNull()?.at)"))
+        assertTrue(src("ask/Executor.kt").contains("fun asOf(a: app.passbook.data.Account) = a.balanceAsOf?.let { \", as of \${Dates.shortDateTime(it)}\" } ?: \"\""))
+        // Home and Ask no longer read the bills paid from a bank at all: only the Cards page does, for what a statement still asks for.
+        assertFalse(src("ui/HomeScreen.kt").contains("paidInto")); assertFalse(src("ui/AskScreen.kt").contains("paidInto")); assertFalse(src("ask/Answer.kt").contains("paidInto"))
     }
 }
