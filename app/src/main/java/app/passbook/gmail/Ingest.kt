@@ -101,6 +101,14 @@ object Ingest {
      */
     const val PAID_INTO = "card"
 
+    /**
+     * The kind of [RawRecord] that says which fund purchase a bank payment paid for; its origin is the purchase's order id, and a
+     * payment that covered several purchases has one for each. A holding's page reads it ([PassbookDao.paidFor]) rather than pair
+     * the two again: paired a second time, from the stored rows in another order, two purchases of one amount on one day could
+     * each be shown the other's payment. Like [PAID_INTO] it is not a source of the payment ([PassbookDao.records]).
+     */
+    const val PAID_FOR = "purchase"
+
     private val umrn = Regex("(?i)\\bUMRN\\b")
     /** The reference is a standing mandate's (its UMRN), the same on every debit it takes, not one payment's own. */
     private fun mandate(r: Readers.BankTxn) = r.mode == "MANDATE" || umrn.containsMatchIn(r.source)
@@ -327,9 +335,11 @@ object Ingest {
         val buysRead = read.mapNotNull { (e, r) -> (r as? Readers.FundBuy)?.let { Reconcile.Buy(it.orderId, it.scheme, it.amountMinor, Instant.ofEpochMilli(e.receivedAt).atZone(IST).toLocalDate()) } }
         val outgoing = pending.withIndex().filter { (_, p) -> p.reading.amountMinor < 0 && p.source != "transfer" && !p.absent }
         val paidFor = Reconcile.matchBuys(outgoing.map { (i, p) -> Reconcile.Debit(i, -p.reading.amountMinor, p.reading.day) }, buysRead)
+        val purchasesPaid = HashMap<Pending, List<Reconcile.Buy>>()   // written down with the payment ([PAID_FOR])
         for ((i, p) in outgoing) {
             val bought = paidFor[i]
             if (bought != null) {
+                purchasesPaid[p] = bought
                 p.categoryId = INVESTMENT; p.source = "match"
                 p.note = "Paid for " + bought.joinToString(" and ") { it.scheme } + " (units allotted ${bought.first().day.format(dayMonth)})."
             } else if (Reconcile.isInvestmentRail(p.reading.payee)) { p.categoryId = INVESTMENT; p.source = "rule" }   // whatever a reader called it
@@ -601,6 +611,7 @@ object Ingest {
             paidInto[p]?.let { accounts.getValue(it) }?.let { card ->
                 records += RawRecord(txnId = id, kind = PAID_INTO, origin = "${card.name}|${card.masked}", receivedAt = p.receivedAt, locator = null, rawText = "Paid into ${card.name} ${card.masked}")
             }
+            purchasesPaid[p]?.forEach { b -> records += RawRecord(txnId = id, kind = PAID_FOR, origin = b.id, receivedAt = p.receivedAt, locator = null, rawText = "Paid for ${b.scheme}") }
             dao.insertRecords(records)
         }
         // Dated by the allotment day the email gives, else by its arrival (app.passbook.statements.HoldingsTopUp.at).
