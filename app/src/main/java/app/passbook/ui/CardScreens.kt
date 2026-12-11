@@ -149,6 +149,14 @@ fun rememberCards(dao: PassbookDao): List<CardView> {
     return remember(accounts, all, paid, docs) { cardViews(accounts, all, docs, paid, LocalDate.now(MoneyTime.zone), MoneyTime.zone) }
 }
 
+/**
+ * When each card's figure is true, by account id, exactly as the card's own page dates it ([CardView.owedAsOf]): the cards are built
+ * as that page builds them, so Home's widget and the account page cannot date a figure by a rule of their own. The statements are
+ * left out, since the day does not depend on them.
+ */
+internal fun cardsAsOf(accounts: List<Account>, all: List<TxnRow>, paidInto: List<PaidInto>, today: LocalDate = LocalDate.now(MoneyTime.zone), zone: ZoneId = MoneyTime.zone): Map<Long, Long?> =
+    cardViews(accounts, all, emptyList(), paidInto, today, zone).associate { it.account.id to it.owedAsOf }
+
 /** Every card as the Cards page shows it, from the ledger as it was built. Pure, so what the page says is tested on its own. */
 internal fun cardViews(accounts: List<Account>, all: List<TxnRow>, docs: List<StatementDoc>, paidInto: List<PaidInto>, today: LocalDate, zone: ZoneId,
     facts: (StatementDoc) -> CardFacts = CardFacts::of): List<CardView> {

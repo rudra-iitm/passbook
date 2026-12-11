@@ -84,6 +84,12 @@ private fun provenance(a: Account): String = when {
 }
 
 /**
+ * The time the account page's figure is for: the point held on the chart, else for a card the day its own page dates the figure to
+ * ([cardsAsOf]), else the balance's own time, else the last point of the series.
+ */
+internal fun accountFigureAt(heldAt: Long?, cardAsOf: Long?, balanceAsOf: Long?, lastPointAt: Long?): Long? = heldAt ?: cardAsOf ?: balanceAsOf ?: lastPointAt
+
+/**
  * One account in full: what it holds now and how that moved, this month's money in and out, where the figure
  * comes from, and its transactions. Touch the chart to read the balance on any day.
  */
@@ -105,6 +111,9 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
     // How far its statements that add up reach and the gaps before, from the coverage the Sources page draws for it.
     val everyAccount by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle<List<app.passbook.data.Account>?>(null)
     val everyRow by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle<List<TxnRow>?>(null)
+    // A card's figure is dated as its own page dates it ([cardsAsOf]): to the newest payment it counts, a bill paid from a bank account included.
+    val paid by remember(dao) { dao.paidInto() }.collectAsStateWithLifecycle(emptyList())
+    val cardAsOf = remember(a, everyRow, paid) { if (a != null && a.kind == "card") cardsAsOf(listOf(a), everyRow.orEmpty(), paid)[a.id] else null }
     val confirmed = remember(a, everyAccount, everyRow, docs) { a?.let { acc -> Coverage.perAccount(everyAccount, everyRow, docs)?.entries?.firstOrNull { it.key.id == acc.id }?.value?.let(Coverage::reach) } }
 
     val missing = rememberMissing(a != null)
@@ -141,7 +150,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
             Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Logo(Brands.bank(a.name), a.name, size = 44.dp, modifier = Modifier.unspoken())
                 Gap(PbSpace.s3)
-                T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + (held?.at ?: a.balanceAsOf ?: series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
+                T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + accountFigureAt(held?.at, cardAsOf, a.balanceAsOf, series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
                 val figure = held?.value ?: a.balanceMinor?.let { if (card) abs(it) else it } ?: series.lastOrNull()?.value
                 if (figure != null) Amount(figure, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showSign = a.balanceMinor == null, showPaise = false)
                 else T("—", PbType.amountDisplay, c.inkFaint)

@@ -138,6 +138,10 @@ fun HomeScreen(
     val investedMinor by remember(months) { homeDao.invested(months) }.collectAsStateWithLifecycle<Long?>(null)
     // Coming back to Home, the first frame is drawn with what was last shown, so the page is as tall as it was and the saved scroll position still fits.
     val accounts by androidx.compose.runtime.remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(lastAccounts)
+    // The card bills paid from a bank account, as the Cards page has them: they date a card's figure in the cards widget.
+    val paid by androidx.compose.runtime.remember(dao) { dao.paidInto() }.collectAsStateWithLifecycle(emptyList())
+    // Each card's figure is dated as its own page dates it ([cardsAsOf]): to the newest payment it counts.
+    val cardDates = remember(accounts, allRows, paid) { cardsAsOf(accounts, allRows, paid) }
     // On a cold start the accounts are not read yet: until they are, the hero's place is held so the page does not jump when it arrives.
     val accountsRead by androidx.compose.runtime.produceState(lastAccounts.isNotEmpty(), dao) { dao.accounts().first(); value = true }
     lastAccounts = accounts
@@ -363,7 +367,7 @@ fun HomeScreen(
         val banks = accounts.filter { it.kind == "bank" }   // cash entries sit under an account of their own, which has no balance to show
         val cards = accounts.filter { it.kind == "card" }
         if (banks.isNotEmpty()) item(key = "accounts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { AccountsWidget(banks, openAccount) } }
-        if (cards.isNotEmpty()) item(key = "cards") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { CardsWidget(cards, openCards) } }
+        if (cards.isNotEmpty()) item(key = "cards") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { CardsWidget(cards, cardDates, openCards) } }
         item(key = "bills") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BillsWidget(billsUi, openBills) } }
         if (held.isNotEmpty() || buys.isNotEmpty()) item(key = "invest") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             val asOn = heldDoc?.periodTo?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
