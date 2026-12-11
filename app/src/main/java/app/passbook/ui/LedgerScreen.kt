@@ -74,6 +74,13 @@ object LedgerRequest {
     fun take(): LedgerFilter? = filter.also { filter = null }
 }
 
+/**
+ * What a day's header on the Transactions list comes to, from that day's [rows] and the owner's [accounts]: [DayHeader.net] with
+ * the accounts kept out of spending left out ([Tags.outOfSpend]). The list calls this and so does its test, so the header cannot
+ * be worked out with those accounts forgotten on the way.
+ */
+internal fun dayNet(rows: List<TxnRow>, accounts: List<app.passbook.data.Account>): Long = DayHeader.net(rows, Tags.outOfSpend(accounts))
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = {}) {
@@ -85,7 +92,6 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     if (rows != null) lastRows = rows
     // The accounts the owner keeps out of spending: a day's net leaves their rows out, as cash flow, Home and Ask do.
     val accounts by remember(dao) { dao.accounts() }.collectAsStateWithLifecycle(emptyList())
-    val outOfSpend = remember(accounts) { Tags.outOfSpend(accounts) }
     // What the list is narrowed by. Kept across leaving and returning, and across rotation.
     var text by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(LedgerFilter.All) }
@@ -202,7 +208,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                     item(key = "d-$month-$day") {
                         // The day's name and what it came to, as cash flow counts it: counted rows on accounts that count towards spending,
                         // no transfers between your own accounts.
-                        val net = remember(rows, outOfSpend) { DayHeader.net(rows, outOfSpend) }
+                        val net = remember(rows, accounts) { dayNet(rows, accounts) }
                         Row(Modifier.fillMaxWidth().readAsOne().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
                             T(DayHeader.label(day, java.time.LocalDate.now(zone)), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                             if (rows.any { !it.excluded }) Amount(net, PbType.caption.copy(fontFeatureSettings = "tnum"), showSign = true, showPaise = false, tint = c.inkMuted)

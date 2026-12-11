@@ -33,8 +33,10 @@ class OwnedPagesGuardTest {
     /** A day's net on the Transactions list leaves out the accounts the owner left out of spending, as every other net does. */
     @Test fun theTransactionsDayHeaderLeavesOutAccountsLeftOutOfSpending() {
         val ledger = src("ui/LedgerScreen.kt")
-        assertTrue(ledger.contains("Tags.outOfSpend(accounts)")); assertTrue(ledger.contains("DayHeader.net(rows, outOfSpend)"))
-        assertFalse(ledger.contains("DayHeader.net(rows)"))
+        // The list calls the one function its test calls ([dayNet], DayHeaderTest), and works out no day's net any other way.
+        assertTrue(ledger.contains("remember(rows, accounts) { dayNet(rows, accounts) }"))
+        assertEquals(1, Regex("DayHeader\\.net\\(").findAll(ledger).count())
+        assertTrue(ledger.contains("internal fun dayNet(rows: List<TxnRow>, accounts: List<app.passbook.data.Account>): Long = DayHeader.net(rows, Tags.outOfSpend(accounts))"))
     }
 
     /** Half open, the report's Share button and its last lines sat below the edge of the screen. */
