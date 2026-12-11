@@ -9,12 +9,19 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import app.passbook.bills.Bill
 import app.passbook.bills.BillTxn
+import app.passbook.bills.BillWords
 import app.passbook.bills.BillsDao
 import app.passbook.data.MoneyTime
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +57,9 @@ class ScreenSemanticsTest {
     private val lastPaid = today.minusDays(25)
     private val gymLast = today.minusMonths(1).minusDays(2)
     private val fibre = Bill(1, "Lakeside Fibre", "lakeside fibre", 799_00, "monthly", today.plusDays(5).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, noon(added))
+    // The same bill five days past its due date, last paid the month before.
+    private val lateFibre = fibre.copy(anchorEpochDay = today.minusDays(5).toEpochDay())
+    private val latePayments = listOf(paid(1, "Lakeside Fibre", today.minusDays(5).minusMonths(1), 799))
     private val payments = listOf(
         paid(2, "Harbour Gym", today.minusMonths(3).minusDays(2), 1_500), paid(3, "Harbour Gym", today.minusMonths(2).minusDays(2), 1_500),
         paid(4, "Harbour Gym", gymLast, 1_500), paid(1, "Lakeside Fibre", lastPaid, 799),
@@ -90,7 +100,7 @@ class ScreenSemanticsTest {
             "Due in the next 30 days, 799 rupees, 1 bill, to ${today.plusDays(30).shortDate()}", "About: Bills",
             "Overdue now, None", "Paid this cycle, None",
             "Upcoming", "Lakeside Fibre, Monthly, due in 5 days, 799 rupees",
-            "Suggestions", "Harbour Gym, 1,500 rupees every month, seen 3 times", "Next around ${gymLast.plusMonths(1).shortDate()}",
+            "Suggestions", "Harbour Gym, 1,500 rupees every month, seen 3 times", "Expected around ${gymLast.plusMonths(1).shortDate()}, not seen yet",
             "Ignore Harbour Gym", "Add Harbour Gym as a bill",
         ), heard())
         assertEquals(listOf("Bills", "Upcoming", "Suggestions"), headings())
@@ -108,15 +118,57 @@ class ScreenSemanticsTest {
         assertTrue(said.toString(), said.none { '₹' in it || '·' in it || it == "LF" })
         assertTrue(said.toString(), said.containsAll(listOf(
             "Lakeside Fibre, Added by you, ${Dates.dayMonth(noon(added))}, Upcoming",
-            "Next due, ${Dates.longDate(noon(today.plusDays(5)))}, due in 5 days",
+            "Expected amount, 799 rupees, Due in 5 days, No payment for this due date has been read yet.",
+            "Due date, ${Dates.longDate(noon(today.plusDays(5)))}, After that, ${BillWords.date(today.plusDays(5).plusMonths(1), today)}",
+            "Type an amount",
             "Last paid, ${Dates.longDate(noon(lastPaid))}, 799 rupees, Kaveri Bank ending 4821",
             "Decrease expected amount", "Increase expected amount",
             "${Dates.longDate(noon(lastPaid))}, Kaveri Bank ending 4821, 799 rupees",
         )))
         assertEquals(listOf("Bill", "Adjust", "Payments matched, 1"), headings())
+        // How far off the due date is, is said in one stop and not again beside the date.
+        assertEquals(said.toString(), 1, said.count { "5 days" in it })
+        page.onNodeWithText("Type an amount").assertHasClickAction()
         val value = Heard.stops(root()).single { Heard.at(it) == stepper }
         assertEquals(LiveRegionMode.Polite, value.config.getOrNull(SemanticsProperties.LiveRegion))
         page.onNodeWithContentDescription("Increase expected amount").performClick()
         waitToHear("Expected amount, 849 rupees, in steps of 50 rupees")
+    }
+
+    @Test fun `a bill five days late is overdue on the list, in the totals and on its own page`() {
+        show { BillsScreen(Bills(listOf(lateFibre), latePayments), onBack = {}, openBill = {}) }
+        waitToHear("Overdue")
+        val list = heard()
+        assertTrue(list.toString(), list.containsAll(listOf(
+            "Due in the next 30 days, No new bill due, 1 overdue bill is listed below.",
+            "Overdue now, 799 rupees", "Overdue", "Lakeside Fibre, Monthly, was due 5 days ago, 799 rupees",
+        )))
+        assertEquals(listOf("Bills", "Overdue"), headings())
+    }
+
+    @Test fun `a late bill's own page calls it overdue once and never due`() {
+        show { BillDetailScreen(Bills(listOf(lateFibre), latePayments), 1, onBack = {}, openTxn = {}) }
+        waitToHear("Decrease expected amount")
+        val said = heard()
+        val due = today.minusDays(5)
+        assertTrue(said.toString(), said.containsAll(listOf(
+            "Lakeside Fibre, Added by you, ${Dates.dayMonth(noon(added))}, Overdue",
+            "Expected amount, 799 rupees, Was due 5 days ago, No matching payment found since ${BillWords.date(due.minusDays(10), today)}.",
+            "Due date, ${Dates.longDate(noon(due))}, After that, ${BillWords.date(due.plusMonths(1), today)}",
+        )))
+        assertEquals(said.toString(), 1, said.count { "5 days" in it })
+        assertTrue(said.toString(), said.none { it.startsWith("Next due") || it.endsWith(", Due") || it.endsWith(", Upcoming") })
+    }
+
+    @Test fun `any amount can be typed for a bill, and only an amount can be saved`() {
+        var saved: Long? = null
+        show { ExpectedAmountForm("Lakeside Fibre") { saved = it } }
+        assertEquals(listOf("Expected amount"), headings())
+        page.onNodeWithText("Save").assertIsNotEnabled()
+        page.onNode(hasSetTextAction()).performTextInput("eight hundred")
+        page.onNodeWithText("Save").assertIsNotEnabled()
+        page.onNode(hasSetTextAction()).performTextReplacement("1,249.50")
+        page.onNodeWithText("Save").assertIsEnabled().performClick()
+        page.runOnIdle { assertEquals(1_249_50L, saved) }
     }
 }

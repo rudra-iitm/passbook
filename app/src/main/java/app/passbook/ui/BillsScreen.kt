@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -32,6 +32,7 @@ import app.passbook.bills.BillsDao
 import app.passbook.bills.BillsUi
 import app.passbook.bills.BillsViewModel
 import app.passbook.bills.Detector
+import app.passbook.bills.BillWords
 import app.passbook.bills.Suggestion
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -45,38 +46,46 @@ import java.util.Locale
  * saved position of the list inside `Screen` can be restored instead of being clamped to an empty list.
  */
 @Composable
-fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, onAdd: () -> Unit = {}) {
+fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, onAdd: () -> Unit = {}, openCards: (() -> Unit)? = null) {
     val c = LocalPb.current
     val vm: BillsViewModel = viewModel(factory = BillsViewModel.factory(dao))
     val loaded: BillsUi? by vm.ui.collectAsStateWithLifecycle()
     var showIgnored by rememberSaveable { mutableStateOf(false) }
     val ui = loaded
+    // What each card's latest statement still asks for, read as the Cards page reads it. A page shown outside the app (a test)
+    // has no ledger to ask, and lists none.
+    val host = androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.passbook.PassbookApp
+    val cardBills = if (host == null) emptyList() else CardBills.of(rememberCards(host.db.dao()), MoneyTime.today())
 
     Screen(c.toneNeutral, "Bills", root = onBack == null, onBack = onBack, trailing = {
         androidx.compose.material3.FilledTonalIconButton(onClick = onAdd, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Add a bill" },
             colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.surfaceRaised)) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
     }) {
-        item(key = "summary") { BillsSummary(ui) }
+        item(key = "summary") { BillsSummary(ui, cardBills) }
         if (ui == null) {
             // Same shape as a bill card, so the list does not jump when the first read lands.
-            item(key = "loading") { Card { Box(Modifier.fillMaxWidth().height(112.dp)) { T("Reading bills", PbType.caption, c.inkFaint) } } }
+            item(key = "loading") { Card { Box(Modifier.fillMaxWidth().heightIn(min = 112.dp)) { T("Reading bills", PbType.caption, c.inkFaint) } } }
             return@Screen
         }
 
         if (ui.active.isEmpty()) item(key = "empty") { EmptyBills(ui, Modifier.animateItem()) }
 
-        // A bill paid this cycle that comes round again inside the period is upcoming again: it is listed there, at what is
-        // expected, so the list agrees with the total above it.
-        val horizon = ui.today.plusDays(BillsUi.HORIZON_DAYS)
-        val dueAgain = ui.paid.filter { !it.nextDue.isAfter(horizon) }
-        billSection("Overdue", ui.overdue, openBill)
-        billSection("Upcoming", (ui.upcoming + dueAgain).sortedBy { if (it in dueAgain) it.nextDue else it.dueDate }, openBill, today = ui.today, again = dueAgain.toSet())
-        billSection("Paid this cycle", ui.paid - dueAgain.toSet(), openBill)
+        // Which section a bill sits in is the model's to say ([BillsUi.sections]), from the same rule as the totals above.
+        ui.sections.forEach { section ->
+            header(section.title)
+            items(section.rows, key = { "bill-${it.state.bill.id}" }) { row -> BillCard(row, onClick = { openBill(row.state.bill.id) }, Modifier.animateItem()) }
+        }
+
+        if (cardBills.isNotEmpty()) {
+            header("Card bills")
+            items(cardBills, key = { "card-${it.name}-${it.masked}" }) { b -> CardBillCard(b, ui.today, openCards, Modifier.animateItem()) }
+            item(key = "card-bills-note") { T("From each card's latest statement, less what has been paid since. They are kept on the Cards page and are not in the figure at the top.", PbType.caption, c.inkMuted, Modifier.animateItem()) }
+        }
 
         if (ui.suggestions.isNotEmpty()) {
             header("Suggestions")
             items(ui.suggestions, key = { "sug-${it.key}" }) { s ->
-                SuggestionCard(s, onAdd = { vm.add(s) }, onIgnore = { vm.ignore(s) }, Modifier.animateItem())
+                SuggestionCard(s, ui.today, onAdd = { vm.add(s) }, onIgnore = { vm.ignore(s) }, Modifier.animateItem())
             }
         }
 
@@ -105,36 +114,77 @@ private fun LazyListScope.header(title: String) = item(key = "bills-sec-$title")
     Heading(title, modifier = Modifier.animateItem().padding(top = PbSpace.s3))
 }
 
-private fun LazyListScope.billSection(title: String, states: List<BillState>, openBill: (Long) -> Unit, today: LocalDate? = null, again: Set<BillState> = emptySet()) {
-    if (states.isEmpty()) return
-    header(title)
-    items(states, key = { "bill-${it.bill.id}" }) { s -> BillCard(s, onClick = { openBill(s.bill.id) }, Modifier.animateItem(), dueAgainFrom = today.takeIf { s in again }) }
+/**
+ * A card statement with something still to pay, as Bills lists it. It is read-only here and taken from the Cards page's own
+ * figures ([CardView]), so the two pages give the same amount and the same date. [status] comes from the rule every bill uses.
+ */
+data class CardBill(val name: String, val bank: String, val masked: String, val dueMinor: Long, val dueDate: LocalDate?, val status: BillStatus)
+
+object CardBills {
+    /** Cards whose latest statement still has an amount to pay, the soonest due date first. A card that is paid, owes nothing or has no statement read is left out. */
+    fun of(cards: List<CardView>, today: LocalDate): List<CardBill> = cards
+        .filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }
+        .map { v -> CardBill(v.name, bankOf(v.account), v.account.masked, v.remainingDueMinor, v.latest?.dueDate, v.latest?.dueDate?.let { BillStates.statusOf(it, today, paid = false) } ?: BillStatus.Upcoming) }
+        .sortedBy { it.dueDate ?: LocalDate.MAX }
+
+    /** "due in 9 days, 20 Dec" or "was due 2 days ago, 9 Dec". A statement that printed no due date says so. */
+    fun words(b: CardBill, today: LocalDate): String =
+        b.dueDate?.let { BillStates.dueWords(java.time.temporal.ChronoUnit.DAYS.between(today, it)) + ", " + BillWords.date(it, today) } ?: "due date not printed on the statement"
+
+    /** The line that keeps the figure at the top honest: card bills are not in it, so it says what they come to and where they are. */
+    fun beside(cards: List<CardBill>): String? = if (cards.isEmpty()) null else
+        "Card bills are separate: ${Detector.rupees(cards.sumOf { it.dueMinor })} on ${if (cards.size == 1) "1 card" else "${cards.size} cards"}, listed below."
+}
+
+/** What the top of Bills says in words. Pure, so the words are tested against the lists under them. */
+object BillsTop {
+    /**
+     * What stands in place of the figure when no tracked bill falls due in the next [BillsUi.HORIZON_DAYS] days; null when there
+     * is a figure. With a bill overdue it does not say that none is due.
+     */
+    fun headline(ui: BillsUi): String? = when {
+        ui.dueSoon.isNotEmpty() -> null
+        ui.overdue.isNotEmpty() -> "No new bill due"
+        else -> "No tracked bill due"
+    }
+
+    /**
+     * The lines under it: what the figure counts and up to when, then the card bills beside it. With no tracked bill due it never
+     * says "nothing due" while a bill is overdue, a card bill is waiting or a suggested payment looks due.
+     */
+    fun lines(ui: BillsUi, cards: List<CardBill>): List<String> {
+        val until = ui.today.plusDays(BillsUi.HORIZON_DAYS)
+        val to = BillWords.date(until, ui.today)
+        val out = ArrayList<String>()
+        if (ui.dueSoon.isNotEmpty()) out += "${bills(ui.dueSoon.size)} · to $to"
+        else {
+            if (ui.overdue.isNotEmpty()) out += if (ui.overdue.size == 1) "1 overdue bill is listed below." else "${ui.overdue.size} overdue bills are listed below."
+            // Suggestions are not bills yet, but saying "nothing due" while they fall due sooner would be wrong.
+            val suggestedSoon = ui.suggestions.count { !it.nextDue.isAfter(until) }
+            if (suggestedSoon > 0) out += "$suggestedSoon suggested ${if (suggestedSoon == 1) "payment looks" else "payments look"} due before $to. Add the ones that are bills."
+            if (out.isEmpty() && cards.isEmpty()) out += "Nothing due until $to"
+        }
+        CardBills.beside(cards)?.let { out += it }
+        return out
+    }
 }
 
 /** Three totals, each with its period. The card keeps its height while loading and when a total is zero. */
 @Composable
-private fun BillsSummary(ui: BillsUi?) {
+private fun BillsSummary(ui: BillsUi?, cardBills: List<CardBill> = emptyList()) {
     val c = LocalPb.current
     Card(padded = false) {
         Column(Modifier.readAsOne().padding(PbSpace.s4)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("Due in the next ${BillsUi.HORIZON_DAYS} days", Modifier.weight(1f))
-                if (ui != null) InfoButton("Bills", listOf(howFound(ui), coverage(ui), "Suggestions are payments that look recurring. Ignored ones are not suggested again."))
+                if (ui != null) InfoButton("Bills", listOf(howFound(ui), LATE_RULE, coverage(ui), "Suggestions are payments that look recurring. Ignored ones are not suggested again."))
             }
-            val until = ui?.today?.plusDays(BillsUi.HORIZON_DAYS)
-            // Suggestions are not bills yet, but saying "nothing due" while they fall due sooner would be wrong.
-            val suggestedSoon = ui?.suggestions?.count { !it.nextDue.isAfter(until) } ?: 0
             when {
                 ui == null -> T("—", PbType.amountHero, c.inkFaint, Modifier.padding(vertical = PbSpace.s2).says("Loading"))
-                ui.dueSoon.isEmpty() -> T("No tracked bill due", PbType.section, c.ink, Modifier.padding(vertical = PbSpace.s3))
+                ui.dueSoon.isEmpty() -> T(BillsTop.headline(ui).orEmpty(), PbType.section, c.ink, Modifier.padding(vertical = PbSpace.s3))
                 else -> Amount(ui.dueSoonMinor, PbType.amountHero, Modifier.padding(vertical = PbSpace.s2), showPaise = false)
             }
-            T(when {
-                ui == null -> " "
-                ui.dueSoon.isEmpty() && suggestedSoon > 0 -> "$suggestedSoon suggested ${if (suggestedSoon == 1) "payment looks" else "payments look"} due before ${until!!.shortDate()}. Add the ones that are bills."
-                ui.dueSoon.isEmpty() -> "Nothing due until ${until!!.shortDate()}"
-                else -> "${bills(ui.dueSoon.size)} · to ${until!!.shortDate()}"
-            }, PbType.caption, c.inkMuted, maxLines = 2)
+            if (ui == null) T(" ", PbType.caption, c.inkMuted) else BillsTop.lines(ui, cardBills).forEach { T(it, PbType.caption, c.inkMuted) }
         }
         Rule()
         Row(Modifier.fillMaxWidth()) {
@@ -187,56 +237,49 @@ private fun howFound(ui: BillsUi): String {
     return "A bill is matched to a payment by payee, amount and date. Own transfers are left out; payments to people count only when the amount is identical three times. $checked"
 }
 
+/** The one rule for a late bill, said to the owner as it is applied. */
+private val LATE_RULE = "A bill is overdue from the day after its due date until a matching payment is read. Overdue bills are not in the figure for the next ${BillsUi.HORIZON_DAYS} days."
+
+/** The chip on a bill's page: the status word from the one rule ([BillStates.statusOf]), or that the bill is ignored. */
 @Composable
 fun BillStatePill(state: BillState, modifier: Modifier = Modifier) {
     if (state.bill.status == Bill.IGNORED) { Pill("Ignored", PillTone.Neutral, modifier); return }
-    when (state.status) {
-        BillStatus.Overdue -> Pill("Overdue", PillTone.Stale, modifier)
-        BillStatus.Paid -> Pill("Paid", PillTone.Ok, modifier)
-        BillStatus.Upcoming -> Pill(if (state.daysUntilDue == 0L) "Due today" else if (state.daysUntilDue < 0) "Due" else "Upcoming", PillTone.Neutral, modifier)
-    }
-}
-
-/** One sentence that says where the bill stands, with the dates and amounts it is based on. */
-fun billSentence(s: BillState): String = when (s.status) {
-    BillStatus.Overdue -> "Was due ${s.dueDate.shortDate()}. No matching payment found since ${s.dueDate.minusDays(s.cadence.early.toLong()).shortDate()}."
-    BillStatus.Upcoming -> "Due ${s.dueDate.shortDate()}. Expected amount, ${s.cadence.every}."
-    BillStatus.Paid -> {
-        val paid = s.paid
-        val on = s.paidOn
-        if (paid == null || on == null) "" else {
-            val diff = BillStates.differenceWords(s.differenceMinor)
-            "Paid ${Detector.rupees(paid.paidMinor)} on ${on.shortDate()}" + (if (diff != null) ", $diff" else ", as expected") + ". Next due ${s.nextDue.shortDate()}."
-        }
-    }
+    Pill(state.status.word, when (state.status) { BillStatus.Overdue -> PillTone.Stale; BillStatus.Paid -> PillTone.Ok; BillStatus.DueToday, BillStatus.Upcoming -> PillTone.Neutral }, modifier)
 }
 
 /** One bill on one row: who, how often and how much, and where it stands at the trailing edge. Only a late bill is coloured. */
 @Composable
-private fun BillCard(s: BillState, onClick: () -> Unit, modifier: Modifier = Modifier, dueAgainFrom: LocalDate? = null) {
+private fun BillCard(row: BillsUi.Row, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    val s = row.state
+    Card(modifier, padded = false) {
+        ValueRow(s.bill.name, "${s.cadence.label} · ${row.words}", onClick = onClick, subtitleColor = if (row.late) c.stale else null,
+            leading = { Logo(Brands.merchant(s.bill.name), s.bill.name) },
+            trailing = { Amount(row.amountMinor, PbType.rowAmount, showPaise = false) })
+    }
+}
+
+/** A card's statement still to pay. It states what the Cards page states; with [openCards] it opens that page. */
+@Composable
+private fun CardBillCard(b: CardBill, today: LocalDate, openCards: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = LocalPb.current
     Card(modifier, padded = false) {
-        // Listed as upcoming again ([dueAgainFrom] is today): when it is next due, at the amount expected, not what was last paid.
-        val again = dueAgainFrom != null
-        ValueRow(s.bill.name, "${s.cadence.label} · " + when {
-            again -> BillStates.dueWords(java.time.temporal.ChronoUnit.DAYS.between(dueAgainFrom, s.nextDue))
-            s.status == BillStatus.Paid -> "paid ${s.paidOn?.shortDate().orEmpty()}"
-            else -> BillStates.dueWords(s.daysUntilDue)
-        }, onClick = onClick, subtitleColor = if (s.status == BillStatus.Overdue) c.stale else null,
-            leading = { Logo(Brands.merchant(s.bill.name), s.bill.name) },
-            trailing = { Amount(if (again) s.bill.expectedAmountMinor else s.paid?.paidMinor ?: s.bill.expectedAmountMinor, PbType.rowAmount, showPaise = false) })
+        ValueRow(listOf(b.name, Masked.digits(b.masked)).filter { it.isNotEmpty() }.joinToString(" "), "Card statement · ${CardBills.words(b, today)}", onClick = openCards,
+            subtitleColor = if (b.status == BillStatus.Overdue) c.stale else null,
+            leading = { Logo(Brands.bank(b.bank), b.bank) },
+            trailing = { Amount(b.dueMinor, PbType.rowAmount, showPaise = false) })
     }
 }
 
 /** A suggestion is a row with its two answers. Why it was suggested is one line; the full evidence is on the bill's own screen once added. */
 @Composable
-private fun SuggestionCard(s: Suggestion, onAdd: () -> Unit, onIgnore: () -> Unit, modifier: Modifier = Modifier) {
+private fun SuggestionCard(s: Suggestion, today: LocalDate, onAdd: () -> Unit, onIgnore: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalPb.current
     Card(modifier, padded = false) {
         ValueRow(s.name, "${Detector.rupees(s.expectedAmountMinor)} ${s.cadence.every} · seen ${s.occurrences.size} times",
             leading = { Logo(Brands.merchant(s.name), s.name) })
         Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s2, bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
-            T("Next around ${s.nextDue.shortDate()}", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+            T(BillWords.suggestionNext(s, today), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 2)
             QuietButton("Ignore", onIgnore, Modifier.named("Ignore ${s.name}"))
             androidx.compose.material3.FilledTonalButton(onClick = onAdd, modifier = Modifier.named("Add ${s.name} as a bill"), colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.accentSoft, contentColor = c.accent)) {
                 androidx.compose.material3.Text("Add", style = PbType.control)

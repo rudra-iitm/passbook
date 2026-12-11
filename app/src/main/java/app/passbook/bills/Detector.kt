@@ -11,20 +11,24 @@ import kotlin.math.abs
 
 /**
  * How often a bill repeats.
+ * [perYear]: how many payments a year it means, for what a bill costs a year.
  * [tolerance]: how many days either side of the expected date still counts as on time when detecting.
  * [early]: how many days before a due date its cycle opens (a payment that early belongs to that due date).
- * [grace]: how many days after the due date before an unpaid bill is called overdue.
+ * There is no grace period here: when an unpaid bill becomes overdue is decided in one place, [BillStates.statusOf].
  */
-enum class Cadence(val key: String, val label: String, val every: String, val tolerance: Int, val early: Int, val grace: Int) {
-    Weekly("weekly", "Weekly", "every week", 1, 2, 1),
-    Monthly("monthly", "Monthly", "every month", 5, 10, 5),
-    Quarterly("quarterly", "Quarterly", "every 3 months", 10, 30, 7);
+enum class Cadence(val key: String, val label: String, val every: String, val perYear: Int, val tolerance: Int, val early: Int) {
+    Weekly("weekly", "Weekly", "every week", 52, 1, 2),
+    Monthly("monthly", "Monthly", "every month", 12, 5, 10),
+    Quarterly("quarterly", "Quarterly", "every 3 months", 4, 10, 30),
+    /** Set up by hand only: two payments a year apart are too few for the detector to call a rhythm. */
+    Yearly("yearly", "Yearly", "every year", 1, 15, 30);
 
     /** The due date [k] cycles after [from]. Month steps keep the day of month, clipped to the month's length. */
     fun step(from: LocalDate, k: Int): LocalDate = when (this) {
         Weekly -> from.plusWeeks(k.toLong())
         Monthly -> from.plusMonths(k.toLong())
         Quarterly -> from.plusMonths(3L * k)
+        Yearly -> from.plusYears(k.toLong())
     }
 
     /** How many cycles lie between two payments: 1, 2 (one cycle missing), or 0 when the gap fits neither. */
@@ -115,8 +119,8 @@ object Detector {
         } ?: return null
 
         val last = days.last()
-        // Stopped long ago: the payment after next would already be late. Not worth suggesting.
-        if (cadence.step(last, 2).plusDays(cadence.grace.toLong()).isBefore(today)) return null
+        // Stopped long ago: the payment after next would already be later than a payment is allowed to be. Not worth suggesting.
+        if (cadence.step(last, 2).plusDays(cadence.tolerance.toLong()).isBefore(today)) return null
 
         val name = byDate.last().payee ?: byDate.last().payeeRaw ?: return null
         val amounts = byDate.map { it.paidMinor }.sorted()
