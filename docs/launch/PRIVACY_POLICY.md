@@ -5,7 +5,7 @@ The consent and deletion behaviour it describes is now in the app (`STARTUP_TRAN
 
 ## The short version
 
-Passbook builds your ledger on your phone. We, the developer, run no server and never receive your emails, transactions, balances, statements or documents. The only things that can reach us are ones you choose to send yourself: feedback in your own words and a counts-only coverage report (see below). There is no Passbook account, no advertising and no analytics.
+Passbook builds your ledger on your phone. We, the developer, run no server and never receive your emails, transactions, balances, statements or documents. The only things that can reach us are ones you choose to send yourself: feedback in your own words, a counts-only coverage report, and the masked layout of a statement (see below). There is no Passbook account, no advertising and no analytics.
 
 ## What Passbook reads
 
@@ -28,16 +28,22 @@ Everything is stored in the app's private storage on your phone. Statement passw
 | Your backup file | Your own Google Drive, in a folder only Passbook can see | Only if you turn on Drive backup. It is encrypted with your backup password |
 | A request for the daily mutual fund price list | AMFI (portal.amfiindia.com) | After a sync, if you hold funds. Nothing about you is sent beyond the request itself |
 | The link inside a statement email | Your bank's own website | When a bank sends a statement as a link instead of an attachment |
-| The website names of merchants and banks shown on screen | Google's icon service | Only if you turn on "Logos from the web" |
+| The website names of merchants and banks shown on screen | Google's icon service | Only if you turn on "Merchant logos" |
+| A request to withdraw the Gmail and Drive access you gave | Google | Only when you use "Delete all my data" |
 
-Nothing is sent anywhere else. Passbook contains no advertising or analytics code.
+Nothing is sent anywhere else. The "What leaves this phone" page in Settings lists the same things for your phone as it is set up: what is on now, and what each switch still off would send.
+
+Passbook contains no advertising or analytics code of its own. One Google library in the app, the one that runs on-device Gemini (ML Kit), comes with usage reporting to Google: left as it is, it would keep a record of events on the phone and upload them to firebaselogging.googleapis.com. Passbook takes out the three parts of that library that do this (the one that finds where to send reports, the upload job and its alarm receiver), so no report is stored or sent.
+
+On-device Gemini itself is part of Android (its AICore system app), not of Passbook. Passbook hands it text on your phone and gets an answer back. Anything AICore reports to Google about its own use, and the download of its model, is done by Android under Google's terms for it, and is outside what Passbook can see or control.
 
 ## What you may choose to send to the developer
 
-Passbook never sends the developer anything by itself. Two things in Settings → About exist so you can help when something is read wrongly, and each goes only when you tap Share or Send in an app you pick:
+Passbook never sends the developer anything by itself. Three things exist so you can help when something is read wrongly: two in Settings → About and one in Sources → Statements. Each goes only when you tap Share or Send in an app you pick:
 
 - **Send feedback.** Your own words, with the app's version and your Android version added under them. Nothing from your records.
 - **Coverage report.** Counts only, for each bank: how many alert emails were read, read as nothing, or not read yet, and how many statements add up, do not, are locked or could not be read. It names a bank only if this version of Passbook knows that bank; every other sender is counted together as "Other senders". It holds no amount, name, account number, email address or email text. The whole report is shown to you before you can share it.
+- **Share this statement's layout.** Offered in Sources → Statements for a statement from a bank Passbook cannot yet check on the phone. It sends the layout of that one statement and nothing else: where its lines and columns sit, with every digit shown as 0, every amount as the same shape, and every word masked letter by letter. Only column headings, common banking words, the month in a date and the statement's own bank name are left readable. Only the first 120 and last 40 lines are kept. Passbook shows you the whole text before you can share it, and it goes only when you tap Share layout, through the app you pick. What the masking cannot hide: how long each word and each number is (other than an amount printed with a comma or decimals), which characters of a reference are letters and which are digits, the months of the dates printed, and, for a short statement, how many lines it has.
 
 What you send this way reaches the developer by the app you choose (for example your email), and is used only to fix how Passbook reads that bank.
 
@@ -57,7 +63,7 @@ Passbook's use of information received from Google APIs adheres to the [Google A
 
 ## Deleting your data
 
-- **In the app:** Profile → Delete all my data removes every database, file, setting and stored key from the phone and disconnects Google.
+- **In the app:** Settings → Your data → Delete all my data removes every database, file, setting and stored key from the phone and asks Google to withdraw the access you gave. While sample data is open the row explains this and deletes nothing; leave sample data first.
 - **Uninstalling** the app removes everything stored on the phone.
 - **Drive backups** are files in your own Google Drive; delete them there, or from the Backup screen.
 - **Google access** can also be removed at any time at myaccount.google.com → Security → Third-party access.
@@ -70,7 +76,7 @@ Passbook is for adults. It is not directed at anyone under 18.
 
 ## Changes
 
-If this policy changes, the new version is posted at the same address with a new date, and the app points to it from Profile.
+If this policy changes, the new version is posted at the same address with a new date, and the app points to it from Settings → About.
 
 ## Contact
 
