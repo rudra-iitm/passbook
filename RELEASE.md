@@ -35,5 +35,10 @@ Losing it means the app can never be updated in place again; the data would have
 The debug app on your phone is signed with the debug key, so the release app cannot be installed over it. Make a backup in the
 debug app, uninstall it, install the release app, and restore.
 
+A backup locked with a password is written in a newer format since 11 December 2026 (`PBKENC3`, sealed a chunk at a time).
+A build from before that day cannot open it and will say the file is not a Passbook backup; newer builds open the older
+formats. So restore a new backup only into a build at least as new as the one that made it, and keep the old build's own
+backup until the new build has been seen to restore.
+
 Google sign-in is tied to the signing key: the release key's SHA-1 must be added to the OAuth client in Google Cloud, or Gmail
 and Drive will refuse to connect from the release app.
