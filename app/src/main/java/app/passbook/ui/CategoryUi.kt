@@ -95,9 +95,22 @@ fun CategoryMark(id: Long?, name: String?, size: Dp = 32.dp) {
 }
 
 /**
+ * The picker's rows, top to bottom. The categories with no subcategories come first and flow together as one block; each category
+ * with subcategories then stands on its own line, its children beneath it. Both keep the order they were given in. Laid out
+ * strictly in that order instead, a category with no subcategories that fell between two with some sat alone on a row. Pure.
+ */
+object PickerRows {
+    /** Each row is the one block of childless categories, or a single category that has subcategories. */
+    fun of(tops: List<Category>, hasChildren: (Long) -> Boolean): List<List<Category>> {
+        val (parents, alone) = tops.partition { hasChildren(it.id) }
+        return listOfNotNull(alone.takeIf { it.isNotEmpty() }) + parents.map { listOf(it) }
+    }
+}
+
+/**
  * The one category picker, used wherever a payment, a payee, a routine or a typed-in entry is filed: the top-level categories that
- * [allow] lets through, each with its subcategories indented under it, and "New subcategory" to make one and pick it at once.
- * [usage] puts the most used first (a category counts its subcategories' use); without it the built-in order stands.
+ * [allow] lets through, laid out as [PickerRows] says, and "New subcategory" to make one and pick it at once.
+ * [usage] puts the most used first within each block (a category counts its subcategories' use); without it the built-in order stands.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,10 +124,7 @@ fun CategoryPicker(picked: Long?, onPick: (Long) -> Unit, allow: (Category) -> B
         book.topLevel().filter(allow).sortedByDescending { t -> (usage[t.id] ?: 0) + book.children(t.id).sumOf { usage[it.id] ?: 0 } }
     }
     Column(modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-        // Runs of categories with no subcategories flow together; one with subcategories stands on its own line, its children beneath.
-        val runs = ArrayList<List<Category>>()
-        for (t in tops) if (book.hasChildren(t.id) || runs.lastOrNull()?.let { r -> book.hasChildren(r.first().id) } != false) runs += listOf(t) else runs[runs.size - 1] = runs.last() + t
-        runs.forEach { run ->
+        PickerRows.of(tops) { book.hasChildren(it) }.forEach { run ->
             val parent = run.first()
             if (book.hasChildren(parent.id)) {
                 ChoiceChip(parent.name, parent.id == picked, { onPick(parent.id) })

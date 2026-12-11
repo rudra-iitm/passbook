@@ -1,12 +1,13 @@
 package app.passbook.ui
 
 import app.passbook.data.Categories
+import app.passbook.data.CategoryBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The words on the Categories page and in the mark and colour chooser, as they are read and as they are said. */
+/** The words on the Categories page and in the mark and colour chooser, as they are read and as they are said, and the picker's rows. */
 class CategoryWordsTest {
     @Test fun `a row's count names the period its amount is for`() {
         assertEquals("Built in · 4 payments this month", CategoriesSummary.row(builtIn = true, sub = false, figure = Categories.Figure(4, 1_250_00)))
@@ -28,6 +29,20 @@ class CategoryWordsTest {
         Glyph.entries.forEach { g -> assertFalse("$g", LookWords.glyph(g).contains("Icon")); assertTrue("$g", LookWords.glyph(g).isNotBlank()) }
         assertEquals("Tag, the usual mark", LookWords.mark(Glyph.Tag, usual = true))
         assertEquals("Bank", LookWords.mark(Glyph.Bank, usual = false))
+    }
+
+    @Test fun `a category with no subcategories never sits alone between two that have some`() {
+        // Transport and Shopping each have a subcategory of the owner's. Rent, Groceries and Health have none.
+        val withOffice = CategoryBook().add("Office travel", 4L) as CategoryBook.Edit.Done
+        val book = (withOffice.book.add("Gifts", 5L) as CategoryBook.Edit.Done).book
+        fun top(id: Long) = book.topLevel().first { it.id == id }
+        // The order the picker was given: Groceries falls between the two that have subcategories.
+        val rows = PickerRows.of(listOf(1L, 4L, 2L, 5L, 6L).map(::top)) { book.hasChildren(it) }
+        // One block of the three with none, in their order, then each of the two on its own line.
+        assertEquals(listOf(listOf("Rent", "Groceries", "Health"), listOf("Transport"), listOf("Shopping")), rows.map { r -> r.map { it.name } })
+        // With no subcategories anywhere it is one block, and with nothing to show there are no rows.
+        assertEquals(listOf(listOf("Rent", "Groceries")), PickerRows.of(listOf(1L, 2L).map(::top)) { false }.map { r -> r.map { it.name } })
+        assertTrue(PickerRows.of(emptyList()) { book.hasChildren(it) }.isEmpty())
     }
 
     @Test fun `every colour offered has a name`() {
