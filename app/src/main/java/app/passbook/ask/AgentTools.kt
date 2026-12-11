@@ -201,7 +201,8 @@ object AgentTools {
             "get_balance" -> {
                 val account = args.optString("account").trim()
                 when {
-                    args.optBoolean("cards_owed", false) -> o.put("intent", "balance").put("balance", "card_owed")
+                    // With a card named as well, it is that card's debt, not every card's.
+                    args.optBoolean("cards_owed", false) -> o.put("intent", "balance").put("balance", "card_owed").also { if (account.isNotEmpty()) it.put("filters", JSONObject().put("account", account)) }
                     account.isNotEmpty() -> o.put("intent", "balance").put("balance", "account").put("filters", JSONObject().put("account", account))
                     else -> o.put("intent", "balance").put("balance", "all")
                 }
