@@ -88,6 +88,8 @@ class PriceWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         var outcome = DailyPrices.refresh(host, host.statements.dao())
         val byName = Prices.refresh(host.db.priceDao())
         if (byName is RefreshResult.Failed) outcome = outcome.copy(error = outcome.error ?: byName.error, retry = true)
+        // With today's prices in, today's line of net worth is written (or written again).
+        app.passbook.ui.NetWorthLog.take(host)
         if (outcome.error != null) app.passbook.ErrorLog.note("Daily prices", note = outcome.error)
         return if (PriceWork.next(outcome, runAttemptCount) == PriceWork.Next.RETRY) Result.retry() else Result.success()
     }

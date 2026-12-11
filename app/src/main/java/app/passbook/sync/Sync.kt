@@ -388,6 +388,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         // It runs inside the sync lock, so it must not start another sync; let CancellationException pass through.
 
+        // Balances and prices are as new as this run could make them: today's line of net worth is written.
+        app.passbook.ui.NetWorthLog.take(applicationContext as PassbookApp)
+
         val txnsAfter = if (rebuilt != null || builtBefore) dao.txnCount() else 0
         val outcome = SyncOutcome(
             at = System.currentTimeMillis(), fetched = fetch && !fetched.quiet,

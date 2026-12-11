@@ -225,7 +225,7 @@ object DbFiles {
      * The identity hash Room writes into each database for every schema version this app still opens, as recorded in
      * `app/schemas/<database>/<version>.json`. `SchemaGuardTest` fails until a new version's hash is added here.
      */
-    val LEDGER_SCHEMAS = mapOf(6 to "6d45f3e948c7d864a88097e16bda2070", 7 to "ec9f9cc0a65b9ff44c4b533cabd88a11", 8 to "e3972224810a04f01bdb1e52b0f205aa")
+    val LEDGER_SCHEMAS = mapOf(6 to "6d45f3e948c7d864a88097e16bda2070", 7 to "ec9f9cc0a65b9ff44c4b533cabd88a11", 8 to "e3972224810a04f01bdb1e52b0f205aa", 9 to "695d0549a18f963ba12aa6717c3d6c53")
     val STATEMENT_SCHEMAS = mapOf(5 to "1fa2362c4750956c77d3071d789635fa", 6 to "4f9df360bbef393db45416fcee48391a")
 
     /** The identity hash Room wrote into the database, or null when there is none (not a Room database, or not one at all). */

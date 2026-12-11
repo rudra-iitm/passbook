@@ -162,6 +162,7 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         app.passbook.prices.Prices.refresh(db.priceDao())
         // The daily price job runs late in the evening. A phone that was off then is a day behind: one run now puts that right.
         if (!demo) runCatching { app.passbook.prices.PriceWork.catchUp(this) }
+        app.passbook.ui.NetWorthLog.take(this)
     }
 
     /**

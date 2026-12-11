@@ -495,7 +495,7 @@ interface PassbookDao {
     @Insert suspend fun insertRecords(items: List<RawRecord>)
 }
 
-@Database(entities = [Account::class, Category::class, Txn::class, RawRecord::class, Email::class, FundBuy::class, PayeeRule::class, EmailReading::class, app.passbook.bills.Bill::class, app.passbook.prices.FundPrice::class, ManualTxn::class, Document::class], version = PassbookDb.VERSION, exportSchema = true)
+@Database(entities = [Account::class, Category::class, Txn::class, RawRecord::class, Email::class, FundBuy::class, PayeeRule::class, EmailReading::class, app.passbook.bills.Bill::class, app.passbook.prices.FundPrice::class, ManualTxn::class, Document::class, NetWorthDay::class], version = PassbookDb.VERSION, exportSchema = true)
 abstract class PassbookDb : RoomDatabase() {
     abstract fun dao(): PassbookDao
     abstract fun homeDao(): HomeDao
@@ -504,6 +504,7 @@ abstract class PassbookDb : RoomDatabase() {
     abstract fun billsDao(): app.passbook.bills.BillsDao
     abstract fun manualDao(): ManualDao
     abstract fun documentDao(): DocumentDao
+    abstract fun netWorthDao(): NetWorthDao
 
     companion object {
         /**
@@ -511,7 +512,7 @@ abstract class PassbookDb : RoomDatabase() {
          * To change the schema: raise this by one, add the step to [MIGRATIONS], and build (which writes the new JSON).
          * `SchemaGuardTest` fails until all three are done, because a missing step would stop the app from opening.
          */
-        const val VERSION = 8
+        const val VERSION = 9
         /** The first version whose data is carried forward. Anything older was a development build and is rebuilt from the emails. */
         const val FIRST_KEPT = 6
         /** One step per version after [FIRST_KEPT], each `Migration(n, n + 1)`. Rules, bills and stored emails survive only through these. */
@@ -527,6 +528,12 @@ abstract class PassbookDb : RoomDatabase() {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                     db.execSQL("CREATE TABLE IF NOT EXISTS `Document` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `kind` TEXT NOT NULL, `mime` TEXT NOT NULL, `fileName` TEXT NOT NULL, `sizeBytes` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, `forMonth` TEXT, `txnKey` TEXT, `note` TEXT)")
                     db.execSQL("CREATE INDEX IF NOT EXISTS `index_Document_txnKey` ON `Document` (`txnKey`)")
+                }
+            },
+            // 9: net worth, one line a day, for the net worth page's change and trend. A new table; nothing existing is touched.
+            object : androidx.room.migration.Migration(8, 9) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `NetWorthDay` (`day` TEXT NOT NULL, `bankMinor` INTEGER NOT NULL, `fundsMinor` INTEGER NOT NULL, `sharesMinor` INTEGER NOT NULL, `heldOnCardsMinor` INTEGER NOT NULL, `owedMinor` INTEGER NOT NULL, `takenAt` INTEGER NOT NULL, PRIMARY KEY(`day`))")
                 }
             },
         )
