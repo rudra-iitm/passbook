@@ -317,6 +317,43 @@ class HoldingDetailTest {
         assertEquals("From ₹50.0000 on 7 Sep to ₹62.5000 on 7 Nov: the price on each day you bought. Nothing is filled in between.", fund(juniper, emptyList()).priceCaption)
     }
 
+    @Test fun theWholePortfoliosYearlyReturnIsWorkedOutAndWordedByTheSameFunction() {
+        // The Investments page hands every purchase of every fund to the function one fund's page uses; only whose purchases they are differs.
+        val old = listOf(buy("J0", juniper, d(11, 7, 2025), 5_000, "100.000", "50.0000"), buy("L5", larch, d(5, 7), 5_000, "30.000", "150.0000"))
+        val rate = Xirr.rate(listOf(d(11, 7, 2025) to 500_000L, d(5, 7) to 500_000L), 1_156_500L, today)!!
+        val (yearly, note) = HoldingDetail.yearlyReturn(old, 1_156_500L, today, zone, wholePortfolio = true)
+        assertEquals(BigDecimal(rate * 100).setScale(1, RoundingMode.HALF_UP).toPlainString() + "%", yearly)
+        assertEquals("The yearly rate at which your purchases, on their own dates, would have grown to today's value.", note)
+        // One fund with no price leaves the portfolio with no value to have grown to.
+        assertEquals("Not enough yet" to "Worked out once every fund has a price.", HoldingDetail.yearlyReturn(old, null, today, zone, wholePortfolio = true))
+        // Too early is too early for one fund or for all of them, in the same words.
+        assertEquals(HoldingDetail.yearlyReturn(buys, 1_670_500L, today, zone), HoldingDetail.yearlyReturn(buys, 1_670_500L, today, zone, wholePortfolio = true))
+        assertEquals("Too early for a yearly return", HoldingDetail.yearlyReturn(buys, 1_670_500L, today, zone, wholePortfolio = true).first)
+    }
+
+    @Test fun aGainIsSaidWholeWithItsPercentageInWordsAndWhatItIsMeasuredOn() {
+        assertEquals("Gain of 1,705 rupees, 11.37 percent, on what went in", HoldingDetail.gainOf(170_500, BigDecimal("11.37")).sentence)
+        assertEquals("Loss of 700 rupees, 4.67 percent, on what went in", HoldingDetail.gainOf(-70_000, BigDecimal("-4.67")).sentence)
+        assertEquals("Gain of 1,705 rupees, on what went in", HoldingDetail.gainOf(170_500, null).sentence)
+        assertEquals("No gain or loss", HoldingDetail.gainOf(0, BigDecimal.ZERO).sentence)
+    }
+
+    @Test fun aHoldingThatIsGoneIsCalledAFundOnlyWhenItsKeyNamesOne() {
+        assertEquals("fund", HoldingKey.goneWord(HoldingKey.fund(juniper)))
+        // A statement line may be a share. With the line gone there is no telling, so it is not called a fund.
+        assertEquals("holding", HoldingKey.goneWord(HoldingKey.held(isin)))
+        assertEquals("holding", HoldingKey.goneWord("something else"))
+    }
+
+    @Test fun thePageReadsOnlyThePaymentsCountedAsInvestedAndPairsThemAsBefore() {
+        val ledger = listOf(paid(41, d(11, 7), 5_000), paid(42, d(11, 7), 3_000), paid(43, d(11, 8), 900, category = "Groceries"), paid(44, d(10, 7), 5_000, excluded = true))
+        val narrowed = HoldingDetail.investmentDebits(ledger)
+        assertEquals(listOf(41L, 42L), narrowed.map { it.id })
+        // Narrowing first, as the page now does away from the main thread, changes nothing about which payment paid for which purchase.
+        assertEquals(HoldingDetail.payments(buys, ledger, zone).mapValues { it.value.first.id to it.value.second }, HoldingDetail.payments(buys, narrowed, zone).mapValues { it.value.first.id to it.value.second })
+        assertEquals(narrowed, HoldingDetail.investmentDebits(narrowed))
+    }
+
     @Test fun aKeyThatNamesNothingHeldFindsNoPage() {
         fun find(key: String, doc: StatementDoc? = statement(d(10, 31))) = HoldingDetail.of(key, buys, listOf(current), listOf(line()), doc, emptyList(), today, zone = zone)
         assertNull(find(HoldingKey.fund("Quince Liquid Fund Direct Growth")))

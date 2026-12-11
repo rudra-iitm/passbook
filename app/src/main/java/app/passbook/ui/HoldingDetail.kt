@@ -38,6 +38,12 @@ internal object HoldingKey {
     fun held(isin: String): String = HELD + isin
     fun scheme(key: String): String? = key.takeIf { it.startsWith(FUND) }?.removePrefix(FUND)
     fun isin(key: String): String? = key.takeIf { it.startsWith(HELD) }?.removePrefix(HELD)
+    /**
+     * What to call a holding that is no longer there. A key made from a scheme name is a fund's. One made from an ISIN is a line of
+     * a holdings statement, which may be a fund or a share: with the line gone there is no telling which, so it is a holding, as a
+     * share's own page is titled.
+     */
+    fun goneWord(key: String): String = if (scheme(key) != null) "fund" else "holding"
     /** Where to navigate for [key]. Scheme names hold spaces and dashes, so the key is encoded; the navigation library decodes it once. */
     fun route(key: String): String = "holding/" + android.net.Uri.encode(key)
 }
@@ -92,7 +98,10 @@ internal class HoldingDetail(
 
     class Notice(val strong: String, val rest: String)
     /** A gain or loss as the Investments headline writes one: [text] in the pill, [rest] after it, [spoken] for a screen reader. */
-    class Gain(val minor: Long, val pct: BigDecimal?, val text: String, val rest: String?, val spoken: String, val up: Boolean?)
+    class Gain(val minor: Long, val pct: BigDecimal?, val text: String, val rest: String?, val spoken: String, val up: Boolean?) {
+        /** The whole pill as it is said: the gain or loss, its percentage, and what it is measured on. "Gain of 2,459 rupees, 10.24 percent, on what went in". */
+        val sentence: String get() = if (minor == 0L) "No gain or loss" else spoken + (pct?.let { ", ${it.abs().toPlainString()} percent" } ?: "") + (rest?.let { ", $it" } ?: "")
+    }
     /** How a purchase stands against the holdings statement: none read, dated after it (so added on top), or on or before it. */
     enum class Standing { NoStatement, OnTop, Inside }
     /** The bank payment that paid for a purchase: the transaction to open, and the line that says so. */
@@ -144,19 +153,29 @@ internal class HoldingDetail(
          * before the first purchase is a year old, since a yearly rate worked from a few months blows a small change up into a large
          * figure; only when the fund has a value; and worked out by the one function there is for it ([Xirr.rate]). [mine] are this
          * fund's purchases, [valueMinor] what they are worth now, [pricedOn] the price's date when it is an older one.
+         *
+         * The Investments page words the whole portfolio's return with this same function ([wholePortfolio]): every purchase of every
+         * fund, and a value only once every fund has a price. Only the few words that say whose purchases they are differ.
          */
-        fun yearlyReturn(mine: List<FundBuy>, valueMinor: Long?, today: LocalDate, zone: ZoneId = MoneyTime.zone, pricedOn: LocalDate? = null): Pair<String, String> {
+        fun yearlyReturn(mine: List<FundBuy>, valueMinor: Long?, today: LocalDate, zone: ZoneId = MoneyTime.zone, pricedOn: LocalDate? = null, wholePortfolio: Boolean = false): Pair<String, String> {
             val first = mine.minOfOrNull { it.at }?.let { dayOf(it, zone) }
             val tooEarly = first == null || ChronoUnit.DAYS.between(first, today) < 365
             val rate = valueMinor?.let { v -> Xirr.rate(mine.map { dayOf(it.at, zone) to it.amountMinor }, v, today) }
             return when {
                 tooEarly -> "Too early for a yearly return" to "Shown once the first purchase is a year old" + (first?.let { ", on ${it.plusYears(1).format(dayYearFmt)}" } ?: "") +
                     ". Before then a yearly rate turns a few months' change into a figure that misleads."
-                rate == null -> "Not enough yet" to if (valueMinor == null) "Worked out once this fund can be valued." else "No yearly rate fits these purchases and this value."
+                rate == null -> "Not enough yet" to if (valueMinor == null) (if (wholePortfolio) "Worked out once every fund has a price." else "Worked out once this fund can be valued.") else "No yearly rate fits these purchases and this value."
                 else -> (BigDecimal(rate * 100).setScale(1, RoundingMode.HALF_UP).toPlainString() + "%") to
-                    "The yearly rate at which your purchases of this fund, on their own dates, would have grown to " + (pricedOn?.let { "its value at the price of ${day(it, today)}." } ?: "today's value.")
+                    "The yearly rate at which your purchases" + (if (wholePortfolio) "" else " of this fund") + ", on their own dates, would have grown to " + (pricedOn?.let { "its value at the price of ${day(it, today)}." } ?: "today's value.")
             }
         }
+
+        /**
+         * The only rows of the ledger this page reads: the payments the ledger counts as money invested. The page narrows the ledger
+         * to these once as it arrives, away from the main thread, and builds from them. Narrowing what is already narrowed changes
+         * nothing, so [payments] can be handed either.
+         */
+        fun investmentDebits(ledger: List<TxnRow>): List<TxnRow> = ledger.filter { it.amountMinor < 0 && !it.excluded && it.categoryName == "Investment" }
 
         /**
          * The bank payment each purchase was paid by, where the ledger's own rule pairs them: [Reconcile.matchBuys], the function the
@@ -165,7 +184,7 @@ internal class HoldingDetail(
          * a purchase the rule leaves alone has no payment. Returns order id to the payment and how many purchases it covered.
          */
         fun payments(buys: List<FundBuy>, ledger: List<TxnRow>, zone: ZoneId = MoneyTime.zone): Map<String, Pair<TxnRow, Int>> {
-            val debits = ledger.filter { it.amountMinor < 0 && !it.excluded && it.categoryName == "Investment" }
+            val debits = investmentDebits(ledger)
             val paid = Reconcile.matchBuys(debits.mapIndexed { i, t -> Reconcile.Debit(i, -t.amountMinor, dayOf(t.postedAt, zone)) },
                 buys.distinctBy { it.orderId }.map { Reconcile.Buy(it.orderId, it.scheme, it.amountMinor, dayOf(it.at, zone)) })
             return paid.flatMap { (i, bought) -> bought.map { it.id to (debits[i] to bought.size) } }.toMap()
@@ -217,6 +236,14 @@ internal class HoldingDetail(
 
         /** A point's price as text, to the four decimals a NAV is published with. */
         fun navText(value: Long): String = BigDecimal(value).movePointLeft(SCALE).toPlainString()
+
+        /**
+         * The price history in one sentence, for a screen reader, from the very points the chart is drawn from: where the price starts
+         * and ends, and its lowest and highest when those fall between ([Spoken.trend]). A price is said without the zeros a NAV is
+         * padded with ("64.25 rupees"), and never as an amount: a point holds rupees × 10,000, not paise.
+         */
+        fun pricesSpoken(points: List<TrendPoint>, today: LocalDate = MoneyTime.today()): String =
+            Spoken.trend("Price of this fund", points, today) { BigDecimal(it).movePointLeft(SCALE).stripTrailingZeros().toPlainString().let { p -> p + if (p == "1") " rupee" else " rupees" } }
 
         /** Under the price history: its first and last price, and which prices it is made of ([seen]), so a sparse line is not read as a daily one. */
         private fun caption(points: List<TrendPoint>, seen: List<String>, today: LocalDate, zone: ZoneId): String? = points.takeIf { it.isNotEmpty() }?.let {

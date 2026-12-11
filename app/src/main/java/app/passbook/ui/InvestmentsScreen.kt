@@ -50,7 +50,7 @@ import java.util.Locale
 /**
  * The figures the Investments page and Home's investments tile draw from fund purchases read by email: each fund row's value as the
  * row shows it (null where it shows none), and the headline above the rows. One rule decides both ([Valuation.Holding.counted]), the
- * rule net worth's Invested is made by ([InvestedValue.of]): a fund at an older price is in the rows, the headline and net worth, at
+ * rule net worth's Investments figure is made by ([InvestedValue.of]): a fund at an older price is in the rows, the headline and net worth, at
  * that price, with its date said ([olderNote]).
  */
 internal object PortfolioFigures {
@@ -117,22 +117,17 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
         item(key = "depth") {
             val all = buys.orEmpty()
             val zone = MoneyTime.zone
-            val rate = portfolio.valueMinor?.takeIf { portfolio.excluded == 0 }?.let { v -> app.passbook.data.Xirr.rate(all.map { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() to it.amountMinor }, v, today) }
+            // The whole portfolio's yearly return, worked out and worded by the function one fund's page uses for its own
+            // ([HoldingDetail.yearlyReturn]). It waits for every fund to have a price, and for the first purchase to be a year old.
+            val (yearly, yearlyNote) = remember(all, portfolio, today) { HoldingDetail.yearlyReturn(all, portfolio.valueMinor?.takeIf { portfolio.excluded == 0 }, today, zone, wholePortfolio = true) }
             val kinds = portfolio.holdings.filter { it.valueMinor != null }.groupBy { app.passbook.data.FundKinds.of(it.scheme) }.mapValues { it.value.sumOf { h -> h.valueMinor!! } }.entries.sortedByDescending { it.value }
             val total = kinds.sumOf { it.value }
             val sips = app.passbook.data.FundKinds.sips(all)
             Card {
                 Label("A closer look")
                 Gap(PbSpace.s2)
-                // A yearly rate worked from a few months of holding blows a small change up into a large figure, so it waits for a year.
-                val firstBuy = all.minOfOrNull { it.at }?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-                val tooEarly = firstBuy == null || java.time.temporal.ChronoUnit.DAYS.between(firstBuy, today) < 365
-                Row(Modifier.readAsOne()) { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T(if (tooEarly) "Too early for a yearly return" else rate?.let { java.math.BigDecimal(it * 100).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString() + "%" } ?: "Not enough yet", PbType.bodyStrong) }
-                T(when {
-                    tooEarly -> "Shown once the first purchase is a year old" + (firstBuy?.let { ", on ${it.plusYears(1).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))}" } ?: "") + ". Before then a yearly rate turns a few months' change into a figure that misleads."
-                    rate == null -> "Worked out once every fund has a price."
-                    else -> "The yearly rate at which your purchases, on their own dates, would have grown to today's value."
-                }, PbType.caption, c.inkFaint)
+                Row(Modifier.readAsOne()) { T("Return a year (XIRR)", PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T(yearly, PbType.bodyStrong) }
+                T(yearlyNote, PbType.caption, c.inkFaint)
                 if (total > 0) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
                     kinds.forEach { (kind, value) -> Row(Modifier.readAsOne()) { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ", PbType.figure, c.inkMuted); Amount(value, PbType.figure, showPaise = false) } }
@@ -176,11 +171,9 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
     }, below = {
         val g = p.gainMinor
         if (g != null) {
-            val pct = p.gainPct?.let { " (${it.abs().toPlainString()}%)" } ?: ""
-            DeltaPill(if (g > 0) "▲ +${Money.plain(g)}$pct" else if (g < 0) "▼ −${Money.plain(-g)}$pct" else "No gain or loss", if (g != 0L) "on what went in" else null, up = if (g > 0) true else if (g < 0) false else null,
-                modifier = Modifier.padding(top = PbSpace.s3).semantics {
-                    contentDescription = if (g == 0L) "No gain or loss" else (if (g > 0) "Gain of " else "Loss of ") + Spoken.amount(kotlin.math.abs(g)) + (p.gainPct?.let { ", ${it.abs().toPlainString()} percent" } ?: "") + ", on what went in"
-                })
+            // Written and said as one fund's page writes and says its own gain ([HoldingDetail.gainOf]).
+            val gain = remember(g, p.gainPct) { HoldingDetail.gainOf(g, p.gainPct) }
+            DeltaPill(gain.text, gain.rest, up = gain.up, modifier = Modifier.padding(top = PbSpace.s3).semantics { contentDescription = gain.sentence })
         } else T(if (!loaded) " " else "No current price yet", PbType.bodyStrong, c.inkMuted, Modifier.padding(top = PbSpace.s3), maxLines = 1)
         // A figure that includes an older price says so, with the date, so a value that has not moved is never read as today's.
         PortfolioFigures.olderNote(p, today)?.let { T("Includes $it", PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2), maxLines = 2) }
@@ -192,7 +185,8 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
     Card {
         Row(Modifier.readAsOne(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Label("Invested")
+                // What was put in, named so it is never taken for what the funds are worth now (the figure above, and Home's "Investments").
+                Label("Amount invested")
                 if (loaded) Amount(p.investedCountedMinor + p.investedExcludedMinor, PbType.amountLg, Modifier.padding(top = 2.dp), showPaise = false)
             }
             if (loaded) T("${buys.size} purchase${plural(buys.size)}" + if (p.excluded > 0) " · ${p.excluded} not priced" else "", PbType.caption, if (p.excluded > 0) c.stale else c.inkMuted, maxLines = 1)
@@ -237,13 +231,10 @@ private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
 @Composable
 private fun FundRow(h: Valuation.Holding, today: LocalDate, onClick: (() -> Unit)? = null) {
     val c = LocalPb.current
-    val units = h.units?.stripTrailingZeros()?.toPlainString()?.let { "$it units" } ?: "Units not read"
-    val sub = when (h.state) {
-        Valuation.State.PRICED -> "$units · NAV ₹${h.nav?.toPlainString()} · ${h.navDate?.let { day(it, today) }}"
-        // Counted at this price like any other ([PortfolioFigures]); its date is said, in the caution colour, so it is not read as today's.
-        Valuation.State.STALE -> "$units · NAV ₹${h.nav?.toPlainString()} as of ${h.navDate?.let { day(it, today) }}, ${h.navAgeDays} days old"
-        Valuation.State.NO_PRICE -> "$units · ${h.reason ?: "no price yet"}"
-    }
+    // The units and the price in the words the fund's own page uses ([HoldingDetail]), from the same two functions, so the row and
+    // the page cannot come to say different things. An older price is counted like any other ([PortfolioFigures]); its date is
+    // said, in the caution colour, so it is not read as today's.
+    val sub = HoldingDetail.unitsLine(h) + " · " + HoldingDetail.priceLine(h, today)
     ValueRow(h.scheme, sub, onClick = onClick, subtitleColor = if (h.state == Valuation.State.PRICED) null else c.stale, leading = { Logo(Brands.fund(h.scheme), h.scheme) }, trailing = {
         Column(horizontalAlignment = Alignment.End) {
             if (h.counted && h.valueMinor != null) {
@@ -253,7 +244,7 @@ private fun FundRow(h: Valuation.Holding, today: LocalDate, onClick: (() -> Unit
                     Modifier.says((if (h.gainMinor > 0) "up " else if (h.gainMinor < 0) "down " else "") + pct.abs().toPlainString() + " percent"), maxLines = 1)
             } else {
                 T("—", PbType.rowAmount, c.inkFaint)
-                Amount(h.investedMinor, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " in")
+                Amount(h.investedMinor, PbType.caption, showPaise = false, tint = c.inkMuted, suffix = " put in")
             }
         }
         if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
