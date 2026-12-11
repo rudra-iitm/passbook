@@ -255,7 +255,8 @@ class PassbookApp : Application(), androidx.work.Configuration.Provider {
         // WorkManager builds itself (its database, its schedulers) on first use. Its first uses are here and in loadSyncState's queue
         // watcher, both off the main thread, since nothing on screen waits for them. Both jobs keep one already queued, so order is moot.
         Thread({ SyncWork.schedule(this); app.passbook.backup.DriveBackup.schedule(this) }, "schedule-work").start()
-        // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept.
+        // A backup brought down from Drive and left behind (the app was closed mid-restore) is not kept. The same call lets go of
+        // what a restore replaced once its 30 days are up, so that does not wait for the Backup page to be opened.
         app.passbook.backup.DriveBackup.discardDownload(this)
     }
 }

@@ -59,4 +59,29 @@ class HoldingsTopUpTest {
         assertEquals(received, HoldingsTopUp.at(null, received, zone))
         assertEquals(received, HoldingsTopUp.at("not a date", received, zone))
     }
+
+    private fun row(id: Long, day: LocalDate, rupees: Long, category: String? = "Investment", excluded: Boolean = false) =
+        app.passbook.data.TxnRow(id, at(day, 10), rupees * 100, "Meadow Mutual Fund", 15, category, if (category == "Investment") "transfer" else "income", "Tamarind Bank Savings", "3021", true,
+            day.toString().take(7), "MEADOW MUTUAL FUND", "rule", excluded = excluded)
+
+    /**
+     * Regression: a fund sold after the holdings statement stayed in the holdings at full value, and its proceeds were in the bank
+     * balance too, with nothing on the page to say so. Which line was sold is not known, so the page is told only that money came back.
+     */
+    @Test fun moneyBackFromInvestmentsAfterTheStatementIsCountedUp() {
+        val back = HoldingsTopUp.backSince(listOf(row(1, LocalDate.of(2026, 4, 12), 30_000), row(2, LocalDate.of(2026, 4, 3), 18_000)), asOn, zone)!!
+        assertEquals(2, back.count); assertEquals(48_000_00L, back.totalMinor); assertEquals(LocalDate.of(2026, 4, 3), back.first)
+    }
+
+    @Test fun onlyMoneyBackThatCountsAndCameAfterTheStatementIsMoneyBackSince() {
+        val rows = listOf(
+            row(1, asOn, 30_000),                                              // on the statement's own day: the statement already has it
+            row(2, LocalDate.of(2026, 3, 20), 9_000),                          // before it
+            row(3, LocalDate.of(2026, 4, 2), -5_000),                          // a purchase, not money back
+            row(4, LocalDate.of(2026, 4, 5), 7_000, category = "Salary"),      // the owner filed it as income
+            row(5, LocalDate.of(2026, 4, 6), 4_000, excluded = true),          // not counted anywhere
+        )
+        assertEquals(null, HoldingsTopUp.backSince(rows, asOn, zone))
+        assertEquals(null, HoldingsTopUp.backSince(listOf(row(6, LocalDate.of(2026, 4, 12), 30_000)), null, zone))   // no statement to be out of date
+    }
 }
