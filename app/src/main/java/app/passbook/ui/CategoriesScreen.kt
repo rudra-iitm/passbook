@@ -42,6 +42,18 @@ import kotlinx.coroutines.withContext
 /** What the Categories row on Profile says: "20 built in · 3 of your own". Pure. */
 object CategoriesSummary {
     fun of(book: CategoryBook): String = "${Seed.categories.size} built in" + if (book.own.isEmpty()) "" else " · ${book.own.size} of your own"
+
+    /**
+     * A category row's second line: whose it is, then how many payments the amount beside it is made of. The count says "this
+     * month" because the amount is this month's, and both come from the one [Categories.Figure].
+     */
+    fun row(builtIn: Boolean, sub: Boolean, figure: Categories.Figure?): String = listOfNotNull(
+        if (builtIn) "Built in" else if (sub) "Subcategory" else "Yours",
+        figure?.takeIf { it.count > 0 }?.let { "${it.count} payment${if (it.count == 1) "" else "s"} this month" },
+    ).joinToString(" · ")
+
+    /** The line under the list that says what the figures are. */
+    const val NOTE = "Amounts and payment counts are this month's spending. A category's take in its subcategories'. Built-in categories keep their names; you can change their mark and colour."
 }
 
 /**
@@ -60,15 +72,13 @@ fun CategoriesScreen(dao: PassbookDao, homeDao: HomeDao, onBack: () -> Unit, ope
     val month = remember { listOf(Dates.monthKey(Dates.currentMonth())) }
     val lines by remember(homeDao) { homeDao.rolledUp(month) }.collectAsStateWithLifecycle(emptyList())
     val rows by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(emptyList())
+    // Counts of every payment ever filed, for the delete dialog only: deleting moves them all, not this month's alone.
     val used = remember(rows) { rows.groupingBy { it.categoryId }.eachCount() }
     var editing by remember { mutableStateOf<Long?>(null) }
     var adding by remember { mutableStateOf<Pair<Boolean, Long?>?>(null) }   // (top-level?, parent)
 
-    fun spent(id: Long): Long? {
-        val parent = book.parentOf(id)
-        return if (parent == null) lines.firstOrNull { it.categoryId == id }?.totalMinor
-        else lines.firstOrNull { it.categoryId == parent }?.parts?.firstOrNull { it.categoryId == id }?.totalMinor
-    }
+    // A row's count and amount both come from this month's roll-up, so they are of the same payments. Only spending is rolled up.
+    fun figure(id: Long, kind: String): Categories.Figure? = if (kind == "expense") Categories.figure(lines, book, id) else null
 
     Screen(c.toneHome, "Categories", root = false, onBack = onBack) {
         item(key = "intro") {
@@ -93,15 +103,15 @@ fun CategoriesScreen(dao: PassbookDao, homeDao: HomeDao, onBack: () -> Unit, ope
                 Card(padded = false) {
                     list.forEachIndexed { i, cat ->
                         if (i > 0) Rule()
-                        CategoryLine(cat.id, cat.name, spent(cat.id).takeIf { kind == "expense" }, used[cat.id] ?: 0, indent = false, builtIn = !book.isOwn(cat.id)) { editing = cat.id }
+                        CategoryLine(cat.id, cat.name, figure(cat.id, kind), indent = false, builtIn = !book.isOwn(cat.id)) { editing = cat.id }
                         book.children(cat.id).forEach { s ->
-                            CategoryLine(s.id, s.name, spent(s.id).takeIf { kind == "expense" }, used[s.id] ?: 0, indent = true, builtIn = false) { editing = s.id }
+                            CategoryLine(s.id, s.name, figure(s.id, kind), indent = true, builtIn = false) { editing = s.id }
                         }
                     }
                 }
             }
         }
-        item(key = "note") { T("Amounts are this month's spending; a category's includes its subcategories'. Built-in categories keep their names; you can change their mark and colour.", PbType.caption, c.inkMuted) }
+        item(key = "note") { T(CategoriesSummary.NOTE, PbType.caption, c.inkMuted) }
     }
 
     editing?.let { id -> if (book.category(id) == null) editing = null else EditCategorySheet(id, book, used, onDone = { editing = null }, onAddSub = { editing = null; adding = false to id }, onOpen = { editing = null; openCategory(id) }) }
@@ -111,7 +121,7 @@ fun CategoriesScreen(dao: PassbookDao, homeDao: HomeDao, onBack: () -> Unit, ope
 }
 
 @Composable
-private fun CategoryLine(id: Long, name: String, spentMinor: Long?, count: Int, indent: Boolean, builtIn: Boolean, onClick: () -> Unit) {
+private fun CategoryLine(id: Long, name: String, figure: Categories.Figure?, indent: Boolean, builtIn: Boolean, onClick: () -> Unit) {
     val c = LocalPb.current
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Change", onClick = onClick)
         .padding(start = if (indent) PbSpace.s4 + PbSpace.s6 else PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s2),
@@ -119,9 +129,9 @@ private fun CategoryLine(id: Long, name: String, spentMinor: Long?, count: Int, 
         CategoryMark(id, name, if (indent) 28.dp else 36.dp)
         Column(Modifier.weight(1f)) {
             T(name, if (indent) PbType.body else PbType.bodyStrong, maxLines = 2)
-            T(listOfNotNull(if (builtIn) "Built in" else if (indent) "Subcategory" else "Yours", if (count > 0) "$count payment${if (count == 1) "" else "s"} in all" else null).joinToString(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+            T(CategoriesSummary.row(builtIn, indent, figure), PbType.caption, c.inkMuted, maxLines = 2)
         }
-        if (spentMinor != null && spentMinor > 0) Amount(spentMinor, PbType.rowAmount, showPaise = false)
+        if (figure != null && figure.totalMinor > 0) Amount(figure.totalMinor, PbType.rowAmount, showPaise = false)
     }
 }
 
@@ -147,7 +157,7 @@ private fun EditCategorySheet(id: Long, book: CategoryBook, used: Map<Long?, Int
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            T(book.label(id).orEmpty(), PbType.section)
+            Heading(book.label(id).orEmpty())
             T(when { own == null -> "A built-in category: its name stays, so the app's own rules keep finding it. Its mark and colour are yours to choose."
                 book.parentOf(id) != null -> "A subcategory of ${book.name(book.parentOf(id))}: counted inside it everywhere."
                 else -> "One of your own categories, ${if (book.kindOf(id) == "income") "money in" else "money out"}." }, PbType.caption, c.inkMuted)

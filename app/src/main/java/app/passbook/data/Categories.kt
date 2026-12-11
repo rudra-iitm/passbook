@@ -263,6 +263,20 @@ object Categories {
 
     fun total(lines: List<Line>): Long = lines.sumOf { it.totalMinor }
 
+    /** What one category's row on the Categories page shows: how many payments its amount is made of, and the amount. */
+    data class Figure(val count: Int, val totalMinor: Long)
+
+    /**
+     * One category's figure, taken from the roll-up its amount comes from ([rollUp]), so the count and the amount are of the same
+     * payments in the same period. A top-level category's take in its subcategories'; a subcategory's are its own. Null when the
+     * roll-up holds nothing for it: nothing spent on it in the period, or not a spending category at all.
+     */
+    fun figure(lines: List<Line>, book: CategoryBook, id: Long): Figure? {
+        val parent = book.parentOf(id)
+        if (parent == null) return lines.firstOrNull { it.categoryId == id }?.let { Figure(it.count, it.totalMinor) }
+        return lines.firstOrNull { it.categoryId == parent }?.parts?.firstOrNull { it.categoryId == id }?.let { Figure(it.count, it.totalMinor) }
+    }
+
     /** What a part of a split is called: the subcategory's name, or "Other <parent>" for the parent's own payments. */
     fun partName(p: Part, book: CategoryBook): String = if (p.own) "Other ${book.name(p.categoryId) ?: "payments"}" else book.name(p.categoryId) ?: "Uncategorised"
 

@@ -21,7 +21,7 @@ data class Bill(
     val name: String,                 // display name, as the payee was shown when the bill was added
     val payeeKey: String,             // BillTxn.payeeKey: the payee text, lowercased, spaces collapsed
     val expectedAmountMinor: Long,    // positive paise
-    val cadence: String,              // weekly | monthly | quarterly
+    val cadence: String,              // weekly | monthly | quarterly | yearly
     val anchorEpochDay: Long,         // one known due date (LocalDate.toEpochDay); later due dates step from it
     val status: String,               // active | ignored
     val createdFrom: String,          // suggested | manual
