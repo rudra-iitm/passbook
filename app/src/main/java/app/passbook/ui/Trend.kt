@@ -75,13 +75,38 @@ fun dailyClose(points: List<TrendPoint>, zone: java.time.ZoneId = MoneyTime.zone
     return out
 }
 
-private fun DrawScope.trend(points: List<TrendPoint>, color: Color, top: Float, bottom: Float, stroke: Float, fill: Boolean, solid: Boolean = false, right: Float = size.width): List<Offset> {
-    if (points.isEmpty()) return emptyList()
-    val t0 = points.first().at; val span = (points.last().at - t0).coerceAtLeast(1L).toFloat()
-    val lo = points.minOf { it.value }; val hi = points.maxOf { it.value }
-    val range = (hi - lo).toFloat()
-    val at = points.map { p -> Offset(right * ((p.at - t0) / span), if (range > 0f) bottom - (p.value - lo) / range * (bottom - top) else (top + bottom) / 2) }
-    if (at.size == 1) { drawCircle(color, stroke * 1.5f, Offset(right / 2, at[0].y)); return at }
+/**
+ * Where a trend's points sit in its plot, worked out apart from the drawing so it is tested. [xs] run from the left edge and [ys]
+ * up from the bottom, each 0..1; [baseline], when there is one, is where ₹0 sits on the scale of [ys].
+ *  - Two or more points are placed by time, and by value between the lowest and the highest. A flat run sits at mid-height, and
+ *    points that share one instant at mid-width: nothing is divided by a span or a range of nothing.
+ *  - One point has no span and no range to scale by. It sits mid-width, as far above ₹0 (or below it) as the plot is tall, with ₹0
+ *    as the baseline: a single reading (the 1st of a month, a new account) is a dot over a line, not a mark in the corner of an
+ *    empty box.
+ *  - No points leave only the baseline, at mid-height, so the chart keeps its place until there is something to draw.
+ */
+internal class TrendPlot(val xs: List<Float>, val ys: List<Float>, val baseline: Float?) {
+    companion object {
+        fun of(points: List<TrendPoint>): TrendPlot {
+            if (points.isEmpty()) return TrendPlot(emptyList(), emptyList(), 0.5f)
+            if (points.size == 1) {
+                val v = points[0].value
+                return TrendPlot(listOf(0.5f), listOf(if (v > 0) 1f else if (v < 0) 0f else 0.5f), if (v > 0) 0f else if (v < 0) 1f else 0.5f)
+            }
+            // In floating point from the start: a span of years in milliseconds, or a range of crores in paise, must not overflow on the way.
+            val t0 = points.first().at.toDouble(); val span = points.last().at - t0
+            val lo = points.minOf { it.value }.toDouble(); val range = points.maxOf { it.value } - lo
+            return TrendPlot(
+                points.map { if (span > 0) ((it.at - t0) / span).toFloat().coerceIn(0f, 1f) else 0.5f },
+                points.map { if (range > 0) ((it.value - lo) / range).toFloat().coerceIn(0f, 1f) else 0.5f }, null)
+        }
+    }
+}
+
+private fun DrawScope.trend(plot: TrendPlot, color: Color, top: Float, bottom: Float, stroke: Float, fill: Boolean, solid: Boolean = false, right: Float = size.width): List<Offset> {
+    val at = plot.xs.indices.map { Offset(right * plot.xs[it], bottom - plot.ys[it] * (bottom - top)) }
+    // One reading has no line through it: the caller marks the last point, which is that reading, and that dot is all of it.
+    if (at.size < 2) return at
     val line = Path().apply { moveTo(at[0].x, at[0].y); at.drop(1).forEach { lineTo(it.x, it.y) } }
     if (fill) {
         val area = Path().apply { addPath(line); lineTo(at.last().x, size.height); lineTo(at[0].x, size.height); close() }
@@ -106,6 +131,7 @@ fun TrendChart(
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val c = LocalPb.current
     var selected by remember(points) { mutableStateOf<Int?>(null) }
+    val plot = remember(points) { TrendPlot.of(points) }
     val report by rememberUpdatedState(onSelect)
     fun pick(x: Float, width: Float) {
         if (points.isEmpty() || width <= 0f) return
@@ -145,7 +171,12 @@ fun TrendChart(
                 }
                 drawLine(c.hairline, Offset(right, 0f), Offset(right, size.height), 1.dp.toPx())
             }
-            val at = trend(points, color, top, bottom, 2.5.dp.toPx(), fill = true, solid = solid, right = right)
+            // One reading, or none yet: ₹0 is drawn, dashed, so a lone dot is read against something and an empty chart is not a blank box.
+            plot.baseline?.let { b ->
+                val y = bottom - b * (bottom - top)
+                drawLine(c.borderControl.copy(alpha = 0.5f), Offset(0f, y), Offset(right, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
+            }
+            val at = trend(plot, color, top, bottom, 2.5.dp.toPx(), fill = true, solid = solid, right = right)
             val i = selected
             if (i != null && i < at.size) {
                 drawLine(c.ink.copy(alpha = 0.35f), Offset(at[i].x, 0f), Offset(at[i].x, size.height), 1.dp.toPx())
@@ -153,8 +184,12 @@ fun TrendChart(
             } else at.lastOrNull()?.let { drawCircle(color, 4.dp.toPx(), it) }
         }
         Row(Modifier.fillMaxWidth().padding(top = PbSpace.s1)) {
-            T(points.firstOrNull()?.let { Dates.dayMonth(it.at) } ?: " ", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
-            T(points.lastOrNull()?.let { Dates.dayMonth(it.at) } ?: " ", PbType.caption, c.inkMuted, maxLines = 1)
+            // One reading is one day: named once, under its dot, not at both ends of an axis that runs from a day to itself.
+            if (points.size == 1) T(Dates.dayMonth(points[0].at), PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.weight(1f).padding(end = if (axis) 44.dp else 0.dp), maxLines = 1)
+            else {
+                T(points.firstOrNull()?.let { Dates.dayMonth(it.at) } ?: " ", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                T(points.lastOrNull()?.let { Dates.dayMonth(it.at) } ?: " ", PbType.caption, c.inkMuted, maxLines = 1)
+            }
         }
     }
 }

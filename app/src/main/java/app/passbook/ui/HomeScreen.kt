@@ -264,9 +264,9 @@ fun HomeScreen(
                         Label("Net cash flow · $name")
                         // Money in less money out as the two figures below read, so the three agree to the rupee.
                         PendingAmount(Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor).takeIf { flowRows != null }, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showSign = true, showPaise = false)
-                        // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend.
-                        val inv = investedMinor ?: 0L
-                        if (flowRows != null && inv != 0L) T("Before ${Money.plain(inv)} invested", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 1)
+                        // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend,
+                        // and in the same words as the cash flow page ([FlowWords]).
+                        FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
                     }
                     InfoButton("Net cash flow", listOf(
                         "Net cash flow is money in less money out, added up day by day, for ${period.span(now)}.",
@@ -404,6 +404,8 @@ private fun HomeHero(n: NetWorth, line: Proof.Line?, openNetWorth: () -> Unit, o
             T("Net worth", PbType.control, c.inkMuted)
             Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
             if (n.priceNote().isNotEmpty()) T("Investments: " + n.priceNote().removePrefix(" · "), PbType.caption, c.inkMuted, maxLines = 2)
+            // A card in credit counts with what you have but is none of the three tiles below, so it is said here: figure and tiles add up.
+            n.shown.heldNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
         }
         Gap(PbSpace.s1)
         if (line == null) { Box(Modifier.heightIn(min = PbSpace.s8)); return@Column }

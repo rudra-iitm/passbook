@@ -40,9 +40,24 @@ private val Gutter = 28.dp
 private val PlotPad = 8.dp
 
 /**
+ * The scale of a chart measured from ₹0 ([LineChart]), worked out apart from the drawing so it is tested. [zero] is where ₹0 sits,
+ * as a fraction of the plot height from the top; [rise] is how far above it a value sits, as a fraction of that height (below it
+ * when negative). The scale always takes in ₹0, so one point is as good as many: it stands its own value above or below the line.
+ * With nothing to scale by (no points, or every point at ₹0) the line is centred and nothing rises; no range of nothing is divided by.
+ */
+internal class ZeroScale(values: List<Long>) {
+    private val lo = minOf(0L, values.minOrNull() ?: 0L)
+    private val hi = maxOf(0L, values.maxOrNull() ?: 0L)
+    private val range = hi.toFloat() - lo.toFloat()
+    val zero: Float = if (range > 0f) hi / range else 0.5f
+    fun rise(value: Long): Float = if (range > 0f) value / range else 0f
+}
+
+/**
  * A line over a soft area, measured from a dashed ₹0 line. Only the given points are drawn and they are
  * joined by straight segments; nothing is smoothed or filled in. The height is fixed, and with no points
- * the ₹0 line is drawn alone, so the card does not move when data arrives.
+ * the ₹0 line is drawn alone, so the card does not move when data arrives. One point is a dot at its value
+ * over the ₹0 line, named once beneath it.
  *
  * [startLabel] and [endLabel] name the first and last point; [emptyText] is shown when the period is
  * known to have nothing in it (leave null while loading).
@@ -53,12 +68,9 @@ fun LineChart(
     modifier: Modifier = Modifier, height: Dp = 132.dp, emptyText: String? = null,
 ) {
     val c = LocalPb.current
-    val lo = minOf(0L, points.minOfOrNull { it.y } ?: 0L)
-    val hi = maxOf(0L, points.maxOfOrNull { it.y } ?: 0L)
-    val range = (hi - lo).toFloat()
     // Where ₹0 sits, as a fraction of the plot height from the top. Centred until there is something to scale by.
-    val zeroTarget = if (range > 0f) hi / range else 0.5f
-    val zero by animateFloatAsState(zeroTarget, tween(300), label = "zero")
+    val scale = remember(points) { ZeroScale(points.map { it.y }) }
+    val zero by animateFloatAsState(scale.zero, tween(300), label = "zero")
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(points) {
         if (points.isEmpty()) reveal.snapTo(0f) else { reveal.snapTo(0f); reveal.animateTo(1f, tween(450)) }
@@ -77,7 +89,7 @@ fun LineChart(
                 drawLine(c.borderControl.copy(alpha = 0.6f), Offset(0f, zeroY), Offset(size.width, zeroY), 1.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
                 if (points.isEmpty()) return@Canvas
-                fun pos(p: ChartPoint) = Offset(left + w * p.x.coerceIn(0f, 1f), if (range > 0f) zeroY - p.y / range * h else zeroY)
+                fun pos(p: ChartPoint) = Offset(left + w * p.x.coerceIn(0f, 1f), zeroY - scale.rise(p.y) * h)
                 val at = points.map(::pos)
                 clipRect(right = size.width * reveal.value) {
                     if (at.size > 1) {
@@ -95,8 +107,12 @@ fun LineChart(
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = Gutter, top = PbSpace.s1)) {
-            T(startLabel ?: " ", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
-            T(endLabel ?: " ", PbType.caption, c.inkMuted, maxLines = 1)
+            // One point is one day: named once, in the middle, not at both ends of an axis that runs from a day to itself.
+            if (points.size == 1) T(startLabel ?: endLabel ?: " ", PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.weight(1f), maxLines = 1)
+            else {
+                T(startLabel ?: " ", PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
+                T(endLabel ?: " ", PbType.caption, c.inkMuted, maxLines = 1)
+            }
         }
     }
 }

@@ -14,7 +14,11 @@
         android:label="Passbook"
         android:supportsRtl="true"
         android:theme="@style/Theme.Passbook">
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        <!-- Turning the phone, or a change of size (split screen, a fold), is handled where it stands and does not start the activity again.
+             Every page is Compose and lays itself out anew for the size it is given. Started again, the whole app was built from nothing
+             behind the window's black ground and every page read its data afresh: a black window for two or three seconds. -->
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
