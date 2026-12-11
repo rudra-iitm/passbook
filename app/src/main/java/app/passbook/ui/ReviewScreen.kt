@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import app.passbook.data.Category
 import app.passbook.data.DecisionUndo
 import app.passbook.data.PassbookDao
@@ -103,13 +104,63 @@ object ReviewQueue {
  * The last filing of a sitting and what puts it back. Kept with Review's place in the back stack, not in the page: it outlives a
  * change of theme and a look at the payment's own page, and goes when Review is left. It is not written to disk, so an app the
  * system closed comes back without the offer; nothing is lost but the Undo.
+ *
+ * It also waits for the filing and for its undo, on its own scope. The page's scope ends whenever the page is built again (a
+ * change of theme or font size), and what Undo had done was then never said.
  */
 internal class ReviewSitting : androidx.lifecycle.ViewModel() {
-    /** [seen] is the list the filing was made on: until a newer one arrives the payment is still on screen and is not filed twice. */
-    class Last(val id: Long, val filed: ReviewQueue.Filed, val change: kotlinx.coroutines.Deferred<DecisionUndo>, val seen: List<TxnRow>)
+    class Last(val id: Long, val filed: ReviewQueue.Filed, val change: kotlinx.coroutines.Deferred<DecisionUndo>)
     var last by mutableStateOf<Last?>(null)
+        private set
     /** What the last Undo did, said until the next filing. */
     var told by mutableStateOf<ReviewQueue.Told?>(null)
+
+    /**
+     * The payment a filing, or the undo of one, is still at work on. [read]: its category, who chose it and its payee as the page
+     * showed them when it was tapped. [saved]: the filing is in the ledger. An undo is at work until it is cleared.
+     */
+    private class AtWork(val id: Long, val read: Triple<Long?, String?, String?>?, val saved: Boolean = false)
+    private var atWork by mutableStateOf<AtWork?>(null)
+    private fun read(t: TxnRow) = Triple(t.categoryId, t.categorySource, t.payee)
+
+    /**
+     * Whether [t], the payment on screen, must not be filed now: its filing has been asked for and is not saved yet, or it is saved
+     * and the page still shows the payment as it read when it was tapped, or its undo is still running. A tap then would file the
+     * same payment again, and that filing's undo would put back the first filing's result, not what was there before.
+     *
+     * This used to go by the list: the payment was held only while the page had the very list the tap was made on. Any other write
+     * to the ledger (a sync adding a row) hands the page a new list, and it did so before the filing was saved.
+     */
+    fun busy(t: TxnRow): Boolean = atWork?.let { it.id == t.id && (!it.saved || it.read == read(t)) } == true
+
+    /** [t] has been filed, as [filed] tells it; [change] is the filing on its way into the ledger. */
+    fun filed(t: TxnRow, filed: ReviewQueue.Filed, change: kotlinx.coroutines.Deferred<DecisionUndo>) {
+        told = null
+        last = Last(t.id, filed, change)
+        val mine = AtWork(t.id, read(t)); atWork = mine
+        viewModelScope.launch {
+            val saved = runCatching { change.await() }.getOrNull()
+            // Let go at once when nothing was saved, or when the filing left this payment reading as it did: the page would never
+            // show it differently, and it could not be filed again in this sitting.
+            if (atWork === mine) atWork = if (saved != null && t.id in saved.left) AtWork(mine.id, mine.read, saved = true) else null
+        }
+    }
+
+    /**
+     * Takes the last filing back with [undo] and says what that did once it has ([told]). Returns the filing, for the page to take
+     * off its count; null when there is none to take back.
+     */
+    fun takeBack(undo: (kotlinx.coroutines.Deferred<DecisionUndo>) -> kotlinx.coroutines.Deferred<PutBack>): Last? {
+        val was = last ?: return null
+        last = null
+        val done = undo(was.change)
+        val mine = AtWork(was.id, null); atWork = mine
+        viewModelScope.launch {
+            told = runCatching { ReviewQueue.putBack(done.await()) }.getOrElse { ReviewQueue.notPutBack }
+            if (atWork === mine) atWork = null
+        }
+        return was
+    }
 }
 
 private fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
@@ -132,7 +183,6 @@ fun ReviewScreen(
 ) {
     val c = LocalPb.current
     val sitting: ReviewSitting = androidx.lifecycle.viewmodel.compose.viewModel()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val loaded by remember(dao) { dao.allTxns() }.collectAsStateWithLifecycle(null as List<TxnRow>?)
     val rows = loaded
     var skippedIds by rememberSaveable { mutableStateOf(listOf<Long>()) }
@@ -154,10 +204,7 @@ fun ReviewScreen(
                 UndoLine("Filed. " + last.filed.text + ".") {
                     // Put back by the same hand that filed it: the rule as it was, and each payment's category, who chose it and its
                     // payee, wherever nothing has changed them since.
-                    val done = undo(last.change)
-                    sitting.last = null
-                    filed = (filed - last.filed.count).coerceAtLeast(0)
-                    scope.launch { sitting.told = runCatching { ReviewQueue.putBack(done.await()) }.getOrElse { ReviewQueue.notPutBack } }
+                    sitting.takeBack(undo)?.let { filed = (filed - it.filed.count).coerceAtLeast(0) }
                 }
             }
         }
@@ -208,14 +255,12 @@ fun ReviewScreen(
                 }
                 Gap(PbSpace.s3)
                 CategoryPicker(t.categoryId, { id ->
-                    // A second tap before the list has caught up with the first would file the same payment again, and its undo
-                    // would then put back the first filing's result, not what was there before.
-                    if (sitting.last?.let { it.id == t.id && it.seen === rows } == true) return@CategoryPicker
+                    // A second tap on a payment whose filing is still at work is dropped ([ReviewSitting.busy]).
+                    if (sitting.busy(t)) return@CategoryPicker
                     val all = t.payeeRaw != null && toSimilar
                     val told = ReviewQueue.filing(rows, t, app.passbook.data.Categories.current.label(id), all, name)
                     filed += told.count
-                    sitting.told = null
-                    sitting.last = ReviewSitting.Last(t.id, told, file(t, id, all, name), rows)
+                    sitting.filed(t, told, file(t, id, all, name))
                 }, allow = { cat -> choices.any { it.id == cat.id } }, usage = remember(rows, t.id) { ReviewQueue.usage(rows, t) })
                 if (t.payeeRaw != null) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s1)
