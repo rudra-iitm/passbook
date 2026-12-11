@@ -320,3 +320,107 @@ object Privacy {
         "If you delete all your data, Google is asked once to withdraw the Gmail and Drive access you gave.",
     )
 }
+
+/** A small labelled group of rows in one card; the heading sits outside the card, as on Home. A blank [label] draws the card alone. */
+internal fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, rows: @Composable () -> Unit) {
+    item(key = "g-${label.ifBlank { "plain" }}") {
+        Column {
+            if (label.isNotBlank()) T(label, PbType.caption.copy(fontWeight = FontWeight.Medium), LocalPb.current.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s2).semantics { heading() })
+            Card(padded = false) { rows() }
+        }
+    }
+}
+
+/** A setting that is on or off: the whole row flips it, and a switch (not a chevron) says so. [caption] says what "on" means now. */
+@Composable
+internal fun SwitchRow(place: Place, caption: String, checked: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
+    val c = LocalPb.current
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+        .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 62.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(place.glyph, c.ink, 22.dp, Modifier.padding(end = 14.dp))
+        Column(Modifier.weight(1f).padding(end = PbSpace.s2)) {
+            T(place.title, PbType.body, maxLines = 2)
+            T(caption, PbType.caption, c.inkMuted, maxLines = 2)
+        }
+        // Drawn only: the row above takes the touch, so the switch and its label are one target.
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised, uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
+    }
+    if (!last) Rule(Modifier.padding(start = 52.dp))
+}
+
+/**
+ * One line of a group: a line icon, what it is, its current value at the trailing edge, and a chevron when it opens something.
+ * Without [onClick] it only states a fact (the version). [danger] draws it in the loss colour, for the one row that deletes.
+ */
+@Composable
+internal fun SettingRow(
+    place: Place, value: String, onClick: (() -> Unit)?, last: Boolean = false, valueColor: androidx.compose.ui.graphics.Color? = null,
+    danger: Boolean = false, extra: (@Composable () -> Unit)? = null, caption: String? = null,
+) {
+    val c = LocalPb.current
+    val ink = if (danger) c.loss else c.ink
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
+        .padding(start = PbSpace.s4, end = PbSpace.s3).heightIn(min = 54.dp).padding(vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        LineIcon(place.glyph, ink, 22.dp, Modifier.padding(end = 14.dp))
+        // The name keeps room for its longest word; a long value gives way and ends in "…" rather than squeezing the name out at large text.
+        NameAndValue(Modifier.weight(1f), name = {
+            if (caption == null) T(place.title, PbType.body, ink, maxLines = 2)
+            else Column {
+                T(place.title, PbType.body, ink, maxLines = 2)
+                T(caption, PbType.caption, c.inkMuted, maxLines = 2)
+            }
+        }, value = if (extra == null && value.isEmpty()) null else ({
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (extra != null) Row(Modifier.padding(end = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { extra() }
+                if (value.isNotEmpty()) T(value, PbType.body.copy(fontFeatureSettings = "tnum"), valueColor ?: c.inkMuted, maxLines = 1)
+            }
+        }))
+        if (onClick != null) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.padding(start = PbSpace.s1))
+    }
+    if (!last) Rule(Modifier.padding(start = 52.dp))
+}
+
+/** A row's name at the start and its value at the end. The value is measured first but never takes the room the name needs for its longest word. */
+@Composable
+private fun NameAndValue(modifier: Modifier, name: @Composable () -> Unit, value: (@Composable () -> Unit)?) {
+    androidx.compose.ui.layout.Layout(content = { name(); value?.invoke() }, modifier = modifier) { ms, c ->
+        val gap = PbSpace.s2.roundToPx()
+        val v = ms.getOrNull(1)?.let { m ->
+            val room = (c.maxWidth - ms[0].minIntrinsicWidth(c.maxHeight) - gap).coerceAtLeast(0)
+            m.measure(androidx.compose.ui.unit.Constraints(maxWidth = room))
+        }
+        val n = ms[0].measure(androidx.compose.ui.unit.Constraints(maxWidth = (c.maxWidth - (v?.let { it.width + gap } ?: 0)).coerceAtLeast(0)))
+        val h = maxOf(n.height, v?.height ?: 0)
+        layout(c.maxWidth, h) {
+            n.place(0, (h - n.height) / 2)
+            v?.place(c.maxWidth - v.width, (h - v.height) / 2)
+        }
+    }
+}
+
+/** One appearance choice, drawn as a little page in that theme (the system choice is half and half). */
+@Composable
+internal fun LookChoice(key: String, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalPb.current
+    Column(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(width = 64.dp, height = 104.dp).clearAndSetSemantics { }) {
+            val r = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
+            fun page(p: PbColors, left: Float, right: Float) {
+                clipRect(left = left, right = right) {
+                    drawRoundRect(p.bg, cornerRadius = r)
+                    val pad = 8.dp.toPx(); val line = 7.dp.toPx()
+                    drawRoundRect(p.ink, Offset(pad, 16.dp.toPx()), Size(size.width * 0.5f, line), androidx.compose.ui.geometry.CornerRadius(line / 2))
+                    listOf(36, 58, 80).forEach { y -> drawRoundRect(p.surfaceRaised.copy(alpha = 1f).let { if (p === InkColors) androidx.compose.ui.graphics.Color(0xFF2A2A31) else androidx.compose.ui.graphics.Color(0xFFDCDCD8) }, Offset(pad, y.dp.toPx()), Size(size.width - pad * 2, 14.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx())) }
+                }
+            }
+            when (key) { "light" -> page(PaperColors, 0f, size.width); "dark" -> page(InkColors, 0f, size.width); else -> { page(PaperColors, 0f, size.width / 2); page(InkColors, size.width / 2, size.width) } }
+            drawRoundRect(if (selected) c.accent else c.borderControl.copy(alpha = 0.5f), cornerRadius = r, style = Stroke((if (selected) 2.5f else 1f).dp.toPx()))
+        }
+        T(label, PbType.control, if (selected) c.ink else c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
+    }
+}
+
+/** At least 48dp to touch, however small the text inside is. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+internal fun Modifier.androidxMinTouch(): Modifier = this.then(Modifier.minimumInteractiveComponentSize())
