@@ -121,7 +121,8 @@ class ScreenEqualityTest {
         val n = NetWorth.of(accounts, invested, "purchases read from email", emptyList())
         // The figure Home's hero and the net worth page draw: the parts as they read, added up. The exact total is on no screen.
         assertEquals(n.totalShownMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n))))
-        assertEquals(NetWorth.owedMinor(accounts), money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), ledger(n))))
-        assertEquals(n.bankMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.All), ledger(n))))
+        // What cards owe and what the banks hold are Home's tiles too: the rows as they read, added up.
+        assertEquals(n.owedShownMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), ledger(n))))
+        assertEquals(n.bankShownMinor, money(Executor.run(AskQuery(Intent.Balance, balance = BalanceOf.All), ledger(n))))
     }
 }

@@ -510,9 +510,9 @@ object Executor {
         val accounts = c.ledger.accounts
         fun has(a: app.passbook.data.Account) = a.balanceMinor?.let { rs(it) } ?: "not known"
         fun accountItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor, if (a.balanceMinor == null) "Balance not known yet" else a.balanceAsOf?.let { "as of " + Dates.shortDateTime(it) })
-        // A card's figure is dated as its own page dates it ([app.passbook.ui.CardAsOf]): to the newest payment the balance counts,
-        // never to an earlier day on which the figure was a different one.
-        fun asOf(a: app.passbook.data.Account) = app.passbook.ui.CardAsOf.of(a.balanceAsOf, c.ledger.countedOn(a))?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
+        // A card's figure is dated as its own page dates it ([app.passbook.ui.CardView.owedAsOf]): the account's own date, which the
+        // ledger sets to the newest payment the balance counts. A row the balance does not hold never moves it.
+        fun asOf(a: app.passbook.data.Account) = a.balanceAsOf?.let { ", as of ${Dates.shortDateTime(it)}" } ?: ""
         /** A card as its row on the Cards page has it ([CardBalance]): what it owes, what it holds for the owner when it is in credit, or that no balance is known. */
         fun cardItem(a: app.passbook.data.Account) = Item(Resolver.label(a), a.balanceMinor?.let(CardBalance::owedMinor),
             if (a.balanceMinor == null) "Not known" else if (a.balanceMinor > 0) "${rs(CardBalance.heldMinor(a.balanceMinor))} held for you" else "owed")
@@ -525,7 +525,9 @@ object Executor {
             val unknown = cards.count { it.balanceMinor == null }
             if (cards.isNotEmpty() && unknown == cards.size) return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"),
                 "What is owed on your card${if (cards.size == 1) "" else "s"} is not known yet.", "Owed on cards, as the cards last said", items = cards.map(::cardItem)))
-            val owed = NetWorth.owedMinor(cards)
+            // The Cards page's total and Home's ([app.passbook.ui.cardsOwedMinor]): what each card owes as its row reads, added up. The
+            // paise added up are on no screen, and read as a figure they can be a rupee from the page this answer is set beside.
+            val owed = app.passbook.ui.cardsOwedMinor(cards) ?: 0L
             return Outcome.Answered(Answer(c.q, Figure.Money(owed), if (owed == 0L) "Nothing is owed on your cards, as far as they say." else "You owe ${rs(owed)} on your cards.",
                 "Owed on cards, as the cards last said", items = cards.map(::cardItem),
                 note = if (unknown > 0) "$unknown card${if (unknown == 1) " has" else "s have"} no known balance and ${if (unknown == 1) "is" else "are"} left out." else null))
@@ -551,14 +553,19 @@ object Executor {
         // Cards the question named ("my Larch card", "the balance on my cards"): what is owed on them, whether it asked for a balance or for what is owed.
         if ((of == BalanceOf.Account || of == BalanceOf.CardOwed) && named != null && named.isNotEmpty() && named.all { it.kind == "card" })
             return if (named.size == 1) oneCard(named[0], of == BalanceOf.CardOwed) else owedOn(named)
-        // What is owed, asked of an account that is not a card, is that account's balance.
-        return when (if (of == BalanceOf.CardOwed && named != null) BalanceOf.Account else of) {
+        // What is owed is asked of cards only. The names are matched to cards alone when the question is resolved ([Resolver.resolve]);
+        // should an account that is not a card still be among them, its balance is never said as money owed: there is no answer.
+        if (of == BalanceOf.CardOwed && named != null && named.any { it.kind != "card" })
+            return Outcome.CantAnswer(Resolver.notACard(named.filter { it.kind != "card" }, c.q.filters.account.orEmpty()), Suggest.near(c.q))
+        return when (of) {
             BalanceOf.All -> {
                 val banks = accounts.filter { it.kind == "bank" }
                 val known = banks.mapNotNull { it.balanceMinor }
                 val unknown = banks.count { it.balanceMinor == null }
                 if (known.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"), "No bank balance is known yet.", "Balances of bank accounts", items = banks.map(::accountItem)))
-                Outcome.Answered(Answer(c.q, Figure.Money(known.sum()), "Your bank accounts hold ${rs(known.sum())}" + (if (unknown > 0) ", leaving out $unknown with no known balance." else "."),
+                // The Accounts page's "in all" and Home's "In bank": each balance as its row reads, added up, never the paise added up.
+                val total = app.passbook.ui.Rounded.total(known)
+                Outcome.Answered(Answer(c.q, Figure.Money(total), "Your bank accounts hold ${rs(total)}" + (if (unknown > 0) ", leaving out $unknown with no known balance." else "."),
                     "Balances of bank accounts, as last known", items = banks.map(::accountItem)))
             }
             BalanceOf.NetWorth -> {
@@ -578,8 +585,13 @@ object Executor {
                     Item(NetWorthShown.INVESTED, invested, if (invested == null) "Not valued yet, so not counted" else "From the ${n.investedFrom}" + n.priceNote()),
                     held?.let { Item(NetWorthShown.HELD_ON_CARDS, it) }, Item(NetWorthShown.ON_CARDS, cards?.let { -it }, if (cards == null) "Not known yet" else null))
                 // What a card holds for the owner is in the headline, so it is said, as the net worth page lists it: the parts add up.
-                val have = listOfNotNull(bank?.let { "${rs(it)} in bank" }, invested?.let { "${rs(it)} invested" }, held?.let { "${rs(it)} held for you on cards" })
-                val made = if (have.isEmpty()) cards?.let { "${rs(it)} owed on cards" } else have.joinToString(", plus ") + (cards?.let { ", less ${rs(it)} on cards" } ?: "")
+                // A part that comes to nothing is not named in the sentence: "plus ₹0 invested" with nothing held and "less ₹0 on
+                // cards" with no card or nothing owed name parts that are not there, and leaving them out changes no sum. The lines
+                // and tiles under the sentence still give every part, as the net worth page and Home do.
+                fun some(minor: Long?) = minor?.takeIf { it != 0L }
+                val have = listOfNotNull(some(bank)?.let { "${rs(it)} in bank" }, some(invested)?.let { "${rs(it)} invested" }, held?.let { "${rs(it)} held for you on cards" })
+                val owed = some(cards)
+                val made = if (have.isEmpty()) owed?.let { "${rs(it)} owed on cards" } else have.joinToString(", plus ") + (owed?.let { ", less ${rs(it)} on cards" } ?: "")
                 val total = shown.totalMinor
                 Outcome.Answered(Answer(c.q, Figure.Money(total, signed = total < 0), "Your net worth is ${if (total < 0) "−" else ""}${rs(kotlin.math.abs(total))}" + (made?.let { ": $it." } ?: ".") +
                     (if (invested == null) " Your investments are not valued yet, so they are not in it." else ""), counted, items = items, note = leftOut))
@@ -644,7 +656,9 @@ object Executor {
     private fun holdings(c: Ctx): Outcome {
         val lines = c.ledger.holdings ?: return Outcome.CantAnswer("Investments are still loading. Ask again in a moment.", emptyList())
         val n = c.ledger.netWorth
-        val value = n?.investedMinor ?: lines.sumOf { it.valueMinor ?: 0L }
+        // The Investments page's headline, which is net worth's "Investments" too: the holdings as their rows read, added up
+        // ([app.passbook.ui.Rounded.total]), never the paise added up.
+        val value = app.passbook.ui.Rounded.total(lines.mapNotNull { it.valueMinor })
         fun day(d: java.time.LocalDate) = app.passbook.ui.day(d, c.ledger.today)
         val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else
             listOfNotNull(it.investedMinor?.let { p -> "${rs(p)} paid" }, it.olderPriceAsOf?.let { d -> "at its price as of ${day(d)}" }).joinToString(" · ").takeIf { s -> s.isNotEmpty() }) }

@@ -54,19 +54,6 @@ private val dm = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 enum class CardStanding { NoStatement, NothingDue, Paid, Due, Overdue }
 
 /**
- * The moment a card's balance is true at. The balance counts every payment on the card and every bill paid into it from a bank
- * account, so it is as new as the newest of those: never older than something it already counts. An account's own date can be
- * older (a bill paid from a bank does not move it), and a figure dated before a payment it includes reads as a different figure.
- */
-internal object CardAsOf {
-    /** [balanceAsOf]: when the account says its balance was worked out. [counted]: when each thing the balance counts was posted. */
-    fun of(balanceAsOf: Long?, counted: Iterable<Long>): Long? = balanceAsOf?.let { at -> maxOf(at, counted.maxOrNull() ?: at) }
-}
-
-/** A share as a whole percent, half up: 15.76 percent is 16, never cut down to 15. Nothing of nothing is 0. */
-internal fun percentHalfUp(part: Long, whole: Long): Int = if (whole <= 0L) 0 else Math.round(part * 100.0 / whole).toInt()
-
-/**
  * One credit card with everything known about it: the account, its transactions, and what its statements say.
  * All figures come from statements and transactions that were read; nothing is projected.
  */
@@ -108,8 +95,14 @@ class CardView(
     val utilisation: Float? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> ((owedMinor ?: 0L).toFloat() / limit).coerceAtLeast(0f) }   // can pass 1: over the limit is said as it is
     /** The same share as the whole percent the page says, half up ([percentHalfUp]): worked out from the paise, not from the bar's fraction. */
     val utilisedPercent: Int? = latest?.limitMinor?.takeIf { it > 0 }?.let { limit -> percentHalfUp((owedMinor ?: 0L).coerceAtLeast(0), limit) }
-    /** When the figure on the card's face is true ([CardAsOf]); null when no balance is known. */
-    val owedAsOf: Long? = CardAsOf.of(account.balanceAsOf.takeIf { account.balanceMinor != null }, rows.map { it.postedAt } + bankPayments.map { it.postedAt })
+    /**
+     * When the figure on the card's face is true: the account's own date, and nothing added to it. The ledger sets that date to the
+     * newest payment the balance counts when it works the balance out ([app.passbook.gmail.Ingest]), a bill paid from a bank
+     * account included where the balance took it off. The rows on the page are no guide to it: one the owner typed in, one counted
+     * anyway, or a bill paid after a balance the owner entered is not in the balance, and dating the figure by it would name a day
+     * the figure was never true on. Home's cards widget, the account page and Ask read the same date. Null when no balance is known.
+     */
+    val owedAsOf: Long? = account.balanceAsOf.takeIf { account.balanceMinor != null }
     /** The words over the figure on the card's face: what the figure is, and the day it is true on. */
     val heroLabel: String = (if (heldMinor != null) "Held for you" else "Outstanding") +
         (owedAsOf?.let { " · as of ${java.time.Instant.ofEpochMilli(it).atZone(zone).format(dm)}" } ?: "")

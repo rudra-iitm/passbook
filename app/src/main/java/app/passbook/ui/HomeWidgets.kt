@@ -60,7 +60,15 @@ fun AccountsWidget(accounts: List<Account>, onOpen: (Long) -> Unit) {
  */
 internal fun cardsOwedMinor(cards: List<Account>): Long? = NetWorth.owedParts(cards).takeIf { it.isNotEmpty() }?.let(Rounded::total)
 
-/** Credit cards together: one row each with what is owed. Opens the Cards page. */
+/**
+ * The line under a card's figure in Home's widget: that it is in credit when it is, and the day the figure is true on, or that a
+ * statement is needed when there is no figure to date. The day is the account's own, which the ledger sets to the newest payment
+ * the balance counts: the day the card's own page gives ([CardView.owedAsOf]).
+ */
+internal fun cardWidgetCaption(a: Account): String =
+    (if ((a.balanceMinor?.let(CardBalance::heldMinor) ?: 0L) > 0) "in credit · " else "") + (a.balanceAsOf?.takeIf { a.balanceMinor != null }?.let { Dates.dayMonth(it) } ?: "needs a statement")
+
+/** Credit cards together: one row each with what is owed and the day that figure is true on. Opens the Cards page. */
 @Composable
 fun CardsWidget(cards: List<Account>, onClick: () -> Unit) {
     val c = LocalPb.current
@@ -74,7 +82,7 @@ fun CardsWidget(cards: List<Account>, onClick: () -> Unit) {
                     val held = a.balanceMinor?.let(CardBalance::heldMinor)?.takeIf { it > 0 }
                     if (held != null) Amount(held, PbType.rowAmount, showPaise = false, tint = c.gain)
                     else if (a.balanceMinor != null) Amount(CardBalance.owedMinor(a.balanceMinor), PbType.rowAmount, showPaise = false) else T("—", PbType.rowAmount, c.inkFaint)
-                    T((if (held != null) "in credit · " else "") + (a.balanceAsOf?.let { Dates.dayMonth(it) } ?: "needs a statement"), PbType.caption, c.inkMuted, maxLines = 1)
+                    T(cardWidgetCaption(a), PbType.caption, c.inkMuted, maxLines = 1)
                 }
             })
         }

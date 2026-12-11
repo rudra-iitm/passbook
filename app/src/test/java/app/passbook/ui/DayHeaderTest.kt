@@ -1,5 +1,6 @@
 package app.passbook.ui
 
+import app.passbook.data.Account
 import app.passbook.data.TxnRow
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -23,6 +24,23 @@ class DayHeaderTest {
         // With every account counted, both payments are in it.
         assertEquals(-1_700_00L, DayHeader.net(rows))
         assertEquals(-1_700_00L, DayHeader.net(rows, emptySet()))
+    }
+
+    /**
+     * The list itself hands over the day's rows and the owner's accounts ([dayNet]), so this calls what the screen calls: an account
+     * the owner switched out of spending is left out of the header without the test naming it for the screen.
+     */
+    @Test fun theListWorksOutADaysNetFromTheAccountsAsTheOwnerSetThem() {
+        val juniper = Account(1, "Juniper Bank Savings", "bank", "5512", 40_000_00, 0, "statement", null)
+        val pebble = Account(2, "Pebble Wallet", "bank", "9920", 1_200_00, 0, "alert email", null, countInSpend = false)
+        val rows = listOf(row(-1_400, "Paws Clinic"), row(-300, "Lantern Cabs", "Transport", account = "Pebble Wallet", masked = "9920"),
+            row(500, "Kabir N", "Other income", "income", account = "Pebble Wallet", masked = "9920"))
+        assertEquals(-1_400_00L, dayNet(rows, listOf(juniper, pebble)))
+        // Switched back into spending, its rows count again; with no account read yet, nothing is left out.
+        assertEquals(-1_200_00L, dayNet(rows, listOf(juniper, pebble.copy(countInSpend = true))))
+        assertEquals(-1_200_00L, dayNet(rows, emptyList()))
+        // Another account with the same last digits at another bank is not the one left out.
+        assertEquals(-1_200_00L, dayNet(rows, listOf(juniper, pebble.copy(name = "Pebble Pay"))))
     }
 
     @Test fun whatWasAlwaysLeftOutStillIs() {

@@ -84,6 +84,13 @@ private fun provenance(a: Account): String = when {
 }
 
 /**
+ * The time the account page's figure is for: the point held on the chart, else the balance's own time, else the last point of the
+ * series. The balance's own time is the day the ledger gave it, for a card as for a bank account: the day the card's own page and
+ * Home's cards widget say ([CardView.owedAsOf]).
+ */
+internal fun accountFigureAt(heldAt: Long?, balanceAsOf: Long?, lastPointAt: Long?): Long? = heldAt ?: balanceAsOf ?: lastPointAt
+
+/**
  * One account in full: what it holds now and how that moved, this month's money in and out, where the figure
  * comes from, and its transactions. Touch the chart to read the balance on any day.
  */
@@ -141,7 +148,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
             Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Logo(Brands.bank(a.name), a.name, size = 44.dp, modifier = Modifier.unspoken())
                 Gap(PbSpace.s3)
-                T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + (held?.at ?: a.balanceAsOf ?: series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
+                T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + accountFigureAt(held?.at, a.balanceAsOf, series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
                 val figure = held?.value ?: a.balanceMinor?.let { if (card) abs(it) else it } ?: series.lastOrNull()?.value
                 if (figure != null) Amount(figure, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showSign = a.balanceMinor == null, showPaise = false)
                 else T("—", PbType.amountDisplay, c.inkFaint)

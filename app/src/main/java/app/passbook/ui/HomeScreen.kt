@@ -186,8 +186,11 @@ fun HomeScreen(
         // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
         Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).semantics(mergeDescendants = false) {}, verticalAlignment = Alignment.CenterVertically) {
             // The same avatar every tab has: a tap opens Profile, a long press Settings. Without the app's pages around it, a plain button.
-            if (LocalProfileNav.current != null) ProfileButton() else Avatar(onClick = openProfile, size = 44.dp)
-            Column(Modifier.weight(1f).padding(horizontal = PbSpace.s3)) {
+            // Drawn 44dp across; what takes the touch is 48dp, as for the search disc opposite. The 2dp it gains on each side is moved
+            // out past the row's start and taken off the gap before the greeting, so the disc and the words sit exactly where they did.
+            if (LocalProfileNav.current != null) ProfileButton(touch = PbSpace.s8, modifier = Modifier.offset(x = (-2).dp))
+            else Avatar(onClick = openProfile, size = 44.dp, touch = PbSpace.s8, modifier = Modifier.offset(x = (-2).dp))
+            Column(Modifier.weight(1f).padding(start = PbSpace.s2, end = PbSpace.s3)) {
                 T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
                 T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
             }
@@ -262,9 +265,9 @@ fun HomeScreen(
         } }
         if (!periodEmpty) item(key = "flow") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             Card(Modifier.animateContentSize(), onClick = { openFlow(period.key) }) {
-                // Money in less money out as the two figures below read, so the three agree to the rupee. Drawn as the figure and
-                // said as where the chart ends: one value for both, so what is heard is what is seen.
-                val shownNet = Rounded.total(flow.inMinor, flow.refundsMinor, -flow.outMinor)
+                // Every part of the net as it reads, added up ([FlowWords.shownNet]), so it agrees with the figures below to the rupee.
+                // Drawn as the figure and said as where the chart ends: one value for both, so what is heard is what is seen.
+                val shownNet = FlowWords.shownNet(flow)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Label("Net cash flow · $name")
@@ -272,6 +275,8 @@ fun HomeScreen(
                         // Money put into investments is not in money out, so the figure is before it; said under the figure, not only in the legend,
                         // and in the same words as the cash flow page ([FlowWords]).
                         FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
+                        // Refunds that came to more than the period's payments: the rest is in the net and in no figure below, so it is said.
+                        FlowWords.beyondNote(flow.refundedBeyondMinor)?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
                     }
                     InfoButton("Net cash flow", listOf(
                         "Net cash flow is money in less money out, added up day by day, for ${period.span(now)}.",

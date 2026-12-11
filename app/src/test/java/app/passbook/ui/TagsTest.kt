@@ -1,9 +1,13 @@
 package app.passbook.ui
 
+import app.passbook.data.Seed
+import app.passbook.data.TagAnalysis
 import app.passbook.data.TxnRow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class TagsTest {
     private var next = 0L
@@ -19,6 +23,48 @@ class TagsTest {
         assertEquals(100L, g.from); assertEquals(400L, g.to)
         assertEquals(listOf("Travel", "Eating out", "Transport"), g.byCategory.map { it.first })
         assertEquals(listOf(400L, 300L, 200L, 100L), g.rows.map { it.postedAt })
+    }
+
+    /** Money back with no payment matched to it, tagged. Its category is Refund, which is how the ledger marks it. */
+    private fun back(at: Long, rupees: Long, payee: String) = TxnRow(++next, at, rupees * 100, payee, Seed.REFUND, "Refund", "income", "Kaveri Bank", "4821", false, "2026-03", payee, "cloud")
+
+    @Test fun whatATagReceivedLeavesOutMoneyBackAndMovesBetweenOwnAccounts() {
+        val paid = row(100, -9_000, "Hill Stay", "Travel")
+        val reimbursed = TxnRow(++next, 200, 2_500_00, "Northwind Labs", 17, "Other income", "income", "Kaveri Bank", "4821", false, "2026-03", "Northwind Labs", "cloud")
+        // Moved in from the owner's other account: nobody paid it.
+        val moved = TxnRow(++next, 400, 4_000_00, "Own account", Seed.OWN_TRANSFER, "Own transfer", "transfer", "Kaveri Bank", "4821", false, "2026-03", "Own account", "transfer")
+        val rows = listOf(paid, reimbursed, back(300, 700, "Hill Stay"), moved)
+        val g = Tags.group("Hill trip", rows, rows.associate { it.id to tagged("Hill trip") })
+        // Only the reimbursement was received. Counting the other two said ₹7,200 here while the tag's own page said ₹2,500.
+        assertEquals(2_500_00L, g.receivedMinor)
+        assertEquals(TagAnalysis.figures(rows, TagAnalysis.Range(null, "in all")).receivedMinor, g.receivedMinor)
+    }
+
+    @Test fun moneyBackWithNoPaymentMatchedIsSaidUnderATagsFigure() {
+        val plain = TagAnalysis.Figures(spentMinor = 9_000_00, receivedMinor = 0, payments = 3, refundsMinor = 0)
+        assertEquals("3 payments", Tags.heroCaption(plain))
+        assertFalse(Tags.showsNet(plain))
+        assertEquals("1 payment · ₹400 refunded and taken off", Tags.heroCaption(TagAnalysis.Figures(600_00, 0, 1, 400_00)))
+        // ₹700 came back with no payment matched: it is in neither figure, and the net takes it off, so both are shown and it is named.
+        val withBack = TagAnalysis.Figures(spentMinor = 9_000_00, receivedMinor = 0, payments = 3, refundsMinor = 400_00, backMinor = 700_00)
+        assertEquals("3 payments · ₹400 refunded and taken off · ₹700 back, not matched to a payment", Tags.heroCaption(withBack))
+        assertTrue(Tags.showsNet(withBack))
+        assertEquals(8_300_00L, withBack.netMinor)
+        assertEquals("Money back with no payment matched to it is not taken off what was spent. The net takes it off.", Tags.netNote(withBack))
+        // Received as well: the net takes off both, and says so, or ₹9,000 less ₹2,500 would not come to the ₹5,800 beside it.
+        val both = withBack.copy(receivedMinor = 2_500_00)
+        assertTrue(Tags.showsNet(both)); assertEquals(5_800_00L, both.netMinor)
+        assertEquals("Money in with this tag, such as a reimbursement, is not taken off what was spent. The net takes off both it and the money back.", Tags.netNote(both))
+        // With money received and none back the words are as they were.
+        val received = plain.copy(receivedMinor = 2_500_00)
+        assertTrue(Tags.showsNet(received))
+        assertEquals("Money in with this tag, such as a reimbursement, is not taken off what was spent.", Tags.netNote(received))
+    }
+
+    /** The tag page draws those words and that rule, not a copy of its own. */
+    @Test fun theTagPageDrawsItsHeroFromTheTestedPieces() {
+        val src = File("src/main/java/app/passbook/ui/TagScreens.kt").readText()
+        assertTrue(src.contains("T(Tags.heroCaption(f),")); assertTrue(src.contains("if (Tags.showsNet(f))")); assertTrue(src.contains("T(Tags.netNote(f),"))
     }
 
     @Test fun tagsAreListedMostRecentFirstWithBookmarksLeading() {

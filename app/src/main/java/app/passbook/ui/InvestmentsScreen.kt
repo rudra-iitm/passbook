@@ -130,7 +130,7 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
                 T(yearlyNote, PbType.caption, c.inkFaint)
                 if (total > 0) {
                     Gap(PbSpace.s3); Rule(); Gap(PbSpace.s3)
-                    kinds.forEach { (kind, value) -> Row(Modifier.readAsOne()) { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${value * 100 / total}%  ·  ", PbType.figure, c.inkMuted); Amount(value, PbType.figure, showPaise = false) } }
+                    kinds.forEach { (kind, value) -> Row(Modifier.readAsOne()) { T(kind, PbType.body, c.inkMuted, Modifier.weight(1f).padding(end = PbSpace.s3)); T("${percentHalfUp(value, total)}%  ·  ", PbType.figure, c.inkMuted); Amount(value, PbType.figure, showPaise = false) } }
                     T("Sorted by each scheme's name; a fund that mixes kinds is counted under one.", PbType.caption, c.inkFaint)
                 }
                 if (sips.isNotEmpty()) {

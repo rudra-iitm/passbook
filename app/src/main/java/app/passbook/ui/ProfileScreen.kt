@@ -130,9 +130,13 @@ object Profile {
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
 }
 
-/** The owner's mark: initials once a name is set, a person outline until then. With [onClick] it is a button; [onLongClick] adds a long press. */
+/**
+ * The owner's mark: initials once a name is set, a person outline until then. With [onClick] it is a button; [onLongClick] adds a
+ * long press. [touch], when wider than [size], is how far across the area that takes the touch is: the disc is drawn [size] across
+ * in the middle of it, so it looks as it did.
+ */
 @Composable
-fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, label: String = "Profile") {
+fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, label: String = "Profile", touch: Dp = size) {
     val c = LocalPb.current
     // Drawn on every tab, so this is where the profile is brought in step with the data that is open (see [Profile.ensure]).
     val context = LocalContext.current
@@ -140,7 +144,7 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
     val name by Profile.name.collectAsStateWithLifecycle()
     val letters = Profile.initials(name)
     Box(
-        modifier.size(size).clip(CircleShape).background(c.surfaceRaised)
+        modifier.size(if (touch > size) touch else size).clip(CircleShape)
             .then(when {
                 onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onClickLabel = "Open profile", onLongClickLabel = "Open settings", onLongClick = onLongClick, onClick = onClick)
                 onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -150,16 +154,18 @@ fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit
             .clearAndSetSemantics { contentDescription = if (onClick != null) label else "Your profile picture" },
         contentAlignment = Alignment.Center,
     ) {
-        if (letters.isEmpty()) LineIcon(Glyph.Person, c.ink, size * 0.55f)
-        else T(letters, PbType.bodyStrong.copy(fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.SemiBold), c.ink)
+        Box(Modifier.size(size).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) {
+            if (letters.isEmpty()) LineIcon(Glyph.Person, c.ink, size * 0.55f)
+            else T(letters, PbType.bodyStrong.copy(fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.SemiBold), c.ink)
+        }
     }
 }
 
 /** The avatar at the top-left of every tab: a tap opens Profile, a long press opens Settings. Nothing is drawn outside the app's pages. */
 @Composable
-fun ProfileButton(size: Dp = 44.dp) {
+fun ProfileButton(size: Dp = 44.dp, modifier: Modifier = Modifier, touch: Dp = size) {
     val nav = LocalProfileNav.current ?: return
-    Avatar(size = size, onClick = nav.profile, onLongClick = nav.settings, label = "Profile and settings")
+    Avatar(modifier, size = size, onClick = nav.profile, onLongClick = nav.settings, label = "Profile and settings", touch = touch)
 }
 
 /**
@@ -189,8 +195,8 @@ fun ProfileScreen(
     val banks = accounts.filter { it.kind == "bank" }
     val cards = accounts.filter { it.kind == "card" }
     val fundCount = if (held.isNotEmpty()) held.size else buys.map { it.scheme }.distinct().size
-    val total = rows.size.toFloat()
-    fun pct(n: Int) = (n / total * 100).toInt()
+    // Half up, and 100 only once nothing is left ([percentDone]).
+    fun pct(n: Int) = percentDone(n, rows.size)
     val statements = docs.filter { it.filename.isNotEmpty() }
     val taxYear = remember { app.passbook.data.TaxYear.of(app.passbook.data.MoneyTime.today()) }
 
@@ -267,7 +273,9 @@ object Privacy {
      * [funds]: a mutual fund is held, which is the only time fund prices are asked for.
      * [sample]: sample data is open. It stores no mail, so [gmail] is always false there, and nothing is fetched from Gmail while it
      * is open whatever the owner's own ledger is connected to. The Gmail line then says that, and what leaving sample data starts
-     * again, instead of pointing to a Connect button that Sources does not offer on sample data.
+     * again, instead of pointing to a Connect button that Sources does not offer on sample data. With no mail fetched, none is
+     * read by Gemini there either: with a key saved, the alert emails and statements are listed as what leaving sample data starts
+     * again, not as going now. What Ask sends is the same on sample data, so those lines do not change.
      */
     data class Switches(val gmail: Boolean = false, val gemini: Boolean = false, val statements: Boolean = false, val askCloud: Boolean = false,
         val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false,
@@ -289,7 +297,7 @@ object Privacy {
             add("Gmail: $GMAIL")
             add("Your bank's own website: $BANK_SITE")
         }
-        if (s.gemini) add("Google's Gemini service: $ALERTS" + if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
+        if (s.gemini && !s.sample) add("Google's Gemini service: $ALERTS" + if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
         if (s.gemini && s.askCloud) add("Google's Gemini service: $QUESTIONS Nothing from your records.")
         if (s.gemini && s.fullContext) add("Google's Gemini service, with full context on in Ask: $RECORDS")
         if (s.drive) add("Google Drive: $BACKUP, when you back up there.")
@@ -301,6 +309,9 @@ object Privacy {
     fun wouldAdd(s: Switches): List<String> = buildList {
         if (!s.gmail) add((if (s.sample) "Leaving sample data: no mail is fetched while sample data is open. With your own ledger open and Gmail connected, $GMAIL"
             else "Connect Gmail, on Sources: $GMAIL") + " A statement sent as a link is downloaded from the bank's own website.")
+        // A key is saved, and no mail is read while sample data is open: what Gemini is given to read starts again with the owner's own ledger.
+        if (s.sample && s.gemini) add("Leaving sample data, with your Gemini key saved: no mail is read while sample data is open. With your own ledger open and Gmail connected, Google's Gemini service is given $ALERTS" +
+            if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
         // With no key, the three choices below it send nothing however they are set, so saving the key is what would start each one that is on.
         val wait = if (s.gemini) "" else " Nothing is sent until a key is saved."
         if (!s.gemini) add("A Gemini key, saved under ${Place.Reader.title}: $ALERTS" +

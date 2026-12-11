@@ -35,9 +35,9 @@ import java.time.LocalTime
  * cards", one card by name or last digits). The ledger has two cards that owe (each with paise), one in credit after a refund, one
  * whose balance no alert or statement has given yet, and a bank account. Invented names and amounts; today is 15 December 2026.
  *
- * The pages draw rupees and Ask says paise. A page's total beside its rows is those rows added up as they are drawn
- * ([Rounded.total]); Ask's is the same rows to the paisa. So each card's figure is checked exactly, and the page's total is checked
- * to be Ask's cards, each rounded as its row shows it: here ₹41,871 + ₹12,310 = ₹54,181 on the pages, ₹54,180 in all to the paisa.
+ * The pages draw rupees. A page's total beside its rows is those rows added up as they are drawn ([Rounded.total]), and Ask's
+ * total is that same figure, never the rows added to the paisa: here ₹41,871 + ₹12,310 = ₹54,181 on the Cards page and in Ask,
+ * where the paise added up come to ₹54,180, a figure no screen shows. One card asked about on its own is its figure exactly.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -65,7 +65,7 @@ class CardScreenEqualityTest {
     /** The Cards page's cards, built as the page builds them. */
     private suspend fun page(): List<CardView> = cardViews(b.accounts(), b.dao.allTxns().first(), emptyList(), b.dao.paidInto().first(), today, MoneyTime.zone)
     private suspend fun netWorth(): NetWorth = NetWorth.of(b.accounts(), InvestedValue.of(Valuation.portfolio(b.dao.fundBuys().first(), b.db.priceDao().prices().first(), today)), "purchases read from email", emptyList())
-    private suspend fun ledger() = Ledger(b.rows(), b.accounts(), today, netWorth = netWorth(), titles = emptyMap(), paidInto = b.dao.paidInto().first())
+    private suspend fun ledger() = Ledger(b.rows(), b.accounts(), today, netWorth = netWorth(), titles = emptyMap())
     private fun balanceOf(l: Ledger, account: String, of: BalanceOf = BalanceOf.Account) = Executor.ask(AskQuery(Intent.Balance, balance = of, filters = Filters(account = account)), l)
 
     @Test fun owedOnCardsIsTheCardsPagesAndHomesFigure() = runBlocking {
@@ -79,10 +79,11 @@ class CardScreenEqualityTest {
         assertEquals(shown, cardsOwedMinor(b.accounts().filter { it.kind == "card" }))
 
         val asked = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l).answered
-        // To the paisa it is net worth's own figure, the sum of what each card owes: a card in credit takes nothing off.
-        assertEquals(54_180_00L, (asked.figure as Figure.Money).minor)
-        assertEquals(n.owedMinor, (asked.figure as Figure.Money).minor)
-        assertEquals(cards.sumOf { it.owedMinor ?: 0L }, (asked.figure as Figure.Money).minor)
+        // Ask's figure is the Cards page's total. The paise added up come to ₹54,180; said by Ask, that was a rupee from the page
+        // the answer sits beside. A card in credit takes nothing off.
+        assertEquals(shown, (asked.figure as Figure.Money).minor)
+        assertEquals(54_180_00L, n.owedMinor)
+        assertEquals("You owe ₹54,181 on your cards.", asked.sentence)
         // Card by card it is the Cards page's rows, and those rows as they are drawn add up to the page's total.
         assertEquals(cards.map { Resolver.label(it.account) to it.owedMinor }, asked.items.map { it.label to it.minor })
         assertEquals(shown, Rounded.total(asked.items.mapNotNull { it.minor }))
@@ -101,7 +102,7 @@ class CardScreenEqualityTest {
         assertEquals("the lines add up to the figure", n.totalShownMinor, worth.items.sumOf { it.minor ?: 0L })
         assertTrue(worth.sentence, worth.sentence.contains("plus ${Executor.rs(held.heldMinor!!)} held for you on cards, less ${Executor.rs(shown)} on cards."))
         // Full context: the tool and the context pack carry the same figure.
-        assertEquals(n.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
+        assertEquals(shown, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
         assertEquals(shown, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("cards_owed")))
         assertEquals(held.heldMinor, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("held_on_cards")))
     }
@@ -110,7 +111,7 @@ class CardScreenEqualityTest {
     @Test fun theBalanceOnMyCardsIsWhatIsOwedOnThem() = runBlocking {
         seed(larch, osprey, finch, wren)
         val l = ledger(); val cards = page()
-        val owed = cards.sumOf { it.owedMinor ?: 0L }
+        val owed = CardView.outstandingMinor(cards)
         val typed = (Rules.parse("what is the balance on my cards", today, Rules.Known.of(l)) as Rules.Understood).query
         assertEquals(AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "card")), typed)
         for (words in listOf("card", "cards", "credit cards")) {
@@ -120,9 +121,38 @@ class CardScreenEqualityTest {
             assertEquals(words, CardView.outstandingMinor(cards), Rounded.total(a.items.mapNotNull { it.minor }))
         }
         assertEquals(owed, figureOf(tool(l, "get_balance", JSONObject().put("account", "cards"))))
+        // So is "what do I owe on my cards", typed, which the rules did not read at all.
+        val what = Rules.parse("what do I owe on my cards", today, Rules.Known.of(l))
+        assertEquals(Rules.Understood(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed)), what)
+        assertEquals(owed, Executor.ask((what as Rules.Understood).query, l).paise)
         // "How much do I owe on my cards", typed, is the same figure.
         val owe = (Rules.parse("how much do I owe on my cards", today, Rules.Known.of(l)) as Rules.Understood).query
         assertEquals(owed, Executor.ask(owe, l).paise)
+    }
+
+    /**
+     * Three cards whose balances each end in half a rupee: ₹41,870.50, ₹12,309.50 and ₹3,000.50. Their rows read ₹41,871, ₹12,310 and
+     * ₹3,001, so the Cards page's total is ₹57,182. The paise added up are ₹57,180.50, which read on its own is ₹57,181: three
+     * figures for one debt. Ask says the page's.
+     */
+    @Test fun threeCardsEndingInHalfARupeeAreOneTotalOnTheCardsPageAndInAsk() = runBlocking {
+        seed(larch, osprey, Account(6, "Pipit Card", "card", "3305", -3_000_50, b.at(dec(11)), "alert email", null))
+        val l = ledger(); val cards = page(); val n = netWorth()
+        val shown = CardView.outstandingMinor(cards)
+        assertEquals(57_182_00L, shown)
+        assertEquals(57_180_50L, n.owedMinor)
+        val asked = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l).answered
+        assertEquals(shown, (asked.figure as Figure.Money).minor)
+        assertEquals("You owe ₹57,182 on your cards.", asked.sentence)
+        // The same figure however it is asked, in net worth's line for cards, through the tool and in the context pack.
+        assertEquals(shown, balanceOf(l, "cards").paise)
+        assertEquals(shown, Executor.ask((Rules.parse("how much do I owe on my cards", today, Rules.Known.of(l)) as Rules.Understood).query, l).paise)
+        assertEquals(-shown, Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l).answered.items.single { it.label == "On cards" }.minor)
+        assertEquals(shown, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
+        assertEquals(shown, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("cards_owed")))
+        // Card by card the rows are the page's rows, and as drawn they add up to the figure.
+        assertEquals(cards.map { Resolver.label(it.account) to it.owedMinor }, asked.items.map { it.label to it.minor })
+        assertEquals(shown, Rounded.total(asked.items.mapNotNull { it.minor }))
     }
 
     /** One card asked about is that card's row on the Cards page: what it owes, or what it holds when it is in credit. */
@@ -158,9 +188,17 @@ class CardScreenEqualityTest {
         assertEquals(larchRow.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("account", "Larch"))))
         // A tool call that asks what cards owe and names one card is about that card, not all of them.
         assertEquals(larchRow.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true).put("account", "8043"))))
+        // "My card ending 8043", which the rules did not read: that card's row.
+        val ending = Rules.parse("how much do I owe on my card ending 8043", today, Rules.Known.of(l))
+        assertEquals(Rules.Understood(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed, filters = Filters(account = "8043"))), ending)
+        assertEquals(larchRow.owedMinor, Executor.ask((ending as Rules.Understood).query, l).paise)
         // A bank account asked about is still its balance, as the Accounts page has it.
         val bank = b.accounts().single { it.kind == "bank" }
         assertEquals(Figure.Money(bank.balanceMinor!!), balanceOf(l, "5512").answered.figure)
+        // Asked what is owed on it, there is no answer with a figure: its balance is money the owner has, never money owed.
+        val notACard = balanceOf(l, "5512", BalanceOf.CardOwed)
+        assertEquals(Outcome.CantAnswer::class, notACard::class)
+        assertEquals("Juniper Bank Savings ··5512 is not a card. What is owed is only said for cards; ask for its balance instead.", (notACard as Outcome.CantAnswer).message)
     }
 
     /** With no card's balance known, Home shows a dash for "On cards" and no figure on its cards widget: Ask says it is not known, never ₹0. */
@@ -180,14 +218,14 @@ class CardScreenEqualityTest {
     }
 
     /**
-     * The figure on a card's own page and Ask's answer about that card are one figure, dated to one day: the day of the newest payment
-     * the figure counts. The statement to 30 November says ₹23,110 is due; ₹531 was spent on 1 December and the balance counts it,
-     * while the account's own date is still the evening of 30 November. On 30 November the figure was ₹23,110, so "₹23,641 as of
-     * 30 Nov" would be a figure that was never true.
+     * The figure on a card's own page and Ask's answer about that card are one figure, dated to one day: the account's own date,
+     * which the ledger sets to the newest payment the figure counts (app.passbook.ui.CardFigureLedgerDateTest runs the build itself).
+     * The statement to 30 November says ₹23,110 is due; ₹531 was spent on 1 December and the balance counts it, so the build dates
+     * the account to that payment. Neither place adds a day of its own: a row the balance does not hold moves nothing.
      */
-    @Test fun oneCardsFigureIsDatedToTheNewestPaymentItCountsOnItsPageAndInAsk() = runBlocking {
+    @Test fun oneCardsFigureIsDatedToOneDayOnItsPageAndInAsk() = runBlocking {
         val nov30 = LocalDate.of(2026, 11, 30)
-        val malabar = Account(2, "Malabar Card", "card", "7716", -23_641_00, b.at(nov30, LocalTime.of(21, 31)), "statement plus alerts since", null)
+        val malabar = Account(2, "Malabar Card", "card", "7716", -23_641_00, b.at(dec(1), LocalTime.of(14, 5)), "statement plus 1 alert since", null)
         b.open(Account(1, "Juniper Bank Savings", "bank", "5512", 84_300_00, b.at(dec(14)), "alert email", null), malabar)
         b.add(2, LocalDate.of(2026, 11, 12), -900_00, "Brindle Books", shopping, mode = "CARD")
         b.add(2, dec(1), -531_00, "Corner Depot", shopping, LocalTime.of(14, 5), mode = "CARD")
@@ -207,11 +245,11 @@ class CardScreenEqualityTest {
         assertEquals("You owe ₹23,641 on ${Resolver.label(malabar)}, as of ${Dates.shortDateTime(v.owedAsOf!!)}.", a.sentence)
         assertTrue(a.sentence, a.sentence.contains("as of 1 Dec, 2:05 pm"))
 
-        // A bill paid from the bank on 5 December, which the ledger gave to this card: the balance takes it off (the ledger build does
-        // that, so the account is rewritten here as the build would leave it), and the figure is then true on the 5th.
+        // A bill paid from the bank on 5 December, which the ledger gave to this card: the balance takes it off and is dated to it. The
+        // ledger build does both, so the account is rewritten here as the build would leave it.
         val paid = b.add(1, dec(5), -10_000_00, "Malabar Card ··7716", cardBill, LocalTime.of(8, 40), mode = "NEFT")
         b.dao.insertRecords(listOf(RawRecord(txnId = paid, kind = Ingest.PAID_INTO, origin = "Malabar Card|7716", receivedAt = b.at(dec(5)), locator = null, rawText = "Paid into Malabar Card 7716")))
-        b.db.openHelper.writableDatabase.execSQL("UPDATE Account SET balanceMinor = -1364100 WHERE id = 2")
+        b.db.openHelper.writableDatabase.execSQL("UPDATE Account SET balanceMinor = -1364100, balanceAsOf = ${b.at(dec(5), LocalTime.of(8, 40))} WHERE id = 2")
         val after = card()
         assertEquals(13_641_00L, after.owedMinor)
         assertEquals(after.owedMinor, after.remainingDueMinor + after.unbilledMinor)
@@ -219,6 +257,13 @@ class CardScreenEqualityTest {
         val then = balanceOf(ledger(), "7716", BalanceOf.CardOwed).answered
         assertEquals("You owe ₹13,641 on ${Resolver.label(malabar)}, as of ${Dates.shortDateTime(after.owedAsOf!!)}.", then.sentence)
         assertTrue(then.sentence, then.sentence.contains("as of 5 Dec, 8:40 am"))
+
+        // A ₹2,000 purchase the owner typed in on 8 December changes no balance (the build lays such a row over the ledger after the
+        // balances are worked out): the figure is the same, and so is its day, in both places.
+        b.add(2, dec(8), -2_000_00, "Tamarind Stores", shopping, mode = "CARD")
+        val same = card()
+        assertEquals(13_641_00L, same.owedMinor); assertEquals("Outstanding · as of 5 Dec", same.heroLabel)
+        assertEquals(then.sentence, balanceOf(ledger(), "7716", BalanceOf.CardOwed).answered.sentence)
     }
 
     /** With no card at all, Home's "On cards" is ₹0 and so is Ask's answer. */

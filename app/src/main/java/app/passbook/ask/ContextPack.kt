@@ -114,7 +114,7 @@ object ContextPack {
         }
         ledger.holdings?.let { h ->
             o.put("holdings", JSONObject().put("count", h.size)
-                .put("value", rupees(h.sumOf { it.valueMinor ?: 0L })).put("not_valued", h.count { it.valueMinor == null })
+                .put("value", rupees(app.passbook.ui.Rounded.total(h.mapNotNull { it.valueMinor }))).put("not_valued", h.count { it.valueMinor == null })
                 // Holdings in the value at a price older than today's: how many, and the oldest price's day, so it can be said.
                 .also { j -> h.filter { it.valueMinor != null && it.olderPriceAsOf != null }.takeIf { it.isNotEmpty() }?.let { old -> j.put("older_prices", JSONObject().put("count", old.size).put("as_of", old.minOf { it.olderPriceAsOf!! }.toString())) } }
                 .also { j -> if (lim.holdings > 0) j.put("largest", JSONArray().also { a -> h.sortedByDescending { it.valueMinor ?: 0L }.take(lim.holdings).forEach { x -> a.put(JSONObject().put("name", x.name).put("value", x.valueMinor?.let(::rupees) ?: JSONObject.NULL)) } }) })

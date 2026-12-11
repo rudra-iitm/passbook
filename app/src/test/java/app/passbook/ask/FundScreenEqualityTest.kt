@@ -29,8 +29,8 @@ import java.time.LocalDate
  * old, which every figure counts, at that price, and says it has; one has no price and one a price with no date, and those two are
  * left out of every figure and said to be. Invented funds, units and prices; today is 10 December 2026.
  *
- * The pages draw rupees and Ask says paise: the page's headline is its rows added up as they are drawn ([Rounded.total]), Ask's is
- * the same rows to the paisa. Each fund's figure is checked exactly, and the headline is checked to be Ask's funds as the rows show them.
+ * The pages draw rupees: the page's headline is its rows added up as they are drawn ([Rounded.total]), and Ask's headline is that
+ * same figure, never the rows added to the paisa. Each fund's own figure is checked exactly.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -83,16 +83,21 @@ class FundScreenEqualityTest {
 
         val asked = Executor.ask(AskQuery(Intent.Holdings), l).answered
         val figure = (asked.figure as Figure.Money).minor
-        // To the paisa it is the page's own value and net worth's Invested, the fund at the older price included.
-        assertEquals(p.valueMinor, figure)
-        assertEquals(n.investedMinor, figure)
+        // It is the Investments page's headline, the fund at the older price included. The value to the paisa is on no screen.
+        assertEquals(shown, figure)
+        assertTrue(p.valueMinor != shown)
         assertTrue(figure > p.holdings.single { it.scheme == banyan }.valueMinor!!)
         // Fund by fund it is the Investments page's rows (a fund left out has no figure on either), and those rows as drawn add up to the headline.
         assertEquals(p.holdings.map { it.scheme }.zip(PortfolioFigures.rows(p)).toSet(), asked.items.map { it.label to it.minor }.toSet())
         assertEquals(shown, Rounded.total(asked.items.mapNotNull { it.minor }))
         // Said with the figure, as the page says it: one fund is in it at an older price, and two are not in it at all.
         assertEquals("1 fund at its price as of 1 Oct", PortfolioFigures.olderNote(p, today))
-        assertEquals("Includes ${p.older.size} holding at an older price; ${p.excluded} holdings not valued", asked.note)
+        // The day of the older price is said, as the page says it: the Ask screen hands each fund's over ([askHoldings]).
+        assertEquals("Includes 1 holding at its price as of 1 Oct; ${p.excluded} holdings not valued", asked.note)
+        assertTrue(asked.note!!.contains(PortfolioFigures.olderNote(p, today)!!.substringAfter("fund ")))
+        assertTrue(asked.items.single { it.label == tern }.detail!!.endsWith("at its price as of 1 Oct"))
+        assertEquals(listOf(tern), asked.items.filter { it.detail?.contains("as of") == true }.map { it.label })
+        assertEquals(p.olderAsOf.toString(), ContextPack.build(l).getJSONObject("holdings").getJSONObject("older_prices").getString("as_of"))
         // Asked without net worth to hand (it is still being worked out), the figure is the same.
         assertEquals(figure, Executor.ask(AskQuery(Intent.Holdings), ledger(null)).paise)
 
@@ -107,22 +112,11 @@ class FundScreenEqualityTest {
         assertEquals(p.gainMinor, (gain.figure as Figure.Money).minor)
         assertEquals(listOf(p.investedCountedMinor, p.valueMinor), gain.stated.take(2).map { it.minor })
 
-        // The day of the older price. The Investments page says "1 fund at its price as of 1 Oct". Handed each fund's older price's
-        // day, as the page has it, Ask says the same day; the Ask screen does not hand it over yet, so above the note has no day.
-        val dated = Ledger(b.rows(), b.accounts(), today, netWorth = n, titles = emptyMap(),
-            holdings = p.holdings.map { h -> HoldingLine(h.scheme, h.valueMinor?.takeIf { h.counted }, h.investedMinor, h.navDate.takeIf { h in p.older }) })
-        val withDay = Executor.ask(AskQuery(Intent.Holdings), dated).answered
-        assertEquals(figure, (withDay.figure as Figure.Money).minor)
-        assertEquals("Includes 1 holding at its price as of 1 Oct; ${p.excluded} holdings not valued", withDay.note)
-        assertTrue(withDay.note!!.contains(PortfolioFigures.olderNote(p, today)!!.substringAfter("fund ")))
-        assertTrue(withDay.items.single { it.label == tern }.detail!!.endsWith("at its price as of 1 Oct"))
-        assertEquals(p.olderAsOf.toString(), ContextPack.build(dated).getJSONObject("holdings").getJSONObject("older_prices").getString("as_of"))
-
         // Full context: the tool and the context pack carry the same figures.
-        assertEquals(p.valueMinor, figureOf(tool(l, "get_holdings")))
+        assertEquals(shown, figureOf(tool(l, "get_holdings")))
         assertEquals(p.gainMinor, figureOf(tool(l, "get_holdings", JSONObject().put("show", "gain"))))
         val pack = ContextPack.build(l)
-        assertEquals(p.valueMinor, paiseOf(pack.getJSONObject("holdings").get("value")))
+        assertEquals(shown, paiseOf(pack.getJSONObject("holdings").get("value")))
         assertEquals(p.excluded, pack.getJSONObject("holdings").getInt("not_valued"))
         assertEquals(shown, paiseOf(pack.getJSONObject("net_worth").get("invested")))
 
@@ -140,6 +134,6 @@ class FundScreenEqualityTest {
         val worth = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), ledger(n)).answered
         assertEquals(n.totalShownMinor, (worth.figure as Figure.Money).minor)
         assertEquals(null, worth.items.single { it.label == app.passbook.ui.NetWorthShown.INVESTED }.minor)
-        assertEquals("Your net worth is ₹84,300: ₹84,300 in bank, less ₹0 on cards. Your investments are not valued yet, so they are not in it.", worth.sentence)
+        assertEquals("Your net worth is ₹84,300: ₹84,300 in bank. Your investments are not valued yet, so they are not in it.", worth.sentence)
     }
 }
