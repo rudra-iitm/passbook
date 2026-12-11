@@ -54,7 +54,20 @@ import app.passbook.sync.SyncState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-/** The one thing the app keeps about its owner: the name to show. Stored in preferences on this phone only. */
+/**
+ * What the app keeps about its owner and how it is set up, in preferences on this phone only. Two kinds of thing, kept apart.
+ *
+ * The owner's own, which belong to a ledger: the name, and whether logos are fetched from the web. While sample data is open
+ * these are read from and written to a file of their own ([app.passbook.data.OwnerPrefs.SAMPLE_SUFFIX], as budgets, goals, tags and
+ * routines are), so a name typed while looking around is never put in the real profile and is gone once sample data is left. A yes
+ * to web logos given over made-up merchants is not a yes to asking Google about real ones, so that is the sample's own too.
+ *
+ * The phone's, which stay in the one file whichever data is open: the look and the app lock. The look is how the app is drawn on
+ * this phone and says nothing about a ledger. The lock guards the app's door: the real ledger is one tap behind sample data (Leave
+ * on Home), and the home-screen widget and the notices read the lock straight from this file with no page open, so a lock that
+ * lapsed or was set aside on sample data would leave real figures in the open. The first-run guide on Home is the real ledger's
+ * as well; it is not shown on sample data, so nothing there writes it.
+ */
 object Profile {
     private const val PREFS = "passbook-profile"
     val name = MutableStateFlow("")
@@ -66,26 +79,52 @@ object Profile {
     val webLogos = MutableStateFlow(false)
     /** Whether the first-run guide on Home has been dismissed. */
     val guided = MutableStateFlow(true)
-    fun setGuided(context: Context, done: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("guided", done).apply(); guided.value = done }
-    fun setLock(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("lock", on).apply(); lock.value = on; PassbookWidget.refresh(context) }
-    fun setWebLogos(context: Context, on: Boolean) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
-    fun load(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /** Which data the values above were last read for: sample or the owner's own. Null until the first [load]. */
+    @Volatile private var loadedFor: Boolean? = null
+
+    /** Whether sample data is open. The app object is asked directly when it is the context: its own applicationContext is not itself until Android has finished creating it. */
+    private fun onSample(context: Context): Boolean = ((context as? PassbookApp) ?: (context.applicationContext as? PassbookApp))?.demo == true
+    /** The file for what belongs to a ledger: the real profile, or its twin while sample data is open. */
+    internal fun ownFile(sample: Boolean): String = if (sample) PREFS + app.passbook.data.OwnerPrefs.SAMPLE_SUFFIX else PREFS
+    private fun phone(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun own(context: Context, sample: Boolean) = context.getSharedPreferences(ownFile(sample), Context.MODE_PRIVATE)
+
+    fun setGuided(context: Context, done: Boolean) { phone(context).edit().putBoolean("guided", done).apply(); guided.value = done }
+    fun setLock(context: Context, on: Boolean) { phone(context).edit().putBoolean("lock", on).apply(); lock.value = on; PassbookWidget.refresh(context) }
+    fun setWebLogos(context: Context, on: Boolean, sample: Boolean = onSample(context)) { own(context, sample).edit().putBoolean("webLogos", on).apply(); webLogos.value = on }
+
+    /**
+     * Reads the profile again if the data now open is not the data it was last read for. Sample data is normally entered by a restart,
+     * which reads everything afresh, but a debug launch can switch to it after the app has started; the avatar on every tab calls this,
+     * so no page shows the other ledger's name.
+     */
+    fun ensure(context: Context) { val sample = onSample(context); if (loadedFor != sample) load(context, sample) }
+
+    fun load(context: Context, sample: Boolean = onSample(context)) {
+        val p = phone(context)
         // Decided once and written down. Called as the app starts, before the ledger is opened: a ledger file already there means an install from before.
-        if (!p.contains("webLogos")) p.edit().putBoolean("webLogos", firstWebLogos(context.getDatabasePath("passbook.db").exists())).commit()
-        name.value = p.getString("name", "").orEmpty()
+        // It is a decision about the real ledger, so it is not made (and the real file not written) while sample data is open.
+        if (!sample && !p.contains("webLogos")) p.edit().putBoolean("webLogos", firstWebLogos(context.getDatabasePath("passbook.db").exists())).commit()
+        val mine = own(context, sample)
+        name.value = mine.getString("name", "").orEmpty()
+        // On sample data logos from the web start off, whatever the owner chose for their own.
+        webLogos.value = mine.getBoolean("webLogos", false)
         theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
-        lock.value = p.getBoolean("lock", false); webLogos.value = p.getBoolean("webLogos", false); guided.value = p.getBoolean("guided", false)
+        lock.value = p.getBoolean("lock", false); guided.value = p.getBoolean("guided", false)
+        loadedFor = sample
     }
     fun setTheme(context: Context, value: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("theme", value).apply()
+        phone(context).edit().putString("theme", value).apply()
         theme.value = value
     }
-    fun setName(context: Context, value: String) {
+    fun setName(context: Context, value: String, sample: Boolean = onSample(context)) {
         val v = value.trim().take(40)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("name", v).apply()
+        own(context, sample).edit().putString("name", v).apply()
         name.value = v
     }
+    /** Under the name field: where the name shows and where it is kept. On sample data it is the sample's, and goes with it. */
+    fun nameNote(sample: Boolean): String = "Shown here and as your initials at the top of each tab. It stays on this phone." +
+        if (sample) " Sample data is open, so this name is kept with the sample and is gone when you leave it." else ""
     /** Logos from the web start off on a new install, since each one asks a Google server about a merchant; an install that already had them keeps them. */
     fun firstWebLogos(existingInstall: Boolean): Boolean = existingInstall
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
@@ -95,6 +134,9 @@ object Profile {
 @Composable
 fun Avatar(modifier: Modifier = Modifier, size: Dp = 40.dp, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, label: String = "Profile") {
     val c = LocalPb.current
+    // Drawn on every tab, so this is where the profile is brought in step with the data that is open (see [Profile.ensure]).
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { Profile.ensure(context) }
     val name by Profile.name.collectAsStateWithLifecycle()
     val letters = Profile.initials(name)
     Box(
@@ -206,7 +248,7 @@ fun ProfileScreen(
             var draft by remember { mutableStateOf(name) }
             Heading("Your name")
             EntryField(draft, { draft = it }, "Name")
-            T("Shown here and as your initials at the top of each tab. It stays on this phone.", PbType.caption, c.inkMuted)
+            T(Profile.nameNote(host.demo), PbType.caption, c.inkMuted)
             PrimaryButton("Save", { Profile.setName(context, draft); sheet = null })
         }
     }
@@ -214,6 +256,11 @@ fun ProfileScreen(
 
 /** Every place anything goes from this phone, as the "What leaves this phone" sheet lists it. Plain Kotlin, so the list is tested. */
 object Privacy {
+    data class Switches(val gmail: Boolean = false, val gemini: Boolean = false, val statements: Boolean = false, val askCloud: Boolean = false,
+        val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false)
+    fun now(s: Switches): List<String> = destinations(s.gemini, s.statements, s.drive, s.logos, s.askCloud)
+    fun wouldAdd(s: Switches): List<String> = emptyList()
+    fun also(): List<String> = emptyList()
     /** [askCloud]: the owner let Gemini cloud read questions Ask cannot read on the phone ([app.passbook.ask.AskSettings]); it needs the key too. */
     fun destinations(gemini: Boolean, statements: Boolean, drive: Boolean, logos: Boolean, askCloud: Boolean = false): List<String> = buildList {
         add("Gmail: Passbook asks Google for your bank emails and statement attachments, with read-only access you approved.")
