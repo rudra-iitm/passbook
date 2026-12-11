@@ -525,7 +525,9 @@ object Executor {
             val unknown = cards.count { it.balanceMinor == null }
             if (cards.isNotEmpty() && unknown == cards.size) return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"),
                 "What is owed on your card${if (cards.size == 1) "" else "s"} is not known yet.", "Owed on cards, as the cards last said", items = cards.map(::cardItem)))
-            val owed = NetWorth.owedMinor(cards)
+            // The Cards page's total and Home's ([app.passbook.ui.cardsOwedMinor]): what each card owes as its row reads, added up. The
+            // paise added up are on no screen, and read as a figure they can be a rupee from the page this answer is set beside.
+            val owed = app.passbook.ui.cardsOwedMinor(cards) ?: 0L
             return Outcome.Answered(Answer(c.q, Figure.Money(owed), if (owed == 0L) "Nothing is owed on your cards, as far as they say." else "You owe ${rs(owed)} on your cards.",
                 "Owed on cards, as the cards last said", items = cards.map(::cardItem),
                 note = if (unknown > 0) "$unknown card${if (unknown == 1) " has" else "s have"} no known balance and ${if (unknown == 1) "is" else "are"} left out." else null))
@@ -558,7 +560,9 @@ object Executor {
                 val known = banks.mapNotNull { it.balanceMinor }
                 val unknown = banks.count { it.balanceMinor == null }
                 if (known.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("Not known yet"), "No bank balance is known yet.", "Balances of bank accounts", items = banks.map(::accountItem)))
-                Outcome.Answered(Answer(c.q, Figure.Money(known.sum()), "Your bank accounts hold ${rs(known.sum())}" + (if (unknown > 0) ", leaving out $unknown with no known balance." else "."),
+                // The Accounts page's "in all" and Home's "In bank": each balance as its row reads, added up, never the paise added up.
+                val total = app.passbook.ui.Rounded.total(known)
+                Outcome.Answered(Answer(c.q, Figure.Money(total), "Your bank accounts hold ${rs(total)}" + (if (unknown > 0) ", leaving out $unknown with no known balance." else "."),
                     "Balances of bank accounts, as last known", items = banks.map(::accountItem)))
             }
             BalanceOf.NetWorth -> {
@@ -644,7 +648,9 @@ object Executor {
     private fun holdings(c: Ctx): Outcome {
         val lines = c.ledger.holdings ?: return Outcome.CantAnswer("Investments are still loading. Ask again in a moment.", emptyList())
         val n = c.ledger.netWorth
-        val value = n?.investedMinor ?: lines.sumOf { it.valueMinor ?: 0L }
+        // The Investments page's headline, which is net worth's "Investments" too: the holdings as their rows read, added up
+        // ([app.passbook.ui.Rounded.total]), never the paise added up.
+        val value = app.passbook.ui.Rounded.total(lines.mapNotNull { it.valueMinor })
         fun day(d: java.time.LocalDate) = app.passbook.ui.day(d, c.ledger.today)
         val items = lines.sortedByDescending { it.valueMinor ?: -1 }.map { Item(it.name, it.valueMinor, if (it.valueMinor == null) "Not valued" else
             listOfNotNull(it.investedMinor?.let { p -> "${rs(p)} paid" }, it.olderPriceAsOf?.let { d -> "at its price as of ${day(d)}" }).joinToString(" · ").takeIf { s -> s.isNotEmpty() }) }

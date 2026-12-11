@@ -29,8 +29,8 @@ import java.time.LocalDate
  * old, which every figure counts, at that price, and says it has; one has no price and one a price with no date, and those two are
  * left out of every figure and said to be. Invented funds, units and prices; today is 10 December 2026.
  *
- * The pages draw rupees and Ask says paise: the page's headline is its rows added up as they are drawn ([Rounded.total]), Ask's is
- * the same rows to the paisa. Each fund's figure is checked exactly, and the headline is checked to be Ask's funds as the rows show them.
+ * The pages draw rupees: the page's headline is its rows added up as they are drawn ([Rounded.total]), and Ask's headline is that
+ * same figure, never the rows added to the paisa. Each fund's own figure is checked exactly.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -83,9 +83,9 @@ class FundScreenEqualityTest {
 
         val asked = Executor.ask(AskQuery(Intent.Holdings), l).answered
         val figure = (asked.figure as Figure.Money).minor
-        // To the paisa it is the page's own value and net worth's Invested, the fund at the older price included.
-        assertEquals(p.valueMinor, figure)
-        assertEquals(n.investedMinor, figure)
+        // It is the Investments page's headline, the fund at the older price included. The value to the paisa is on no screen.
+        assertEquals(shown, figure)
+        assertTrue(p.valueMinor != shown)
         assertTrue(figure > p.holdings.single { it.scheme == banyan }.valueMinor!!)
         // Fund by fund it is the Investments page's rows (a fund left out has no figure on either), and those rows as drawn add up to the headline.
         assertEquals(p.holdings.map { it.scheme }.zip(PortfolioFigures.rows(p)).toSet(), asked.items.map { it.label to it.minor }.toSet())
@@ -113,10 +113,10 @@ class FundScreenEqualityTest {
         assertEquals(listOf(p.investedCountedMinor, p.valueMinor), gain.stated.take(2).map { it.minor })
 
         // Full context: the tool and the context pack carry the same figures.
-        assertEquals(p.valueMinor, figureOf(tool(l, "get_holdings")))
+        assertEquals(shown, figureOf(tool(l, "get_holdings")))
         assertEquals(p.gainMinor, figureOf(tool(l, "get_holdings", JSONObject().put("show", "gain"))))
         val pack = ContextPack.build(l)
-        assertEquals(p.valueMinor, paiseOf(pack.getJSONObject("holdings").get("value")))
+        assertEquals(shown, paiseOf(pack.getJSONObject("holdings").get("value")))
         assertEquals(p.excluded, pack.getJSONObject("holdings").getInt("not_valued"))
         assertEquals(shown, paiseOf(pack.getJSONObject("net_worth").get("invested")))
 

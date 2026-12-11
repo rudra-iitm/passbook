@@ -199,7 +199,9 @@ class ExecutorTest {
         assertEquals(1_23_457_00L + 5_000_00L + 10_000_00L - 12_345_00L, money(nw))
         assertEquals("Your net worth is ₹1,26,112: ₹1,28,457 in bank, plus ₹10,000 invested, less ₹12,345 on cards.", nw.sentence)
         assertTrue(nw.note!!.contains("1 account has no known balance"))
-        assertEquals(1_28_456_78L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.All), l)))
+        // The bank total is each balance as it reads, added up (₹1,23,457 and ₹5,000), as the Accounts page and Home's "In bank" add them.
+        assertEquals(1_28_457_00L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.All), l)))
+        assertEquals(n.bankShownMinor, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.All), l)))
         assertEquals(12_345_00L, money(answer(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l)))
         val one = answer(AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "3141")), l)
         assertEquals(1_23_456_78L, money(one)); assertTrue(one.sentence.startsWith("Teal Bank Savings ··3141: ₹1,23,456.78"))
@@ -249,7 +251,7 @@ class ExecutorTest {
         val n = NetWorth.of(f.accounts, InvestedValue(10_300_00, 0, 1), "purchases read from email", emptyList())
         val l = Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = n, holdings = lines)
         val v = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Value), l)
-        assertEquals(n.investedMinor, money(v)); assertEquals("Aster Flexi Cap Fund", v.items.first().label); assertEquals("1 holding not valued", v.note)
+        assertEquals(n.investedShownMinor, money(v)); assertEquals("Aster Flexi Cap Fund", v.items.first().label); assertEquals("1 holding not valued", v.note)
         val g = answer(AskQuery(Intent.Holdings, holdings = HoldingsShow.Gain), l)
         assertEquals(300_00L, money(g)); assertTrue(g.note!!.startsWith("1 holding left out"))
     }
@@ -271,7 +273,7 @@ class ExecutorTest {
         // Full context is handed the day as a day, since it never reads one out of words.
         val pack = ContextPack.build(Ledger(f.rows, f.accounts, f.today, f.zone, holdings = two)).getJSONObject("holdings").getJSONObject("older_prices")
         assertEquals(2, pack.getInt("count")); assertEquals("2025-12-30", pack.getString("as_of"))
-        // With no day handed over (the Ask screen does not pass one yet), the note is the one net worth already gave.
+        // With no day handed over (a ledger built without them), the note is the one net worth already gave.
         assertEquals("1 holding not valued", answer(AskQuery(Intent.Holdings), Ledger(f.rows, f.accounts, f.today, f.zone, netWorth = NetWorth.of(f.accounts, InvestedValue(10_300_00, 0, 1), "purchases read from email", emptyList()),
             holdings = listOf(HoldingLine("Aster Flexi Cap Fund", 6_200_00, 5_000_00), HoldingLine("Cedar Gold Fund", null, 1_000_00)))).note)
     }

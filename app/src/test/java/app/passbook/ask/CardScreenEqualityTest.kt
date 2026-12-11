@@ -35,9 +35,9 @@ import java.time.LocalTime
  * cards", one card by name or last digits). The ledger has two cards that owe (each with paise), one in credit after a refund, one
  * whose balance no alert or statement has given yet, and a bank account. Invented names and amounts; today is 15 December 2026.
  *
- * The pages draw rupees and Ask says paise. A page's total beside its rows is those rows added up as they are drawn
- * ([Rounded.total]); Ask's is the same rows to the paisa. So each card's figure is checked exactly, and the page's total is checked
- * to be Ask's cards, each rounded as its row shows it: here ₹41,871 + ₹12,310 = ₹54,181 on the pages, ₹54,180 in all to the paisa.
+ * The pages draw rupees. A page's total beside its rows is those rows added up as they are drawn ([Rounded.total]), and Ask's
+ * total is that same figure, never the rows added to the paisa: here ₹41,871 + ₹12,310 = ₹54,181 on the Cards page and in Ask,
+ * where the paise added up come to ₹54,180, a figure no screen shows. One card asked about on its own is its figure exactly.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -79,10 +79,11 @@ class CardScreenEqualityTest {
         assertEquals(shown, cardsOwedMinor(b.accounts().filter { it.kind == "card" }))
 
         val asked = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l).answered
-        // To the paisa it is net worth's own figure, the sum of what each card owes: a card in credit takes nothing off.
-        assertEquals(54_180_00L, (asked.figure as Figure.Money).minor)
-        assertEquals(n.owedMinor, (asked.figure as Figure.Money).minor)
-        assertEquals(cards.sumOf { it.owedMinor ?: 0L }, (asked.figure as Figure.Money).minor)
+        // Ask's figure is the Cards page's total. The paise added up come to ₹54,180; said by Ask, that was a rupee from the page
+        // the answer sits beside. A card in credit takes nothing off.
+        assertEquals(shown, (asked.figure as Figure.Money).minor)
+        assertEquals(54_180_00L, n.owedMinor)
+        assertEquals("You owe ₹54,181 on your cards.", asked.sentence)
         // Card by card it is the Cards page's rows, and those rows as they are drawn add up to the page's total.
         assertEquals(cards.map { Resolver.label(it.account) to it.owedMinor }, asked.items.map { it.label to it.minor })
         assertEquals(shown, Rounded.total(asked.items.mapNotNull { it.minor }))
@@ -101,7 +102,7 @@ class CardScreenEqualityTest {
         assertEquals("the lines add up to the figure", n.totalShownMinor, worth.items.sumOf { it.minor ?: 0L })
         assertTrue(worth.sentence, worth.sentence.contains("plus ${Executor.rs(held.heldMinor!!)} held for you on cards, less ${Executor.rs(shown)} on cards."))
         // Full context: the tool and the context pack carry the same figure.
-        assertEquals(n.owedMinor, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
+        assertEquals(shown, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
         assertEquals(shown, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("cards_owed")))
         assertEquals(held.heldMinor, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("held_on_cards")))
     }
@@ -110,7 +111,7 @@ class CardScreenEqualityTest {
     @Test fun theBalanceOnMyCardsIsWhatIsOwedOnThem() = runBlocking {
         seed(larch, osprey, finch, wren)
         val l = ledger(); val cards = page()
-        val owed = cards.sumOf { it.owedMinor ?: 0L }
+        val owed = CardView.outstandingMinor(cards)
         val typed = (Rules.parse("what is the balance on my cards", today, Rules.Known.of(l)) as Rules.Understood).query
         assertEquals(AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "card")), typed)
         for (words in listOf("card", "cards", "credit cards")) {
@@ -123,6 +124,31 @@ class CardScreenEqualityTest {
         // "How much do I owe on my cards", typed, is the same figure.
         val owe = (Rules.parse("how much do I owe on my cards", today, Rules.Known.of(l)) as Rules.Understood).query
         assertEquals(owed, Executor.ask(owe, l).paise)
+    }
+
+    /**
+     * Three cards whose balances each end in half a rupee: ₹41,870.50, ₹12,309.50 and ₹3,000.50. Their rows read ₹41,871, ₹12,310 and
+     * ₹3,001, so the Cards page's total is ₹57,182. The paise added up are ₹57,180.50, which read on its own is ₹57,181: three
+     * figures for one debt. Ask says the page's.
+     */
+    @Test fun threeCardsEndingInHalfARupeeAreOneTotalOnTheCardsPageAndInAsk() = runBlocking {
+        seed(larch, osprey, Account(6, "Pipit Card", "card", "3305", -3_000_50, b.at(dec(11)), "alert email", null))
+        val l = ledger(); val cards = page(); val n = netWorth()
+        val shown = CardView.outstandingMinor(cards)
+        assertEquals(57_182_00L, shown)
+        assertEquals(57_180_50L, n.owedMinor)
+        val asked = Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.CardOwed), l).answered
+        assertEquals(shown, (asked.figure as Figure.Money).minor)
+        assertEquals("You owe ₹57,182 on your cards.", asked.sentence)
+        // The same figure however it is asked, in net worth's line for cards, through the tool and in the context pack.
+        assertEquals(shown, balanceOf(l, "cards").paise)
+        assertEquals(shown, Executor.ask((Rules.parse("how much do I owe on my cards", today, Rules.Known.of(l)) as Rules.Understood).query, l).paise)
+        assertEquals(-shown, Executor.ask(AskQuery(Intent.Balance, balance = BalanceOf.NetWorth), l).answered.items.single { it.label == "On cards" }.minor)
+        assertEquals(shown, figureOf(tool(l, "get_balance", JSONObject().put("cards_owed", true))))
+        assertEquals(shown, paiseOf(ContextPack.build(l).getJSONObject("net_worth").get("cards_owed")))
+        // Card by card the rows are the page's rows, and as drawn they add up to the figure.
+        assertEquals(cards.map { Resolver.label(it.account) to it.owedMinor }, asked.items.map { it.label to it.minor })
+        assertEquals(shown, Rounded.total(asked.items.mapNotNull { it.minor }))
     }
 
     /** One card asked about is that card's row on the Cards page: what it owes, or what it holds when it is in credit. */
