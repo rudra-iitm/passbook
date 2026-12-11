@@ -92,6 +92,18 @@ class ScreenSemanticsTest {
         return out
     }
 
+    /**
+     * The calendar's stops, after the lists it is drawn from: its month, the two arrows, what the month comes to, each marked day
+     * as a date with its total in words, and the line that says a marked day can be tapped. Which days are marked depends on the
+     * day the test runs, so they are worked out as the page works them out.
+     */
+    private fun calendarStops(): List<String> {
+        val month = app.passbook.bills.DueCalendar.month(java.time.YearMonth.from(today), listOf(app.passbook.bills.BillStates.compute(fibre, payments, today, MoneyTime.zone)), emptyList(), MoneyTime.zone)
+        return listOf("Calendar, ${java.time.YearMonth.from(today).format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH))}", "Earlier month", "Later month",
+            Spoken.text(app.passbook.bills.DueCalendar.words(month, app.passbook.bills.Detector::rupees))) +
+            month.days.map { DueCalendarWords.day(month.month.atDay(it), month.on(it)) } + (if (month.entries.isEmpty()) emptyList() else listOf("Tap a marked day to see what falls on it."))
+    }
+
     @Test fun `the bills page is a short list of stops, each a whole sentence`() {
         show { BillsScreen(Bills(listOf(fibre), payments), onBack = {}, openBill = {}) }
         waitToHear("Suggestions")
@@ -100,6 +112,7 @@ class ScreenSemanticsTest {
             "Due in the next 30 days, 799 rupees, 1 bill, to ${today.plusDays(30).shortDate()}", "About: Bills",
             "Overdue now, None", "Paid this cycle, None",
             "Upcoming", "Lakeside Fibre, Monthly, due in 5 days, 799 rupees",
+        ) + calendarStops() + listOf(
             "Suggestions", "Harbour Gym, 1,500 rupees every month, seen 3 times", "Expected around ${gymLast.plusMonths(1).shortDate()}, not seen yet",
             "Ignore Harbour Gym", "Add Harbour Gym as a bill",
         ), heard())

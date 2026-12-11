@@ -70,6 +70,7 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
 
         if (ui.active.isEmpty()) item(key = "empty") { EmptyBills(ui, Modifier.animateItem()) }
 
+
         // Which section a bill sits in is the model's to say ([BillsUi.sections]), from the same rule as the totals above.
         ui.sections.forEach { section ->
             header(section.title)
@@ -81,6 +82,9 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
             items(cardBills, key = { "card-${it.name}-${it.masked}" }) { b -> CardBillCard(b, ui.today, openCards, Modifier.animateItem()) }
             item(key = "card-bills-note") { T("From each card's latest statement, less what has been paid since. They are kept on the Cards page and are not in the figure at the top.", PbType.caption, c.inkMuted, Modifier.animateItem()) }
         }
+
+        // The same bills and card bills by day, after the lists they come from: one month at a time, with the arrows to move.
+        if (ui.active.isNotEmpty() || cardBills.isNotEmpty()) item(key = "calendar") { DueCalendarCard(ui.active, CardBills.onCalendar(cardBills), ui.today, openBill, Modifier.animateItem()) }
 
         if (ui.suggestions.isNotEmpty()) {
             header("Suggestions")
@@ -142,6 +146,10 @@ object CardBills {
         .filter { it.standing == CardStanding.Due || it.standing == CardStanding.Overdue }
         .map { v -> CardBill(v.name, bankOf(v.account), v.account.masked, v.remainingDueMinor, v.latest?.dueDate, v.latest?.dueDate?.let { BillStates.statusOf(it, today, paid = false) } ?: BillStatus.Upcoming) }
         .sortedBy { it.dueDate ?: LocalDate.MAX }
+
+    /** Card bills as the calendar places them: each on its due date, at what is still to pay. One whose statement printed no due date has no day to sit on. */
+    fun onCalendar(cards: List<CardBill>): List<app.passbook.bills.DueCalendar.Other> = cards.mapNotNull { b ->
+        b.dueDate?.let { app.passbook.bills.DueCalendar.Other("${b.bank} card", b.dueMinor, it, app.passbook.bills.DueCalendar.Kind.Card, late = b.status == BillStatus.Overdue) } }
 
     /** "due in 9 days, 20 Dec" or "was due 2 days ago, 9 Dec". A statement that printed no due date says so. */
     fun words(b: CardBill, today: LocalDate): String =

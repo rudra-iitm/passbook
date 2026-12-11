@@ -417,8 +417,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val rows: List<app.passbook.data.TxnRow> = kotlinx.coroutines.runBlocking { (applicationContext as PassbookApp).db.dao().allTxns().first() }
             val month = app.passbook.ui.Dates.monthKey(app.passbook.ui.Dates.currentMonth())
             app.passbook.ui.BudgetStore.load(applicationContext)
+            // The bills the owner tracks, each where it stands today, for the reminders three days ahead, on the day and the day after.
+            val due = kotlinx.coroutines.runBlocking {
+                val bills = (applicationContext as PassbookApp).db.billsDao()
+                val paid = bills.outgoing().first(); val today = app.passbook.data.MoneyTime.today()
+                app.passbook.bills.DueCalendar.ahead(bills.bills().first().filter { it.status == app.passbook.bills.Bill.ACTIVE }.map { app.passbook.bills.BillStates.compute(it, paid, today, app.passbook.data.MoneyTime.zone) }, emptyList(), today, app.passbook.data.MoneyTime.zone)
+            }
             Notices.post(applicationContext, rows, app.passbook.data.Spending.ofRows(rows.filter { it.cashflowMonth == month }),
-                month, SyncState.lastSyncAt.value, failing = !outcome.ok)
+                month, SyncState.lastSyncAt.value, failing = !outcome.ok, due = due)
         } catch (e: Exception) { android.util.Log.w("Passbook", "Notices not posted: ${e.javaClass.simpleName}").also { ErrorLog.note("Notices not posted", e) } }
         SyncState.outcome.value = outcome
     }

@@ -26,7 +26,18 @@ object Notices {
 
     const val LARGE_MINOR = 1_000_000L   // a payment of ₹10,000 or more
 
-    fun decide(rows: List<TxnRow>, sinceMs: Long, spentThisMonthMinor: Long, limitMinor: Long?, month: String, lastGoodSyncAt: Long?, failing: Boolean, now: Long, today: LocalDate, zone: ZoneId = MoneyTime.zone): List<Notice> = buildList {
+    fun decide(rows: List<TxnRow>, sinceMs: Long, spentThisMonthMinor: Long, limitMinor: Long?, month: String, lastGoodSyncAt: Long?, failing: Boolean, now: Long, today: LocalDate, zone: ZoneId = MoneyTime.zone,
+        /** Bills, card bills and instalments not yet paid, on the days they fall ([app.passbook.bills.DueCalendar.ahead]). */
+        due: List<app.passbook.bills.DueCalendar.Entry> = emptyList()): List<Notice> = buildList {
+        // A tracked bill is said three days ahead, again on its day, and once more the day after if no payment for it was read.
+        due.filter { !it.paid }.forEach { e ->
+            val on = app.passbook.bills.BillWords.date(e.day, today)
+            when (java.time.temporal.ChronoUnit.DAYS.between(today, e.day)) {
+                3L -> add(Notice("bill|${e.name}|${e.day}|soon", "${e.name} is due in 3 days", "${app.passbook.bills.Detector.rupees(e.amountMinor)} on $on."))
+                0L -> add(Notice("bill|${e.name}|${e.day}|today", "${e.name} is due today", "${app.passbook.bills.Detector.rupees(e.amountMinor)}."))
+                -1L -> if (e.late) add(Notice("bill|${e.name}|${e.day}|late", "${e.name} was due yesterday", "No payment of about ${app.passbook.bills.Detector.rupees(e.amountMinor)} has been read yet."))
+            }
+        }
         // Large payments read since the last time notices were worked out. Transfers between the owner's own accounts are not news.
         rows.filter { it.postedAt > sinceMs && it.amountMinor <= -LARGE_MINOR && it.categoryKind != "transfer" && it.categorySource != "transfer" }.take(3).forEach {
             add(Notice("large|${it.id}", "${Money.plain(-it.amountMinor)} paid" + (it.payee?.let { p -> " to $p" } ?: ""), "From ${it.accountName} ··${it.masked}."))
@@ -50,6 +61,7 @@ object Notices {
         "large" -> Notice(n.key, "New payment", "Open Passbook to see it.")
         "budget-over", "budget-80" -> Notice(n.key, "About this month's budget", "Open Passbook to see it.")
         "due" -> Notice(n.key, "A payment is due tomorrow", "Open Passbook to see it.")
+        "bill" -> Notice(n.key, "A payment is due", "Open Passbook to see it.")
         "sync" -> Notice(n.key, "Bank mail is not being read", "Open Passbook to see why.")
         else -> Notice(n.key, "Passbook", "Open Passbook to see it.")
     }
@@ -65,7 +77,7 @@ object Notices {
     fun allowed(context: Context): Boolean = android.os.Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Works out what is new since the last call and shows it. Does nothing unless the owner switched notices on and Android allows them. */
-    fun post(context: Context, rows: List<TxnRow>, spentThisMonthMinor: Long, month: String, lastGoodSyncAt: Long?, failing: Boolean) {
+    fun post(context: Context, rows: List<TxnRow>, spentThisMonthMinor: Long, month: String, lastGoodSyncAt: Long?, failing: Boolean, due: List<app.passbook.bills.DueCalendar.Entry> = emptyList()) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         // The first run only notes the time: a newly connected ledger is months of old payments, none of them news.
@@ -73,10 +85,10 @@ object Notices {
         prefs.edit().putLong("since", now).apply()
         if (since == 0L || !enabled(context) || !allowed(context)) return
         val said = prefs.getStringSet("said", emptySet()).orEmpty()
-        val fresh = decide(rows, since, spentThisMonthMinor, BudgetStore.limits.value[BudgetStore.TOTAL], month, lastGoodSyncAt, failing, now, MoneyTime.today()).filter { it.key !in said }
+        val fresh = decide(rows, since, spentThisMonthMinor, BudgetStore.limits.value[BudgetStore.TOTAL], month, lastGoodSyncAt, failing, now, MoneyTime.today(), due = due).filter { it.key !in said }
         if (fresh.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Passbook", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Large payments, budgets, payments due and sync problems" })
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Passbook", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Large payments, budgets, bills and payments due, and sync problems" })
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // Read from disk rather than memory: this often runs in a background sync before any screen has loaded the profile.
         val locked = context.getSharedPreferences("passbook-profile", Context.MODE_PRIVATE).getBoolean("lock", false)
