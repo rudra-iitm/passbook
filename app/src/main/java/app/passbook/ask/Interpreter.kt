@@ -48,7 +48,7 @@ Today is $today (${today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH
 Query fields (version 1):
 "v": 1 (always)
 "intent": total | list | count | top | compare | average | largest | smallest | trend | balance | bills | holdings | review | coverage | when | recurring
-"measure": spending | income | invested | refunds | net | exchange (only for total, list, count, top, compare, average, largest, smallest, trend, when; exchange is money both ways with one payee, for total or list, and needs filters.payee)
+"measure": spending | income | money_out | invested | refunds | net | exchange (only for total, list, count, top, compare, average, largest, smallest, trend, when; money_out only when the question says "money out" or "outflow": it is cash flow's figure, not spending; exchange is money both ways with one payee, for total or list, and needs filters.payee)
 "period": {"named": "today|yesterday|this_week|last_week|this_month|last_month|this_year|last_year|this_fy|last_fy|all"} or {"last_days": N} or {"last_months": N} or {"month": "YYYY-MM"} or {"fy": "2025-26"} or {"year": YYYY} or {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}
 "compare_to": a second period, only for compare
 "filters": {"category": [names], "payee": "as the user wrote it", "tag": "as written", "account": "bank" or "card" or words naming one, "mode": ["UPI"], "direction": "in|out", "min": rupees, "max": rupees, "text": "words", "statement": "in|not_in", "time": ["HH:MM-HH:MM"], "weekdays": ["mon".."sun"], "routine": "ROUTINE_1"}

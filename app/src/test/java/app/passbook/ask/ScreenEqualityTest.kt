@@ -59,6 +59,8 @@ class ScreenEqualityTest {
             val flow = CashFlow.of(db.homeDao().flowRows(months).first())
             assertEquals("in $m", flow.inMinor, money(Executor.run(AskQuery(Intent.Total, Measure.Income, p), l)))
             assertEquals("net $m", flow.netMinor, money(Executor.run(AskQuery(Intent.Total, Measure.Net, p), l)))
+            // Home's "Money out", asked for by that name.
+            assertEquals("out $m", flow.outMinor, money(Executor.run(AskQuery(Intent.Total, Measure.MoneyOut, p), l)))
             // Home's "Invested".
             assertEquals("invested $m", db.homeDao().invested(months).first(), money(Executor.run(AskQuery(Intent.Total, Measure.Invested, p), l)))
         }

@@ -22,13 +22,16 @@ import java.time.temporal.ChronoUnit
 /**
  * What each measure counts, defined once and the same as the screens: spending as Home, the breakdown and the budget sum it
  * ([Spending.ofRows]: matched refunds netted per category and cash-flow month, never below nothing); money in and net cash flow as
- * the cash-flow page does ([CashFlow]); invested as Home's "Invested this month" does; refunds as [Spending.isRefund].
+ * the cash-flow page does ([CashFlow]); money out as that page and Home's "Money out" do ([CashFlow.outMinor]), which is not
+ * always what was spent; invested as Home's "Invested this month" does; refunds as [Spending.isRefund].
  * Only counted rows on counted accounts are ever passed in.
  */
 object Measures {
     fun rows(m: Measure?, rows: List<TxnRow>, ledger: Ledger): List<TxnRow> = when (m) {
         null -> rows
         Measure.Spending -> rows.filter { ledger.counts(it) && (Spending.isSpend(it) || Spending.nets(it)) }
+        // Every payment that counts towards cash flow, whatever it is filed under, and the matched refunds that lower what went out.
+        Measure.MoneyOut -> rows.filter { flows(it, ledger) && (it.amountMinor < 0 || Spending.nets(it)) }
         Measure.Income -> rows.filter { flows(it, ledger) && it.amountMinor > 0 && !Spending.nets(it) && !Spending.isUnmatchedRefund(it) }
         Measure.Invested -> rows.filter { it.amountMinor < 0 && it.categoryName == "Investment" }
         Measure.Refunds -> rows.filter { ledger.counts(it) && Spending.isRefund(it) }
@@ -45,6 +48,7 @@ object Measures {
     /** The figure of [rows] already chosen by [rows]. Spending and money in are positive. */
     fun total(m: Measure?, chosen: List<TxnRow>): Long = when (m) {
         Measure.Spending -> Spending.ofRows(chosen)
+        Measure.MoneyOut -> CashFlow.of(chosen.map(::flowRow)).outMinor
         Measure.Income -> CashFlow.of(chosen.map(::flowRow)).inMinor
         Measure.Invested -> chosen.sumOf { -it.amountMinor }
         Measure.Refunds -> chosen.sumOf { it.amountMinor }
@@ -54,7 +58,7 @@ object Measures {
 
     /** The rows counted one by one: payments, not the refunds netted off them. */
     fun counted(m: Measure?, chosen: List<TxnRow>): List<TxnRow> = when (m) {
-        Measure.Spending -> chosen.filter { it.amountMinor < 0 }
+        Measure.Spending, Measure.MoneyOut -> chosen.filter { it.amountMinor < 0 }
         else -> chosen
     }
 
@@ -62,6 +66,7 @@ object Measures {
         val (one, many) = when (m) {
             Measure.Spending -> "payment" to "payments"
             Measure.Income -> "payment in" to "payments in"
+            Measure.MoneyOut -> "payment out" to "payments out"
             Measure.Invested -> "investment" to "investments"
             Measure.Refunds -> "refund" to "refunds"
             Measure.Net, Measure.Exchange, null -> "transaction" to "transactions"
@@ -70,7 +75,7 @@ object Measures {
     }
 
     fun title(m: Measure?): String = when (m) {
-        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; Measure.Exchange -> "Money both ways"; null -> "Transactions"
+        Measure.Spending -> "Spending"; Measure.Income -> "Money in"; Measure.MoneyOut -> "Money out"; Measure.Invested -> "Invested"; Measure.Refunds -> "Refunds"; Measure.Net -> "Net cash flow"; Measure.Exchange -> "Money both ways"; null -> "Transactions"
     }
 }
 
@@ -326,6 +331,7 @@ object Executor {
         val period = ctx.span?.label ?: "all time"
         val sentence = when (m) {
             Measure.Spending -> if (total == 0L) "You spent nothing$where, $period." else "You spent ${rs(total)}$where, $period."
+            Measure.MoneyOut -> if (total == 0L) "Nothing went out$where, $period." else "${rs(total)} went out$where, $period."
             Measure.Income -> "${rs(total)} came in$where, $period."
             Measure.Invested -> "You invested ${rs(total)}$where, $period."
             Measure.Refunds -> "${rs(total)} came back as refunds$where, $period."
@@ -465,7 +471,7 @@ object Executor {
     private fun extreme(c: Ctx): Outcome {
         val biggest = c.q.intent == Intent.Largest
         // Payments only: a refund netted off spending is not itself a payment.
-        val pool = when (c.q.measure) { Measure.Spending -> c.chosen.filter { it.amountMinor < 0 }; Measure.Income -> c.chosen.filter { it.amountMinor > 0 }; else -> c.chosen }
+        val pool = when (c.q.measure) { Measure.Spending, Measure.MoneyOut -> c.chosen.filter { it.amountMinor < 0 }; Measure.Income -> c.chosen.filter { it.amountMinor > 0 }; else -> c.chosen }
         val sorted = if (biggest) pool.sortedByDescending { kotlin.math.abs(it.amountMinor) } else pool.sortedBy { kotlin.math.abs(it.amountMinor) }
         val n = c.q.n ?: 1
         val rows = sorted.take(n)
@@ -687,7 +693,7 @@ object Executor {
 
     private fun whenPaid(c: Ctx): Outcome {
         val which = c.q.which ?: Which.Last
-        val pool = when (c.q.measure) { Measure.Spending -> c.chosen.filter { it.amountMinor < 0 }; else -> c.chosen }
+        val pool = when (c.q.measure) { Measure.Spending, Measure.MoneyOut -> c.chosen.filter { it.amountMinor < 0 }; else -> c.chosen }
         val t = (if (which == Which.Last) pool.maxByOrNull { it.postedAt } else pool.minByOrNull { it.postedAt })
             ?: return Outcome.Answered(Answer(c.q, Figure.Words("Never"), "No payment${Restate.subject(c.q, c.r)} in your records.", c.restate("${which.key.replaceFirstChar { it.uppercase() }} payment")))
         val who = t.payee ?: c.r.payeeNames.firstOrNull() ?: "them"

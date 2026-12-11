@@ -76,6 +76,8 @@ class DayRangeScreenEqualityTest {
         b.add(1, dec(6), 2_000_00, "Kabir N", otherIncome)
         b.add(2, dec(6), -560_00, "Lumen Cinema", cinema, last)
         b.add(2, dec(7), -290_00, "Lantern Cabs", transport, first)
+        // ₹150 of pay handed back, filed under Other income: money out on the cash-flow page, and not spending.
+        b.add(1, dec(7), -150_00, "Tidewater Works", otherIncome, LocalTime.of(15, 0), mode = "NEFT")
         b.add(1, dec(9), 350_00, "Greenleaf Mart", refundCategory, LocalTime.of(8, 15))        // money back, no payment matched to it
         notCounted = b.add(2, dec(9), -845_50, "Copper Kettle", eating, LocalTime.of(20, 40)).also { b.notCounted(it) }
         b.add(1, dec(9), -1_400_00, "Paws Clinic", health, last)
@@ -112,6 +114,8 @@ class DayRangeScreenEqualityTest {
         val months = listOf("2026-11", "2026-12")
         assertEquals("$p spending", Budgets.spent(b.home.spendRows(months).first().filter { dayOf(it.postedAt).within(from, to) }), Executor.ask(AskQuery(Intent.Total, Measure.Spending, p), l).paise)
         assertEquals("$p money in", CashFlow.of(b.home.flowRows(months).first().filter { dayOf(it.postedAt).within(from, to) }).inMinor, Executor.ask(AskQuery(Intent.Total, Measure.Income, p), l).paise)
+        // Money out: the cash-flow page's own figure for the rows of those days, which is not always what was spent.
+        assertEquals("$p money out", CashFlow.of(b.home.flowRows(months).first().filter { dayOf(it.postedAt).within(from, to) }).outMinor, Executor.ask(AskQuery(Intent.Total, Measure.MoneyOut, p), l).paise)
     }
 
     @Test fun aStretchOfDaysIsTheTransactionsListsDaysAtBothEnds() = runBlocking {
@@ -133,6 +137,10 @@ class DayRangeScreenEqualityTest {
         assertIsTheListsDays(l, Period.Range(dec(8), dec(8)), dec(8), dec(8))
         assertEquals(700_00L, Executor.ask(AskQuery(Intent.Total, Measure.Net, Period.Range(dec(2), dec(2))), l).paise)
         assertEquals(1_200_00L, Executor.ask(AskQuery(Intent.Total, Measure.Net, Period.Range(dec(8), dec(8))), l).paise)
+        // Monday the 7th: ₹290 for a cab and ₹150 of pay handed back. Both went out; only the cab was spent.
+        assertIsTheListsDays(l, Period.Range(dec(7), dec(7)), dec(7), dec(7))
+        assertEquals(440_00L, Executor.ask(AskQuery(Intent.Total, Measure.MoneyOut, Period.Range(dec(7), dec(7))), l).paise)
+        assertEquals(290_00L, Executor.ask(AskQuery(Intent.Total, Measure.Spending, Period.Range(dec(7), dec(7))), l).paise)
         // Yesterday held ₹1,400 to the clinic, ₹350 back, a payment not counted and ₹300 from the wallet: the header and Ask both say −₹1,050.
         assertEquals(-1_050_00L, Executor.ask(AskQuery(Intent.Total, Measure.Net, Period.Named(NamedPeriod.Yesterday)), l).paise)
         assertEquals(-1_050_00L, DayHeader.net(dayCards().single { it.first == dec(9) }.second, Tags.outOfSpend(b.accounts())))
@@ -151,8 +159,13 @@ class DayRangeScreenEqualityTest {
         val l = ledger()
         val december = b.rows().filter { LedgerQuery(months = setOf("2026-12")).matches(it) && !it.excluded }
         assertFalse(lateRefund in december.map { it.id })
+        // Home's cash-flow card for December: its three figures.
+        val flow = CashFlow.of(b.home.flowRows(listOf("2026-12")).first())
         for (p in listOf(Period.Range(dec(1), today), Period.Named(NamedPeriod.ThisMonth), Period.Range(dec(1), dec(31)))) {
             assertEquals("$p", december.map { it.id }.sorted(), Executor.ask(AskQuery(Intent.List, period = p), l).answered.rows.map { it.id }.sorted())
+            assertEquals("$p money out", flow.outMinor, Executor.ask(AskQuery(Intent.Total, Measure.MoneyOut, p), l).paise)
+            assertEquals("$p money in", flow.inMinor, Executor.ask(AskQuery(Intent.Total, Measure.Income, p), l).paise)
+            assertEquals("$p net", flow.netMinor, Executor.ask(AskQuery(Intent.Total, Measure.Net, p), l).paise)
         }
         // The same two dates a day short are days again: 1 to 9 December holds the refund that arrived on the 2nd.
         assertTrue(lateRefund in Executor.ask(AskQuery(Intent.List, period = Period.Range(dec(1), dec(9))), l).answered.rows.map { it.id })
@@ -167,6 +180,12 @@ class DayRangeScreenEqualityTest {
             "how much did I spend last week" to Period.Named(NamedPeriod.LastWeek), "how much did I spend from 26 Nov to 4 Dec" to Period.Range(nov(26), dec(4)),
             "how much did I spend today" to Period.Named(NamedPeriod.Today),
         )) {
+            // The same stretch asked as "money out" is the cash-flow page's figure for it.
+            val out = (Rules.parse(text.replace("how much did I spend", "how much money went out"), today, known) as Rules.Understood).query
+            val span = Periods.resolve(p, today)
+            assertEquals(text, Measure.MoneyOut, out.measure); assertEquals(text, p, out.period)
+            assertEquals(text, CashFlow.of(b.home.flowRows(listOf("2026-11", "2026-12")).first().filter { dayOf(it.postedAt).within(span.from!!, span.to!!) }).outMinor, Executor.ask(out, l).paise)
+
             val q = (Rules.parse(text, today, known) as Rules.Understood).query
             assertEquals(text, p, q.period)
             assertEquals(text, Executor.ask(AskQuery(Intent.Total, Measure.Spending, p), l).paise, Executor.ask(q, l).paise)

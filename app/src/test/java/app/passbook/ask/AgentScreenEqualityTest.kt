@@ -56,6 +56,7 @@ class AgentScreenEqualityTest {
             assertEquals("in $m", flow.inMinor, figure(tool(l, "query_total", JSONObject().put("measure", "income").put("period", period))))
             assertEquals("pack in $m", flow.inMinor, paise(packMonths.getValue(m).get("money_in")))
             assertEquals("net $m", flow.netMinor, figure(tool(l, "query_total", JSONObject().put("measure", "net").put("period", period))))
+            assertEquals("out $m", flow.outMinor, figure(tool(l, "query_total", JSONObject().put("measure", "money_out").put("period", period))))
             // The breakdown, category by category, as the ranking tool gives it.
             val breakdown = db.homeDao().breakdown(months).first()
             val ranked = tool(l, "query_breakdown", JSONObject().put("period", period).put("by", "categories").put("n", 50)).getJSONArray("items")

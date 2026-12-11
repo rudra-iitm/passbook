@@ -51,7 +51,7 @@ object AgentTools {
     private fun obj(desc: String, props: Map<String, JSONObject>, required: List<String> = emptyList()) = JSONObject().put("type", "OBJECT").described(desc)
         .put("properties", JSONObject().also { p -> props.forEach { (k, v) -> p.put(k, v) } }).also { if (required.isNotEmpty()) it.put("required", JSONArray(required)) }
 
-    private val measures = listOf("spending", "income", "invested", "refunds", "net")
+    private val measures = listOf("spending", "income", "money_out", "invested", "refunds", "net")
     private fun measure() = str("", measures)
     private fun period(desc: String = "") = obj(desc, linkedMapOf(
         "named" to str("", NamedPeriod.entries.map { it.key }), "last_days" to int(), "last_months" to int(), "month" to str("YYYY-MM"),
@@ -72,7 +72,7 @@ object AgentTools {
 
     /** What the shared arguments mean, said once in the instructions rather than in every tool. */
     const val GUIDE = """Tool arguments:
-- measure: spending (default; payments out with refunds netted, as Home counts it), income (money in), invested, refunds, net (in minus out).
+- measure: spending (default; payments out with refunds netted, as Home counts it), income (money in), money_out (Home's "Money out", cash flow's figure: use it only when asked for money out or outflow by name), invested, refunds, net (in minus out).
 - period: exactly one of named, last_days (today included), last_months (this month and the N-1 before), month, fy (Indian financial year), year, or from+to. Default: this month (query_trend: the last 6 months; query_exchange and search_transactions: all time).
 - filters: category (built-in or the owner's own; a category includes its subcategories), payee (names or words of them; list every spelling of one person together), tag, account (bank, card, or an account's name or last 4 digits), mode, direction, min and max (rupees, either way), text (words in the payee, the owner's title or note), statement (in: rows a bank statement holds; not_in: not yet), routine (the owner's routine by name), weekdays, time (Indian time windows). Names are matched on the phone, so write them as the context has them.
 - exclude: what to leave out of the figure, in the same call: payee (with amount, to leave out only that payee's payments of that amount: "except 30000 sent to Mammy" is {"payee":["Mammy"],"amount":30000}), id (transaction ids from a result), category, tag, title. To leave things out, pass them in exclude; never call twice and subtract numbers yourself.

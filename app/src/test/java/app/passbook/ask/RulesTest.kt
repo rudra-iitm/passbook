@@ -43,6 +43,14 @@ class RulesTest {
         "how much did I get in refunds this month" to total(m = Measure.Refunds),
         "How much did I save last month" to total(LM, Measure.Net),
         "net cash flow this month" to total(m = Measure.Net),
+        // "Money out" is Home's own label, for cash flow's figure: asked for by that name, it is that figure and not spending.
+        "money out this month" to total(m = Measure.MoneyOut),
+        "how much money went out last month" to total(LM, Measure.MoneyOut),
+        "total outflow in Nov" to total(month(2026, 11), Measure.MoneyOut),
+        "how much money is going out this year" to total(n(NamedPeriod.ThisYear), Measure.MoneyOut),
+        "biggest outflow last month" to AskQuery(Intent.Largest, Measure.MoneyOut, LM),
+        // A word for spending beside it keeps the question about spending.
+        "how much did I spend as money out this month" to total(),
         "kitna kharch kiya is mahine" to total(),
         "pichle mahine swiggy pe kitna kharcha hua" to total(LM, f = payee("swiggy")),
         "how much spent more than 500 this month" to total(f = Filters(minMinor = 500_00)),

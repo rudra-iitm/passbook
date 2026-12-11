@@ -159,6 +159,29 @@ class ExecutorTest {
         assertEquals(f.novSalary, anyBig.rows.single())
     }
 
+    @Test fun moneyOutIsTheCashFlowPagesFigureWhichIsNotAlwaysSpending() {
+        // ₹1,500 of pay handed back to the employer, filed under Other income: it left the account, so the cash-flow page counts it
+        // as money out; it is not spending, which counts expense categories only.
+        val back = TxnRow(9_101, f.at("2026-11-18", "10:00"), -1_500_00, "Northwind Labs", 17, "Other income", "income", f.teal.name, f.teal.masked, true, "2026-11", "Northwind Labs", "cloud", "NEFT", false)
+        val l = f.ledger(f.rows + back)
+        val nov = Period.Month(YearMonth.of(2026, 11))
+        // The cash-flow page's own sum of November's rows (Home's IS_FLOW: counted, on a counted account, not a transfer).
+        val flow = CashFlow.of(l.rows.filter { it.cashflowMonth == "2026-11" && l.counts(it) && it.categoryKind != "transfer" }
+            .map { FlowRow(it.postedAt, it.amountMinor, Spending.nets(it), it.cashflowMonth, Spending.isUnmatchedRefund(it)) }, f.zone)
+        val out = answer(AskQuery(Intent.Total, Measure.MoneyOut, nov), l)
+        val spent = answer(AskQuery(Intent.Total, Measure.Spending, nov), l)
+        assertEquals("Home's Money out", flow.outMinor, money(out))
+        assertEquals("spending leaves the handed-back pay out", money(spent) + 1_500_00L, money(out))
+        assertTrue(back in out.rows); assertFalse(back in spent.rows)
+        assertEquals("${Executor.rs(flow.outMinor)} went out across all payees, 1–20 Nov 2026.", out.sentence)
+        assertEquals("Money out across all payees, 1–20 Nov 2026, all accounts · ${flow.outCount} payments out", out.restatement)
+        // In, out and net are the one page's three figures: they add up as that page's do.
+        val moneyIn = money(answer(AskQuery(Intent.Total, Measure.Income, nov), l)); val net = money(answer(AskQuery(Intent.Total, Measure.Net, nov), l))
+        assertEquals(net, moneyIn + flow.refundsMinor + flow.refundedBeyondMinor - money(out))
+        // The largest payment out is the rent, whichever of the two is asked.
+        assertEquals(f.novRent, answer(AskQuery(Intent.Largest, Measure.MoneyOut, nov), l).rows.single())
+    }
+
     @Test fun aTrendIsOneBarPerMonthFromWhereTheRecordsBegin() {
         val t = answer(AskQuery(Intent.Trend, Measure.Spending, Period.LastMonths(3)))
         assertEquals(listOf("Sep" to 0L, "Oct" to 1_050_50L, "Nov" to 28_099_25L), t.bars.map { it.label to it.minor })

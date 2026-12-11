@@ -25,6 +25,7 @@ class QueryJsonTest {
         roundTrip(AskQuery(Intent.Top, Measure.Spending, Period.LastMonths(3), by = GroupBy.Payee, rank = Rank.Count, n = 5))
         roundTrip(AskQuery(Intent.Average, Measure.Spending, Period.LastDays(30), per = Per.Week))
         roundTrip(AskQuery(Intent.Trend, Measure.Net, Period.FinancialYear(2025)))
+        roundTrip(AskQuery(Intent.Total, Measure.MoneyOut, Period.Named(NamedPeriod.ThisMonth)))
         roundTrip(AskQuery(Intent.Largest, null, Period.Year(2026), n = 3))
         roundTrip(AskQuery(Intent.When, filters = Filters(payees = listOf("lotus pharmacy")), which = Which.First))
         roundTrip(AskQuery(Intent.Balance, balance = BalanceOf.Account, filters = Filters(account = "··1234")))
