@@ -100,10 +100,9 @@ fun StoryScene(stage: WorkflowStage, state: OpState, modifier: Modifier = Modifi
     app.passbook.ui.WorkArc(progress, markOf(stage), state, stage.title, modifier, key = stage)
 
 private fun markOf(stage: WorkflowStage): Mark = when (stage) {
-    WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive -> Mark.Drive
-    WorkflowStage.PreparingFiles -> Mark.Files
-    WorkflowStage.ParsingWithGemini -> Mark.Gemini
-    WorkflowStage.OrganizingResults, WorkflowStage.Complete -> Mark.Book
+    // Statements are read on this phone unless the owner sends them to Gemini, which a stage cannot tell, so the mark is the file's.
+    WorkflowStage.FindingStatements, WorkflowStage.OpeningStatements, WorkflowStage.ReadingStatements -> Mark.Files
+    WorkflowStage.UpdatingLedger, WorkflowStage.Complete -> Mark.Book
     else -> Mark.Gmail
 }
 
@@ -114,8 +113,8 @@ private fun hueOf(group: WorkflowGroup): Color = PbData.hues(LocalPb.current).le
 }
 
 private val stepNames = mapOf(
-    WorkflowGroup.Connections to "Connect", WorkflowGroup.Inbox to "Collect bank mail",
-    WorkflowGroup.Files to "Open statements", WorkflowGroup.Results to "Read and file",
+    WorkflowGroup.Connections to "Connect Gmail", WorkflowGroup.Inbox to "Fetch and read bank mail",
+    WorkflowGroup.Files to "Read statements", WorkflowGroup.Results to "Update the ledger",
 )
 
 /**

@@ -1,26 +1,27 @@
 package app.passbook.ui.workflow
 
 
-/** The four chapters of a run. */
-enum class WorkflowGroup(val title: String) { Connections("Connections"), Inbox("Inbox"), Files("Files"), Results("Results") }
+/** The four chapters of a sync, as the app does them: Gmail is connected, bank mail is fetched and read, statements are read, the ledger is rebuilt. */
+enum class WorkflowGroup(val title: String) { Connections("Gmail"), Inbox("Bank mail"), Files("Statements"), Results("Ledger") }
 
-/** The twelve stages, in order. [title] and [detail] are the wording used when the caller gives none. */
+/**
+ * The stages of a sync, in order. Each is one the sync reports ([liveWorkflowStatus] says which event drives which), and there are
+ * no others: a sync sends nothing to Drive and reads no files but bank mail and its statements. [title] and [detail] are the
+ * wording used when the caller gives none.
+ */
 enum class WorkflowStage(val group: WorkflowGroup, val title: String, val detail: String) {
-    ConnectingGmail(WorkflowGroup.Connections, "Connecting to Gmail", "Opening a connection to your inbox."),
-    GmailConnected(WorkflowGroup.Connections, "Gmail connected", "Your inbox is ready to sync."),
-    ConnectingDrive(WorkflowGroup.Connections, "Connecting to Drive", "Opening a connection to your file destination."),
-    DriveConnected(WorkflowGroup.Connections, "Drive connected", "Your destination folder is ready."),
-    SyncingGmail(WorkflowGroup.Inbox, "Syncing Gmail", "Collecting messages from your inbox."),
-    ReadingEmails(WorkflowGroup.Inbox, "Reading emails", "Reading your messages."),
-    FindingAttachments(WorkflowGroup.Inbox, "Finding attachments", "Looking through messages for attached files."),
-    PreparingFiles(WorkflowGroup.Files, "Preparing files", "Preparing documents."),
-    UploadingToDrive(WorkflowGroup.Files, "Uploading to Drive", "Sending files to your Drive folder."),
-    ParsingWithGemini(WorkflowGroup.Results, "Parsing with Gemini", "Extracting the details from your documents."),
-    OrganizingResults(WorkflowGroup.Results, "Organizing results", "Filing the extracted details with each document."),
-    Complete(WorkflowGroup.Results, "Everything is ready", "The run has finished."),
+    ConnectingGmail(WorkflowGroup.Connections, "Connecting to Gmail", "Asking Google for read-only access to your mail."),
+    GmailConnected(WorkflowGroup.Connections, "Gmail connected", "Ready to fetch your bank mail."),
+    FetchingMail(WorkflowGroup.Inbox, "Fetching bank mail", "Asking Gmail for new bank and Groww emails."),
+    ReadingEmails(WorkflowGroup.Inbox, "Reading emails", "Reading each alert for a payment, a balance or a fund order."),
+    FindingStatements(WorkflowGroup.Files, "Finding statements", "Looking through bank and Groww mail for statement PDFs."),
+    OpeningStatements(WorkflowGroup.Files, "Opening statements", "Opening statement PDFs on this phone."),
+    ReadingStatements(WorkflowGroup.Files, "Reading statements", "Reading the rows of each statement and checking them against its text."),
+    UpdatingLedger(WorkflowGroup.Results, "Updating the ledger", "Matching statements to alerts and rebuilding the ledger."),
+    Complete(WorkflowGroup.Results, "Everything is ready", "The sync has finished."),
     ;
 
-    val connected: Boolean get() = this == GmailConnected || this == DriveConnected
+    val connected: Boolean get() = this == GmailConnected
 }
 
 /**
