@@ -589,7 +589,13 @@ object Executor {
             val s = found.first()
             val sentence = when (s.status) {
                 app.passbook.bills.BillStatus.Paid -> "${s.bill.name} was paid, ${rs(s.paid!!.paidMinor)} on ${Periods.range(s.paidOn!!, s.paidOn)}; the next is due ${Periods.range(s.nextDue, s.nextDue)}."
-                else -> "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, is ${app.passbook.bills.BillStates.dueWords(s.daysUntilDue).replace("was due", "overdue since").let { if (s.status == app.passbook.bills.BillStatus.Overdue) it else it }} (${Periods.range(s.dueDate, s.dueDate)})."
+                // When it is or was due, in the Bills page's own words ([app.passbook.bills.BillStates.dueWords]): "was due 5 days ago",
+                // never "is overdue since 5 days ago". Overdue is said only of a bill the Bills page lists as overdue, which is the
+                // state [app.passbook.bills.BillStates.compute] gave it: a bill a few days late, still within its grace, is not.
+                else -> app.passbook.bills.BillStates.dueWords(s.daysUntilDue).let { due ->
+                    "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, ${if (due.startsWith("was ")) due else "is $due"} (${Periods.range(s.dueDate, s.dueDate)})" +
+                        (if (s.status == app.passbook.bills.BillStatus.Overdue) " and is overdue." else ".")
+                }
             }
             return Outcome.Answered(Answer(c.q, Figure.Money(item(s).minor ?: 0), sentence, "Bill: ${s.bill.name}, ${s.cadence.name.lowercase()}", heroLabel = s.bill.name, items = found.map(::item), rows = rowsOf(found)))
         }
