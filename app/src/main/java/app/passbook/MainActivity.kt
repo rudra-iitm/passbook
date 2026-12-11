@@ -352,63 +352,44 @@ fun AppRoot(
     }
     LaunchedEffect(route) { pillShown = true }
 
-    // Opens a page from the page that is on screen. A second tap that lands while the first page is still opening comes from
-    // an entry that is no longer resumed and is dropped, so a quick double tap cannot stack the same page twice.
-    fun go(to: String) { if (nav.currentBackStackEntry?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) nav.navigate(to) }
-
-    // Jumps from a page to a tab. The pages pushed over the tab they were opened from (Profile can now be opened from any tab) are
-    // popped first and not saved: saved, they became that tab's state and came back (a Profile page with no bars) the next time the
-    // tab was tapped. The tab underneath keeps its own state, saved as the bottom bar saves it, and the tab jumped to has its saved
-    // state restored as usual unless [restore] is false. The bottom bar does not use this: it is shown only on a tab, where nothing is pushed.
-    fun toTab(t: Tab, restore: Boolean = true) {
-        // currentBackStack is marked for the navigation library's own use, but it is the only public view of the whole stack in
-        // navigation 2.8; the tab beneath pushed pages cannot be found from the visible entries alone. Recheck on upgrading navigation.
-        @android.annotation.SuppressLint("RestrictedApi")
-        val under = app.passbook.ui.tabUnder(nav.currentBackStack.value.map { it.destination.route })
-        if (t == under && !restore) {
-            // A fresh copy of the tab underneath, for a request it reads as it opens.
-            nav.popBackStack(Tab.Home.route, inclusive = false, saveState = false)
-            if (t != Tab.Home) nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = false }; launchSingleTop = true; restoreState = false }
-            return
-        }
-        nav.popBackStack(under.route, inclusive = false, saveState = false)
-        if (t == under) return
-        nav.navigate(t.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = restore }
-    }
+    // The bar, a page's link to a tab, and opening a page all go through TabNav, so Back agrees with how the page was reached.
+    val tabs = remember(nav) { app.passbook.ui.TabNav(nav) }
+    fun go(to: String) = tabs.go(to)
     // The avatar at the top-left of every tab opens these; a page opened from a tab goes back to that tab.
     val profileNav = remember { app.passbook.ui.ProfileNav(profile = { go("profile") }, settings = { go("settings") }) }
 
     Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
         // Tabs are peers, so one fades through to the next. Everything else is a step deeper: it slides in a short way from the
         // trailing edge while fading, and going back plays the same move in reverse. Short distances keep it quick and calm.
-        val tabs = remember { Tab.entries.map { it.route }.toSet() }
+        // A tab's page is known by its registered route, which for Sources carries an argument: Tab.of reads either form.
+        fun isTab(route: String?) = Tab.of(route) != null
         val fade = androidx.compose.animation.core.tween<Float>(220, easing = app.passbook.ui.PbMotion.standard)
         val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
         androidx.compose.animation.SharedTransitionLayout {
         androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this, app.passbook.ui.LocalProfileNav provides profileNav) {
-        NavHost(nav, startDestination = if (start == "ask") Tab.Home.route else start,
+        NavHost(nav, startDestination = if (start == "ask") Tab.Home.route else Tab.of(start)?.page ?: start,
             enterTransition = {
-                if (targetState.destination.route in tabs && initialState.destination.route in tabs) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
+                if (isTab(targetState.destination.route) && isTab(initialState.destination.route)) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
                 else androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.slideInHorizontally(slide) { it / 8 }
             },
             exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
             popEnterTransition = { androidx.compose.animation.fadeIn(fade) },
             popExitTransition = {
-                if (initialState.destination.route in tabs) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                if (isTab(initialState.destination.route)) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
                 else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutHorizontally(slide) { it / 8 }
             },
         ) {
             composable(Tab.Home.route) {
                 HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") }, openBudget = { go("budget") }, open = { go(it) },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
-                    openInvest = { toTab(Tab.Invest) }, openSources = { toTab(Tab.Sources) }, onAdd = { go("manual/0") })
+                    openInvest = { tabs.jump(Tab.Invest) }, openSources = { tabs.jump(Tab.Sources) }, onAdd = { go("manual/0") })
             }
             composable("profile") {
-                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openInvest = { toTab(Tab.Invest) },
+                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openInvest = { tabs.jump(Tab.Invest) },
                     openCards = { go("cards") }, openBills = { go("bills") }, openSettings = { go("settings") }, openDocuments = { go("documents") })
             }
             composable("settings") {
-                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { toTab(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
+                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { tabs.jump(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { go("workflow") })
             }
             composable("review") {
                 // Filed and put back through Decisions, as on a transaction's own page: one at a time, each in one database
@@ -418,10 +399,10 @@ fun AppRoot(
                     file = { t, id, all, name -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, id, all, name) } },
                     undo = { change -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.undo(db, change); change.await() } },
                     openTxn = { go("txn/$it") }, openPayees = { go("payees") },
-                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); toTab(Tab.Ledger, restore = false) })
+                    openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); tabs.jump(Tab.Ledger) })
             }
             composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },
-                openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); toTab(Tab.Ledger, restore = false) }) }
+                openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); tabs.jump(Tab.Ledger) }) }
             composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
             composable("categories") { app.passbook.ui.CategoriesScreen(dao, homeDao, onBack = { nav.popBackStack() }, openCategory = { go("category/this/$it") }) }
             composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
@@ -442,7 +423,7 @@ fun AppRoot(
             composable("backup") { app.passbook.ui.BackupScreen(onBack = { nav.popBackStack() }) }
             composable("networth") {
                 app.passbook.ui.NetWorthScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }, openCards = { go("cards") },
-                    openInvest = { toTab(Tab.Invest) })
+                    openInvest = { tabs.jump(Tab.Invest) })
             }
             composable("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
             composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -486,11 +467,18 @@ fun AppRoot(
             composable(app.passbook.ui.HoldingKey.ROUTE) { e ->
                 app.passbook.ui.HoldingDetailScreen(dao, priceDao, e.arguments?.getString("key").orEmpty(), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
             }
-            composable(Tab.Sources.route) { SourcesScreen(dao, gmail, onSync, reader, hasKey,
-                openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
-                // The Transactions tile moves to that tab exactly as the bar below would.
-                openLedger = { nav.navigate(Tab.Ledger.route) { popUpTo(Tab.Home.route) { saveState = true }; launchSingleTop = true; restoreState = true } },
-                openProof = { go("proof/$it") }) }
+            // Sources can be asked to open at one of its parts: "reader" is the Email reader's row, in the block at the foot of the
+            // page (keyed "settings" there). The page's own list does the scrolling; see Screen and LocalOpenAt.
+            composable(Tab.Sources.page, arguments = listOf(navArgument(Tab.SHOW) { defaultValue = "" })) { e ->
+                val at = if (e.arguments?.getString(Tab.SHOW) == "reader") "settings" else null
+                androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalOpenAt provides at) {
+                    SourcesScreen(dao, gmail, onSync, reader, hasKey,
+                        openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
+                        // The Transactions tile moves to that tab exactly as the bar below would.
+                        openLedger = { tabs.select(Tab.Ledger) },
+                        openProof = { go("proof/$it") })
+                }
+            }
             composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }, openProof = { go("proof/-1") }) }
             // The statement proof page: every account (-1), or one account's statements.
             composable("proof/{account}", arguments = listOf(navArgument("account") { type = NavType.LongType })) { e ->
@@ -508,19 +496,14 @@ fun AppRoot(
         }
         // The launcher's "Ask Passbook" shortcut opens Ask over Home, so going back lands on Home rather than leaving the app.
         LaunchedEffect(Unit) { if (start == "ask") nav.navigate("ask") }
-        if (Tab.entries.any { it.route == route }) {
+        val onTab = Tab.of(route)
+        if (onTab != null) {
             app.passbook.ui.BarScrim(Modifier.align(Alignment.BottomCenter))
-            app.passbook.ui.SyncPill(pillShown && route != Tab.Sources.route, dao, onSync,
+            app.passbook.ui.SyncPill(pillShown && onTab != Tab.Sources, dao, onSync,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
             BottomBar(
-                current = route,
-                onSelect = { tab ->
-                    nav.navigate(tab.route) {
-                        popUpTo(Tab.Home.route) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                current = onTab.route,
+                onSelect = { tabs.select(it) },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                 onAsk = { go("ask") },
             )
