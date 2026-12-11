@@ -190,10 +190,14 @@ fun SourcesScreen(
 
     val docs = statementDocs.orEmpty()
     val coverage = remember(accounts, txns, statementDocs) { Coverage.perAccount(accounts, txns, statementDocs) }
-    val hero = SourcesHero.of(connected, busy, step, status, reader, phase, needsApproval, outcome, Proof.shut(docs).size, lastSync, now)
+    // Sample data with nothing pretended: no mail is behind what is shown, and what the owner's own Gmail last reported is not shown over it.
+    val sampleOnly = host.demo && !connected
+    val hero = SourcesHero.of(connected, busy, step, status, reader, phase, needsApproval, outcome, Proof.shut(docs).size, lastSync, now, sample = host.demo)
     val onAction: () -> Unit = {
         when (hero.action) {
             SourcesHero.Action.Password -> openStatements()
+            // The app's own connect, never a pretend run: on sample data it leaves sample data and starts again on the owner's own ledger.
+            SourcesHero.Action.Leave -> onSync()
             SourcesHero.Action.Connect -> if (firstConnect && startDay == null) askingStart = true else sync()
             else -> sync()
         }
@@ -206,7 +210,7 @@ fun SourcesScreen(
     val mem = SyncRunMemory
     // True from a run's end until its finish has played: the coins stay lit to fall.
     var finishLit by remember { mutableStateOf(false) }
-    val reason = if (busy) null else SyncCoins.stopReason(needsApproval, (status as? GmailStatus.Failed)?.what, outcome?.takeIf { !it.ok }?.let { it.failure.orEmpty() })
+    val reason = if (busy || sampleOnly) null else SyncCoins.stopReason(needsApproval, (status as? GmailStatus.Failed)?.what, outcome?.takeIf { !it.ok }?.let { it.failure.orEmpty() })
     val mode = SyncCoins.mode(busy, reason != null, connected)
     // A run is the same run while the outcome it will replace stays the same; a new one starts the row from nothing.
     val sameRun = mem.running && mem.runOf == outcome?.at
@@ -334,7 +338,7 @@ fun SourcesScreen(
             Tiles {
                 Tile(openSenders) {
                     CountStat("Emails read", { figure { it.emails }?.toString() }, c.accent,
-                        when { count < 0 -> " "; !connected -> "not connected"; else -> "from ${plural(senders.size, "sender")}" }, targets, 0, finish)
+                        when { count < 0 -> " "; sampleOnly -> SampleWords.NO_MAIL; !connected -> "not connected"; else -> "from ${plural(senders.size, "sender")}" }, targets, 0, finish)
                 }
                 Tile(openLedger) { CountStat("Transactions", { figure { it.txns }?.toString() }, PbData.hues(c)[3], "in the ledger", targets, 1, finish) }
                 Tile(openStatements) {
@@ -344,26 +348,31 @@ fun SourcesScreen(
             }
         }
         coverage(coverage, openProof, openStatements)
-        item(key = "from") { WhereFrom(senders, connected, SourcesHero.privacy(hasKey, sendStatements), openSenders) }
+        item(key = "from") { WhereFrom(senders, connected, if (sampleOnly) SampleWords.PRIVACY else SourcesHero.privacy(hasKey, sendStatements), openSenders, sample = sampleOnly) }
         item(key = "settings") {
             Column {
                 T("Settings", PbType.caption.copy(fontWeight = FontWeight.Medium), c.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s3, bottom = PbSpace.s2).semantics { heading() })
                 Card(padded = false) {
                     SettingLine(Glyph.Scan, "Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", openReader)
-                    Rule(Modifier.padding(start = 52.dp))
-                    SettingLine(Glyph.Clock, "Start from", startDay?.let { startFormat.format(it) } ?: "Not chosen: the last four months of mail", { askingStart = true })
-                    if (connected) {
+                    // The start day and the list of Gmail accounts are the owner's own ledger's, kept in its settings with no copy for
+                    // sample data, so on sample data they are left out and a line under the card says so.
+                    if (!host.demo) {
+                        Rule(Modifier.padding(start = 52.dp))
+                        SettingLine(Glyph.Clock, "Start from", StartFrom.value(startDay?.let { startFormat.format(it) }, connecting = firstConnect), { askingStart = true })
+                    }
+                    if (connected && !host.demo) {
                         Rule(Modifier.padding(start = 52.dp))
                         SettingLine(Glyph.Person, "Gmail accounts", if (extraAccounts.isEmpty()) "One. Add another if your banks write to a second address." else "${extraAccounts.size + 1} accounts", { accountsSheet = true })
                     }
                 }
+                if (host.demo) T(SampleWords.OWN_SETTINGS, PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2))
             }
         }
     }
     }
     if (accountsSheet) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { accountsSheet = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
-            T("Gmail accounts", PbType.section)
+            Heading("Gmail accounts")
             Gap(PbSpace.s1)
             T("The account you first connected is always read. Others are read after it on every sync, each with its own approval, into the same ledger.", PbType.body, c.inkMuted)
             Gap(PbSpace.s3)
@@ -586,7 +595,7 @@ internal fun CoverageCard(a: Account, r: Coverage.Result, onClick: () -> Unit) {
     }
     Card(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Logo(Brands.bank(a.name), a.name)
+            Logo(Brands.bank(a.name), a.name, modifier = Modifier.unspoken())
             Column(Modifier.weight(1f)) {
                 T(a.name, PbType.bodyStrong, maxLines = 2)
                 T((if (a.kind == "card") "Card " else "Account ") + Masked.digits(a.masked), PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
@@ -658,18 +667,18 @@ private fun CoverageLine(r: Coverage.Result, description: String) {
 // ---- Where the mail comes from ----
 
 @Composable
-private fun WhereFrom(senders: List<SenderSummary>, connected: Boolean, privacy: String, openSenders: () -> Unit) {
+private fun WhereFrom(senders: List<SenderSummary>, connected: Boolean, privacy: String, openSenders: () -> Unit, sample: Boolean = false) {
     val c = LocalPb.current
     Card(padded = false, onClick = openSenders) {
         Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s4, bottom = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
             Label("Where it comes from", Modifier.weight(1f))
             LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
         }
-        if (senders.isEmpty()) T(if (connected) "No bank or Groww mail stored yet." else "Once Gmail is connected, each bank and Groww appears here with how much of its mail was read.",
+        if (senders.isEmpty()) T(if (sample) SampleWords.SENDERS else if (connected) "No bank or Groww mail stored yet." else "Once Gmail is connected, each bank and Groww appears here with how much of its mail was read.",
             PbType.body, c.inkMuted, Modifier.padding(horizontal = PbSpace.s4, vertical = PbSpace.s2))
         senders.take(4).forEach { s ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                Logo(Brands.bank(s.senderName) ?: Brands.bank(s.sender), s.senderName, 36.dp)
+                Logo(Brands.bank(s.senderName) ?: Brands.bank(s.sender), s.senderName, 36.dp, Modifier.unspoken())
                 Column(Modifier.weight(1f)) {
                     T(s.senderName, PbType.bodyStrong, maxLines = 1)
                     T("${plural(s.total, "email")} · last one ${dayText(s.latest)}", PbType.caption.copy(fontFeatureSettings = "tnum"), c.inkMuted, maxLines = 1)
@@ -718,29 +727,34 @@ private fun StartFromSheet(current: java.time.LocalDate?, connecting: Boolean, o
     val c = LocalPb.current
     val today = remember { java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")) }
     val earliest = today.minusDays(app.passbook.sync.SyncStart.MAX_DAYS - 1L)
-    var chosen by remember { mutableStateOf(current ?: startChoices(today)[1].second) }
+    // None picked means "Not chosen": the sync's own moving window, which stays in use until a day is picked ([StartFrom]).
+    var chosen by remember { mutableStateOf(StartFrom.first(current, connecting, today)) }
     var picking by remember { mutableStateOf(false) }
     val choices = startChoices(today)
     // Opened at its full height: half-open, the button that carries on to Gmail sat below the edge of the screen.
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
-            T("Start from", PbType.section)
+            Heading("Start from")
             Gap(PbSpace.s1)
             T("Passbook reads bank mail from this day on. Earlier mail is not fetched and earlier payments are left out. You can change this later.", PbType.body, c.inkMuted)
             Gap(PbSpace.s3)
             Column(Modifier.selectableGroup()) {
+                // What is in use now is the first choice and stays picked until another is, so the row's words and these choices agree
+                // and Save with nothing touched changes nothing.
+                if (StartFrom.offersUnchosen(current, connecting)) StartRow(StartFrom.NOT_CHOSEN, StartFrom.unchosen(), chosen == null) { chosen = null }
                 choices.forEach { (label, day) -> StartRow(label, "From " + startFormat.format(day), chosen == day) { chosen = day } }
-                val custom = choices.none { it.second == chosen }
-                StartRow("Pick a date", if (custom) "From " + startFormat.format(chosen) else "Any day in the last two years", custom) { picking = true }
+                val picked = chosen
+                val custom = picked != null && choices.none { it.second == picked }
+                StartRow("Pick a date", if (picked != null && custom) "From " + startFormat.format(picked) else "Any day in the last two years", custom) { picking = true }
             }
             Gap(PbSpace.s4)
-            PrimaryButton(if (connecting) "Continue to Gmail" else "Save", { onPick(chosen) })
+            PrimaryButton(if (connecting) "Continue to Gmail" else "Save", { chosen?.let(onPick) ?: onDismiss() })
         }
     }
     if (picking) {
         val utc = java.time.ZoneOffset.UTC
         val state = androidx.compose.material3.rememberDatePickerState(
-            initialSelectedDateMillis = chosen.atStartOfDay(utc).toInstant().toEpochMilli(),
+            initialSelectedDateMillis = (chosen ?: today).atStartOfDay(utc).toInstant().toEpochMilli(),
             selectableDates = object : androidx.compose.material3.SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean = java.time.Instant.ofEpochMilli(utcTimeMillis).atZone(utc).toLocalDate().let { it >= earliest && it <= today }
                 override fun isSelectableYear(year: Int): Boolean = year in earliest.year..today.year
@@ -818,7 +832,7 @@ private fun SenderRow(s: SenderSummary, onClick: () -> Unit) {
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
     ) {
-        Logo(Brands.bank(s.senderName) ?: Brands.bank(s.sender), s.senderName)
+        Logo(Brands.bank(s.senderName) ?: Brands.bank(s.sender), s.senderName, modifier = Modifier.unspoken())
         Column(Modifier.weight(1f)) {
             T(s.senderName, PbType.bodyStrong, maxLines = 1)
             T(became, PbType.caption, c.inkMuted)
@@ -841,7 +855,7 @@ fun EmailsScreen(sender: String, onBack: () -> Unit) {
         item(key = "sum") {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                    Logo(Brands.bank(name) ?: Brands.bank(sender), name ?: sender)
+                    Logo(Brands.bank(name) ?: Brands.bank(sender), name ?: sender, modifier = Modifier.unspoken())
                     Column(Modifier.weight(1f)) {
                         T(sender, PbType.bodyStrong, maxLines = 1)
                         T(if (emails.size >= 200) "Showing the newest 200 emails" else "${plural(emails.size, "email")}, newest first", PbType.caption, c.inkMuted)
@@ -955,7 +969,13 @@ private fun ReaderCard(
             }
             T(if (settings) "Hide" else "Show", PbType.control, c.accent)
         }
-        AnimatedVisibility(settings) { ReaderSettings(hasKey, syncBusy, onSaveKey, onForgetKey, onReadAgain) }
+        // The key, what is sent to Gemini and "Read all again" act on the owner's own key and settings, which have no copy for sample
+        // data, so on sample data they are not offered and the page says why.
+        val sample = (LocalContext.current.applicationContext as? PassbookApp)?.demo == true
+        AnimatedVisibility(settings) {
+            if (sample) T(SampleWords.READER, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2))
+            else ReaderSettings(hasKey, syncBusy, onSaveKey, onForgetKey, onReadAgain)
+        }
     }
 }
 

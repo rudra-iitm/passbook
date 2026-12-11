@@ -15,6 +15,13 @@ import java.io.File
  * Google is also asked to forget the access it gave (best effort: without a connection the phone's own copy is still deleted).
  */
 object Wipe {
+    /**
+     * Not on sample data. Deleting everything deletes the real data kept beside the sample, which is not on screen there, so the row
+     * stays where it is looked for but deletes nothing and says why ([SAMPLE_NOTE]). Left out without a word, it looked missing.
+     */
+    fun offered(sample: Boolean): Boolean = !sample
+    const val SAMPLE_CAPTION = "Not offered on sample data"
+    const val SAMPLE_NOTE = "This is sample data, so nothing of yours is on screen to delete. Your own records are kept apart and are untouched. To delete them, leave sample data from the banner on Home, then come back to this row."
     /** Deletes everything inside each folder. Returns the folders something could not be deleted from. Plain Kotlin, so it is tested. */
     fun emptyFolders(dirs: List<File>): List<File> = dirs.filter { d ->
         d.listFiles().orEmpty().forEach { it.deleteRecursively() }

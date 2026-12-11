@@ -28,7 +28,7 @@ class LiveWorkflowTest {
 
     @Test fun fetchingIsDeterminateOnlyOnceTheTotalIsKnown() {
         val unknown = at(step = SyncStep.Fetching)!!
-        assertEquals(WorkflowStage.SyncingGmail, unknown.stage); assertNull(unknown.progress); assertEquals("Checking Gmail for new email", unknown.progressLabel)
+        assertEquals(WorkflowStage.FetchingMail, unknown.stage); assertNull(unknown.progress); assertEquals("Checking Gmail for new email", unknown.progressLabel)
         val known = at(step = SyncStep.Fetching, gmail = GmailStatus.Syncing(10, 40))!!
         assertEquals(0.25f, known.progress!!, 0.0001f)
     }
@@ -39,14 +39,14 @@ class LiveWorkflowTest {
     }
 
     @Test fun statementPhasesWinOverTheStepTheyRunInside() {
-        assertEquals(WorkflowStage.FindingAttachments, at(step = SyncStep.Fetching, phase = SyncPhase(SyncPhase.Kind.Finding))!!.stage)
+        assertEquals(WorkflowStage.FindingStatements, at(step = SyncStep.Fetching, phase = SyncPhase(SyncPhase.Kind.Finding))!!.stage)
         val preparing = at(step = SyncStep.Reading, phase = SyncPhase(SyncPhase.Kind.Preparing, 1, 4))!!
-        assertEquals(WorkflowStage.PreparingFiles, preparing.stage); assertEquals(0.25f, preparing.progress!!, 0.0001f)
+        assertEquals(WorkflowStage.OpeningStatements, preparing.stage); assertEquals(0.25f, preparing.progress!!, 0.0001f)
         val parsing = at(step = SyncStep.Reading, phase = SyncPhase(SyncPhase.Kind.Parsing, fraction = 0.5f, name = "Axis Bank"))!!
-        assertEquals(WorkflowStage.ParsingWithGemini, parsing.stage); assertEquals(0.5f, parsing.progress!!, 0.0001f)
+        assertEquals(WorkflowStage.ReadingStatements, parsing.stage); assertEquals(0.5f, parsing.progress!!, 0.0001f)
     }
 
-    @Test fun rebuildingTheLedgerIsOrganizing() = assertEquals(WorkflowStage.OrganizingResults, at(step = SyncStep.Updating)!!.stage)
+    @Test fun rebuildingTheLedgerIsOrganizing() = assertEquals(WorkflowStage.UpdatingLedger, at(step = SyncStep.Updating)!!.stage)
 
     @Test fun completionOnlyFromTheRunsOwnOutcomeWithRealTotals() {
         val s = at(outcome = SyncOutcome(1L, fetched = true, emailsNew = 3, txnsAdded = 2, txnsTotal = 306), docs = listOf(doc(StatementDoc.READ, 125), doc(StatementDoc.LOCKED)))!!
@@ -63,10 +63,17 @@ class LiveWorkflowTest {
         assertEquals(WorkflowStage.Complete, partial.stage); assertTrue(partial.headline.contains("check")); assertEquals("Gemini cloud stayed unavailable.", partial.detail)
     }
 
-    @Test fun driveStagesHaveNoLiveEvent() {
+    /** The stages are the real sync's and no others: each is reported by some state the sync can be in. Regression: three Drive stages no run could reach. */
+    @Test fun everyStageIsOneTheRealSyncReports() {
         val reachable = listOf(at(gmail = GmailStatus.Connecting), at(), at(step = SyncStep.Fetching), at(step = SyncStep.Reading), at(step = SyncStep.Updating),
             at(phase = SyncPhase(SyncPhase.Kind.Finding)), at(phase = SyncPhase(SyncPhase.Kind.Preparing)), at(phase = SyncPhase(SyncPhase.Kind.Parsing)),
             at(outcome = SyncOutcome(1L, true, txnsTotal = 1))).map { it!!.stage }.toSet()
-        assertEquals(setOf(WorkflowStage.ConnectingDrive, WorkflowStage.DriveConnected, WorkflowStage.UploadingToDrive), WorkflowStage.entries.toSet() - reachable)
+        assertEquals(emptySet<WorkflowStage>(), WorkflowStage.entries.toSet() - reachable)
+    }
+
+    /** A sync uploads nothing to Drive and reads no invoices, so no stage may say it does. */
+    @Test fun noStageSpeaksOfAnotherProduct() {
+        val words = WorkflowStage.entries.flatMap { listOf(it.title, it.detail) } + WorkflowGroup.entries.map { it.title }
+        assertEquals(emptyList<String>(), words.filter { w -> listOf("drive", "upload", "invoice", "vendor", "document").any { w.contains(it, ignoreCase = true) } })
     }
 }

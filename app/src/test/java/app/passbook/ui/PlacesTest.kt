@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** The split of the old single Profile page into Profile (your money) and Settings (how the app behaves), and the way back to a tab. */
 class PlacesTest {
-    /** Every row the old Profile page had, by name. "Sync stages" was there only in a debuggable build, "Delete all my data" only outside sample data. */
+    /** Every row the old Profile page had, by name. "Sync stages" was there only in a debuggable build. */
     private val old = listOf(
         "Accounts", "Cards", "Investments", "Bills", "Gmail", "Email reader", "Statements", "Budget", "Regular money", "Goals", "Owed to you",
         "Tax year", "Tags", "Payees", "Ledger health", "Activity log", "Backup", "Documents", "Delete all my data", "Appearance", "App lock",
@@ -32,10 +32,17 @@ class PlacesTest {
         assertFalse(Place.Stages in Places.profile().flatMap { it.places })
     }
 
-    @Test fun deleteAllIsHiddenInSampleDataAndLastInItsGroup() {
-        assertFalse(Place.Wipe in Places.settings(debuggable = false, demo = true).flatMap { it.places })
-        val data = Places.settings(debuggable = false, demo = false).single { Place.Wipe in it.places }
-        assertEquals(Place.Wipe, data.places.last())
+    /**
+     * The row is always where it is looked for, last in "Your data". On sample data it deletes nothing and says why. Regression: it was
+     * left out without a word while sample data was open, so a tester looking around could not find it and took it to be missing.
+     */
+    @Test fun deleteAllIsLastInItsGroupAndOnSampleDataIsExplainedNotOffered() {
+        listOf(true, false).forEach { demo ->
+            val data = Places.settings(debuggable = false, demo = demo).single { Place.Wipe in it.places }
+            assertEquals("Your data", data.title); assertEquals(Place.Wipe, data.places.last())
+        }
+        assertTrue(Wipe.offered(sample = false)); assertFalse(Wipe.offered(sample = true))
+        assertTrue(Wipe.SAMPLE_NOTE.contains("sample data")); assertTrue(Wipe.SAMPLE_NOTE.contains("Home"))
     }
 
     @Test fun profileIsMoneySettingsIsTheApp() {
