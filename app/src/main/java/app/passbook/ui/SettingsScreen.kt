@@ -247,10 +247,11 @@ fun SettingsScreen(dao: PassbookDao, onBack: () -> Unit, openSources: () -> Unit
 }
 
 /**
- * Whether Gmail is in use, for the "What leaves this phone" sheet. Google is asked for mail from the moment access is given and
- * at every sync after that, whether or not any bank mail comes back. Stored mail alone used to decide it, so with access given
- * and nothing stored yet (the first fetch still going, or an inbox with no bank mail) the sheet said that nothing leaves this
- * phone. Apart from the screen so it is tested.
+ * Whether Gmail is in use, for the "What leaves this phone" sheet. Google is asked for mail from the moment access is given, and
+ * again by every sync that fetches, whether or not any bank mail comes back. (The sync that runs by itself waits until an email
+ * is stored; "Sync now" does not.) Stored mail alone used to decide it, so with access given and nothing stored yet (the first
+ * fetch still going, or an inbox with no bank mail) the sheet said that nothing leaves this phone. Apart from the screen so it
+ * is tested.
  */
 internal object GmailInUse {
     /**
