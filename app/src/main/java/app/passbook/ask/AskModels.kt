@@ -44,7 +44,7 @@ object AskSettings {
     const val FULL_TITLE = "Full context"
     const val FULL_LABEL = "Full context · Gemini"
     /** Exactly what is sent and to whom, as the consent screen says it. */
-    const val FULL_SENT = "Your questions, and the parts of your records needed to answer them — payees, amounts, dates, categories, tags, titles, notes, account names (last digits only), balances and holdings — are sent to Google's Gemini API using your own key. Nothing is sent until you ask a question."
+    const val FULL_SENT = "Your questions, and the parts of your records needed to answer them, are sent to Google's Gemini API using your own key: payees, amounts, dates, categories, tags, titles, notes, account names (last digits only), balances and holdings. Nothing is sent until you ask a question."
     /** The same words as the statement-reading consent ([app.passbook.ui.SourcesScreen]). */
     const val FULL_TIER = "With a free-tier key, Google may use that text to improve its products, and people may review it. With a paid key, it does not."
     const val FULL_NEVER = "Never sent: full account or card numbers, statement or email text, your Gmail sign-in, your Gemini key or statement passwords. Figures are still worked out on this phone, and every figure in an answer is checked against your records."
@@ -89,7 +89,7 @@ class CloudAgentModel(private val key: () -> String?, private val model: () -> S
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun generate(system: String, contents: org.json.JSONArray, tools: org.json.JSONArray): org.json.JSONObject {
-        val k = key() ?: throw AgentFailed("Full context needs your Gemini key, saved under Reader.")
+        val k = key() ?: throw AgentFailed("Full context needs your Gemini key, saved under Email reader.")
         var last: GeminiCloud.Failed? = null
         for (m in (listOf(model()) + GeminiCloud.FALLBACK_MODELS).distinct()) {
             val call = scope.async { GeminiCloud.generate(k, m, system, contents, tools) }
@@ -145,12 +145,12 @@ class CloudQueryModel(private val key: () -> String?, private val model: () -> S
 
     override suspend fun unavailable(): String? = when {
         !enabled() -> "Gemini cloud for questions is off."
-        key() == null -> "Gemini cloud needs your API key, saved under Reader."
+        key() == null -> "Gemini cloud needs your API key, saved under Email reader."
         else -> null
     }
 
     override suspend fun complete(prompt: String): String {
-        val k = key() ?: throw ModelFailed("Gemini cloud needs your API key, saved under Reader.")
+        val k = key() ?: throw ModelFailed("Gemini cloud needs your API key, saved under Email reader.")
         // The request blocks on the network, so it runs apart: a cancel or a time-out returns at once and its late answer is dropped.
         val call = scope.async { GeminiCloud.ask(k, model(), prompt) }
         return try { call.await() } catch (e: GeminiCloud.Failed) {

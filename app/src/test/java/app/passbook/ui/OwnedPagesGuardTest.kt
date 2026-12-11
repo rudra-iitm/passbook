@@ -14,7 +14,7 @@ class OwnedPagesGuardTest {
     private fun src(path: String) = File("src/main/java/app/passbook/$path").readText()
     private val pages = listOf("ui/SettingsScreen.kt", "ui/ProfileScreen.kt", "ui/Places.kt", "ui/OnDeviceCard.kt", "ui/PretendSync.kt", "ui/Feedback.kt",
         "ui/CoverageReport.kt", "ui/Coverage.kt", "ui/SourcesScreen.kt", "ui/SourcesState.kt", "ui/AskScreen.kt", "ui/AskBlocks.kt", "ui/Wipe.kt") +
-        listOf("ui/workflow", "ai").flatMap { d -> File("src/main/java/app/passbook/$d").walkTopDown().filter { it.isFile }.map { "$d/${it.name}" } }
+        listOf("ui/workflow", "ai", "ask").flatMap { d -> File("src/main/java/app/passbook/$d").walkTopDown().filter { it.isFile }.map { "$d/${it.name}" } }
 
     /** The key is saved on the row "Email reader", under "Reading mail". Regression: messages sent people to a "Reader" that no page has. */
     @Test fun everyPointerToTheKeyNamesTheRowAsItIsWritten() {
@@ -22,6 +22,12 @@ class OwnedPagesGuardTest {
         val wrong = pages.flatMap { p -> src(p).lines().filter { Regex("\\b(under|in|to|open) Reader\\b").containsMatchIn(it) }.map { "$p: ${it.trim()}" } }
         assertEquals(emptyList<String>(), wrong)
         assertTrue(src("ui/AskScreen.kt").contains("under Email reader"))
+    }
+
+    /** The short form of how a question was read is the model's own, not the full line cut at a dash it no longer has. */
+    @Test fun askShowsTheShortFormOfHowAQuestionWasRead() {
+        val ask = src("ui/AskScreen.kt")
+        assertFalse(ask.contains("substringBefore(\" \u2014\")")); assertTrue(ask.contains("T(it.short,"))
     }
 
     /** Half open, the report's Share button and its last lines sat below the edge of the screen. */

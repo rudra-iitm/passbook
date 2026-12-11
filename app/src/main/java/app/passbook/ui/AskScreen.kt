@@ -731,7 +731,7 @@ private fun ActionRow(t: Turn, copyText: String, again: () -> Unit, share: (Stri
         IconAction(Glyph.Share, "Share answer", { share(copyText) })
         IconAction(Glyph.History, "Ask again", again)
         Spacer(Modifier.weight(1f))
-        t.source?.let { T(it.footer.substringBefore(" —"), PbType.caption, c.inkFaint, Modifier.padding(end = PbSpace.s1), maxLines = 1) }
+        t.source?.let { T(it.short, PbType.caption, c.inkFaint, Modifier.padding(end = PbSpace.s1), maxLines = 1) }
     }
     // The conversation stays while the app runs, which can be days, and the records move on under it. An answer that is no longer
     // fresh says quietly when it was worked out; "Ask again" beside it works it out anew.

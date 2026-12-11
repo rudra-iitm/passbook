@@ -8,13 +8,16 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** How a question was read, said quietly under its answer. */
-enum class Source(val footer: String) {
+/**
+ * How a question was read, said quietly under its answer: [footer] in full where there is room, [short] at the end of an answer's
+ * row of buttons, where only the start of it fits.
+ */
+enum class Source(val short: String, val footer: String = short) {
     Rules("Understood on this phone"),
     Nano("Understood by on-device Gemini"),
-    Cloud("Understood by Gemini cloud — only your question was sent"),
+    Cloud("Understood by Gemini cloud", "Understood by Gemini cloud: only your question was sent"),
     /** Full context: Gemini answered with the parts of the records it asked for; every figure was worked out and checked on this phone. */
-    Agent("Answered by Gemini with full context — figures worked out on this phone"),
+    Agent("Answered by Gemini with full context", "Answered by Gemini with full context: figures worked out on this phone"),
 }
 
 /**
