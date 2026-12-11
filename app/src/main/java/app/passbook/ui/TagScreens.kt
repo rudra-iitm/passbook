@@ -62,11 +62,31 @@ object Tags {
     class Group(val name: String, val rows: List<TxnRow>) {
         // A refund of a payment is taken off what was spent under its category, never below nothing, and is not money received.
         val spentMinor: Long get() = byCategory.sumOf { it.second }
-        val receivedMinor: Long get() = rows.filter { it.amountMinor > 0 && !app.passbook.data.Spending.nets(it) }.sumOf { it.amountMinor }
+        // Money in as the tag's own page and cash flow count it ([TagAnalysis.isReceived]): never money back with no payment matched,
+        // and never money moved between the owner's own accounts.
+        val receivedMinor: Long get() = rows.filter(TagAnalysis::isReceived).sumOf { it.amountMinor }
         val from: Long? get() = rows.minOfOrNull { it.postedAt }
         val to: Long? get() = rows.maxOfOrNull { it.postedAt }
         /** What was spent under each category, the largest first. */
         val byCategory: List<Pair<String, Long>> get() = app.passbook.data.Spending.net(rows.filter { it.amountMinor < 0 || app.passbook.data.Spending.nets(it) }.map { Triple(null, app.passbook.data.TagAnalysis.categoryOf(it), -it.amountMinor) }).toList().sortedByDescending { it.second }
+    }
+
+    /**
+     * The line under a tag's figure: how many payments, what matched refunds took off it, and money back that no payment was matched
+     * to. That last is in neither "spent" nor "received", so it is said here or it would be on the page nowhere.
+     */
+    fun heroCaption(f: TagAnalysis.Figures): String =
+        plural(f.payments, "payment") + (if (f.refundsMinor > 0) " · ${Money.plain(f.refundsMinor)} refunded and taken off" else "") +
+            (if (f.backMinor > 0) " · ${Money.plain(f.backMinor)} back, not matched to a payment" else "")
+
+    /** Whether the hero shows what came in and the net: when money was received, or came back with no payment matched, since the net counts both. */
+    fun showsNet(f: TagAnalysis.Figures): Boolean = f.receivedMinor > 0 || f.backMinor > 0
+
+    /** Under the net: why it is not the figure at the top, naming each thing the net takes off that "spent" does not. */
+    fun netNote(f: TagAnalysis.Figures): String = when {
+        f.backMinor <= 0 -> "Money in with this tag, such as a reimbursement, is not taken off what was spent."
+        f.receivedMinor > 0 -> "Money in with this tag, such as a reimbursement, is not taken off what was spent. The net takes off both it and the money back."
+        else -> "Money back with no payment matched to it is not taken off what was spent. The net takes it off."
     }
 
     /** Every tag in use with its transactions, newest first within a tag; the tag used most recently comes first. Bookmarks lead. */
@@ -398,8 +418,8 @@ private fun TagHero(p: TagPage, i: TagAnalysis.Input, month: YearMonth?, hue: Co
     }
     Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
         p.comparison?.let { T(TagAnalysis.against(f.spentMinor, it), PbType.body.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.ink, maxLines = 3) }
-        T(plural(f.payments, "payment") + (if (f.refundsMinor > 0) " · ${Money.plain(f.refundsMinor)} refunded and taken off" else ""), PbType.caption, c.inkMuted, maxLines = 2)
-        if (f.receivedMinor > 0) {
+        T(Tags.heroCaption(f), PbType.caption, c.inkMuted, maxLines = 3)
+        if (Tags.showsNet(f)) {
             Gap(PbSpace.s2)
             Row(Modifier.clip(RoundedCornerShape(PbRadius.md)).background(c.surfaceRaised).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2), horizontalArrangement = Arrangement.spacedBy(PbSpace.s5)) {
                 Stat(f.receivedMinor, "Received", tint = c.gain)
@@ -408,7 +428,7 @@ private fun TagHero(p: TagPage, i: TagAnalysis.Input, month: YearMonth?, hue: Co
                     Amount(kotlin.math.abs(f.netMinor), PbType.heading.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), Modifier.padding(top = 2.dp), showPaise = false)
                 }
             }
-            T("Money in with this tag, such as a reimbursement, is not taken off what was spent.", PbType.caption, c.inkMuted, maxLines = 3)
+            T(Tags.netNote(f), PbType.caption, c.inkMuted, maxLines = 3)
         }
     }
     // The limit is a month's, so it is measured against this month only.
