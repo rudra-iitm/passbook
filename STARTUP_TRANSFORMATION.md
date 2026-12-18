@@ -4,7 +4,12 @@ Single source of truth for the transformation work. Read this first in a new ses
 Older history is in `OVERNIGHT-HANDOFF.md`; build and signing steps are in `RELEASE.md`.
 The design audit is in `docs/audit/DESIGN_AUDIT.md`; launch drafts are in `docs/launch/`. The startup readiness report (diagnosis, scorecard, roadmap) is `docs/audit/STARTUP_READINESS.md`.
 
-Last updated: 5 Dec 2026, morning. See "5 December: roadmap items built" below.
+Last updated: 18 Dec 2026. **The 18 December product pass** (branch `transform/product-pass`, not yet committed) is recorded in
+`docs/IMPLEMENTATION_LOG.md`, with its continuation list; its findings and decisions are in `docs/PRODUCT_AUDIT.md`,
+`docs/ARCHITECTURE.md`, `docs/DESIGN_SYSTEM.md`, `docs/RECONCILIATION_ENGINE.md`, `docs/AI_ARCHITECTURE.md` and
+`docs/MOTION_RESEARCH.md`. The sections below are the earlier passes and still hold.
+
+Earlier: 5 Dec 2026, morning. See "5 December: roadmap items built" below.
 
 ## Current phase
 
