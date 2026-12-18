@@ -117,6 +117,10 @@ interface StatementDao {
     @Query("SELECT * FROM StatementDoc ORDER BY receivedAt DESC") suspend fun allDocs(): List<StatementDoc>
     @Query("SELECT emailId FROM StatementDoc") suspend fun emailIds(): List<String>
     @Query("SELECT * FROM StatementRow ORDER BY docId, idx") suspend fun allRows(): List<StatementRow>
+    /** The statements that arrived at [at]: a transaction's statement record names its statement by arrival and file name. */
+    @Query("SELECT * FROM StatementDoc WHERE receivedAt = :at") suspend fun docsAt(at: Long): List<StatementDoc>
+    /** One row of a statement, by its place in the statement (counted from 0). */
+    @Query("SELECT * FROM StatementRow WHERE docId = :docId AND idx = :idx LIMIT 1") suspend fun row(docId: String, idx: Int): StatementRow?
     @Query("SELECT * FROM StatementRow ORDER BY docId, idx") fun rows(): Flow<List<StatementRow>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(doc: StatementDoc)
     @Insert suspend fun insertRows(rows: List<StatementRow>)

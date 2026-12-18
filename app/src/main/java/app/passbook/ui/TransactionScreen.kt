@@ -54,6 +54,13 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
     val t = row
     val transfer = t?.isOwnTransfer == true
     val other = remember(all, id, transfer) { if (transfer) Transfers.counterparts(all)[id] else null }
+    // What this payment's records prove and why ([Evidence]): from the records listed below and the statement's own check, read off
+    // the main thread. Until it is read the page says nothing about confirmation rather than something it may have to take back.
+    val statementDao = (androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.passbook.PassbookApp)?.statements?.dao()
+    val finding by androidx.compose.runtime.produceState<Evidence.Finding?>(null, t, records) {
+        val tt = t ?: return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { evidenceFor(tt, records, statementDao) }
+    }
 
     // The chip you tap is marked at once; the saved value takes over when the database answers.
     var picked by remember(t?.categoryId) { mutableStateOf(t?.categoryId) }
@@ -146,8 +153,9 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                         onClick = { onEdit(app.passbook.data.Manual.manualId(t.id)) }, trailing = { T("Edit", PbType.control, c.accent); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                 } else if (read.isEmpty()) {
                     Rule()
-                    ValueRow("Record", if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
-                        trailing = { if (t.inStatement) Pill("Confirmed", PillTone.Ok) })
+                    // "Confirmed" only when the statement adds up (decision F5); a row in one that does not is in it, no more.
+                    ValueRow("Record", finding?.headline ?: if (t.inStatement) "In the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
+                        trailing = { if (finding?.assurance == app.passbook.ui.motion.Assurance.Confirmed) Pill("Confirmed", PillTone.Ok) })
                 }
             }
             }
@@ -170,10 +178,31 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 Card(padded = false) {
                     // The standing first, then each source it was read from.
                     if (!app.passbook.data.Manual.isManual(t.id)) {
-                        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s4).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                            ProofMark(if (t.inStatement) ProofTone.Ok else ProofTone.Unknown, 22.dp)
-                            T(if (t.inStatement) "Confirmed by the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
-                                PbType.bodyStrong, if (t.inStatement) c.ink else c.inkMuted, Modifier.weight(1f), maxLines = 2)
+                        val f = finding
+                        val state = f?.assurance ?: if (t.inStatement) app.passbook.ui.motion.Assurance.Partial else app.passbook.ui.motion.Assurance.Unchecked
+                        var why by remember(t.id) { mutableStateOf(false) }
+                        Column(Modifier.fillMaxWidth().animateContentSizeSpring()) {
+                            Row(Modifier.fillMaxWidth().then(if (f?.signals.isNullOrEmpty()) Modifier.readAsOne() else Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
+                                onClickLabel = if (why) "Hide why" else "Show why") { why = !why })
+                                .padding(start = PbSpace.s4, end = PbSpace.s4).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                                app.passbook.ui.motion.AssuranceGlyph(state, size = 22.dp)
+                                Column(Modifier.weight(1f)) {
+                                    T(f?.headline ?: if (t.inStatement) "In the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
+                                        PbType.bodyStrong, if (state == app.passbook.ui.motion.Assurance.Confirmed) c.ink else c.inkMuted, maxLines = 2)
+                                    f?.grade?.let { T(it.words + if (why) "" else " · Why", PbType.caption, c.inkMuted) }
+                                }
+                                if (!f?.signals.isNullOrEmpty()) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.rotate(if (why) 90f else 0f))
+                            }
+                            // Why the alert and the statement row were taken to be one payment: each fact, held or not, then how.
+                            if (why && f != null) Column(Modifier.padding(start = PbSpace.s4 + 22.dp + PbSpace.s3, end = PbSpace.s4, bottom = PbSpace.s3), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                f.signals.forEach { s ->
+                                    Row(Modifier.readAsOne(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                                        T(if (s.holds) "✓" else "·", PbType.caption, if (s.holds) c.gain else c.inkFaint, Modifier.unspoken())
+                                        T(s.words, PbType.caption, if (s.holds) c.ink else c.inkMuted)
+                                    }
+                                }
+                                f.how?.let { T(it, PbType.caption, c.inkFaint, Modifier.padding(top = PbSpace.s1)) }
+                            }
                         }
                         Rule(Modifier.padding(start = PbSpace.s4))
                     }
@@ -474,4 +503,24 @@ private fun StepField(value: String, onChange: (String) -> Unit, label: String, 
             onNext = { if (!focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Next)) focus.clearFocus() },
             onDone = { focus.clearFocus() }),
     )
+}
+
+/**
+ * [Evidence] for a payment from its stored records: the alert email's text if an alert announced it, and its statement record's
+ * statement and row, found by the record's arrival time and file name. Reads only; a statement that is no longer stored leaves
+ * the finding with what the records alone say.
+ */
+internal suspend fun evidenceFor(t: TxnRow, records: List<app.passbook.data.RawRecord>, statements: app.passbook.statements.StatementDao?): Evidence.Finding {
+    val alert = records.firstOrNull { it.kind == "email" }
+    val rec = records.firstOrNull { it.kind == "statement" }
+    val facts = rec?.let { r ->
+        val doc = runCatching { statements?.docsAt(r.receivedAt).orEmpty() }.getOrDefault(emptyList()).firstOrNull { d -> d.filename.ifEmpty { d.subject } == r.origin }
+        val row = Evidence.rowOf(r.locator)?.let { n -> doc?.let { d -> runCatching { statements?.row(d.id, n - 1) }.getOrNull() } }
+        Evidence.StatementFacts(
+            label = Evidence.labelOf(r.locator) ?: "statement", balanced = doc?.balanced, last4 = doc?.last4,
+            rowDay = row?.day?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }, rowAmountMinor = row?.amountMinor, rowReference = row?.reference,
+        )
+    }
+    val day = java.time.Instant.ofEpochMilli(t.postedAt).atZone(app.passbook.data.MoneyTime.zone).toLocalDate()
+    return Evidence.of(t.inStatement, t.excluded, t.amountMinor, day, t.masked, alert?.rawText, facts)
 }
