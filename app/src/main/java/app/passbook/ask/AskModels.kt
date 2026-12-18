@@ -46,7 +46,7 @@ object AskSettings {
     /** Exactly what is sent and to whom, as the consent screen says it. */
     const val FULL_SENT = "Your questions, and the parts of your records needed to answer them, are sent to Google's Gemini API using your own key: payees, amounts, dates, categories, tags, titles, notes, account names (last digits only), balances and holdings. Nothing is sent until you ask a question."
     /** The same words as the statement-reading consent ([app.passbook.ui.SourcesScreen]). */
-    const val FULL_TIER = "With a free-tier key, Google may use that text to improve its products, and people may review it. With a paid key, it does not."
+    const val FULL_TIER = "With a free-tier key, Google may use that text to improve its products, and people at Google may read it. Google's own terms ask that personal information not be sent on the free tier, so use a key from a Google Cloud project with billing switched on. With a paid key, the text is not used that way."
     const val FULL_NEVER = "Never sent: full account or card numbers, statement or email text, your Gmail sign-in, your Gemini key or statement passwords. Figures are still worked out on this phone, and every figure in an answer is checked against your records."
     const val FULL_OFF = "Turning it off stops sending at once; questions are then read on this phone again."
     /** Off unless the owner agreed on the consent screen. A missing key also keeps it from sending ([fullContextReady]). */
@@ -96,12 +96,13 @@ class CloudAgentModel(private val key: () -> String?, private val model: () -> S
             try { return call.await() }
             catch (e: GeminiCloud.Failed) {
                 last = e
-                // Only a busy or unknown model is worth another; a refused key or a spent quota is the same on every model.
-                if (e.code !in setOf(404, 500, 502, 503, 504)) break
+                // A busy or unknown model, or one that cannot take this request, is worth another; a refused key or a spent
+                // quota is the same on every model.
+                if (e.badKey || e.code !in setOf(400, 404, 500, 502, 503, 504)) break
             } catch (e: java.io.IOException) { throw AgentFailed("Gemini could not be reached. Check the connection.") }
             finally { call.cancel() }
         }
-        throw AgentFailed(when { last == null -> "Gemini could not answer."; last.quota -> "Gemini is over its limit for now."; last.code == 400 || last.code == 403 -> "Gemini refused the key (${last.code})."; else -> "Gemini could not answer (${last.code})." })
+        throw AgentFailed(when { last == null -> "Gemini could not answer."; last.quota -> "Gemini is over its limit for now."; last.badKey -> "Gemini refused the key (${last.code})."; else -> "Gemini could not answer (${last.code})." })
     }
 }
 

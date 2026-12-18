@@ -22,6 +22,7 @@ object Pipeline {
     }
 
     private class CloudDown(val why: String) : Exception(why)
+    private val RETRY = setOf(429, 500, 502, 503, 504)
 
     /** One chunk through the cloud, riding out overload and per-minute limits. Throws [CloudDown] when it should be given up for this run. */
     private suspend fun cloudChunk(key: String, models: MutableList<String>, chunk: List<Email>, onWait: (String) -> Unit): List<Extracted?> {
@@ -33,10 +34,10 @@ object Pipeline {
                 try { return GeminiCloud.extract(key, model, chunk) }
                 catch (e: GeminiCloud.Failed) {
                     last = "$model: ${e.code} ${e.message}"
-                    when (e.code) {
-                        400, 401, 403 -> throw CloudDown("Gemini cloud rejected the key (${e.code}: ${e.message}).")
-                        404 -> break                      // unknown model: move to the next one
-                        429, 500, 502, 503, 504 -> continue // busy or rate-limited: pause and retry
+                    when {
+                        e.badKey -> throw CloudDown("Gemini cloud rejected the key (${e.code}: ${e.message}).")
+                        e.code == 400 || e.code == 404 -> break   // unknown model, or one that cannot take this request: move to the next one
+                        e.code in RETRY -> continue     // busy or rate-limited: pause and retry
                         else -> throw CloudDown("Gemini cloud failed (${e.code}: ${e.message}).")
                     }
                 } catch (e: java.io.IOException) {

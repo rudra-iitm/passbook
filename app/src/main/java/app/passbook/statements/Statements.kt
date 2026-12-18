@@ -232,10 +232,10 @@ $part
                 try { return prompt.restore(cloud(key, model, prompt.text)) }
                 catch (e: GeminiCloud.Failed) {
                     last = "$model: ${e.code} ${e.message}"
-                    when (e.code) {
-                        400, 401, 403 -> throw CloudDown("Gemini cloud rejected the request (${e.code}: ${e.message}).")
-                        404 -> break
-                        429, 500, 502, 503, 504 -> continue
+                    when {
+                        e.badKey -> throw CloudDown("Gemini cloud rejected the key (${e.code}: ${e.message}).")
+                        e.code == 400 || e.code == 404 -> break   // this model cannot take it: the next one may
+                        e.code in setOf(429, 500, 502, 503, 504) -> continue
                         else -> throw CloudDown("Gemini cloud failed (${e.code}: ${e.message}).")
                     }
                 } catch (e: java.io.IOException) { last = "no connection"; continue }

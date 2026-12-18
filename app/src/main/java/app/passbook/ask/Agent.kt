@@ -17,6 +17,13 @@ interface AgentModel {
 }
 
 /** The model could not be asked or gave nothing usable: the network, the key, a limit. The question is then read on the phone instead. */
+/**
+ * The answer to one function call: its name, the result and, when the call carried one, its `id`. Gemini 3 models give every call
+ * an id and Google asks for it back, so that answers to several calls in one reply are matched to the right call.
+ */
+internal fun functionAnswer(call: JSONObject, response: JSONObject): JSONObject = JSONObject().put("name", call.optString("name")).put("response", response)
+    .also { o -> call.optString("id").takeIf { it.isNotEmpty() }?.let { o.put("id", it) } }
+
 class AgentFailed(message: String) : Exception(message)
 
 /**
@@ -142,7 +149,7 @@ class AskAgent(
                     results += r
                     Grounding.facts(r.json, turnFacts)
                     onStep(Step(StepKind.Tool, r.words.substringBefore(" → "), r.words.substringAfter(" → ", "").ifEmpty { null }, live = false, key = "tool-$n"))
-                    responses.put(JSONObject().put("functionResponse", JSONObject().put("name", name).put("response", r.json)))
+                    responses.put(JSONObject().put("functionResponse", functionAnswer(call, r.json)))
                 }
                 contents.put(JSONObject().put("role", "user").put("parts", responses))
                 continue
@@ -170,7 +177,7 @@ class AskAgent(
             contents.put(JSONObject().put("role", "user").put("parts", if (final == null) JSONArray().put(JSONObject().put("text", AgentPrompt.correction(missing))) else JSONArray().also { a ->
                 calls.forEach { c ->
                     val r = if (c === final) JSONObject().put("ok", false).put("error", AgentPrompt.correction(missing)) else JSONObject().put("ok", false).put("error", "not run: final_answer ended the turn")
-                    a.put(JSONObject().put("functionResponse", JSONObject().put("name", c.optString("name")).put("response", r)))
+                    a.put(JSONObject().put("functionResponse", functionAnswer(c, r)))
                 }
             }))
         }

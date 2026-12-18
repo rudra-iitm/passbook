@@ -1037,6 +1037,13 @@ private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (Strin
 }
 
 /**
+ * What Google's terms let it do with what is sent, as of December 2026 (aistudio.google.com/docs/terms and the pricing page's
+ * "Used to improve our products" row): on the free tier the text is used to improve Google's products and people may read it, and
+ * Google asks that personal information not be sent there; on a paid key it is not used that way.
+ */
+internal const val GEMINI_TERMS = "With a free-tier key, Google may use that text to improve its products, and people at Google may read it. Google's own terms ask that personal information not be sent on the free tier, so use a key from a Google Cloud project with billing switched on. With a paid key, the text is not used that way."
+
+/**
  * Asked before anything goes to Gemini cloud: what is sent, to whom, how often, and what Google may do with it. Nothing is saved
  * until the owner picks "Use Gemini cloud". [withStatements] asks about alert emails, with statements as a separate choice
  * (off until switched on); without it, the question is about statements alone.
@@ -1054,7 +1061,7 @@ private fun GeminiQuestion(withStatements: Boolean, onUse: (statementsToo: Boole
                 else "Passbook will send the text of each statement to Google's Gemini service to be read: every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out before it is sent, leaving their last four digits, and put back on this phone. This happens on every sync that finds a new statement, including in the background.",
                 style = PbType.body)
             Gap(PbSpace.s3)
-            androidx.compose.material3.Text("With a free-tier key, Google may use that text to improve its products. With a paid key, it does not.", style = PbType.body)
+            androidx.compose.material3.Text(GEMINI_TERMS, style = PbType.body)
             if (withStatements) {
                 Gap(PbSpace.s3)
                 Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(statementsToo, role = Role.Switch, onValueChange = { statementsToo = it }), verticalAlignment = Alignment.CenterVertically) {

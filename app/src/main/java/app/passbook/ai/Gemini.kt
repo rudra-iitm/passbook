@@ -31,10 +31,27 @@ internal fun receivedText(ms: Long): String = java.time.Instant.ofEpochMilli(ms)
 /** Gemini over the network: the primary reader. Email text is sent to Google's API with the user's own key. */
 object GeminiCloud {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
-    /** Tried in order when a model is overloaded or unknown. */
-    val FALLBACK_MODELS = listOf("gemini-3.6-flash", "gemini-3.1-flash-lite")
+    /**
+     * Tried in order when a model is overloaded, unknown or cannot take the request. gemini-3.1-flash-lite was here until
+     * 2026-12-18: Google deprecated it with a shutdown on 2027-05-07 and no automatic routing (docs/AI_ARCHITECTURE.md).
+     */
+    val FALLBACK_MODELS = listOf("gemini-3.6-flash", "gemini-3.8-flash")
 
-    class Failed(val code: Int, val quota: Boolean, message: String) : Exception(message)
+    /**
+     * A refusal from the API. [badKey]: the key itself was refused, which is the same on every model, so the cloud stops for the
+     * run. Google answers a wrong key with 400 INVALID_ARGUMENT and the reason API_KEY_INVALID, the same code it gives a request
+     * it cannot take (a setting one model does not support), so the code alone cannot tell the two apart.
+     */
+    class Failed(val code: Int, val quota: Boolean, message: String, val badKey: Boolean = code == 401 || code == 403) : Exception(message)
+
+    /** Turns an error answer into [Failed], reading Google's `error.status`, `error.message` and `error.details[].reason`. */
+    internal fun failure(code: Int, text: String): Failed {
+        val error = runCatching { JSONObject(text).getJSONObject("error") }.getOrNull()
+        val why = error?.optString("message").orEmpty().take(120)
+        val reasons = error?.optJSONArray("details")?.let { d -> (0 until d.length()).mapNotNull { d.optJSONObject(it)?.optString("reason")?.takeIf(String::isNotEmpty) } }.orEmpty()
+        val keyRefused = code == 401 || code == 403 || reasons.any { it.startsWith("API_KEY_") } || (code == 400 && why.contains("API key", ignoreCase = true))
+        return Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" }, keyRefused)
+    }
 
     /** A 200 answer that is not JSON (a proxy page, a cut-off body) is treated like a busy server, so it is retried instead of ending the sync. */
     private fun envelope(text: String): JSONObject = try { JSONObject(text) } catch (e: org.json.JSONException) { throw Failed(502, false, "Gemini sent an unreadable answer") }
@@ -51,10 +68,7 @@ object GeminiCloud {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = c.responseCode
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull().orEmpty().take(120)
-                throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
-            }
+            if (code !in 200..299) throw failure(code, text)
             val parts = envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             buildString { if (parts != null) for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
                 .trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -80,10 +94,7 @@ object GeminiCloud {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = c.responseCode
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull().orEmpty().take(120)
-                throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
-            }
+            if (code !in 200..299) throw failure(code, text)
             envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content") ?: throw Failed(502, false, "Gemini sent no answer")
         } finally { c.disconnect() }
     }
@@ -106,10 +117,7 @@ object GeminiCloud {
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = c.responseCode
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull().orEmpty().take(120)
-                throw Failed(code, code == 429, why.ifEmpty { "Gemini answered $code" })
-            }
+            if (code !in 200..299) throw failure(code, text)
             val answer = envelope(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
             val array = runCatching { JSONArray(answer.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }.getOrNull() ?: throw Failed(502, false, "Gemini sent an unreadable answer")   // retried like a busy server, rather than counted as an answer for each email
             byEmail(array, emails.size).map { o -> o?.let(::toExtracted) }
