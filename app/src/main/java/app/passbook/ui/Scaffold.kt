@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.collectAsState
+import app.passbook.ui.motion.ambientLight
 
 
 private val BottomClearance = 104.dp
@@ -61,7 +63,9 @@ fun Screen(
     val c = LocalPb.current
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     (showKey ?: LocalOpenAt.current)?.let { OpenAt(list, it) }
-    Box(Modifier.fillMaxSize().background(c.bg).backdrop(tone, c)) {
+    // While a sync works (mail fetched, statements read, the ledger rebuilt) the page's light drifts; at rest it is the still wash.
+    val syncing = app.passbook.sync.SyncState.step.collectAsState().value != app.passbook.sync.SyncStep.Idle
+    Box(Modifier.fillMaxSize().background(c.bg).backdrop(tone, c).ambientLight(tone, c, working = syncing)) {
         LazyColumn(
             // imePadding keeps a field being typed in above the keyboard; the bottom clearance is the floating bar plus the system's own bar.
             // On a tablet or a phone on its side the column keeps a readable width and sits in the middle; the backdrop still fills the screen.

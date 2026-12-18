@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -214,12 +215,37 @@ private fun androidx.compose.foundation.interaction.InteractionSource.collectIsP
     return state.value
 }
 
-/** True when the phone's "remove animations" setting is on (animator duration scale 0). Decorative motion checks this and stays still. */
+/**
+ * True when the phone's "remove animations" setting is on (animator duration scale 0). Decorative motion checks this and stays still.
+ * Followed while the app runs ([ReducedMotion]): turned on from quick settings mid-session, moving things stop at once.
+ */
 @Composable
 fun reducedMotion(): Boolean {
     val context = androidx.compose.ui.platform.LocalContext.current
-    return androidx.compose.runtime.remember(context) {
-        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val flow = androidx.compose.runtime.remember(context) { ReducedMotion.of(context) }
+    return flow.collectAsState().value
+}
+
+/** The "remove animations" setting as one value for the whole process, watched by a single observer however many places read it. */
+object ReducedMotion {
+    @Volatile private var flow: kotlinx.coroutines.flow.MutableStateFlow<Boolean>? = null
+
+    private fun read(resolver: android.content.ContentResolver): Boolean =
+        android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+    fun of(context: android.content.Context): kotlinx.coroutines.flow.StateFlow<Boolean> = flow ?: synchronized(this) {
+        flow ?: run {
+            val resolver = context.applicationContext.contentResolver
+            val f = kotlinx.coroutines.flow.MutableStateFlow(read(resolver))
+            runCatching {
+                resolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false,
+                    object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                        override fun onChange(selfChange: Boolean) { f.value = read(resolver) }
+                    })
+            }
+            flow = f
+            f
+        }
     }
 }
 

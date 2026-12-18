@@ -420,7 +420,8 @@ private fun HomeHero(n: NetWorth, line: Proof.Line?, openNetWorth: () -> Unit, o
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             T("Net worth", PbType.control, c.inkMuted)
-            Amount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
+            // When a sync moves the figure, only the digits that changed roll, right to left; with animations removed it simply changes.
+            app.passbook.ui.motion.RollingAmount(n.totalShownMinor, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1), showPaise = false)
             n.headlineNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
             // A card in credit counts with what you have but is none of the three tiles below, so it is said here: figure and tiles add up.
             n.shown.heldNote()?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
