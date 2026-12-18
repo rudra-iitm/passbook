@@ -86,6 +86,8 @@ object Reconcile {
     private const val CLEARING = """indian\s*clearing|clearing\s*corp\w*|iccl|nse\s*clearing|nsccl"""
     /** "MF" as the last word of a name, or before a folio or order number: "HDFC MF", "ICICI Prudential MF/123", "Axis MF 4471". Not "MF Traders". */
     private const val MF = """mf(?=\s*(?:$|[/-]|\d))"""
+    /** "Redemption", with as much of it as a bank's cut may leave, down to "RED". The word must end there: "Reddy" and "Redkar" are people. */
+    private const val REDEMPTION = """red(?:e(?:m(?:p(?:t(?:i(?:o(?:ns?)?)?)?)?)?)?)?"""
     private val rail = Regex("""(?i)\b(?:(?:""" +
         // Any fund house, by the words it uses for itself.
         """$MUTUAL|asset\s*management|funds\s*management|investment\s*managers""" +
@@ -104,9 +106,10 @@ object Reconcile {
 
     /**
      * A name that itself says the money is a fund's or is cleared for one: a fund word, a clearing corporation, an exchange's fund
-     * platform. A fund's pooled account for money back is often written short: "MF RED A/C", "MF REDEM POOL".
+     * platform. A fund's pooled account for money back is often written short: "MF RED A/C", "MF REDEM POOL". "MF" before any
+     * other word says nothing: "MF Reddy" is someone's initials and surname.
      */
-    private val fundSaid = Regex("""(?i)\b(?:(?:$MUTUAL|mf\s*red\w*|redemption|$CLEARING|bse\s*star\s*mf)\b|$MF)""")
+    private val fundSaid = Regex("""(?i)\b(?:(?:$MUTUAL|mf\s*$REDEMPTION|redemption|$CLEARING|bse\s*star\s*mf)\b|$MF)""")
     /** Registrars and investing apps: they pay money back out of investments, and each is also a company with staff of its own. */
     private val platforms = Regex("""(?i)\b(?:zerodha|groww|kuvera|indmoney|cams|kfintech|kfin\s*technologies|et\s*money)\b""")
     /**
@@ -126,8 +129,12 @@ object Reconcile {
      * Money in that is not a holding sold. Earned: a dividend (IDCW, or "DIV" as banks cut it), pay and what goes with it (the
      * investing apps and registrars have staff too), and what a fund or its registrar pays a distributor. Or simply not an
      * investment: card points and cashback are "redeemed" as well.
+     * "Dividend" is also part of what some schemes are called: "UTI Dividend Yield Fund", "Dividend Opportunities Fund". There it
+     * names the scheme and says nothing about what was paid, so it is not read as a dividend when "yield" follows it, or a fund
+     * word does, at once or after one more word. "Dividend HDFC Mutual Fund" is still a dividend: there the fund word is the
+     * house's name. A dividend that such a scheme pays says so again ("... Dividend Yield Fund IDCW").
      */
-    private val earned = Regex("""(?i)\b(?:idcw|div(?:idends?)?|interest|sal|salary|payroll|stipend|bonus|incentive|reimb\w*|commission|brokerage|cashback|rewards?)\b""")
+    private val earned = Regex("""(?i)\b(?:idcw|div(?:idends?)?\b(?!\s+yield\b)(?!(?:\s+(?!mutual\b)[a-z0-9&]+)?\s+fu(?:n(?:ds?)?)?\b)|interest|sal|salary|payroll|stipend|bonus|incentive|reimb\w*|commission|brokerage|cashback|rewards?)\b""")
 
     /**
      * True when [payee]'s own words say a fund or a clearing corporation is paying: a fund word, a clearing corporation, or one of
@@ -148,6 +155,17 @@ object Reconcile {
     fun isFromInvestments(payee: String?, platform: Boolean = false, narration: String? = null): Boolean =
         payee != null && (platform || saysFund(payee) || platforms.containsMatchIn(payee) || (house.containsMatchIn(payee) && !company.containsMatchIn(payee))) &&
             !earned.containsMatchIn(payee) && (narration == null || !earned.containsMatchIn(narration))
+
+    /**
+     * Whether [a] and [b] are one payer under two spellings: the same name once what a bank adds around it is dropped ([PayeeKey]),
+     * or one the beginning of the other as whole words ("Groww" and "Groww Invest Tech Pvt Ltd", "Zerodha" and "ZERODHA BROKING").
+     * For payers of money back only ([isFromInvestments]), where a brand's name alone and its company's full name are one
+     * company; among shops the same test would join "Swiggy" to "Swiggy Instamart".
+     */
+    fun samePayer(a: String, b: String): Boolean {
+        val x = PayeeKey.of(a) ?: return false; val y = PayeeKey.of(b) ?: return false
+        return x == y || x.startsWith("$y ") || y.startsWith("$x ")
+    }
 
     /** Money that came in, for [regularPay]: [key] of the payment, who paid it as the bank wrote the name, how much and on which day. */
     class Credit(val key: Int, val payee: String, val amountMinor: Long, val day: LocalDate)
@@ -237,13 +255,18 @@ object Reconcile {
      * paid from an HDFC account is the ICICI card, not the HDFC one. Failing that, the one card of the bank the money left, or the
      * only card there is. Null when none of these settles it, and then no card is said to have been paid. [bank] is the name of the
      * account the money left ("HDFC Bank"); [cards] are the owner's cards, by id, with their account names ("ICICI Bank Card").
+     * [inView]: the cards the ledger lists, where the owner's first day leaves some out (null: all of them). A card heard from only
+     * before that day is on no page, and must not stop the one card the owner sees from being "the one card": each "one card" above
+     * is looked for among the cards in view first, and among them all only where none of those it is choosing between is in view.
+     * So a bill whose payee names the bank of a card that is not listed still goes to that card.
      */
-    fun cardPaid(bank: String, payee: String?, cards: Map<Long, String>): Long? {
+    fun cardPaid(bank: String, payee: String?, cards: Map<Long, String>, inView: Set<Long>? = null): Long? {
         fun issuer(card: String) = card.removeSuffix(" Card")
+        fun one(of: Set<Long>) = (if (inView == null) of else of.filter { it in inView }.ifEmpty { of }).singleOrNull()
         val said = payee?.let(::issuerWords).orEmpty()
         val named = cards.values.map(::issuer).distinct().filter { issuerWords(it).any { w -> w in said } }
-        if (named.size == 1) return cards.filterValues { issuer(it) == named.single() }.keys.singleOrNull()
-        return cards.filterValues { issuer(it) == bank }.keys.singleOrNull() ?: cards.keys.singleOrNull()
+        if (named.size == 1) return one(cards.filterValues { issuer(it) == named.single() }.keys)
+        return one(cards.filterValues { issuer(it) == bank }.keys) ?: one(cards.keys)
     }
 
     private val standing = Regex("""(?i)\b(mandate\w*|autopay|auto[- ]?debit|standing instruction|e-?nach|nach|si[- ]debit|recurring)\b""")

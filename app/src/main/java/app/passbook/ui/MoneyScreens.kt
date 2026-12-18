@@ -214,7 +214,8 @@ object GoalStore {
      * balance falls. Only an amount the owner entered as saved is counted as saved.
      */
     fun words(g: Goal, p: Progress, today: LocalDate): Words {
-        val percent = "${(p.share * 100).toInt()}%"
+        // Half up like every share in the app, and never 100 before the goal is reached ([percentReached]).
+        val percent = "${percentReached(p.haveMinor, g.targetMinor)}%"
         val covered = p.reached
         return when {
             covered && g.savedMinor == null -> Words("Covered", "Your bank balance covers this today. The money is not set aside, so this can change when you spend.", done = false, late = false)
@@ -255,7 +256,7 @@ fun RecurringScreen(dao: PassbookDao, onBack: () -> Unit, openBill: ((Long) -> U
     Screen(c.toneHome, "Regular money", root = false, onBack = onBack) {
         val all = rows
         if (all == null || bills == null) { pageSkeleton(); return@Screen }
-        val out = RegularPayments.of(Recurring.find(all, outgoing = true, today = today), bills)
+        val out = RegularPayments.goingOut(all, bills, today)
         val inn = Recurring.find(all, outgoing = false, today = today, amountSlack = 0.25)
         if (out.isEmpty() && inn.isEmpty()) { item(key = "none") { EmptyState(Glyph.Clock, "Nothing regular found yet", "A bill you track appears here, and so does a payee paid or paying at least three times, at a steady gap and amount.", PbData.hues(c)[0]) }; return@Screen }
         if (inn.isNotEmpty()) {
@@ -307,7 +308,7 @@ private fun SeriesRow(s: Recurring.Series, income: Boolean) {
         return
     }
     ValueRow(brandAlias(s.name) ?: s.name,
-        (if (s.autopay) "Autopay · " else "") + "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${s.nextDue.format(dayMonthYear)}"),
+        (if (s.autopay) "Autopay · " else "") + "${Money.plain(s.typicalMinor)} ${Recurring.rhythm(s.everyDays)} · " + (if (s.late) (if (income) "expected ${s.nextDue.format(dayMonthYear)}, not seen" else "last paid ${Dates.dayMonth(s.lastAt)}, none since") else "next about ${(if (income) s.nextDue else RegularPayments.nextDue(s)).format(dayMonthYear)}"),
         subtitleColor = if (s.late) c.stale else null, leading = { Logo(Brands.merchant(s.name), fallback = s.name) },
         trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(yearly, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
 }

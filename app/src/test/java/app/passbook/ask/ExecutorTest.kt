@@ -21,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -227,6 +228,56 @@ class ExecutorTest {
         assertTrue(one.sentence, one.sentence.startsWith("Lakeview Homes was paid, ₹25,000 on 2 Nov 2026"))
     }
 
+    private fun billPaid(id: Long, payee: String, date: String, rupees: Long) = BillTxn(id, f.at(date), -rupees * 100, payee, payee, "Subscriptions", "expense", "cloud", "CARD", "Orbit Card", "2718")
+    private fun dueNext(bills: List<Bill>, paid: List<BillTxn>, today: LocalDate): Pair<BillsUi, Answer> {
+        val ui = BillsUi.build(bills, paid, today, f.zone)
+        return ui to answer(AskQuery(Intent.Bills, bills = BillsShow.Next), Ledger(emptyList(), f.accounts, today, f.zone, bills = ui))
+    }
+
+    @Test fun whatIsDueNextIsAnsweredWithTheOverdueBillWhenEveryBillIsOverdue() {
+        // One bill, Streamly at ₹199 a month, paid on 5 October and 5 November. On 6 December it is a day late.
+        val streamly = Bill(1, "Streamly", "streamly", 199_00, "monthly", LocalDate.of(2026, 11, 5).toEpochDay(), Bill.ACTIVE, Bill.SUGGESTED, 0)
+        val paid = listOf(billPaid(1, "Streamly", "2026-10-05", 199), billPaid(2, "Streamly", "2026-11-05", 199))
+        val (ui, next) = dueNext(listOf(streamly), paid, LocalDate.of(2026, 12, 6))
+        assertEquals(listOf("Overdue"), ui.sections.map { it.title }); assertNull(ui.next)
+        // It said "No bills yet. You have no bills set up yet."
+        assertEquals("Streamly", next.heroLabel); assertEquals(199_00L, money(next))
+        assertEquals("Streamly, ₹199, was due yesterday (5 Dec 2026) and is overdue. It is due again 5 Jan 2027.", next.sentence)
+        assertEquals(listOf("Streamly"), next.items.map { it.label })
+        // With two overdue and nothing else, both are the answer, at what the page's "Overdue now" comes to.
+        val gym = Bill(2, "Harbour Gym", "harbour gym", 1_500_00, "monthly", LocalDate.of(2026, 11, 3).toEpochDay(), Bill.ACTIVE, Bill.SUGGESTED, 0)
+        val (both, two) = dueNext(listOf(streamly, gym), paid + billPaid(3, "Harbour Gym", "2026-11-03", 1_500), LocalDate.of(2026, 12, 6))
+        assertEquals(both.overdueMinor, money(two)); assertEquals("2 bills are overdue, ₹1,699 in all. No other bill is set up.", two.sentence)
+        // Only with no bill at all does it say none is set up.
+        val (_, none) = dueNext(emptyList(), paid, LocalDate.of(2026, 12, 6))
+        assertEquals(Figure.Words("No bills yet"), none.figure); assertEquals("You have no bills set up yet.", none.sentence)
+    }
+
+    @Test fun whatIsDueNextSaysSoWhenTheOnlyBillIsACardsBill() {
+        // ₹12,000 goes to the card on the 18th, and that is tracked as a bill. The Bills page keeps it under "Card bills", out of its lists.
+        val card = Bill(1, "Kaveri Bank Card", "kaveri bank card", 12_000_00, "monthly", LocalDate.of(2026, 11, 18).toEpochDay(), Bill.ACTIVE, Bill.SUGGESTED, 0)
+        val paid = listOf("2026-10-18", "2026-11-18").mapIndexed { i, d -> billPaid(i + 1L, "Kaveri Bank Card", d, 12_000).copy(categoryName = "Card payment", categoryKind = "transfer") }
+        val (ui, next) = dueNext(listOf(card), paid, LocalDate.of(2026, 12, 11))
+        assertTrue(ui.sections.isEmpty()); assertEquals(listOf(1L), ui.cardSide.map { it.bill.id })
+        assertEquals(Figure.Words("Card bills only"), next.figure)
+        assertEquals("The only bill set up is a card bill: Kaveri Bank Card. The Bills page lists it under Card bills.", next.sentence)
+    }
+
+    @Test fun whatIsDueNextIsTheBillsPagesFirstUpcomingLine() {
+        // 17 December. The milk round is paid for this week and due again on the 23rd; FibreNet is due on the 25th.
+        val milk = Bill(1, "Milk Round", "milk round", 250_00, "weekly", LocalDate.of(2026, 12, 9).toEpochDay(), Bill.ACTIVE, Bill.SUGGESTED, 0)
+        val net = Bill(2, "FibreNet Broadband", "fibrenet broadband", 999_00, "monthly", LocalDate.of(2026, 11, 25).toEpochDay(), Bill.ACTIVE, Bill.SUGGESTED, 0)
+        val paid = listOf(billPaid(1, "Milk Round", "2026-12-09", 250), billPaid(2, "Milk Round", "2026-12-16", 250), billPaid(3, "FibreNet Broadband", "2026-11-25", 999))
+        val (ui, next) = dueNext(listOf(milk, net), paid, LocalDate.of(2026, 12, 17))
+        val first = ui.sections.single { it.title == "Upcoming" }.rows.first()
+        assertEquals("Milk Round", first.state.bill.name); assertEquals("paid 16 Dec, due again in 6 days", first.words)
+        // It named FibreNet, "due in 8 days", passing over the line above it on the page.
+        assertEquals(first.state.bill.name, next.heroLabel); assertEquals(first.amountMinor, money(next))
+        // The period holds the milk round on 23 and 30 December and 6 and 13 January, and FibreNet once.
+        assertEquals(4 * 250_00L + 999_00L, ui.dueSoonMinor)
+        assertEquals("Next: Milk Round, ₹250, next due 23 Dec 2026. 5 payments come to ₹1,999 in the next 30 days.", next.sentence)
+    }
+
     @Test fun aLateBillIsWordedAsTheBillsPageWordsItFromTheStateThatPageShows() {
         val txns = f.rows.filter { it.amountMinor < 0 }.map { BillTxn(it.id, it.postedAt, it.amountMinor, it.payee, it.payeeRaw, it.categoryName, it.categoryKind, it.categorySource, it.mode, it.accountName, it.masked) }
         fun monthly(id: Long, name: String, rupees: Long, day: Int) = Bill(id, name, name.lowercase(), rupees * 100, "monthly", LocalDate.of(2026, 11, day).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
@@ -301,15 +352,52 @@ class ExecutorTest {
         assertTrue(first.sentence, first.sentence.startsWith("Your first payment to Lotus Pharmacy was ₹3,000 on Sat, 28 Mar 2026"))
     }
 
-    @Test fun recurringIsWhatTheRegularMoneyPageFinds() {
-        val months = (1..4).map { YearMonth.of(2026, 7 + it) }
-        val subs = months.mapIndexed { i, m -> AskFixture.run { app.passbook.data.TxnRow(9000L + i, at(m.atDay(5).toString()), -199_00, "Streamwave", 7, "Subscriptions", "expense", "Orbit Card", "2718", true, m.toString(), "Streamwave", "cloud", "CARD") } }
-        val l = Ledger(f.rows + subs, f.accounts, f.today, f.zone)
-        val out = answer(AskQuery(Intent.Recurring, flow = Flow.Out), l)
-        assertEquals(listOf("Streamwave"), out.items.map { it.label })
-        assertEquals(199_00L * 12, money(out))
-        val inn = answer(AskQuery(Intent.Recurring, flow = Flow.In), l)
-        assertEquals(Figure.Count(0, "regular incomes"), inn.figure)   // two salaries are not yet a rhythm
+    @Test fun regularPaymentsAreTheRegularMoneyPagesOwnList() {
+        // Harbour Gym is found from its payments. FibreNet is found at ₹999 and tracked at ₹1,099. Streamly is tracked, with two
+        // payments read. Ridge Insurance, ₹24,000 a year, was typed in and has not been paid yet.
+        val today = LocalDate.of(2026, 11, 20)
+        var id = 9000L
+        fun paid(payee: String, months: IntRange, day: Int, rupees: Long) = months.map { billPaid(id++, payee, "2026-%02d-%02d".format(it, day), rupees) }
+        val txns = paid("Harbour Gym", 8..11, 5, 1_500) + paid("FibreNet", 8..11, 10, 999) + paid("Streamly", 10..11, 15, 199)
+        fun bill(id: Long, name: String, rupees: Long, cadence: String, anchor: String) = Bill(id, name, name.lowercase(), rupees * 100, cadence, LocalDate.parse(anchor).toEpochDay(), Bill.ACTIVE, Bill.MANUAL, 0)
+        val ui = BillsUi.build(listOf(bill(1, "FibreNet", 1_099, "monthly", "2026-11-10"), bill(2, "Streamly", 199, "monthly", "2026-11-15"), bill(3, "Ridge Insurance", 24_000, "yearly", "2027-03-01")), txns, today, f.zone)
+        val rows = txns.map { app.passbook.data.TxnRow(it.id, it.postedAt, it.amountMinor, it.payee, 7, "Subscriptions", "expense", "Orbit Card", "2718", true, YearMonth.from(Instant.ofEpochMilli(it.postedAt).atZone(f.zone)).toString(), it.payeeRaw, "cloud", "CARD") }
+        // What the Regular money page lists, from the function the page itself calls: four lines, ₹57,576 a year.
+        val page = app.passbook.bills.RegularPayments.goingOut(rows, ui.active, today, f.zone)
+        assertEquals(listOf("Ridge Insurance", "Harbour Gym", "FibreNet", "Streamly"), page.map { it.name })
+        assertEquals(57_576_00L, app.passbook.bills.RegularPayments.yearlyTotal(page))
+        // Ask said "2 regular payments, about ₹29,988 a year": the found rhythms alone, and FibreNet at ₹999, not at what is tracked.
+        val out = answer(AskQuery(Intent.Recurring, flow = Flow.Out), Ledger(rows, f.accounts, today, f.zone, bills = ui))
+        assertEquals(page.map { it.name }, out.items.map { it.label }); assertEquals(page.map { it.usualMinor }, out.items.map { it.minor })
+        assertEquals(app.passbook.bills.RegularPayments.yearlyTotal(page), money(out))
+        assertEquals("4 regular payments, about ₹57,576 a year at their usual amounts.", out.sentence)
+        // A tracked bill's line is the page's line for it; a found rhythm's says its rhythm and when it is next expected.
+        assertEquals(app.passbook.bills.RegularPayments.trackedWords(ui.find(1)!!, today), out.items[2].detail)
+        assertEquals("Bill you track · ₹24,000 every year · due in 101 days", out.items[0].detail)
+        assertEquals("every month · 4 so far · next 5 Dec 2026", out.items[1].detail)
+        // A bill with payments read can be opened as a list of them; one with none has nothing to list.
+        assertNull(out.items[0].ask); assertEquals(listOf("fibrenet"), out.items[2].ask?.filters?.payees)
+        // With no bill and nothing found there is nothing regular, going out or coming in.
+        val none = Ledger(f.rows, f.accounts, f.today, f.zone)
+        assertEquals(Figure.Words("None found"), answer(AskQuery(Intent.Recurring, flow = Flow.Out), none).figure)
+        assertEquals(Figure.Count(0, "regular incomes"), answer(AskQuery(Intent.Recurring, flow = Flow.In), none).figure)   // two salaries are not yet a rhythm
+    }
+
+    @Test fun regularPaymentsWithNoSteadyRhythmAreNotGivenAYearlyFigure() {
+        // Ridge Fuels is paid ₹2,000 every ten days: regular, but at no rhythm that says what a year costs.
+        val today = LocalDate.of(2026, 12, 15)
+        val fills = listOf("2026-11-02", "2026-11-12", "2026-11-22", "2026-12-02", "2026-12-12").mapIndexed { i, d -> billPaid(9100L + i, "Ridge Fuels", d, 2_000) }
+        val rows = fills.map { app.passbook.data.TxnRow(it.id, it.postedAt, it.amountMinor, it.payee, 7, "Transport", "expense", "Orbit Card", "2718", true, YearMonth.from(Instant.ofEpochMilli(it.postedAt).atZone(f.zone)).toString(), it.payeeRaw, "cloud", "CARD") }
+        val out = answer(AskQuery(Intent.Recurring, flow = Flow.Out), Ledger(rows, f.accounts, today, f.zone))
+        // It said "1 regular payment, about ₹0 a year at their usual amounts".
+        assertEquals(Figure.Count(1, "regular payment"), out.figure)
+        assertEquals("1 regular payment, at no rhythm that gives a yearly figure.", out.sentence)
+        // Beside a payment with a rhythm, it is counted and left out of the yearly figure, as the page leaves it out.
+        val gym = listOf("2026-09-05", "2026-10-05", "2026-11-05", "2026-12-05").mapIndexed { i, d -> billPaid(9200L + i, "Harbour Gym", d, 1_500) }
+        val both = (fills + gym).map { app.passbook.data.TxnRow(it.id, it.postedAt, it.amountMinor, it.payee, 7, "Transport", "expense", "Orbit Card", "2718", true, YearMonth.from(Instant.ofEpochMilli(it.postedAt).atZone(f.zone)).toString(), it.payeeRaw, "cloud", "CARD") }
+        val mixed = answer(AskQuery(Intent.Recurring, flow = Flow.Out), Ledger(both, f.accounts, today, f.zone))
+        assertEquals(18_000_00L, money(mixed))
+        assertEquals("2 regular payments, about ₹18,000 a year at their usual amounts, leaving out 1 whose rhythm gives no yearly figure.", mixed.sentence)
     }
 
     @Test fun accountsNarrowByKindNameOrDigits() {

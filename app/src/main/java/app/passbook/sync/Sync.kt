@@ -236,6 +236,18 @@ object SyncStart {
     internal fun maxEmails(days: Int): Int = (days * 6).coerceIn(400, 4000)
 }
 
+/**
+ * The earliest day a fetch of mail has completed for ([app.passbook.gmail.MailReach]). The ledger is told it at every rebuild, so
+ * an account's balance can say which days after its statement no mail was read for. Written only after a fetch that brought in
+ * everything, and it only ever moves back.
+ */
+object MailFetched {
+    private const val KEY = "mailFrom"
+    fun get(context: Context): java.time.LocalDate? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(java.time.LocalDate::ofEpochDay)
+    internal fun set(context: Context, value: java.time.LocalDate) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY, value.toEpochDay()).apply() }
+}
+
 private fun saveOutcome(context: Context, o: SyncOutcome) {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         .putLong("o.at", o.at).putBoolean("o.fetched", o.fetched).putInt("o.found", o.emailsFound).putInt("o.new", o.emailsNew)
@@ -360,8 +372,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val statements = try { Statements.forLedger(sdao) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
 
         SyncState.step.value = SyncStep.Updating
+        // The day the stored mail reaches back to. Sample data holds none of the owner's mail, so the day kept for theirs says nothing of it.
+        val mailFrom = if (sample) null else MailFetched.get(applicationContext)
         // One transaction: the ledger is never seen half rebuilt, and screens do not flicker through an empty state.
-        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext), StatedBalances.all(applicationContext), app.passbook.data.RoutineBook.forRebuild(applicationContext), app.passbook.data.Categories.load(applicationContext)) }
+        var rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext), StatedBalances.all(applicationContext), app.passbook.data.RoutineBook.forRebuild(applicationContext), app.passbook.data.Categories.load(applicationContext), mailFrom = mailFrom) }
         // Payees the ledger could not place are put to Gemini Nano, on the phone, when it is there and the app is in front.
         // Its answers are stored, so the ledger is built once more to take them in; a failure here costs nothing but the labels.
         if (rebuilt != null && rebuilt.unsettled.isNotEmpty()) {
@@ -369,7 +383,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val placed = try { app.passbook.ai.PayeeJudge.run(dao, rebuilt.unsettled, rebuilt.settled) { done, total -> SyncState.reader.value = Pipeline.Status.Working(done, total, "on-device Gemini") } }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Payee judge stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Payee judge stopped", e) }; 0 }
             SyncState.reader.value = shown
-            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext), StatedBalances.all(applicationContext), app.passbook.data.RoutineBook.forRebuild(applicationContext), app.passbook.data.Categories.load(applicationContext)) } ?: rebuilt
+            if (placed > 0) rebuilt = (applicationContext as PassbookApp).db.withTransaction { Ingest.rebuild(dao, statements, (applicationContext as PassbookApp).db.manualDao(), SyncStart.get(applicationContext), StatedBalances.all(applicationContext), app.passbook.data.RoutineBook.forRebuild(applicationContext), app.passbook.data.Categories.load(applicationContext), mailFrom = mailFrom) } ?: rebuilt
         }
         if (rebuilt != null) app.passbook.ui.DriftStore.save(applicationContext, rebuilt.drifts)
         if (rebuilt != null) statements.forEach { sdao.setCounts(it.docId, rebuilt.matched[it.docId] ?: 0, rebuilt.added[it.docId] ?: 0) }
@@ -479,6 +493,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return try {
             // The owner's chosen first day decides how far back Gmail is asked; without one, the old fixed windows apply.
             val back = SyncStart.daysBack(applicationContext)
+            val zone = java.time.ZoneId.of("Asia/Kolkata"); val today = java.time.LocalDate.now(zone)
             suspend fun fetchWith(t: String) = if (back == null) Gmail.sync(t, dao) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
                 else Gmail.sync(t, dao, days = back, max = SyncStart.maxEmails(back)) { done, total -> SyncState.gmail.value = GmailStatus.Syncing(done, total) }
             // A token is good for about an hour and a long first sync can outlast the one it started with. When Gmail refuses it
@@ -496,13 +511,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Passbook", "Statement fetch stopped: ${e.javaClass.simpleName}").also { ErrorLog.note("Statement fetch stopped", e) } }
             finally { SyncState.phase.value = null }
             // Any further Gmail accounts, each with its own approval. They add mail to the same ledger; one failing does not stop the rest.
-            for (email in GmailAccounts.list(applicationContext)) try {
+            val others = GmailAccounts.list(applicationContext)
+            var othersWhole = 0   // how many of them had all their mail brought in
+            for (email in others) try {
                 val other = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).setAccount(android.accounts.Account(email, "com.google")).build()
                 val t = Identity.getAuthorizationClient(applicationContext).authorize(other).await().takeUnless { it.hasResolution() }?.accessToken
                 if (t == null) { ErrorLog.note("A second Gmail account needs approving again", note = "Open Sources and add it once more."); continue }
-                if (back == null) Gmail.sync(t, dao) else Gmail.sync(t, dao, days = back, max = SyncStart.maxEmails(back))
+                if ((if (back == null) Gmail.sync(t, dao) else Gmail.sync(t, dao, days = back, max = SyncStart.maxEmails(back))).whole) othersWhole++
                 Statements.fetch(applicationContext, t, (applicationContext as PassbookApp).statements.dao(), days = back)
             } catch (e: CancellationException) { throw e } catch (e: Exception) { ErrorLog.note("A second Gmail account was not read", e) }
+            // How far back the stored mail now reaches ([MailFetched]). Only a fetch that brought in everything, from every account,
+            // says anything about its days. Mail stored before this day was first kept reaches as far back as the oldest email there is.
+            if (r.whole && othersWhole == others.size) {
+                val kept = MailFetched.get(applicationContext)
+                val oldest = if (kept != null) null else dao.allEmails().firstOrNull()?.let { java.time.Instant.ofEpochMilli(it.receivedAt).atZone(zone).toLocalDate() }
+                app.passbook.gmail.MailReach.after(kept, true, back ?: Gmail.DAYS, today, oldest)?.let { if (it != kept) MailFetched.set(applicationContext, it) }
+            }
             val now = System.currentTimeMillis()
             prefs.edit().putLong("lastSyncAt", now).putBoolean("needsApproval", false).apply()
             SyncState.lastSyncAt.value = now; SyncState.needsApproval.value = false

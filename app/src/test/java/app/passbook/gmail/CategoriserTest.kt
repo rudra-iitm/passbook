@@ -183,6 +183,16 @@ class CategoriserTest {
         assertEquals("Transport", decide(item("Ola Cabs", null)).single().category)
     }
 
+    @Test fun aShortChainNameOnItsOwnCanBeAskedNotToCount() {
+        // Money paid to "Dhan" is most likely the broker. Money from "Dhan" may as well be a person, so the caller can ask for more than the bare word.
+        assertEquals("Investment", Categoriser.fromChains("dhan", true))
+        assertNull(Categoriser.fromChains("dhan", true, alone = false))
+        assertEquals("Investment", Categoriser.fromChains("dhan money", true, alone = false))
+        // A longer name, or one of several words, is nobody's first name.
+        assertEquals("Investment", Categoriser.fromChains("kuvera", true, alone = false))
+        assertEquals("Investment", Categoriser.fromChains("hdfc securities", true, alone = false))
+    }
+
     @Test fun whatTheOwnerSaidCoversEverySpellingAndBeatsEverything() {
         val d = Categoriser.decide(listOf(item("Swiggy", "Eating out"), item("SWIGGY PVT LTD", null)), emptyMap(), Categories.outgoing, Categories.incoming, owner = mapOf("out|swiggy" to "Family and friends"))
         assertEquals(setOf("Family and friends"), d.map { it.category }.toSet())

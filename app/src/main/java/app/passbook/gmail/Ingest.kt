@@ -22,7 +22,7 @@ object Ingest {
      * The version of the rules this file builds the ledger by. Raise it whenever a change can make an existing ledger come out
      * differently on its next rebuild: before the first rebuild under new rules a copy of both databases is kept ([LedgerRules]).
      */
-    const val RULES = 10   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income. 10: money back is not hidden from income when its reader called it salary or it comes monthly like pay, a statement row with no payee is filed by its narration, a house that only runs funds is known by its own name, a payment to a fund is never half of an own transfer, and a balance counts a payment from its statement's last days that the statement does not list
+    const val RULES = 11   // 2: a matched refund nets against its payment's category and month. 3: emails read again by newer rules (Canara). 4: statement rows meet alerts by reference whatever the day, and lend their payee. 5: an alert statements that add up prove never moved money is not counted. 6: a card bill paid from a bank account goes to the card its payee names before the bank's own card, and one the statements prove never happened pays no card. 7: a card bill's debit at the bank pairs with the card's credit for it up to five days later. 8: money back from a fund, registrar, clearing corporation or investing app is a transfer out of investments, not income. 9: the first day only hides payments, so balances count the ones before it and the rest are filed as if it were not set; money to or from a clearing corporation or fund is known by its cut-short name, and money back from a broker is not income. 10: money back is not hidden from income when its reader called it salary or it comes monthly like pay, a statement row with no payee is filed by its narration, a house that only runs funds is known by its own name, a payment to a fund is never half of an own transfer, and a balance counts a payment from its statement's last days that the statement does not list. 11: with a first day chosen, "the only account of this bank" and "the only card" are the only ones the ledger lists, so an account heard from only before that day no longer leaves a nameless alert, a debit card's purchase, a statement with no number or a card bill without a home, and the accounts listed are numbered without the ones that are not; money from a person whose name begins "MF", or from a short name that is all the bank wrote, is not taken for a fund sold, a scheme called "Dividend Yield" is not a dividend, and what the owner says of a payer of money back holds under every spelling of its name; a balance says which days no mail was read for by the day mail was fetched from, where the sync has kept it, not by the first day chosen
     private val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val monthKey = DateTimeFormatter.ofPattern("yyyy-MM")
     private const val CARD_PAYMENT = 10L   // Seed category "Card payment"
@@ -141,6 +141,8 @@ object Ingest {
      * payment that stays is: the half of an own transfer that arrived on the first day is still a transfer, and money back for a
      * payment made before it is still a refund. Where mail between the day a balance was stated and the first day was never
      * fetched, the balance cannot be right, and its source says so ([Result.unread]).
+     * One thing does follow the day: which accounts are listed. An account heard from only before it is on no page, and where a
+     * payment or a statement names no account, "the only account of its bank" means the only one that is listed.
      */
     suspend fun rebuild(dao: PassbookDao, statements: List<Statement> = emptyList(), manual: app.passbook.data.ManualDao? = null, from: LocalDate? = null,
         /** Balances the owner has typed in from their bank's own app, by account ("name|masked"). */
@@ -151,7 +153,13 @@ object Ingest {
          * The owner's own categories ([app.passbook.data.Categories]): put in the Category table beside the built-in list, so the owner's
          * rules and choices that file payments under them hold. Nothing automatic ever files a payment under one of them.
          */
-        categories: app.passbook.data.CategoryBook = app.passbook.data.CategoryBook()): Result? {
+        categories: app.passbook.data.CategoryBook = app.passbook.data.CategoryBook(),
+        /**
+         * The earliest day a fetch of mail has completed for ([MailReach]), as the sync keeps it: mail from this day on has been
+         * read. A balance stated before it says which days in between it knows nothing of ([Result.unread]). Null where no such
+         * day has been kept yet; mail is then taken to reach back to [from], or to the oldest stored email if that is earlier.
+         */
+        mailFrom: LocalDate? = null): Result? {
         val emails = dao.allEmails()
         val byId = emails.associateBy { it.id }
         val labels = HashMap<Readers.BankTxn, Pair<String?, String>>()   // category name and which reader, per transaction
@@ -215,19 +223,42 @@ object Ingest {
                 accounts[id] = Account(id, institution, kind, last4, null, null, null, null)
                 id
             }
+        // With a first day chosen, an account heard from only in mail before it is not listed (see where the accounts are stored,
+        // below), and the owner does not know it is there. It must not stop the one account they do see from being "the only account
+        // of this bank" or "the only card": an alert that names no account, a debit card's purchase, a statement that prints no
+        // number, a balance typed in against a shorter number and a card bill paid through an app would each be left without a home
+        // by an account that is on no page. So each of those is decided among the accounts in view: the ones with a payment on or
+        // after the first day, a statement, or a balance that their bank or the owner stated. Where none of the accounts it is
+        // choosing between is in view, it is decided among them all, as it is with no first day, when every account is in view.
+        // Which payments are hidden makes no difference to this: a payment before the first day goes where one after it would.
+        val inView = HashSet<Long>()
+        fun inViewFirst(of: List<Account>): List<Account> = if (from == null) of else of.filter { it.id in inView }.ifEmpty { of }
+        fun accountName(s: Statement) = if (s.kind == "card" && !s.institution.endsWith("Card")) "${s.institution} Card" else s.institution
+        fun numbered(a: Account, s: Statement) = s.last4.isNotEmpty() && (a.masked.endsWith(s.last4) || s.last4.endsWith(a.masked))
+        // The account a balance the owner typed in belongs to. It was typed in against the number then shown; a fuller form of it
+        // found since is the same account.
+        fun statedFor(key: String): Account? = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key }
+            ?: inViewFirst(accounts.values.filter { it.name == key.substringBeforeLast('|') && AccountMasks.same(it.masked, key.substringAfterLast('|')) }).singleOrNull()
         // A debit card spends from its bank account; it is not an account of its own.
         fun viaDebitCard(r: Readers.BankTxn) = r.accountKind == "card" && debitCard.containsMatchIn(r.source)
         fun homeAccount(r: Readers.BankTxn): Long? =
-            if (viaDebitCard(r)) accounts.values.singleOrNull { it.kind == "bank" && it.name == r.institution.removeSuffix(" Card") }?.id else null
-        read.forEach { (_, r) -> if (r is Readers.BankTxn && r.last4.isNotEmpty() && !viaDebitCard(r)) accountFor(r.institution, r.accountKind, r.last4) }
-        read.forEach { (_, r) -> if (r is Readers.BankTxn && r.last4.isNotEmpty() && viaDebitCard(r) && homeAccount(r) == null) accountFor(r.institution, r.accountKind, r.last4) }
+            if (viaDebitCard(r)) inViewFirst(accounts.values.filter { it.kind == "bank" && it.name == r.institution.removeSuffix(" Card") }).singleOrNull()?.id else null
+        read.forEach { (_, r) -> if (r is Readers.BankTxn && r.last4.isNotEmpty() && !viaDebitCard(r)) accountFor(r.institution, r.accountKind, r.last4).also { if (from != null && r.day >= from) inView += it } }
+        // What puts an account in view besides its own payments, as far as it is known before any payment is given an account: a
+        // balance email that names it, a statement that prints its number, a balance the owner typed in for it.
+        if (from != null) {
+            read.forEach { (_, r) -> if (r is Readers.Balance) accountIds["${r.institution}|${r.last4}"]?.let { inView += it } }
+            statements.forEach { s -> accounts.values.firstOrNull { it.name == accountName(s) && numbered(it, s) }?.let { inView += it.id } }
+            stated.keys.forEach { key -> statedFor(key)?.let { inView += it.id } }
+        }
+        read.forEach { (_, r) -> if (r is Readers.BankTxn && r.last4.isNotEmpty() && viaDebitCard(r) && homeAccount(r) == null) accountFor(r.institution, r.accountKind, r.last4).also { if (from != null && r.day >= from) inView += it } }
 
         val pending = mutableListOf<Pending>()
         val seen = HashSet<String>()
         for ((e, r, anchor) in read) {
             if (r !is Readers.BankTxn) continue
             val accountId = homeAccount(r) ?: if (r.last4.isNotEmpty()) accountFor(r.institution, r.accountKind, r.last4)
-            else accounts.values.singleOrNull { it.name == r.institution }?.id ?: continue   // account not named and not unique: leave unread
+            else inViewFirst(accounts.values.filter { it.name == r.institution }).singleOrNull()?.id ?: continue   // account not named and not unique: leave unread
             // The same event can be announced by two emails; a payment's own reference (UPI, IMPS, NEFT, an order id) tells them apart
             // whatever day each was read as: one alert on 31 July and a second read on 1 August are one payment. A mandate's UMRN is
             // different: it is printed on every month's debit, and next month's debit is a payment of its own, so its day is part of it.
@@ -240,20 +271,25 @@ object Ingest {
             val (categoryName, readBy) = labels[r] ?: (null to "rules")
             pending += Pending(accountId, r, postedAt, e.sender, e.receivedAt, Seed.categories.firstOrNull { it.name == categoryName }?.id, readBy, standing = Reconcile.isStanding(r.source), doubtful = r in doubtful, voted = categoryName)
         }
+        // An account one of those payments was given to (the only account of its bank there is) is in view from here on, if the
+        // payment is one the ledger shows. Added only now, so every payment above was placed by the same accounts in view.
+        if (from != null) pending.forEach { if (!hidden(it)) inView += it.accountId }
 
         // Statements. A row that matches an alert confirms it; a row no alert announced becomes a transaction of its own.
         val matched = HashMap<String, Int>(); val added = HashMap<String, Int>()
         val statementAccount = HashMap<String, Long>()
         val counted = HashMap<String, Int>()   // rows already taken from an earlier statement of the same account (periods can overlap)
         for (s in statements.sortedWith(compareBy<Statement> { it.balanced != true }.thenBy { it.to ?: LocalDate.MAX })) {
-            val name = if (s.kind == "card" && !s.institution.endsWith("Card")) "${s.institution} Card" else s.institution
+            val name = accountName(s)
             val sameBank = accounts.values.filter { it.name == name }
-            val accountId = sameBank.firstOrNull { s.last4.isNotEmpty() && (it.masked.endsWith(s.last4) || s.last4.endsWith(it.masked)) }
+            val accountId = sameBank.firstOrNull { numbered(it, s) }
                 ?.also { a -> if (AccountMasks.same(a.masked, s.last4)) accounts[a.id] = a.copy(masked = AccountMasks.fuller(a.masked, s.last4)) }?.id
-                ?: sameBank.singleOrNull()?.id
+                ?: inViewFirst(sameBank).singleOrNull()?.id
                 ?: accountFor(name, s.kind, s.last4.ifEmpty { "····" })
-            statementAccount[s.docId] = accountId
-            val open = pending.filter { it.accountId == accountId && it.line == null && !it.fromStatement }.toMutableList()
+            statementAccount[s.docId] = accountId; inView += accountId   // an account with a statement is listed
+            // The account's alerts no row has confirmed yet, by amount and in the order they came: a row is only ever set against
+            // alerts of its own amount, and a ledger of some years has thousands of alerts and of rows.
+            val open = pending.filter { it.accountId == accountId && it.line == null && !it.fromStatement }.groupByTo(HashMap()) { it.reading.amountMinor }
             val local = HashMap<String, Int>()
             for (row in s.rows) {
                 // Two statements of one account word the same row differently, so a row is known by its day and amount alone;
@@ -269,12 +305,12 @@ object Ingest {
                 // prints one. On a statement read by the rules, whose references are copied exactly, an alert whose own reference the row
                 // does not carry, where the row has one of its own, is another payment. (A model's reading of a reference is not trusted so far.)
                 fun days(p: Pending) = minOf(abs(ChronoUnit.DAYS.between(p.reading.day, row.day)), row.txnDay?.let { abs(ChronoUnit.DAYS.between(p.reading.day, it)) } ?: Long.MAX_VALUE)
-                val same = open.filter { it.reading.amountMinor == row.amountMinor }
+                val same: List<Pending> = open[row.amountMinor].orEmpty()
                 val hit = same.firstOrNull(::sameRef)
                     ?: same.filter { days(it) <= 3 && !(s.readBy == "rules" && refOf(it) != null && (row.reference?.length ?: 0) >= 6) }.minByOrNull(::days)
                 if (hit != null) {
                     // Rows are counted for the statement's page only where their payment is one the ledger shows.
-                    hit.statement = s; hit.line = row; hit.note = null; open.remove(hit); if (!hidden(hit)) matched.merge(s.docId, 1, Int::plus)
+                    hit.statement = s; hit.line = row; hit.note = null; open[row.amountMinor]?.remove(hit); if (!hidden(hit)) matched.merge(s.docId, 1, Int::plus)
                     // An alert that named nobody (Canara's "DEBITED to your account") gains the statement's payee and reference. What the
                     // alert itself said is never replaced, and the transaction keeps the id its email gave it.
                     if (hit.reading.payee == null && row.payee != null || hit.reading.reference == null && row.reference != null)
@@ -316,8 +352,9 @@ object Ingest {
         // a credit naming someone the owner cannot be (once the owner's names are known) is their money. A payment app or gateway
         // (CRED, Amazon Pay, BillDesk) is neither a shop nor someone else: it is how a card bill is usually paid.
         val owners = Reconcile.ownerNames(emails.asSequence().map { it.body })
-        fun shop(payee: String?) = payee != null && !Reconcile.isPaymentRail(payee) &&
-            (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) })?.let { it !in Categoriser.moneyDecides } == true
+        val shops = HashMap<String, Boolean>()   // each name is looked up in the merchant table once, however many payments carry it
+        fun shop(payee: String?) = payee != null && shops.getOrPut(payee) { !Reconcile.isPaymentRail(payee) &&
+            (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) })?.let { it !in Categoriser.moneyDecides } == true }
         // The outgoing side can itself say where the money went: it names the other account's number ("*8531"), or it is the bank's
         // own card payment into a card. Then whatever name the credit carries (a branch, "MB") contradicts nothing.
         fun namesIt(out: Pending, into: Pending): Boolean {
@@ -329,8 +366,9 @@ object Ingest {
         fun who(p: Pending): String? = p.reading.payee ?: p.line?.description
         // Money back from investments into a bank account: paid by a fund, a registrar or a clearing corporation, or by a broker or
         // investing app that payments to are already filed under Investment by the merchant table. Worked out once, for the
-        // places below that ask.
-        fun investing(payee: String) = (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true) }) == "Investment"
+        // places below that ask. A short name that is the whole of what the bank wrote ("Dhan") is not taken for the broker here:
+        // it is as likely a person, and money from a person is income.
+        fun investing(payee: String) = (Categoriser.fromMerchant(payee, true) ?: PayeeKey.of(payee)?.let { Categoriser.fromChains(it, true, alone = false) }) == "Investment"
         val fromInvestments = pending.filterTo(HashSet()) { p -> p.reading.amountMinor > 0 && accounts.getValue(p.accountId).kind == "bank" &&
             who(p)?.let { Reconcile.isFromInvestments(it, investing(it), p.line?.description) } == true }
         // A broker, an investing app, a registrar and a fund house are companies too, and pay their own staff under the same name
@@ -345,15 +383,17 @@ object Ingest {
         val paidBack = fromInvestments.filterTo(HashSet()) { it !in saidPay && it !in likePay }
         // An alert proved never to have moved money pairs with nothing below: it would take a real payment's place.
         val incoming = pending.filter { it.reading.amountMinor > 0 && !it.absent }.toMutableList()
+        // The same credits by amount, in the same order: the other half of a transfer is looked for among credits of its own amount only.
+        val incomingOf = incoming.groupByTo(HashMap()) { it.reading.amountMinor }
         // Cash from a machine went into a pocket, never into another account. And a fund or a clearing corporation is never the
         // owner's other account, whether or not the owner's names are known yet: what it pays in is not the other half of anything,
         // and money paid to it has gone into investments, whatever else arrived elsewhere for the same sum that day.
         for (out in pending.filter { it.reading.amountMinor < 0 && !it.absent && accounts.getValue(it.accountId).kind != "card" && it.reading.mode != "ATM" && !shop(it.reading.payee) && !Reconcile.isInvestmentRail(who(it)) }) {
-            val match = incoming.firstOrNull { it.accountId != out.accountId && it.reading.amountMinor == -out.reading.amountMinor && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L &&
+            val match = incomingOf[-out.reading.amountMinor]?.firstOrNull { it.accountId != out.accountId && abs(it.postedAt - out.postedAt) <= 36 * 3600_000L &&
                 it !in fromInvestments && (!Reconcile.isSomeoneElse(it.reading.payee, owners) || namesIt(out, it)) } ?: continue
             // Into a credit card it is the bill being paid; between bank accounts it is money moved.
             val kind = if (accounts.getValue(match.accountId).kind == "card") CARD_PAYMENT else Seed.OWN_TRANSFER
-            out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match)
+            out.categoryId = kind; match.categoryId = kind; out.source = "transfer"; match.source = "transfer"; incoming.remove(match); incomingOf[match.reading.amountMinor]?.remove(match)
         }
 
         // Money to or from the owner's own name is theirs even when only one side of it was seen.
@@ -372,12 +412,32 @@ object Ingest {
                 p.note = "Paid for " + bought.joinToString(" and ") { it.scheme } + " (units allotted ${bought.first().day.format(dayMonth)})."
             } else if (Reconcile.isInvestmentRail(who(p))) { p.categoryId = INVESTMENT; p.source = "rule" }   // whatever a reader called it
         }
+        val rules = dao.rules()
+        // The owner's choice for a payee is stored against the exact text it was made on; here it is carried to every spelling of that payee.
+        // A choice of one of the owner's own categories goes to the categoriser as a token no built-in name can be ([OwnToken]), so it is
+        // carried to every spelling of the payee like any other choice of theirs, and no name of the owner's reaches the payee judge.
+        val said = rules.filter { it.origin == "you" && (it.key.startsWith("out|") || it.key.startsWith("in|")) && it.categoryId != null }.mapNotNull { rule ->
+            val name = Seed.categories.firstOrNull { it.id == rule.categoryId }?.name ?: rule.categoryId?.takeIf { categories.own(it) != null }?.let(OwnToken::of) ?: return@mapNotNull null
+            rule.key to name
+        }
+        val yours = said.mapNotNull { (key, name) -> PayeeKey.of(key.substringAfter('|'))?.let { key.substringBefore('|') + "|" + it to name } }.toMap()
+        // What the owner has said about a payer of money back comes before the rule below. "What Groww pays me is income" is said
+        // of Groww, under every name the bank writes it by ("Groww", "Groww Invest Tech Pvt Ltd"), not of one spelling: the rule
+        // is applied to none of them, and each is filed as the owner said, further down. A choice counts for another spelling only
+        // when it was made on a name the rule itself takes for such a payer, so one made about "HDFC" says nothing of "HDFC Mutual Fund".
+        val saidOfPayer = HashMap<Pending, String>()
+        said.filter { (key, _) -> key.startsWith("in|") && key.substringAfter('|').let { Reconcile.isFromInvestments(it, investing(it)) } }.let { payers ->
+            for (p in fromInvestments) {
+                val payee = p.reading.payee ?: continue
+                (PayeeKey.of(payee)?.let { yours["in|$it"] } ?: payers.firstOrNull { (key, _) -> Reconcile.samePayer(key.substringAfter('|'), payee) }?.second)?.let { saidOfPayer[p] = it }
+            }
+        }
         // Money back from investments (a fund sold) is the other side of a purchase: it moves out of investments, as a purchase moved
         // in, and is not income. Into a bank account only, and only by the narrower test, so a salary from a fund house stays income.
         // Filed by rule, so the owner's own choice for the payee still wins on every rebuild.
-        for (p in pending) if (p in paidBack && !p.absent && p.source != "transfer") { p.categoryId = INVESTMENT; p.source = "rule"; p.paidBack = true }
+        for (p in pending) if (p in paidBack && p !in saidOfPayer && !p.absent && p.source != "transfer") { p.categoryId = INVESTMENT; p.source = "rule"; p.paidBack = true }
         // What comes like pay is filed as any other money in, by what its readers and its payer's name say, and waits in Review.
-        for (p in likePay) if (p !in saidPay && !p.absent && p.source != "transfer") { p.ask = LIKE_PAY; p.check = true }
+        for (p in likePay) if (p !in saidPay && p !in saidOfPayer && !p.absent && p.source != "transfer") { p.ask = LIKE_PAY; p.check = true }
 
         // A card bill paid through a payment app: a bank payment for exactly a card statement's total, after it closed.
         val billPaidFor = HashMap<Pending, Long>()   // the payment, and the card account it settled
@@ -399,9 +459,10 @@ object Ingest {
         // a debit: an equal debit and credit days apart prove nothing about anything else, and the day and a half stays the rule for
         // every other pair. Then the bill is counted once, as the card's credit, and the bank's debit pays nothing on top of it.
         val cardIds = accounts.values.filter { it.kind == "card" }.associate { it.id to it.name }
+        val cardsInView: Set<Long>? = if (from == null) null else inView   // "the only card" is the only one in view ([Reconcile.cardPaid])
         for (out in pending.filter { p -> p.reading.amountMinor < 0 && !p.absent && p.source != "transfer" && p.categoryId != INVESTMENT && accounts.getValue(p.accountId).kind == "bank" &&
                 (p in billPaidFor || p.voted == "Card payment" && Reconcile.isCardBill(p.reading.payee)) }.sortedBy { it.postedAt }) {
-            val card = billPaidFor[out] ?: Reconcile.cardPaid(accounts.getValue(out.accountId).name, out.reading.payee, cardIds) ?: continue
+            val card = billPaidFor[out] ?: Reconcile.cardPaid(accounts.getValue(out.accountId).name, out.reading.payee, cardIds, cardsInView) ?: continue
             val match = incoming.filter { it.accountId == card && it.source != "transfer" && it.reading.amountMinor == -out.reading.amountMinor &&
                 it.postedAt >= out.postedAt && it.postedAt - out.postedAt <= LATE_CARD_CREDIT_DAYS * 86_400_000L && !shop(it.reading.payee) && !Reconcile.isSomeoneElse(it.reading.payee, owners) }
                 .minByOrNull { it.postedAt } ?: continue
@@ -412,14 +473,6 @@ object Ingest {
         // Categories, decided per payee from everything known about it (see [Categoriser]). What the money itself settled above
         // (own transfers, card payments, fund purchases) is left alone.
         val settledBy = setOf("transfer", "match", "rule")
-        val rules = dao.rules()
-        // The owner's choice for a payee is stored against the exact text it was made on; here it is carried to every spelling of that payee.
-        // A choice of one of the owner's own categories goes to the categoriser as a token no built-in name can be ([OwnToken]), so it is
-        // carried to every spelling of the payee like any other choice of theirs, and no name of the owner's reaches the payee judge.
-        val yours = rules.filter { it.origin == "you" && (it.key.startsWith("out|") || it.key.startsWith("in|")) && it.categoryId != null }.mapNotNull { rule ->
-            val name = Seed.categories.firstOrNull { it.id == rule.categoryId }?.name ?: rule.categoryId?.takeIf { categories.own(it) != null }?.let(OwnToken::of) ?: return@mapNotNull null
-            PayeeKey.of(rule.key.substringAfter('|'))?.let { rule.key.substringBefore('|') + "|" + it to name }
-        }.toMap()
         val judged = rules.filter { it.key.startsWith(app.passbook.ai.PayeeJudge.PREFIX) }
             .associate { it.key.removePrefix(app.passbook.ai.PayeeJudge.PREFIX) to Seed.categories.firstOrNull { c -> c.id == it.categoryId }?.name }
         val decisions = Categoriser.decide(
@@ -429,6 +482,10 @@ object Ingest {
             val d = decisions[i]
             p.display = d.payee
             if (!(p.categoryId != null && p.source in settledBy)) { p.categoryId = Seed.categories.firstOrNull { it.name == d.category }?.id ?: OwnToken.id(d.category)?.takeIf { categories.own(it) != null }; if (d.source != null) p.source = d.source }
+        }
+        // A payer of money back the owner has spoken for, under whichever of its names this payment carries ([saidOfPayer]).
+        for ((p, name) in saidOfPayer) if (!(p.categoryId != null && p.source in settledBy)) {
+            (Seed.categories.firstOrNull { it.name == name }?.id ?: OwnToken.id(name)?.takeIf { categories.own(it) != null })?.let { p.categoryId = it; p.source = "you" }
         }
         // A reader's vote for a card payment or an investment that nothing in the money bore out (no card credit, statement total,
         // fund allotment or fund house) is not used: such a category takes the payment out of spending. Nor is it dropped silently:
@@ -445,7 +502,7 @@ object Ingest {
 
         // Money back from a shop for exactly what was paid there earlier is that payment's refund.
         val refunds = Reconcile.refunds(pending.mapIndexedNotNull { i, p -> if (p.absent) null else Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
-            free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
+            free = !(p.categoryId != null && p.source in settledBy) && p !in saidOfPayer && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) })
         val refundOf = LinkedHashMap<Pending, Pending>()   // a matched refund, and the payment it returns ([settleRefund])
         // The day of the payment a refund returns, said in the refund's note; the ledger may not show that payment.
         fun paidOn(p: Pending) = p.reading.day.format(dayMonth) + if (hidden(p)) " (before your start day)" else ""
@@ -457,7 +514,7 @@ object Ingest {
         }
         // Less than was paid coming back from the same place is part of that payment returned.
         val moves = pending.mapIndexedNotNull { i, p -> if (p.absent) null else Reconcile.Move(i, decisions[i].key, p.reading.amountMinor, p.reading.day,
-            free = !(p.categoryId != null && p.source in settledBy) && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) }
+            free = !(p.categoryId != null && p.source in settledBy) && p !in saidOfPayer && p.categoryId != Seed.PEOPLE && Seed.categories.firstOrNull { it.id == p.categoryId }?.name != Categoriser.FRIENDS) }
         for ((back, paid) in Reconcile.partRefunds(moves, refunds)) {
             refundOf[pending[back]] = pending[paid]
             pending[back].categoryId = REFUND; pending[back].source = "refund"
@@ -506,7 +563,7 @@ object Ingest {
         val alertDay = HashMap<Long, LocalDate>()   // and the day that balance is as of
         for ((e, r) in read) {
             if (r !is Readers.Balance) continue
-            val id = accountFor(r.institution, "bank", r.last4)
+            val id = accountFor(r.institution, "bank", r.last4); inView += id   // an account whose bank has stated its balance is listed
             val a = accounts.getValue(id)
             if (a.balanceAsOf == null || e.receivedAt > a.balanceAsOf) { accounts[id] = a.copy(balanceMinor = r.balanceMinor, balanceAsOf = e.receivedAt, balanceSource = "alert email"); alertAt[id] = e.receivedAt; alertDay[id] = r.day }
         }
@@ -520,7 +577,7 @@ object Ingest {
         for (p in pending) {
             val from = accounts.getValue(p.accountId)
             if (from.kind != "bank" || p.categoryId != CARD_PAYMENT || p.source == "transfer" || p.reading.amountMinor >= 0 || p.absent) continue
-            (billPaidFor[p] ?: Reconcile.cardPaid(from.name, p.reading.payee, cardIds))?.let { paidInto[p] = it }
+            (billPaidFor[p] ?: Reconcile.cardPaid(from.name, p.reading.payee, cardIds, cardsInView))?.let { paidInto[p] = it }
         }
 
         // The newest statement gives each account a balance; alerts since then are added on top. Only one whose printed totals add
@@ -579,9 +636,7 @@ object Ingest {
         // payments read after that moment are added on top. What it differed by is kept, so the gap is shown and not hidden.
         val corrections = LinkedHashMap<String, List<Reconcile.Drift>>()
         for ((key, said) in stated) {
-            // Typed in against the number then shown; a fuller form of it found since is the same account.
-            val a = accounts.values.firstOrNull { "${it.name}|${it.masked}" == key }
-                ?: accounts.values.filter { it.name == key.substringBeforeLast('|') && AccountMasks.same(it.masked, key.substringAfterLast('|')) }.singleOrNull() ?: continue
+            val a = statedFor(key) ?: continue
             if ((alertAt[a.id] ?: Long.MIN_VALUE) > said.at && a.balanceSource?.startsWith("alert email") == true) continue   // the bank has itself stated a newer balance
             val since = pending.filter { it.accountId == a.id && !it.absent && it.postedAt > said.at }   // a payment the statements prove never happened moved no balance
             val before = a.balanceMinor?.let { it - since.sumOf { p -> p.reading.amountMinor } }
@@ -594,14 +649,17 @@ object Ingest {
             statedOn[a.id] = Instant.ofEpochMilli(said.at).atZone(IST).toLocalDate()
         }
 
-        // A balance is right only if every payment after the day it was stated has been read. Mail is fetched from the owner's first
-        // day on, so mail before that is in hand only if an earlier, wider sync stored it: the oldest stored email shows how far back
-        // that reaches. A statement can close before any of it (a card's cycle that ended on the 24th, with the first day on the
-        // 1st): what moved in the days between is not known, the balance leaves it out, and its source says so in plain words.
-        // With no first day chosen, how far back mail was asked for is not known here, and nothing is said. A balance from an alert
-        // email is itself mail that was read, so it has no such gap.
+        // A balance is right only if every payment after the day it was stated has been read. How far back mail has been read is
+        // what the sync keeps ([mailFrom]): the earliest day a fetch has completed for. It is not the owner's first day. That day
+        // can be moved back before the older mail is fetched, and then the days in between are still unread; and it can be moved
+        // forward long after mail from before it was read, and then they are not. A statement can close before the day mail was
+        // read from (a card's cycle that ended on the 24th, with mail read from the 1st): what moved in the days between is not
+        // known, the balance leaves it out, and its source says so in plain words. A balance from an alert email is itself mail
+        // that was read, so it has no such gap.
+        // Where the sync has kept no day yet, the old reckoning stands: mail is taken to have been fetched from the first day on, or
+        // from the oldest stored email if that is earlier, and with no first day chosen nothing is said.
         val unread = LinkedHashMap<String, Pair<LocalDate, LocalDate>>()
-        val readFrom = from?.let { first -> minOf(first, emails.minOfOrNull { Instant.ofEpochMilli(it.receivedAt).atZone(IST).toLocalDate() } ?: first) }
+        val readFrom = mailFrom ?: from?.let { first -> minOf(first, emails.minOfOrNull { Instant.ofEpochMilli(it.receivedAt).atZone(IST).toLocalDate() } ?: first) }
         if (readFrom != null) for ((id, day) in statedOn) {
             val a = accounts.getValue(id)
             if (!day.plusDays(1).isBefore(readFrom)) continue
@@ -622,7 +680,13 @@ object Ingest {
         val shown = pending.filterNot(::hidden)
         val listed = if (from == null) accounts.values.toList() else (shown.map { it.accountId } + statementAccount.values + paidInto.filterKeys { !hidden(it) }.values).toSet()
             .let { live -> accounts.values.filter { it.balanceMinor != null || it.id in live } }
-        dao.insertAccounts(listed)
+        // An account's id is its place among the accounts, and it is kept outside the ledger (a goal saved against an account). Above,
+        // every account took a number as its mail was read, the ones that are not listed too, so an account on no page moved the id
+        // of every account found after it. The accounts that are listed are numbered here, in the same order and without the others:
+        // each has the id it would have if the accounts not listed had never been heard from. With no first day every account is
+        // listed and keeps the number it has.
+        val numberOf: Map<Long, Long> = if (from == null) emptyMap() else listed.withIndex().associate { (i, a) -> a.id to i + 1L }
+        dao.insertAccounts(listed.map { a -> numberOf[a.id]?.let { a.copy(id = it) } ?: a })
         // What the owner has decided themselves, by the keys their decisions are kept under ([app.passbook.data.RuleKeys]).
         val ownerKeys = rules.filter { it.origin == "you" }.mapTo(HashSet()) { it.key }
         // Each transaction's id comes from what it is ([app.passbook.data.TxnIds]), so it is the same after every rebuild whatever
@@ -643,7 +707,7 @@ object Ingest {
             val ownerFiled = app.passbook.data.RuleKeys.txnId(stable) in ownerKeys || app.passbook.data.RuleKeys.txn(of.name, of.masked, p.postedAt, r.amountMinor) in ownerKeys ||
                 r.payee?.let { app.passbook.data.RuleKeys.payee(r.amountMinor < 0, it) in ownerKeys } == true
             val id = dao.insertTxn(
-                Txn(id = stable, accountId = p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
+                Txn(id = stable, accountId = numberOf[p.accountId] ?: p.accountId, postedAt = p.postedAt, amountMinor = r.amountMinor, payee = p.display ?: r.payee ?: "Cash withdrawal".takeIf { r.mode == "ATM" }, payeeRaw = r.payee, categoryId = p.categoryId, categorySource = if (p.categoryId != null) (if (p.check) CHECK else p.source) else null,
                     mode = if (p.standing && r.mode != "ATM") "MANDATE" else r.mode, reference = r.reference, inStatement = p.line != null, cashflowMonth = r.day.format(monthKey),
                     excluded = p.absent,
                     note = listOfNotNull(MONEY_BACK.takeIf { p.paidBack && !ownerFiled }, p.ask.takeIf { !ownerFiled }, p.note, UNCHECKED_ROW.takeIf { p.fromStatement && p.statement?.balanced == false }, NOT_IN_STATEMENT.takeIf { p.absent },

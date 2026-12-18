@@ -144,6 +144,17 @@ class InsightsTest {
         assertTrue(late.late); assertEquals("The date has passed with ₹30,000 to go.", late.line)
     }
 
+    @Test fun aGoalsShareIsRoundedLikeEveryShareAndIsNot100BeforeItIsReached() {
+        val today = LocalDate.of(2026, 12, 10)
+        val trip = GoalStore.Goal(1, "Trip", 50_000_00, LocalDate.of(2027, 12, 10), 0)
+        fun figure(have: Long, saved: Long? = null) = trip.copy(savedMinor = saved).let { GoalStore.words(it, GoalStore.progress(it, have, today), today).figure }
+        assertEquals("16%", figure(7_880_00))                              // 15.76 percent: it was cut down to 15
+        // ₹200 short of ₹50,000 is 99.6 percent. It is not 100 until nothing is left to go.
+        assertEquals("99%", figure(49_800_00)); assertEquals("99%", figure(49_999_99))
+        assertEquals("100%", figure(50_000_00, saved = 50_000_00))
+        assertEquals("0%", figure(0)); assertEquals("0%", figure(-1_000_00))
+    }
+
     @Test fun aGoalsAccountIsMaskedTheOneWayEveryPageMasksIt() {
         // However the bank wrote the number, it is two dots and the last four digits, once.
         assertEquals("Kaveri Bank ··4821", GoalStore.accountWords("Kaveri Bank", "XX4821"))

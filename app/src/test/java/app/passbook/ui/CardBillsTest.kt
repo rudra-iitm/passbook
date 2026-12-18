@@ -4,7 +4,9 @@ import app.passbook.bills.BillStatus
 import app.passbook.bills.BillsUi
 import app.passbook.bills.Fixtures.bill
 import app.passbook.bills.Fixtures.day
+import app.passbook.bills.Fixtures.monthly
 import app.passbook.bills.Fixtures.pay
+import app.passbook.bills.RegularPayments
 import app.passbook.bills.Fixtures.zone
 import app.passbook.data.Account
 import app.passbook.statements.CardFacts
@@ -59,6 +61,62 @@ class CardBillsTest {
         assertEquals(BillStatus.Overdue, status("2026-12-21"))
     }
 
+    // ₹12,000 has gone from the bank to the Kaveri card on the 18th of each month, filed as a card payment.
+    private val toCard = monthly("Kaveri Bank Card", 8..11, 18, 12_000, "Card payment").map { it.copy(categoryKind = "transfer", categorySource = "match") }
+
+    @Test fun `a card's bill tracked from the payments made to the card is not among the tracked bills or the regular payments`() {
+        // The owner added the suggestion "Kaveri Bank Card ₹12,000 Monthly" as a bill.
+        val ui = BillsUi.build(listOf(bill("Kaveri Bank Card", 12_000, "2026-11-18")), toCard, today, zone)
+        // It stood under Upcoming at ₹12,000 and was the figure at the top, "1 bill · to 10 Jan 2027", beside the card's own statement.
+        assertTrue(ui.sections.isEmpty()); assertTrue(ui.dueSoon.isEmpty()); assertEquals(0L, ui.dueSoonMinor)
+        assertEquals("No tracked bill due", BillsTop.headline(ui))
+        // The bill is still there to open, and Regular money does not count it: it was ₹1,44,000 a year in "Together these come to".
+        assertEquals(1L, ui.find(1)?.bill?.id); assertEquals(listOf(1L), ui.active.map { it.bill.id })
+        assertTrue(RegularPayments.of(emptyList(), ui.active).isEmpty())
+    }
+
+    @Test fun `a card's bill is listed once, from its statement, or with none read from the bill tracked on its payments`() {
+        val kaveri = bill("Kaveri Bank Card", 12_000, "2026-11-18")
+        val tracked = BillsUi.build(listOf(kaveri), toCard, today, zone)
+        assertEquals(listOf(1L), tracked.cardSide.map { it.bill.id }); assertTrue(tracked.tracked.isEmpty())
+        // With the card's statement read there is one row, the statement's ₹12,400, and the tracked bill is only named under it.
+        val statement = CardBills.of(listOf(card(1, "Kaveri Bank Card", 12_400, "2026-12-20")), today)
+        val both = CardBills.listed(tracked, statement)!!
+        assertEquals(listOf(12_400_00L), both.bills.map { it.dueMinor }); assertNull(both.bills.single().billId)
+        assertEquals(listOf(1L), both.aside.map { it.bill.id }); assertEquals(CardBills.FROM_STATEMENTS, both.note)
+        assertEquals("You track this from payments made to the card. The card's statement is listed instead.", CardBills.asideWords(both.aside.single(), true, today))
+        // The top is then true: no tracked bill is in the figure, and the card bill beside it is the statement's.
+        assertEquals(listOf("Card bills are separate: ₹12,400 on 1 card, listed below."), BillsTop.lines(tracked, both.bills))
+        // With no statement read the tracked bill is the card's one line, at what is expected on the 18th.
+        val alone = CardBills.listed(tracked, emptyList())!!
+        val row = alone.bills.single()
+        assertEquals(12_000_00L, row.dueMinor); assertEquals(1L, row.billId); assertEquals(BillStatus.Upcoming, row.status)
+        assertEquals("due in 7 days, 18 Dec", CardBills.words(row, today)); assertTrue(alone.aside.isEmpty()); assertEquals(CardBills.FROM_PAYMENTS, alone.note)
+        assertEquals(listOf("Card bills are separate: ₹12,000 on 1 card, listed below."), BillsTop.lines(tracked, alone.bills))
+        // Once paid for the month it is named as paid, with no amount still asked for.
+        val paid = BillsUi.build(listOf(kaveri), toCard + pay("Kaveri Bank Card", "2026-12-10", 12_000, "Card payment"), today, zone)
+        val settled = CardBills.listed(paid, emptyList())!!
+        assertTrue(settled.bills.isEmpty()); assertEquals("Tracked from payments made to the card · paid 10 Dec", CardBills.asideWords(settled.aside.single(), false, today))
+        // With no card bill of either kind there is no section.
+        assertNull(CardBills.listed(ui(), emptyList()))
+    }
+
+    @Test fun `a suggestion made from payments to a card is kept apart from the others`() {
+        val found = BillsUi.build(emptyList(), toCard + listOf(pay("Streamly", "2026-10-05", 199), pay("Streamly", "2026-11-05", 199)), today, zone)
+        assertEquals(listOf("Streamly"), found.suggestions.map { it.name })
+        assertEquals(listOf("Kaveri Bank Card"), found.cardSuggestions.map { it.name }); assertEquals("Card bill", found.cardSuggestions.single().tag)
+    }
+
+    @Test fun `Overdue now does not say None above a card bill that is late`() {
+        // The Saffron card asked for ₹4,200 by 9 December. No tracked bill is late.
+        val saffron = CardBills.of(listOf(card(4, "Saffron Bank Card", 4_200, "2026-12-09")), today)
+        assertEquals("1 card bill", BillsTop.overdueNow(ui(), saffron))          // it said "None", above the row in red
+        assertEquals("None", BillsTop.overdueNow(ui(), CardBills.of(listOf(card(1, "Kaveri Bank Card", 23_110, "2026-12-20")), today)))
+        val late = ui(bill("Streamly", 199, "2026-12-05"))
+        assertEquals("₹199", BillsTop.overdueNow(late, emptyList()))
+        assertEquals("₹199, and 1 card bill", BillsTop.overdueNow(late, saffron))
+    }
+
     private fun ui(vararg bills: app.passbook.bills.Bill) = BillsUi.build(bills.toList(), listOf(pay("Streamly", "2026-11-05", 199)), today, zone)
 
     @Test fun `the top of Bills never says nothing is due while a card bill is`() {
@@ -71,13 +129,26 @@ class CardBillsTest {
     }
 
     @Test fun `with a bill overdue the top does not say that no bill is due`() {
-        // Streamly was paid on 5 November and was due again on 5 December.
-        val late = ui(bill("Streamly", 199, "2026-12-05"))
+        // Harbour Cover is paid every three months. It was due on 5 December and is not due again until March.
+        val late = ui(bill("Harbour Cover", 4_500, "2026-12-05", app.passbook.bills.Cadence.Quarterly))
         assertEquals(listOf(1L), late.overdue.map { it.bill.id }); assertTrue(late.dueSoon.isEmpty())
         assertEquals("No new bill due", BillsTop.headline(late))
         assertEquals(listOf("1 overdue bill is listed below."), BillsTop.lines(late, emptyList()))
+        // A monthly bill overdue since the 5th is due again on 5 January, inside the period: the figure is that payment.
+        val monthly = ui(bill("Streamly", 199, "2026-12-05"))
+        assertEquals(listOf(1L), monthly.overdue.map { it.bill.id }); assertEquals(199_00L, monthly.overdueMinor)
+        assertNull(BillsTop.headline(monthly)); assertEquals(199_00L, monthly.dueSoonMinor)
+        assertEquals(listOf("1 bill · to 10 Jan 2027"), BillsTop.lines(monthly, emptyList()))
         assertEquals("No tracked bill due", BillsTop.headline(ui()))
         assertNull(BillsTop.headline(ui(bill("Streamly", 199, "2026-12-15"))))
+    }
+
+    @Test fun `a weekly bill is counted at each of its days in the period`() {
+        // The milk round is ₹250 every Monday, and this week's is paid. The top read ₹250, "1 bill".
+        val milk = BillsUi.build(listOf(bill("Milk Round", 250, "2026-12-07", app.passbook.bills.Cadence.Weekly)), listOf(pay("Milk Round", "2026-12-07", 250, "Groceries")), today, zone)
+        assertEquals(listOf("2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04").map(::day), milk.dueSoon.single().dueBy(today.plusDays(BillsUi.HORIZON_DAYS)))
+        assertEquals(4, milk.dueSoonPayments); assertEquals(1_000_00L, milk.dueSoonMinor)
+        assertEquals(listOf("4 payments on 1 bill · to 10 Jan 2027"), BillsTop.lines(milk, emptyList()))
     }
 
     @Test fun `with tracked bills due, the card bills are named beside the figure and not added to it`() {

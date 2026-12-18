@@ -36,7 +36,14 @@ enum class Cadence(val key: String, val label: String, val every: String, val pe
         (1..2).firstOrNull { abs(ChronoUnit.DAYS.between(step(a, it), b)) <= tolerance } ?: 0
 
     companion object {
-        fun of(key: String): Cadence = entries.firstOrNull { it.key == key } ?: Monthly
+        /** The rhythm stored under [key], whatever its case or spacing. Null when it is none this version knows. */
+        fun read(key: String): Cadence? = key.trim().lowercase().let { k -> entries.firstOrNull { it.key == k } }
+
+        /**
+         * As [read], with a rhythm this version does not know taken as monthly so the bill can still be shown and counted.
+         * The pages say so of such a bill ([BillWords.rhythm]): read as monthly without a word, a yearly bill looked like twelve.
+         */
+        fun of(key: String): Cadence = read(key) ?: Monthly
     }
 }
 
@@ -69,6 +76,10 @@ data class Suggestion(
  *  - The last payment must be recent enough that the next one is not more than a cycle late.
  */
 object Detector {
+    /** The category a payment made to a credit card is filed under, and the tag of a suggestion made from such payments. */
+    const val CARD_PAYMENT = "Card payment"
+    const val CARD_BILL = "Card bill"
+
     private const val SPREAD = 1.20
     private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
@@ -79,10 +90,14 @@ object Detector {
             .flatMap { (key, group) -> amountGroups(group).mapNotNull { fromGroup(key, it, today, zone) } }
             .sortedWith(compareByDescending<Suggestion> { it.lastPaidOn }.thenBy { it.name })
 
-    /** Suggestions the owner has not already answered: no active or ignored bill covers the same payee and amount. */
+    /**
+     * Suggestions the owner has not already answered: no active or ignored bill covers the same payee and amount. The payee is
+     * the same under any spelling of its name ([BillPayee]), as it is when a bill is matched to its payments, so a payment a
+     * bill already counts is never offered as a second bill.
+     */
     fun suggest(txns: List<BillTxn>, bills: List<Bill>, today: LocalDate, zone: ZoneId): List<Suggestion> =
         detect(txns, today, zone).filter { s ->
-            bills.none { b -> b.payeeKey == s.payeeKey && (BillStates.amountMatches(b.expectedAmountMinor, s.expectedAmountMinor) || s.occurrences.any { BillStates.amountMatches(b.expectedAmountMinor, it.paidMinor) }) }
+            bills.none { b -> BillPayee.same(b, s) && (BillStates.amountMatches(b.expectedAmountMinor, s.expectedAmountMinor) || s.occurrences.any { BillStates.amountMatches(b.expectedAmountMinor, it.paidMinor) }) }
         }
 
     private fun amountGroups(group: List<BillTxn>): List<List<BillTxn>> {
@@ -127,7 +142,7 @@ object Detector {
         val expected = if (same) amounts.first() else amounts[amounts.size / 2]
         val tag = when {
             person -> "Regular payment"
-            byDate.any { it.categoryName == "Card payment" } -> "Card bill"
+            byDate.any { it.categoryName == CARD_PAYMENT } -> CARD_BILL
             byDate.any { it.categoryName == "Rent" } -> "Rent"
             same || byDate.any { it.categoryName == "Subscriptions" } -> "Subscription"
             else -> "Bill"

@@ -613,35 +613,49 @@ object Executor {
 
     private fun bills(c: Ctx): Outcome {
         val b = c.ledger.bills ?: return Outcome.CantAnswer("Bills are still loading. Ask again in a moment.", emptyList())
-        fun item(s: app.passbook.bills.BillState) = Item(s.bill.name, if (s.status == app.passbook.bills.BillStatus.Paid) s.paid?.paidMinor else s.bill.expectedAmountMinor,
-            when (s.status) { app.passbook.bills.BillStatus.Paid -> "Paid ${s.paidOn?.let { Periods.range(it, it) }} · next ${Periods.range(s.nextDue, s.nextDue)}"; else -> app.passbook.bills.BillStates.dueWords(s.daysUntilDue).replaceFirstChar { it.uppercase() } + " · " + Periods.range(s.dueDate, s.dueDate) })
+        // An overdue bill is listed at all it has missed, as its line on the Bills page is, so the overdue lines add up to the figure.
+        fun item(s: app.passbook.bills.BillState) = Item(s.bill.name,
+            when (s.status) { app.passbook.bills.BillStatus.Paid -> s.paid?.paidMinor; app.passbook.bills.BillStatus.Overdue -> s.bill.expectedAmountMinor * s.missed.size; else -> s.bill.expectedAmountMinor },
+            when (s.status) { app.passbook.bills.BillStatus.Paid -> "Paid ${s.paidOn?.let { Periods.range(it, it) }} · next ${Periods.range(s.nextDue, s.nextDue)}"; else -> app.passbook.bills.BillWords.row(s, b.today).replaceFirstChar { it.uppercase() } + " · " + Periods.range(s.dueDate, s.dueDate) })
         fun rowsOf(list: List<app.passbook.bills.BillState>): List<TxnRow> { val ids = list.mapNotNull { it.paid?.id }.toSet(); return c.ledger.rows.filter { it.id in ids } }
+        // When a bill that is not paid is or was due, in the Bills page's own words ([app.passbook.bills.BillStates.dueWords]): "was due
+        // 5 days ago", never "is overdue since 5 days ago". Overdue is said only of a bill the Bills page lists as overdue, which is
+        // the state [app.passbook.bills.BillStates.compute] gave it: there are no days of grace, so a bill is overdue from the day
+        // after its due date, and it stays so until a payment is read.
+        fun standing(s: app.passbook.bills.BillState): String = app.passbook.bills.BillStates.dueWords(s.daysUntilDue).let { due ->
+            "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, ${if (due.startsWith("was ")) due else "is $due"} (${Periods.range(s.dueDate, s.dueDate)})" +
+                (if (s.status == app.passbook.bills.BillStatus.Overdue) " and is overdue" + (if (s.missed.size > 1) ", ${s.missed.size} payments missed." else ".") else ".")
+        }
         if (c.q.filters.payees.isNotEmpty()) {
             val words = c.q.filters.payees.joinToString(" ")
             val found = b.active.filter { s -> Resolver.matchPayees(words, listOf(Resolver.Payee(s.bill.payeeKey, s.bill.name, 1))).isNotEmpty() }
             if (found.isEmpty()) return Outcome.CantAnswer("I can't find a bill matching “$words”.", listOf("What's due next?", "Which bills are overdue?"))
             val s = found.first()
-            val sentence = when (s.status) {
-                app.passbook.bills.BillStatus.Paid -> "${s.bill.name} was paid, ${rs(s.paid!!.paidMinor)} on ${Periods.range(s.paidOn!!, s.paidOn)}; the next is due ${Periods.range(s.nextDue, s.nextDue)}."
-                // When it is or was due, in the Bills page's own words ([app.passbook.bills.BillStates.dueWords]): "was due 5 days ago",
-                // never "is overdue since 5 days ago". Overdue is said only of a bill the Bills page lists as overdue, which is the
-                // state [app.passbook.bills.BillStates.compute] gave it: a bill a few days late, still within its grace, is not.
-                else -> app.passbook.bills.BillStates.dueWords(s.daysUntilDue).let { due ->
-                    "${s.bill.name}, ${rs(s.bill.expectedAmountMinor)}, ${if (due.startsWith("was ")) due else "is $due"} (${Periods.range(s.dueDate, s.dueDate)})" +
-                        (if (s.status == app.passbook.bills.BillStatus.Overdue) " and is overdue." else ".")
-                }
-            }
+            val sentence = if (s.status == app.passbook.bills.BillStatus.Paid) "${s.bill.name} was paid, ${rs(s.paid!!.paidMinor)} on ${Periods.range(s.paidOn!!, s.paidOn)}; the next is due ${Periods.range(s.nextDue, s.nextDue)}." else standing(s)
             return Outcome.Answered(Answer(c.q, Figure.Money(item(s).minor ?: 0), sentence, "Bill: ${s.bill.name}, ${s.cadence.name.lowercase()}", heroLabel = s.bill.name, items = found.map(::item), rows = rowsOf(found)))
         }
         return when (c.q.bills ?: BillsShow.Next) {
             BillsShow.Next -> {
-                val next = (b.upcoming + b.paid).sortedBy { it.nextDue }
-                val first = next.firstOrNull { it.status != app.passbook.bills.BillStatus.Paid } ?: next.firstOrNull()
-                    ?: return Outcome.Answered(Answer(c.q, Figure.Words("No bills yet"), "You have no bills set up yet.", "Bills you have set up"))
-                val due = if (first.status == app.passbook.bills.BillStatus.Paid) "next due ${Periods.range(first.nextDue, first.nextDue)}" else "${app.passbook.bills.BillStates.dueWords(first.daysUntilDue)}, ${Periods.range(first.dueDate, first.dueDate)}"
-                Outcome.Answered(Answer(c.q, Figure.Money(first.bill.expectedAmountMinor), "Next: ${first.bill.name}, ${rs(first.bill.expectedAmountMinor)}, $due." +
-                    (if (b.dueSoon.size > 1) " ${b.dueSoon.size} bills come to ${rs(b.dueSoonMinor)} in the next ${BillsUi_HORIZON} days." else ""),
-                    "Bills due next, from the bills you have set up", heroLabel = first.bill.name, items = next.map(::item),
+                // "No bills set up" is said only when none is. The bill named is the one the Bills page's "Upcoming" starts with
+                // ([app.passbook.bills.BillsUi.next]): a bill paid this cycle and due again sooner than the rest is that line.
+                if (b.active.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("No bills yet"), "You have no bills set up yet.", "Bills you have set up"))
+                // A card's bill followed from payments to the card is in none of the Bills page's lists or totals: it is under "Card bills".
+                if (b.tracked.isEmpty()) return Outcome.Answered(Answer(c.q, Figure.Words("Card bills only"),
+                    "The only ${if (b.cardSide.size == 1) "bill set up is a card bill" else "bills set up are card bills"}: ${b.cardSide.joinToString(", ") { it.bill.name }}. The Bills page lists it under Card bills.", "Bills you have set up"))
+                val period = if (b.dueSoonPayments > 1) " ${if (b.dueSoonPayments > b.dueSoon.size) "${b.dueSoonPayments} payments" else "${b.dueSoon.size} bills"} come to ${rs(b.dueSoonMinor)} in the next ${BillsUi_HORIZON} days." else ""
+                val first = b.next
+                if (first == null) {
+                    // Every bill set up is overdue. Those are the answer: saying that nothing is set up, or nothing is due, would be false.
+                    val one = b.overdue.singleOrNull()
+                    val again = one?.takeIf { it in b.overdueAndDue }?.let { " It is due again ${Periods.range(it.comingDue, it.comingDue)}." }.orEmpty()
+                    return Outcome.Answered(Answer(c.q, Figure.Money(b.overdueMinor),
+                        if (one != null) standing(one) + again else "${b.overdue.size} bills are overdue, ${rs(b.overdueMinor)} in all. No other bill is set up.",
+                        "Bills due next, from the bills you have set up", heroLabel = one?.bill?.name, items = b.overdue.map(::item), stated = listOf(Stated(b.overdueMinor, b.overdue.size))))
+                }
+                val s = first.state
+                val due = if (s.status == app.passbook.bills.BillStatus.Paid) "next due ${Periods.range(first.due, first.due)}" else "${app.passbook.bills.BillStates.dueWords(s.daysUntilDue)}, ${Periods.range(first.due, first.due)}"
+                Outcome.Answered(Answer(c.q, Figure.Money(first.amountMinor), "Next: ${s.bill.name}, ${rs(first.amountMinor)}, $due.$period",
+                    "Bills due next, from the bills you have set up", heroLabel = s.bill.name, items = (b.upcoming + b.paid).sortedBy { it.nextDue }.map(::item),
                     note = if (b.overdue.isNotEmpty()) "${b.overdue.size} overdue as well." else null, stated = listOf(Stated(b.dueSoonMinor, b.dueSoon.size))))
             }
             BillsShow.Paid -> Outcome.Answered(Answer(c.q, Figure.Money(b.paidMinor), if (b.paid.isEmpty()) "No bill has been paid this cycle yet." else "${b.paid.size} bill${if (b.paid.size == 1) "" else "s"} paid this cycle, ${rs(b.paidMinor)} in all.",
@@ -717,16 +731,35 @@ object Executor {
 
     private fun recurring(c: Ctx): Outcome {
         val out = (c.q.flow ?: Flow.Out) == Flow.Out
-        // As the Regular money page finds them.
-        val series = Recurring.find(c.ledger.rows, outgoing = out, today = c.ledger.today, zone = c.ledger.zone, amountSlack = if (out) 0.15 else 0.25)
-        val items = series.map { s -> Item(s.name, s.typicalMinor, "${if (s.rhythmKnown) Recurring.rhythm(s.everyDays) else "taken by standing instruction"} · ${s.count} so far · next ${Periods.range(s.nextDue, s.nextDue)}${if (s.late) " · late" else ""}",
-            ask = AskQuery(Intent.List, filters = Filters(payees = listOf(s.key), payeeExact = true), period = Period.Named(NamedPeriod.All))) }
+        fun line(s: Recurring.Series, next: LocalDate) = Item(s.name, s.typicalMinor, "${if (s.rhythmKnown) Recurring.rhythm(s.everyDays) else "taken by standing instruction"} · ${s.count} so far · next ${Periods.range(next, next)}${if (s.late) " · late" else ""}",
+            ask = AskQuery(Intent.List, filters = Filters(payees = listOf(s.key), payeeExact = true), period = Period.Named(NamedPeriod.All)))
         if (out) {
-            val year = Recurring.yearlyTotal(series)
-            return Outcome.Answered(Answer(c.q, if (series.isEmpty()) Figure.Words("None found") else Figure.Money(year),
-                if (series.isEmpty()) "No regular payments found yet." else "${series.size} regular payment${if (series.size == 1) "" else "s"}, about ${rs(year)} a year at their usual amounts.",
-                "Payments to the same payee at a steady gap and amount, as the Regular money page finds them", items = items, stated = listOf(Stated(year, series.size)) + series.map { Stated(it.typicalMinor, it.count) }))
+            // The Regular money page's own list ([app.passbook.bills.RegularPayments.goingOut]): the bills the owner tracks and the
+            // rhythms found in past payments, each once, a tracked bill at the amount and rhythm it was set up with. Counted from
+            // the found rhythms alone, a bill typed in or read only twice was missing here, and one tracked at another amount
+            // than was found was costed at the wrong one.
+            val list = app.passbook.bills.RegularPayments.goingOut(c.ledger.rows, c.ledger.bills?.active.orEmpty(), c.ledger.today, c.ledger.zone)
+            val year = app.passbook.bills.RegularPayments.yearlyTotal(list)
+            val items = list.map { r ->
+                val bill = r.bill ?: return@map r.series!!.let { line(it, app.passbook.bills.RegularPayments.nextDue(it, c.ledger.zone)) }
+                val keys = bill.payeePaid.mapNotNull { app.passbook.gmail.PayeeKey.of(it.payeeRaw ?: it.payee) }.distinct()
+                Item(r.name, r.usualMinor, app.passbook.bills.RegularPayments.trackedWords(bill, c.ledger.today),
+                    ask = if (keys.isEmpty()) null else AskQuery(Intent.List, filters = Filters(payees = keys, payeeExact = true), period = Period.Named(NamedPeriod.All)))
+            }
+            val n = "${list.size} regular payment${if (list.size == 1) "" else "s"}"
+            val costed = list.count { it.yearlyMinor != null }
+            return Outcome.Answered(Answer(c.q, when { list.isEmpty() -> Figure.Words("None found"); costed == 0 -> Figure.Count(list.size, if (list.size == 1) "regular payment" else "regular payments"); else -> Figure.Money(year) },
+                when {
+                    list.isEmpty() -> "No regular payments found yet."
+                    costed == 0 -> "$n, ${if (list.size == 1) "at no" else "none at a"} rhythm that gives a yearly figure."
+                    costed < list.size -> "$n, about ${rs(year)} a year at their usual amounts, leaving out ${list.size - costed} whose rhythm gives no yearly figure."
+                    else -> "$n, about ${rs(year)} a year at their usual amounts."
+                },
+                "The bills you track and the payees paid at a steady gap and amount, each once, as the Regular money page lists them", items = items,
+                stated = (if (costed == 0) emptyList() else listOf(Stated(year, costed))) + list.map { Stated(it.usualMinor, it.paid.size.takeIf { k -> k > 0 }) }))
         }
+        val series = Recurring.find(c.ledger.rows, outgoing = false, today = c.ledger.today, zone = c.ledger.zone, amountSlack = 0.25)
+        val items = series.map { line(it, it.nextDue) }
         return Outcome.Answered(Answer(c.q, Figure.Count(series.size, if (series.size == 1) "regular income" else "regular incomes"),
             if (series.isEmpty()) "No regular income found yet." else "${series.size} regular income${if (series.size == 1) "" else "s"}: " + series.joinToString(", ") { "${it.name} ${rs(it.typicalMinor)} ${Recurring.rhythm(it.everyDays)}" } + ".",
             "Money coming in from the same payer at a steady gap and amount", items = items, stated = series.map { Stated(it.typicalMinor, it.count) }))

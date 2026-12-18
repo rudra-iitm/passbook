@@ -98,6 +98,34 @@ class ReconcileTest {
             assertFalse(n, Reconcile.isFromInvestments(n))
     }
 
+    @Test fun aPersonWhoseNameBeginsWithMFIsNotAFund() {
+        for (n in listOf("MF Reddy", "MF REDDY", "Mf Redkar", "MF Redwood Traders", "M F Reddy")) { assertFalse(n, Reconcile.isFromInvestments(n)); assertFalse(n, Reconcile.saysFund(n)) }
+        // "Redemption" after "MF", cut wherever the bank's field ends.
+        for (n in listOf("Mirae Asset MF Red A/c", "HDFC MF REDEM POOL", "Axis MF Redemption", "KOTAK MF RED", "SBI MF REDEMPT", "UTI MFREDEMPTION A/C")) {
+            assertTrue(n, Reconcile.isFromInvestments(n)); assertTrue(n, Reconcile.saysFund(n))
+        }
+    }
+
+    @Test fun aSchemeNamedForDividendYieldIsNotADividendBeingPaid() {
+        // "Dividend Yield Fund" is what the scheme is called. Money from it with no other word is the scheme sold.
+        for (n in listOf("UTI Dividend Yield Fund - UTI Mutual Fund", "ICICI Prudential Dividend Yield Equity Fund - ICICI Prudential Mutual Fund", "SBI DIVIDEND YIELD FU - SBI MUTUAL FUND",
+            "TATA DIVIDEND YIELD - TATA MUTUAL FUND", "HDFC Div Yield Fund - HDFC Mutual Fund"))
+            assertTrue(n, Reconcile.isFromInvestments(n))
+        // A dividend such a scheme pays still says so, and "dividend" before a fund house's name is a dividend from that house.
+        for (n in listOf("UTI Dividend Yield Fund IDCW - UTI Mutual Fund", "UTI Dividend Yield Fund Div - UTI Mutual Fund", "UTI Mutual Fund Dividend", "Dividend UTI Mutual Fund",
+            "DIVIDEND-UTI MUTUAL FUND", "ICICI Prudential Mutual Fund Div"))
+            assertFalse(n, Reconcile.isFromInvestments(n))
+        assertTrue(Reconcile.isFromInvestments("UTI Mutual Fund", narration = "NEFT CR-UTI DIVIDEND YIELD FUND-REDEMPTION"))
+        assertFalse(Reconcile.isFromInvestments("UTI Mutual Fund", narration = "NEFT CR-DIVIDEND-UTI MUTUAL FUND"))
+    }
+
+    @Test fun onePayerIsKnownUnderEverySpellingOfItsName() {
+        for ((a, b) in listOf("groww" to "Groww Invest Tech Pvt Ltd", "Groww Invest Tech Pvt Ltd" to "GROWW", "ZERODHA BROKING LTD" to "Zerodha Broking Limited", "zerodha" to "ZERODHA BROKING", "Kuvera" to "kuvera"))
+            assertTrue(a + ", " + b, Reconcile.samePayer(a, b))
+        // A longer word that only begins the same way is someone else, and so is another payer.
+        for ((a, b) in listOf("Groww" to "Growwell Traders", "Kuvera" to "Groww", "" to "Groww", "HDFC Mutual Fund" to "HDFC Securities")) assertFalse(a + ", " + b, Reconcile.samePayer(a, b))
+    }
+
     @Test fun aNarrationThatSaysTheMoneyWasEarnedIsNotMoneyBack() {
         assertTrue(Reconcile.isFromInvestments("Zerodha Broking Ltd", narration = "NEFT CR-ZERODHA BROKING LTD-ASHA VERMA"))
         assertFalse(Reconcile.isFromInvestments("Zerodha Broking Ltd", narration = "NEFT CR-SALARY-ZERODHA BROKING LTD"))
@@ -172,5 +200,21 @@ class ReconcileTest {
         // The payee names a bank with two cards: which one is not known, and it is not given to the paying bank's card either.
         assertEquals(null, Reconcile.cardPaid("HDFC Bank", "ICICI Bank Credit Card", cards + (4L to "ICICI Bank Card")))
         assertEquals(2L, Reconcile.cardPaid("Axis Bank", "Credit Card Payment", mapOf(2L to "HDFC Bank Card")))   // the only card there is
+    }
+
+    @Test fun theOneCardIsLookedForAmongTheCardsTheLedgerListsFirst() {
+        // An HDFC card the ledger lists and an ICICI card it does not (heard from only before the owner's start day).
+        val cards = mapOf(2L to "HDFC Bank Card", 3L to "ICICI Bank Card")
+        assertEquals(null, Reconcile.cardPaid("Axis Bank", "CRED Club", cards))                                  // two cards, and nothing says which
+        assertEquals(2L, Reconcile.cardPaid("Axis Bank", "CRED Club", cards, inView = setOf(2L)))                // the only card on any page
+        assertEquals(null, Reconcile.cardPaid("Axis Bank", "CRED Club", cards, inView = setOf(2L, 3L)))
+        // The payee names the bank of the card that is not listed: it is still that bank's one card, not the one on the page.
+        assertEquals(3L, Reconcile.cardPaid("HDFC Bank", "ICICI Bank Credit Card", cards, inView = setOf(2L)))
+        // The payee's bank, and the paying bank, each with two cards of which one is listed.
+        assertEquals(4L, Reconcile.cardPaid("HDFC Bank", "ICICI Bank Credit Card", cards + (4L to "ICICI Bank Card"), inView = setOf(2L, 4L)))
+        assertEquals(2L, Reconcile.cardPaid("HDFC Bank", "CRED Club", cards + (6L to "HDFC Bank Card"), inView = setOf(2L, 3L)))
+        // No card listed at all: decided among them all, as with no start day.
+        assertEquals(2L, Reconcile.cardPaid("Axis Bank", "Credit Card Payment", mapOf(2L to "HDFC Bank Card"), inView = emptySet()))
+        assertEquals(null, Reconcile.cardPaid("Axis Bank", "BillDesk", cards, inView = emptySet()))
     }
 }

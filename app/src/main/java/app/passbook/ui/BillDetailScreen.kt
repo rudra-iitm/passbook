@@ -147,7 +147,7 @@ private fun BillFacts(s: BillState, ignored: Boolean, today: LocalDate) {
         Rule()
         // The line between the two fields is as tall as the taller of them, whatever the text size.
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Field("Repeats", s.cadence.label, Modifier.weight(1f).padding(PbSpace.s4), caption = dueDayWords(s))
+            Field("Repeats", BillWords.rhythm(s), Modifier.weight(1f).padding(PbSpace.s4), caption = BillWords.rhythmNotKnown(s.bill) ?: dueDayWords(s))
             Box(Modifier.width(1.dp).fillMaxHeight().background(c.hairline))
             val due = BillWords.dueField(s, today)
             Field(if (ignored) "Next due" else due.label, if (ignored) "Not tracked" else due.value, Modifier.weight(1f).padding(PbSpace.s4), caption = if (ignored) " " else due.caption)

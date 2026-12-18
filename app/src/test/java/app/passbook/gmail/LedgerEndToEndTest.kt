@@ -418,6 +418,64 @@ class LedgerEndToEndTest {
         assertTrue(app.passbook.ui.ReviewQueue.waiting(rows(), emptySet()).isEmpty())
     }
 
+    @Test fun moneyFromAPersonOrABareShortNameIsNotTakenForAFundSold() = runBlocking {
+        // "MF Reddy" is a person, and "Dhan" alone may be one: neither name says a fund or a broker paid.
+        alert(5, 4_000, "MF Reddy", "Other income"); alert(6, 12_000, "Dhan", "Other income")
+        alert(7, 3_000, "Mirae Asset MF Red A/c", "Other income")       // a fund's account for money back, written short
+        rebuild()
+        assertEquals("Other income", rows().single { it.amountMinor == 400_000L }.categoryName)
+        assertEquals("Other income", rows().single { it.amountMinor == 1_200_000L }.categoryName)
+        assertEquals("Investment", rows().single { it.amountMinor == 300_000L }.categoryName)
+        assertEquals(listOf(400_000L, 1_200_000L), moneyIn("2026-03").sorted())
+        for (r in rows().filter { it.categoryName == "Other income" }) assertNull(db.dao().txnNote(r.id).first())
+    }
+
+    @Test fun moneyBackFromASchemeNamedForDividendYieldIsNotADividend() = runBlocking {
+        alert(8, 30_000, "UTI Dividend Yield Fund - UTI Mutual Fund", "Other income")
+        alert(9, 350, "UTI Dividend Yield Fund IDCW - UTI Mutual Fund", "Other income")   // what the same scheme pays out is still income
+        rebuild()
+        val sold = rows().single { it.amountMinor == 3_000_000L }
+        assertEquals("Investment", sold.categoryName); assertEquals(Ingest.MONEY_BACK, db.dao().txnNote(sold.id).first())
+        assertEquals(listOf(35_000L), moneyIn("2026-03"))
+    }
+
+    @Test fun whatTheOwnerSaysAboutAPayerOfMoneyBackHoldsForEverySpellingOfIt() = runBlocking {
+        alert(12, 9_000, "Groww", null); alert(14, 7_000, "Groww Invest Tech Pvt Ltd", null); alert(16, 2_000, "Kuvera", null)
+        rebuild()
+        assertEquals(setOf("Investment"), rows().map { it.categoryName }.toSet())
+        db.dao().decide(rows().single { it.amountMinor == 900_000L }, 17L)        // the owner: what Groww pays is income
+        rebuild()
+        for (r in rows().filter { it.amountMinor != 200_000L }) {
+            assertEquals(r.payee, "Other income", r.categoryName); assertEquals(r.payee, "you", r.categorySource); assertNull(r.payee, db.dao().txnNote(r.id).first())
+        }
+        // Another payer is still filed by the rule, with its note.
+        val kuvera = rows().single { it.amountMinor == 200_000L }
+        assertEquals("Investment", kuvera.categoryName); assertEquals(Ingest.MONEY_BACK, db.dao().txnNote(kuvera.id).first())
+        assertEquals(listOf(700_000L, 900_000L), moneyIn("2026-03").sorted())
+    }
+
+    @Test fun whatTheOwnerSaysAboutAGroupsNameAloneSaysNothingOfItsFundHouse() = runBlocking {
+        alert(12, 1_000, "HDFC", null); alert(14, 5_000, "HDFC Mutual Fund", null)
+        rebuild()
+        db.dao().decide(rows().single { it.amountMinor == 100_000L }, 17L)        // said of "HDFC", which no rule takes for a fund
+        rebuild()
+        assertEquals("Other income", rows().single { it.amountMinor == 100_000L }.categoryName)
+        val fund = rows().single { it.amountMinor == 500_000L }
+        assertEquals("Investment", fund.categoryName); assertEquals(Ingest.MONEY_BACK, db.dao().txnNote(fund.id).first())
+    }
+
+    @Test fun payFromABrokerKnownOnlyByTheMerchantTableIsMoneyInOnceItComesEveryMonth() = runBlocking {
+        // One credit from a broker's company is taken for money out of the trading account, and says how to change that.
+        alertOn(LocalDate.of(2026, 1, 30), 85_000, "HDFC Securities Ltd")
+        rebuild()
+        assertEquals("Investment", rows().single().categoryName); assertEquals(Ingest.MONEY_BACK, db.dao().txnNote(rows().single().id).first())
+        // The same sum at the end of three months running comes like pay: it is money in, and the owner is asked.
+        alertOn(LocalDate.of(2026, 2, 27), 85_000, "HDFC Securities Ltd"); alertOn(mar(31), 85_000, "HDFC Securities Ltd")
+        rebuild()
+        for (r in rows()) { assertNotEquals("Investment", r.categoryName); assertEquals(Ingest.LIKE_PAY, db.dao().txnNote(r.id).first()) }
+        assertEquals(List(3) { 8_500_000L }, moneyIn("2026-01", "2026-02", "2026-03"))
+    }
+
     private suspend fun transfers() = rows().filter { it.categoryId == Seed.OWN_TRANSFER || it.categoryName == "Card payment" }
 
     @Test fun aCardPurchaseAndAFriendRepayingTheSameAmountAreNotATransfer() = runBlocking {
@@ -952,6 +1010,35 @@ class LedgerEndToEndTest {
         assertEquals("statement plus 1 alert since", account("7788").balanceSource); assertEquals(emptyMap<String, Pair<LocalDate, LocalDate>>(), whole.unread)
         // Nor does no start day at all: how far back mail was read is then not known here.
         Ingest.rebuild(db.dao(), statements = listOf(bill))
+        assertEquals("statement plus 1 alert since", account("7788").balanceSource)
+    }
+
+    @Test fun mailFetchedFromBeforeItsFirstEmailLeavesNoDayUnreadWhenTheStartDayIsMovedLater() = runBlocking {
+        // The fetch covered everything from 1 March, and the first email of those days came on the 3rd. The card's statement
+        // closed on 28 February. The owner then moves the start day to the 20th.
+        alert(3, -100, "Cafe Aroma", "Eating out"); alert(22, -700, "Corner Depot", "Groceries", last4 = "7788", kind = "card")
+        val bill = cardStatement(40_000, to = LocalDate.of(2026, 2, 28), received = on(mar(4)))
+        val r = Ingest.rebuild(db.dao(), statements = listOf(bill), from = mar(20), mailFrom = mar(1))!!
+        // No mail came on the 1st or the 2nd, but mail of those days was fetched: there is no day the balance knows nothing of.
+        assertEquals("statement plus 1 alert since", account("7788").balanceSource)
+        assertEquals(emptyMap<String, Pair<LocalDate, LocalDate>>(), r.unread)
+    }
+
+    @Test fun aStartDayMovedBackBeforeTheOlderMailIsFetchedStillSaysWhichDaysWereNotRead() = runBlocking {
+        // Mail was fetched from 10 March on, and the card's statement closed on 24 February.
+        alert(10, -100, "Cafe Aroma", "Eating out"); alert(12, -700, "Corner Depot", "Groceries", last4 = "7788", kind = "card")
+        val bill = cardStatement(40_000, to = LocalDate.of(2026, 2, 24), received = on(mar(11)))
+        val unread = mapOf("Axis Bank Card|7788" to (LocalDate.of(2026, 2, 25) to mar(9)))
+        val said = "statement plus 1 alert since. No mail from 25 Feb to 9 Mar has been read, so payments on those days are not in this figure"
+        assertEquals(unread, Ingest.rebuild(db.dao(), statements = listOf(bill), from = mar(10), mailFrom = mar(10))!!.unread)
+        // The owner moves the start day back to 1 February, and the ledger is rebuilt before any older mail has been fetched.
+        assertEquals(unread, Ingest.rebuild(db.dao(), statements = listOf(bill), from = LocalDate.of(2026, 2, 1), mailFrom = mar(10))!!.unread)
+        assertEquals(said, account("7788").balanceSource)
+        // With no start day at all the same is true and is said, now that the day mail was read from is known.
+        assertEquals(unread, Ingest.rebuild(db.dao(), statements = listOf(bill), mailFrom = mar(10))!!.unread)
+        assertEquals(said, account("7788").balanceSource)
+        // Once the fetch from 1 February has completed, every day since the statement closed has been read.
+        assertEquals(emptyMap<String, Pair<LocalDate, LocalDate>>(), Ingest.rebuild(db.dao(), statements = listOf(bill), from = LocalDate.of(2026, 2, 1), mailFrom = LocalDate.of(2026, 2, 1))!!.unread)
         assertEquals("statement plus 1 alert since", account("7788").balanceSource)
     }
 }

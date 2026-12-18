@@ -125,13 +125,18 @@ object FundKinds {
     fun of(scheme: String): String = when { gold.containsMatchIn(scheme) -> "Gold and silver"; debt.containsMatchIn(scheme) -> "Debt"; hybrid.containsMatchIn(scheme) -> "Hybrid"; else -> "Equity" }
     fun isTaxSaver(scheme: String): Boolean = taxSaver.containsMatchIn(scheme)
 
-    /** A fund bought at least three times, about a month apart, for the same amount: a monthly instalment plan. Returns scheme to instalment. */
+    /**
+     * A fund bought at least three times for the same amount, those purchases about a month apart: a monthly instalment plan.
+     * Returns scheme to instalment. A purchase of another amount beside the plan (a lump sum put in between instalments) is not
+     * one of its instalments and does not hide it: the rhythm is looked for among the purchases of the plan's own amount.
+     */
     fun sips(buys: List<FundBuy>, zone: ZoneId = MoneyTime.zone): Map<String, Long> = buys.groupBy { it.scheme }.mapNotNull { (scheme, list) ->
         if (list.size < 3) return@mapNotNull null
-        val days = list.sortedBy { it.at }.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
-        val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }
         val amount = list.groupingBy { it.amountMinor }.eachCount().maxBy { it.value }
-        if (gaps.count { it in 25..36 } * 10 >= gaps.size * 7 && amount.value * 10 >= list.size * 7) scheme to amount.key else null
+        if (amount.value < 3) return@mapNotNull null
+        val days = list.filter { it.amountMinor == amount.key }.sortedBy { it.at }.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+        val gaps = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }
+        if (gaps.count { it in 25..36 } * 10 >= gaps.size * 7) scheme to amount.key else null
     }.toMap()
 }
 

@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.LocalDate
 
 /** Read-only Gmail access over the REST API. Nothing is sent anywhere except Google. */
 object Gmail {
@@ -27,7 +28,15 @@ object Gmail {
 
     class ApiError(val code: Int, message: String) : Exception(message)
 
-    data class SyncResult(val found: Int, val added: Int)
+    /** How many days back mail is asked for when the owner has chosen no first day. */
+    const val DAYS = 120
+
+    /**
+     * [whole]: Gmail listed everything it has for the days asked for, and every message of that list not yet stored was downloaded
+     * in this run, so no mail from those days is still to come. False when the list was cut at [LIST_CAP], or held more new mail
+     * than one run downloads: the rest comes with later runs.
+     */
+    data class SyncResult(val found: Int, val added: Int, val whole: Boolean = true)
 
     private fun getOnce(token: String, path: String): JSONObject {
         val c = URL(BASE + path).openConnection() as HttpURLConnection
@@ -70,7 +79,8 @@ object Gmail {
             } while (page != null && ids.size < LIST_CAP)   // list the whole window; [max] limits what is downloaded per run, not what is known about
 
             val known = dao.emailIds().toHashSet()
-            val fresh = ids.filter { it !in known }.take(max)
+            val unknown = ids.filter { it !in known }
+            val fresh = unknown.take(max)
             var done = 0
             // Two at a time: quick enough to finish in a short background window, gentle on Gmail's limits.
             for (group in fresh.chunked(2)) {
@@ -82,7 +92,7 @@ object Gmail {
                 done += group.size
                 onProgress(done, fresh.size)
             }
-            SyncResult(ids.size, fresh.size)
+            SyncResult(ids.size, fresh.size, whole = page == null && unknown.size <= max)
         }
 
     /** A statement email and its PDF attachments (file name to Gmail attachment id). */
@@ -323,4 +333,28 @@ object Extract {
         .replace(Regex("<[^>]+>"), " ")
         .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&#8377;", "₹").replace("&quot;", "\"")
         .replace(Regex("[ \\t\\x0B\\f\\r]+"), " ").replace(Regex("\\n\\s*\\n+"), "\n").trim()
+}
+
+/**
+ * How far back the stored mail reaches: the earliest day a fetch of mail has completed for. Mail from that day on is in hand; what
+ * moved before it was never read. The sync keeps the day (app.passbook.sync.MailFetched) and hands it to [Ingest.rebuild], where a
+ * balance has to say which days it knows nothing of. It is not the owner's first day: that day can be moved back before the older
+ * mail is fetched, and moved forward long after the mail from before it was read.
+ */
+object MailReach {
+    /** The first day a fetch that asks Gmail for [days] days on [today] covers, today being one of them (app.passbook.sync.SyncStart.daysBack counts the same way). */
+    fun firstDay(days: Int, today: LocalDate): LocalDate = today.minusDays(days - 1L)
+
+    /**
+     * The day to keep after a fetch. [recorded]: the day kept so far, null when none has been. [whole]: the fetch brought in
+     * everything Gmail has for its days, from every account ([Gmail.SyncResult.whole]); one that did not proves nothing about those
+     * days, and the day stays as it was. A wider fetch moves the day back. A narrower one never moves it forward: the mail already
+     * stored stays stored. [oldestStored]: the day of the oldest stored email, used the one time nothing has been kept yet, for
+     * mail an earlier version of the app fetched without keeping the day: it reaches at least as far back as that email.
+     */
+    fun after(recorded: LocalDate?, whole: Boolean, days: Int, today: LocalDate, oldestStored: LocalDate?): LocalDate? {
+        if (!whole) return recorded
+        val asked = firstDay(days, today)
+        return minOf(asked, recorded ?: oldestStored ?: asked)
+    }
 }

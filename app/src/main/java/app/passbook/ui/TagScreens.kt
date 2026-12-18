@@ -442,12 +442,13 @@ private fun TagHero(p: TagPage, i: TagAnalysis.Input, month: YearMonth?, hue: Co
             }
             Gap(PbSpace.s2)
             val share = (f.spentMinor.toFloat() / limit).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = "${percentHalfUp(minOf(f.spentMinor, limit).coerceAtLeast(0), limit)} percent of the limit used" }) {
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = Budgets.usedWords(f.spentMinor, limit) }) {
                 Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape).background(if (pace.left < 0) c.stale else hue))
             }
             Gap(PbSpace.s2)
             T(if (pace.left >= 0) "${Money.plain(pace.perDay)} a day for the ${if (pace.daysLeft == 1) "last day" else "${pace.daysLeft} days left"}" else "Spent ${Money.plain(f.spentMinor)} of ${Money.plain(limit)}", PbType.caption, c.inkMuted)
-            if (today.dayOfMonth >= 5) T("At this month's pace it would end at about ${Money.plain(pace.projected)}.", PbType.caption, c.inkMuted)
+            // No "at this month's pace it would end at": a tag is put on payments one at a time, so nothing says what is still to
+            // come under it, and the month so far scaled up made thirty rents of a rent tagged and paid on the 1st.
         }
     }
     }

@@ -112,12 +112,14 @@ object Categoriser {
 
     private val company = setOf("india", "cabs", "mobility", "money", "electric", "limited", "ltd", "store", "stores", "technologies", "corporation", "payments", "bill", "recharge", "premium", "insurance", "retail", "online")
 
-    internal fun fromChains(key: String, outgoing: Boolean): String? {
+    internal fun fromChains(key: String, outgoing: Boolean, alone: Boolean = true): String? {
         if (!outgoing) return null
         val w = key.split(' ')
         // A short single word ("ola", "lic") is also a first name or a set of initials, so it counts only alone or before a company word.
+        // [alone] false: not alone either. Money paid to "Dhan" is most likely paid to the broker; money that comes from "Dhan" may
+        // as well come from a person, and the caller that asks about money coming in wants more than the bare word.
         return chains.firstOrNull { (phrase, _) -> phrase.size <= w.size && phrase.indices.all { phrase[it] == w[it] } &&
-            (phrase.size > 1 || phrase[0].length > 4 || w.size == 1 || w[1] in company) }?.second
+            (phrase.size > 1 || phrase[0].length > 4 || (if (w.size == 1) alone else w[1] in company)) }?.second
     }
 
     /** Words that say what a place sells. Whole words only; the first list that has one of the payee's words wins. */

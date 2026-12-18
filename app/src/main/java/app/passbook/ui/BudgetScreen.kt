@@ -63,17 +63,33 @@ object BudgetStore {
     }
 }
 
+/**
+ * How much of [whole] is reached, as a whole percent for words: half up, as every share in the app is, so 15.76 percent is 16.
+ * But never 100 before [whole] is reached. ₹99.60 of a ₹100 limit is "99 percent used": said as 100 it is the limit reached,
+ * with money still left. Nothing of nothing is 0, and so is less than nothing.
+ */
+internal fun percentReached(part: Long, whole: Long): Int = when {
+    whole <= 0L -> 0
+    part >= whole -> 100
+    else -> percentHalfUp(part.coerceAtLeast(0), whole).coerceAtMost(99)
+}
+
 /** The arithmetic of a budget and of this month against last, apart from the screen so it is tested. Nothing here guesses a figure. */
 object Budgets {
-    /** [left] is negative once the limit is passed. [perDay] is what may be spent each remaining day, today included, to finish on the limit. */
-    data class Pace(val spent: Long, val limit: Long, val left: Long, val daysLeft: Int, val perDay: Long, val projected: Long)
+    /** What a limit's bar says aloud, since the bar itself says nothing to a screen reader. */
+    fun usedWords(spent: Long, limit: Long): String = "${percentReached(spent, limit)} percent of the limit used"
+
+    /**
+     * [left] is negative once the limit is passed. [perDay] is what may be spent each remaining day, today included, to finish on
+     * the limit. There is no "the month would end at" here: the month so far scaled to the whole month turned rent paid on the
+     * 1st into thirty rents. Where the month is heading is [projection], which knows the regular payments.
+     */
+    data class Pace(val spent: Long, val limit: Long, val left: Long, val daysLeft: Int, val perDay: Long)
 
     fun pace(spent: Long, limit: Long, today: LocalDate): Pace {
-        val days = YearMonth.from(today).lengthOfMonth()
-        val daysLeft = days - today.dayOfMonth + 1
+        val daysLeft = YearMonth.from(today).lengthOfMonth() - today.dayOfMonth + 1
         val left = limit - spent
-        // The month's total if every day goes as the days so far have: spending to date, scaled to the whole month.
-        return Pace(spent, limit, left, daysLeft, if (left > 0) left / daysLeft else 0, spent * days / today.dayOfMonth)
+        return Pace(spent, limit, left, daysLeft, if (left > 0) left / daysLeft else 0)
     }
 
     /**
@@ -91,13 +107,17 @@ object Budgets {
 
     /** The same, from the month's spending [rows] and the regular payments going out ([RegularPayments.of]). */
     fun projection(rows: List<Spend>, regular: List<RegularPayment>, today: LocalDate): Projection {
-        val month = RegularPayments.month(regular, rows.filter { it.amountMinor > 0 }.map { it.postedAt to it.amountMinor }, YearMonth.from(today))
+        val month = RegularPayments.month(regular, rows.filter { it.amountMinor > 0 }.map { it.postedAt to it.amountMinor }, YearMonth.from(today),
+            back = rows.filter { it.amountMinor < 0 }.map { it.payee to -it.amountMinor })
         return projection(spent(rows), month.paidMinor, month.dueMinor, today)
     }
 
-    /** The projection in words: the figure, then one line on how it is worked out. Nothing when no day and no regular payment is still to come. */
+    /**
+     * The projection in words: the figure, then one line on how it is worked out. Nothing when no day and no regular payment is
+     * still to come, and nothing when it comes to nothing: with no spending yet there is no course to be on.
+     */
     fun projectionWords(p: Projection): List<String> {
-        if (p.daysToCome == 0 && p.dueMinor == 0L) return emptyList()
+        if (p.total == 0L || (p.daysToCome == 0 && p.dueMinor == 0L)) return emptyList()
         val pace = "${if (p.daysToCome == 1) "1 day" else "${p.daysToCome} days"} at ${Money.plain(p.perDay)} a day"
         val due = "${Money.plain(p.dueMinor)} in regular payments still due"
         return listOf("On course for about ${Money.plain(p.total)} this month.", when {
@@ -165,7 +185,7 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
     val accounts by androidx.compose.runtime.produceState<List<app.passbook.data.Account>>(emptyList(), dao) { if (dao != null) dao.accounts().collect { value = it } }
     // The regular payments going out, as the Regular money page lists them: tracked bills and found rhythms, each once.
     val bills = rememberTrackedBills(today)
-    val regular = remember(txns, bills) { val all = txns; if (all == null || bills == null) null else RegularPayments.of(app.passbook.data.Recurring.find(all, outgoing = true, today = today), bills) }
+    val regular = remember(txns, bills) { val all = txns; if (all == null || bills == null) null else RegularPayments.goingOut(all, bills, today) }
     val tagBudgets = remember(tagLimits, extras, txns, accounts) {
         val all = txns ?: return@remember emptyList()
         val names = extras.values.flatMap { it.tags }.distinctBy { it.lowercase() }
@@ -264,8 +284,7 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
 private fun Meter(spent: Long, limit: Long) {
     val c = LocalPb.current
     val share = if (limit <= 0) 0f else (spent.toFloat() / limit).coerceIn(0f, 1f)
-    // Read out as a share of the limit, since the bar itself says nothing to a screen reader.
-    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = "${(share * 100).toInt()} percent of the limit used" }) {
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.surfaceRaised).semantics { contentDescription = Budgets.usedWords(spent, limit) }) {
         Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape).background(if (spent > limit) c.stale else c.accent))
     }
 }

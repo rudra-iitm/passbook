@@ -153,8 +153,9 @@ class ScreenSemanticsTest {
         waitToHear("Overdue")
         val list = heard()
         assertTrue(list.toString(), list.containsAll(listOf(
-            "Due in the next 30 days, No new bill due, 1 overdue bill is listed below.",
-            "Overdue now, 799 rupees", "Overdue", "Lakeside Fibre, Monthly, was due 5 days ago, 799 rupees",
+            "Due in the next 30 days, 799 rupees, 1 bill, to ${today.plusDays(30).shortDate()}",
+            "Overdue now, 799 rupees", "Overdue",
+            "Lakeside Fibre, Monthly, was due 5 days ago, due again in ${java.time.temporal.ChronoUnit.DAYS.between(today, today.minusDays(5).plusMonths(1))} days, 799 rupees",
         )))
         assertEquals(listOf("Bills", "Overdue"), headings())
     }
@@ -166,7 +167,7 @@ class ScreenSemanticsTest {
         val due = today.minusDays(5)
         assertTrue(said.toString(), said.containsAll(listOf(
             "Lakeside Fibre, Added by you, ${Dates.dayMonth(noon(added))}, Overdue",
-            "Expected amount, 799 rupees, Was due 5 days ago, No matching payment found since ${BillWords.date(due.minusDays(10), today)}.",
+            "Expected amount, 799 rupees, Was due 5 days ago, No matching payment since the one on ${BillWords.date(due.minusMonths(1), today)}.",
             "Due date, ${Dates.longDate(noon(due))}, After that, ${BillWords.date(due.plusMonths(1), today)}",
         )))
         assertEquals(said.toString(), 1, said.count { "5 days" in it })

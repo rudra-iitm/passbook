@@ -20,6 +20,8 @@ class StartFromTest {
     @Test fun theWordsUseTheWindowsTheSyncUsesWhenNoDayIsChosen() {
         val gmail = File("src/main/java/app/passbook/gmail/Gmail.kt").readText()
         assertTrue(gmail.contains("suspend fun sync(token: String, dao: PassbookDao, days: Int = ${StartFrom.ALERT_DAYS}, max: Int = ${StartFrom.ALERT_MAX},"))
+        // The constant the mail-reach note counts with is the same window (it and the default were once two numbers).
+        assertEquals(StartFrom.ALERT_DAYS, app.passbook.gmail.Gmail.DAYS)
         assertTrue(gmail.contains("suspend fun statementMails(token: String, known: Set<String>, days: Int = ${StartFrom.STATEMENT_DAYS},"))
         // Holdings statements are looked for over a shorter window of their own, so the words name it too.
         assertTrue(gmail.contains("suspend fun holdingMails(token: String, known: Set<String>, days: Int = ${StartFrom.HOLDINGS_DAYS},"))
