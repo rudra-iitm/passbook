@@ -182,18 +182,18 @@ BSES|in|null|null|null|true
 BSES|in|People|null|null|true
 BSES|in|Shopping|null|null|true
 BSES|in|Transport|null|null|true
-BSES Rajdhani|out|null|null|null|true
-BSES Rajdhani|out|People|People|cloud|false
-BSES Rajdhani|out|Shopping|Shopping|cloud|false
-BSES Rajdhani|out|Transport|Transport|cloud|false
+BSES Rajdhani|out|null|Bills|merchant|false
+BSES Rajdhani|out|People|Bills|merchant|false
+BSES Rajdhani|out|Shopping|Bills|merchant|false
+BSES Rajdhani|out|Transport|Bills|merchant|false
 BSES Rajdhani|in|null|null|null|true
 BSES Rajdhani|in|People|null|null|true
 BSES Rajdhani|in|Shopping|null|null|true
 BSES Rajdhani|in|Transport|null|null|true
-BSES YAMUNA POWER|out|null|null|null|true
-BSES YAMUNA POWER|out|People|People|cloud|false
-BSES YAMUNA POWER|out|Shopping|Shopping|cloud|false
-BSES YAMUNA POWER|out|Transport|Transport|cloud|false
+BSES YAMUNA POWER|out|null|Bills|merchant|false
+BSES YAMUNA POWER|out|People|Bills|merchant|false
+BSES YAMUNA POWER|out|Shopping|Bills|merchant|false
+BSES YAMUNA POWER|out|Transport|Bills|merchant|false
 BSES YAMUNA POWER|in|null|null|null|true
 BSES YAMUNA POWER|in|People|null|null|true
 BSES YAMUNA POWER|in|Shopping|null|null|true

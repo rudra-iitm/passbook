@@ -1,0 +1,151 @@
+# Labelled payees for the categoriser evaluation. Invented accounts and people; brands are public names. Columns:
+# direction (out|in) <TAB> payee as the bank wrote it <TAB> payee as a reader would name it <TAB> the right category ("-" = only the owner can say)
+out	UPI/SWIGGY/swiggy@icici/Payment	Swiggy	Eating out
+out	POS 4521XXXXXXXX1234 ZOMATO LTD	Zomato	Eating out
+out	UPI-ZOMATO-zomato.payu@hdfcbank	Zomato	Eating out
+out	DOMINOS PIZZA KORAMANGALA	Domino's Pizza	Eating out
+out	MCDONALDS INDIRANAGAR	McDonald's	Eating out
+out	STARBUCKS COFFEE MG ROAD	Starbucks	Eating out
+out	UPI/CHAAYOS/chaayos@ybl	Chaayos	Eating out
+out	CAFE COFFEE DAY HSR	Cafe Coffee Day	Eating out
+out	UPI/SRI SAGAR RESTAURANT/q123@ybl	Sri Sagar Restaurant	Eating out
+out	MEGHANA FOODS	Meghana Foods	Eating out
+out	UPI/IYENGAR BAKERY/q884@paytm	Iyengar Bakery	Eating out
+out	BURGER KING INDIA	Burger King	Eating out
+out	KFC FORUM MALL	KFC	Eating out
+out	UPI/BLINKIT/blinkit.payu@axisbank	Blinkit	Groceries
+out	ZEPTO MARKETPLACE PRIVATE	Zepto	Groceries
+out	SWIGGY INSTAMART	Swiggy Instamart	Groceries
+out	BIGBASKET INNOVATIVE RETAIL	BigBasket	Groceries
+out	AVENUE SUPERMARTS DMART	DMart	Groceries
+out	UPI/RATNADEEP SUPERMARKET/r1@ybl	Ratnadeep Supermarket	Groceries
+out	UPI/SRI BALAJI KIRANA STORES/q55@ybl	Sri Balaji Kirana Stores	Groceries
+out	NANDINI DAIRY PARLOUR	Nandini Dairy	Groceries
+out	UPI/FRESH FRUITS AND VEGETABLES/q2@ybl	Fresh Fruits And Vegetables	Groceries
+out	COUNTRY DELIGHT	Country Delight	Groceries
+out	JIOMART	JioMart	Groceries
+out	LICIOUS	Licious	Groceries
+out	UPI/UBER/uber.payu@hdfc	Uber	Transport
+out	UBER INDIA SYSTEMS	Uber	Transport
+out	RAPIDO BIKE TAXI	Rapido	Transport
+out	ANI TECHNOLOGIES OLA	Ola	Transport
+out	OLA CABS	Ola Cabs	Transport
+out	NAMMA YATRI	Namma Yatri	Transport
+out	INDIAN OIL CORPORATION PETROL	IndianOil	Transport
+out	HP PETROL PUMP JAYANAGAR	HP Petrol Pump	Transport
+out	SHELL INDIA MARKETS	Shell	Transport
+out	BMRCL NAMMA METRO	Namma Metro	Transport
+out	NETC FASTAG RECHARGE	FASTag	Transport
+out	DMRC DELHI METRO	Delhi Metro	Transport
+out	MAKEMYTRIP INDIA	MakeMyTrip	Travel
+out	IRCTC WEB UPI	IRCTC	Travel
+out	INDIGO INTERGLOBE AVIATION	IndiGo	Travel
+out	AIR INDIA LTD	Air India	Travel
+out	REDBUS IBIBO	redBus	Travel
+out	OYO ROOMS	OYO	Travel
+out	CLEARTRIP	Cleartrip	Travel
+out	KSRTC ONLINE BOOKING	KSRTC	Travel
+out	AMAZON SELLER SERVICES	Amazon	Shopping
+out	FLIPKART INTERNET	Flipkart	Shopping
+out	MYNTRA DESIGNS	Myntra	Shopping
+out	NYKAA E RETAIL	Nykaa	Shopping
+out	AJIO RELIANCE RETAIL	Ajio	Shopping
+out	DECATHLON SPORTS INDIA	Decathlon	Shopping
+out	IKEA INDIA	IKEA	Shopping
+out	CROMA INFINITI RETAIL	Croma	Shopping
+out	LENSKART	Lenskart	Shopping
+out	ZARA INDIA	Zara	Shopping
+out	UPI/SRI GANESH FASHIONS/q3@ybl	Sri Ganesh Fashions	Shopping
+out	UPI/MOBILE WORLD ELECTRONICS/q9@ybl	Mobile World Electronics	Shopping
+out	UPI/VASAVI STATIONERY/q7@ybl	Vasavi Stationery	Shopping
+out	TANISHQ TITAN	Tanishq	Shopping
+out	APOLLO PHARMACY	Apollo Pharmacy	Health
+out	PHARMEASY	PharmEasy	Health
+out	TATA 1MG	Tata 1mg	Health
+out	PRACTO TECHNOLOGIES	Practo	Health
+out	UPI/SRI SAI MEDICALS/q13@ybl	Sri Sai Medicals	Health
+out	MANIPAL HOSPITALS	Manipal Hospitals	Health
+out	DR LAL PATHLABS	Dr Lal PathLabs	Health
+out	UPI/SMILE DENTAL CLINIC/q14@ybl	Smile Dental Clinic	Health
+out	CULT FIT CUREFIT	cult.fit	Health
+out	MEDPLUS	MedPlus	Health
+out	NETFLIX COM	Netflix	Subscriptions
+out	SPOTIFY INDIA	Spotify	Subscriptions
+out	GOOGLE ONE STORAGE	Google One	Subscriptions
+out	YOUTUBE PREMIUM GOOGLE	YouTube	Subscriptions
+out	JIOHOTSTAR	JioHotstar	Subscriptions
+out	AMAZON PRIME VIDEO	Prime Video	Subscriptions
+out	OPENAI CHATGPT SUBSCR	OpenAI	Subscriptions
+out	GITHUB INC	GitHub	Subscriptions
+out	NOTION LABS	Notion	Subscriptions
+out	ADOBE SYSTEMS	Adobe	Subscriptions
+out	AIRTEL PREPAID RECHARGE	Airtel	Bills
+out	JIO PREPAID RECHARGE	Jio	Bills
+out	ACT FIBERNET	ACT Fibernet	Bills
+out	BESCOM ELECTRICITY	BESCOM	Bills
+out	TATA POWER DDL	Tata Power	Bills
+out	BSES RAJDHANI POWER	BSES	Bills
+out	MAHANAGAR GAS	Mahanagar Gas	Bills
+out	BHARAT GAS LPG	Bharat Gas	Bills
+out	BWSSB WATER CHARGES	BWSSB Water	Bills
+out	TATA PLAY DTH	Tata Play DTH	Bills
+out	BOOKMYSHOW BIGTREE	BookMyShow	Entertainment
+out	PVR INOX	PVR INOX	Entertainment
+out	CINEPOLIS INDIA	Cinepolis	Entertainment
+out	STEAM PURCHASE	Steam	Entertainment
+out	WONDERLA HOLIDAYS	Wonderla	Entertainment
+out	GOOGLE PLAY	Google Play	Entertainment
+out	ZERODHA BROKING	Zerodha	Investment
+out	GROWW INVEST TECH	Groww	Investment
+out	ACH D- INDIAN CLEARING CORP	Indian Clearing Corp	Investment
+out	BSE STAR MF	BSE StAR MF	Investment
+out	KUVERA	Kuvera	Investment
+out	NPS TRUST	NPS Trust	Investment
+out	CRED CLUB	CRED	Card payment
+out	INCOME TAX DEPARTMENT	Income Tax	Fees and charges
+out	PASSPORT SEVA	Passport Seva	Fees and charges
+out	ANNUAL FEE CHARGES	Annual Fee Charges	Fees and charges
+out	SMS ALERT CHARGES	SMS Alert Charges	Fees and charges
+out	UPI/RENT FOR NOVEMBER/q99@ybl	Rent For November	Rent
+out	UPI/RAHUL SHARMA/rahul.s@okhdfc	Rahul Sharma	-
+out	UPI/PRIYA NAIR/priyan@okaxis	Priya Nair	-
+out	UPI/AMIT KUMAR/9876543210@ybl	Amit Kumar	-
+out	UPI/MS ANANYA RAO/ananya@oksbi	Ananya Rao	-
+out	UPI/9876501234@paytm	9876501234@paytm	-
+out	IMPS/P2A/MOHAN DAS	Mohan Das	-
+out	NEFT/SURESH REDDY/HDFC	Suresh Reddy	-
+out	UPI/OLA/ola.n@okicici	Ola	-
+out	UPI/DHAN/dhan.k@okaxis	Dhan	-
+out	UPI/SHELL/shell.p@okaxis	Shell	-
+out	UPI/LALITHA/lalitha@okhdfc	Lalitha	-
+out	UPI/APPLE MEDIA SERVICES/apple@icici	Apple	Subscriptions
+out	PAYTM ADD MONEY	Paytm	-
+out	AMAZON PAY WALLET TOPUP	Amazon Pay	-
+out	ATM WDL SBI MG ROAD	ATM	-
+out	UPI/VIJAYA LAKSHMI TEA STALL/q10@ybl	Vijaya Lakshmi Tea Stall	Eating out
+out	UPI/A1 TIFFINS/q11@ybl	A1 Tiffins	Eating out
+out	UPI/CITY PARKING/q12@ybl	City Parking	Transport
+out	UPI/SHREE KRISHNA TRAVELS/q15@ybl	Shree Krishna Travels	Transport
+out	UPI/GREEN VALLEY RESORTS/q16@ybl	Green Valley Resorts	Travel
+out	LIC OF INDIA PREMIUM	LIC	Bills
+out	HDFC ERGO INSURANCE	HDFC Ergo Insurance	Bills
+out	UPI/CROSSWORD BOOKSTORE/q17@ybl	Crossword Bookstore	Shopping
+out	UPI/ROYAL JEWELLERS/q18@ybl	Royal Jewellers	Shopping
+out	UPI/NEW SHOE PALACE FOOTWEAR/q19@ybl	New Shoe Palace Footwear	Shopping
+in	NEFT-ACME TECHNOLOGIES PVT LTD-SALARY NOV	Acme Technologies	Salary
+in	SALARY FOR OCT 2026 GLOBEX SOFTWARE	Globex Software	Salary
+in	PAYROLL INITECH SERVICES	Initech Services	Salary
+in	STIPEND IISC	IISc	Salary
+in	REFUND AMAZON SELLER SERVICES	Amazon	Refund
+in	FLIPKART REFUND	Flipkart	Refund
+in	SWIGGY REFUND	Swiggy	Refund
+in	UPI REVERSAL Uber	Uber	Refund
+in	CASHBACK CRED	CRED	Refund
+in	INT PD SAVINGS ACCOUNT	Interest Paid	Other income
+in	INTEREST CREDIT	Interest Credit	Other income
+in	DIVIDEND INFOSYS LTD	Infosys Dividend	Other income
+in	UPI/RAHUL SHARMA/rahul.s@okhdfc	Rahul Sharma	-
+in	UPI/PRIYA NAIR/priyan@okaxis	Priya Nair	-
+in	IMPS/MOHAN DAS	Mohan Das	-
+in	ZERODHA BROKING PAYOUT	Zerodha	-
+in	UPI/DHAN/dhan.k@okaxis	Dhan	-

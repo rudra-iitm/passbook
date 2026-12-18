@@ -167,4 +167,17 @@ class CutPayeeTest {
         assertNull(name("Ravi So Ku"))
         assertNull(name("Makemytr Ravi"))     // a cut word is the last word, never one followed by more
     }
+
+    @Test fun aStatementWritesTheHandleOutWithItsGateway() {
+        assertEquals("Uber", name("UPI/UBER/uber.payu@hdfc"))
+        assertEquals("Swiggy", name("UPI/SWIGGY/swiggy@icici/Payment"))
+        assertNull(name("UPI/RAHUL SHARMA/rahul.s@okhdfc"))
+    }
+
+    @Test fun aHiddenCardNumberInFrontOfTheMerchantIsSkipped() {
+        assertEquals("Zomato", name("POS 4521XXXXXXXX1234 ZOMATO LTD"))
+        assertEquals("Amazon", name("XX1234 AMAZON"))
+        assertNull(name("POS 4521XXXXXXXX1234 RAVI KUMAR"))
+        assertNull(name("1234 ZOMATO"))   // plain digits are not a hidden card number
+    }
 }

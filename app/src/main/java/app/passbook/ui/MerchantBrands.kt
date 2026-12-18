@@ -116,7 +116,7 @@ object MerchantBrands {
         open("AbhiBus", "abhibus.com", "abhibus")
         open("ConfirmTkt", "confirmtkt.com", "confirmtkt")
         open("IndiGo", "goindigo.in", "indigo airlines", "interglobe aviation", "goindigo")
-        strict("IndiGo", "goindigo.in", listOf("indigo"), extras = "airline airlines flight flights")
+        strict("IndiGo", "goindigo.in", listOf("indigo"), extras = "airline airlines flight flights interglobe aviation")
         open("Air India", "airindia.com", "air india", "airindia")
         open("Akasa Air", "www.akasaair.com", "akasa air", "akasaair")
         open("SpiceJet", "spicejet.com", "spicejet")
@@ -218,13 +218,14 @@ object MerchantBrands {
         val text = payee?.trim().orEmpty()
         if (text.isEmpty()) return null
         val at = text.indexOf('@')
-        if (at >= 0) return words(text.substring(0, at)).firstOrNull()?.let { openSingles[it] }
+        // A handle: its first word that is not a gateway's ("UPI/UBER/uber.payu@hdfc" is Uber's handle, written out by a statement).
+        if (at >= 0) return words(text.substring(0, at)).firstOrNull { it !in gateway }?.let { openSingles[it] }
 
         val tokens = words(text)
         var start = 0
         while (start < tokens.size) {
             entries.firstOrNull { fits(it, tokens, start) }?.let { return it.brand }
-            if (tokens[start] !in gateway) return cutShort(tokens.drop(start))
+            if (tokens[start] !in gateway && !masked(tokens[start])) return cutShort(tokens.drop(start))
             start++
         }
         return null
@@ -239,6 +240,9 @@ object MerchantBrands {
         val t = rest.singleOrNull()?.takeIf { it.length >= 8 && it.all(Char::isLetter) } ?: return null
         return entries.filter { !it.strict && it.phrase.size == 1 && it.phrase[0].length > t.length && it.phrase[0].startsWith(t) }.map { it.brand }.distinct().singleOrNull()
     }
+
+    /** A card number as banks print it, partly hidden ("4521xxxxxxxx1234", "xx1234"): it stands in front of the merchant in card strings. */
+    private fun masked(t: String) = t.length >= 4 && 'x' in t && t.all { it == 'x' || it.isDigit() } && t.any(Char::isDigit)
 
     private fun fits(e: Entry, tokens: List<String>, start: Int): Boolean {
         val rest = tokens.size - start
