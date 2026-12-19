@@ -35,6 +35,10 @@ Losing it means the app can never be updated in place again; the data would have
 The debug app on your phone is signed with the debug key, so the release app cannot be installed over it. Make a backup in the
 debug app, uninstall it, install the release app, and restore.
 
+To try a debug build on a phone that already has a Passbook signed with another key, without touching it, build with
+`./gradlew installDebug -PbesideOwn`: it installs as a second app, `app.passbook.dev`, for sample data (`--ez demo true`),
+since Gmail and Drive sign-in are tied to the app id.
+
 A backup locked with a password is written in a newer format since 11 December 2026 (`PBKENC3`, sealed a chunk at a time).
 A build from before that day cannot open it and will say the file is not a Passbook backup; newer builds open the older
 formats. So restore a new backup only into a build at least as new as the one that made it, and keep the old build's own

@@ -49,7 +49,7 @@ class NetWorthPageTest {
 
     @Test fun onTheFirstDayThePageSaysTheChangeStartsTomorrowAndDrawsNoLine() {
         show(emptyList())
-        page.onNodeWithText("Today is the first day on record. The change since the day before shows from tomorrow.").assertExists()
+        page.onNodeWithText(NetWorthLog.FIRST_DAY).assertExists()
         page.onNodeWithText("The line starts today: one point is added each day from here on.").assertExists()
     }
 

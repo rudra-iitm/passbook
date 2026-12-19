@@ -369,7 +369,7 @@ fun RoutineFromPayment(dao: PassbookDao, t: TxnRow) {
         T("Make a routine from this payment", PbType.body, c.accent, Modifier.weight(1f), maxLines = 1)
         LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
     }
-    if (open) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { open = false }, containerColor = c.surface, contentColor = c.ink,
+    if (open) PbSheet(onDismissRequest = { open = false }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val start = remember(t.id) {
             val cat = t.categoryId?.takeIf { id -> Seed.categories.any { it.id == id && it.kind == "expense" && id != Seed.PEOPLE } } ?: 4L

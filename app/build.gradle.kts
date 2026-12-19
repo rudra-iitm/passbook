@@ -28,6 +28,10 @@ android {
         }
     }
     buildTypes {
+        // With -PbesideOwn the debug build installs as app.passbook.dev, beside a Passbook signed with another key, instead of
+        // needing that one (and its data) uninstalled. Off by default: Google sign-in is tied to the app id, so the .dev copy
+        // cannot connect Gmail or Drive and is for sample data.
+        if (project.hasProperty("besideOwn")) getByName("debug") { applicationIdSuffix = ".dev" }
         // The debug build with the debugger switched off, signed with the debug key: what the app's speed is really like.
         // Debuggable builds run Compose several times slower, so smoothness is judged on this one.
         create("perf") {

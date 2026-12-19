@@ -109,7 +109,8 @@ fun DocumentsScreen(onBack: () -> Unit) {
         // coin and says so; it is not a button then, since a second press would do nothing.
         val disc = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(c.surfaceRaised)
         if (adding) Box(disc.size(PbSpace.s8).says("Adding documents"), contentAlignment = Alignment.Center) { Loader(22.dp, c.ink) }
-        else IconAction(Glyph.Plus, "Add documents", { pick.launch(documentTypes) }, disc, tint = c.ink, size = 22.dp)
+        // With nothing kept yet the page's own button says the same thing larger, so the header holds nothing.
+        else if (!docs.isNullOrEmpty()) IconAction(Glyph.Plus, "Add documents", { pick.launch(documentTypes) }, disc, tint = c.ink, size = 22.dp)
     }) {
         if (docs == null) return@Screen
         said?.let { (strong, rest) -> item(key = "said") { Banner(strong, rest, PillTone.Ok) } }
@@ -162,7 +163,7 @@ fun DocumentSheet(doc: Document, onDismiss: () -> Unit, onOpenFailed: () -> Unit
     val changed = title.trim() != doc.title || kind != doc.kind || month.trim() != doc.forMonth.orEmpty() || note.trim() != doc.note.orEmpty()
 
     // Opens at full height: half open, the Save and Delete buttons were below the fold.
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading(doc.title, maxLines = 2)

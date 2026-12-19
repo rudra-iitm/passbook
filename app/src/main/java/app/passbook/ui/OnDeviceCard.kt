@@ -44,8 +44,8 @@ fun OnDeviceCard() {
                 }, PbType.caption, if (state == OnDevice.State.Ready) c.gain else c.inkMuted)
             }
             InfoButton("On-device Gemini", listOf(
-                "Some phones (recent Pixels and others) carry Gemini Nano, a small model that runs on the phone. When it is ready, Passbook uses it for two things: wording the summary at the top of Home, and reading a bank email when Gemini cloud cannot be reached.",
-                "Nothing it reads or writes leaves the phone. It answers only while Passbook is open on screen, so background syncs do not use it.",
+                "Some phones (recent Pixels and others) carry Gemini Nano, a small model that runs on the phone. When it is ready, Passbook uses it for two things: wording the summary at the top of Home, and reading bank emails and answering questions when no Gemini key is saved.",
+                "It answers only while Passbook is open on screen, so background syncs do not use it.",
                 "Its answers are checked the same way as any other reader's: an amount must be printed in the email, and a summary may only repeat figures from your ledger.",
                 "Without it the app works the same, with exact rules and plain wording in its place.",
             ))

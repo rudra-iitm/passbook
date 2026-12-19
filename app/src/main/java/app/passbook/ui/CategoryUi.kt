@@ -72,7 +72,10 @@ object LookWords {
         Glyph.Bell -> "Bell"; Glyph.Scan -> "Scanner"; Glyph.Check -> "Tick"; Glyph.Alert -> "Warning sign"; Glyph.Lock -> "Lock"
         Glyph.Target -> "Target"; Glyph.Receipt -> "Receipt"; Glyph.Calendar -> "Calendar"; Glyph.History -> "Clock with an arrow"
         Glyph.Tag -> "Tag"; Glyph.Wallet -> "Wallet"; Glyph.Archive -> "Box"; Glyph.Trash -> "Bin"; Glyph.Image -> "Picture"
-        Glyph.Store -> "Shop"; Glyph.Contrast -> "Half circle"; Glyph.Share -> "Share arrow"; Glyph.Ask -> "Speech bubble"
+        Glyph.Store -> "Shop"; Glyph.Contrast -> "Half circle"; Glyph.Share -> "Share arrow"; Glyph.Ask -> "Speech bubble"; Glyph.Refresh -> "Circular arrow"
+        Glyph.Grid -> "Four squares"; Glyph.Cart -> "Trolley"; Glyph.Bag -> "Shopping bag"; Glyph.Food -> "Fork and knife"; Glyph.Car -> "Car"
+        Glyph.Plane -> "Plane"; Glyph.Heart -> "Heart"; Glyph.Film -> "Clapperboard"; Glyph.Bolt -> "Lightning bolt"; Glyph.Gift -> "Gift"
+        Glyph.Book -> "Book"; Glyph.Refund -> "Arrow coming back"; Glyph.Cash -> "Banknote"; Glyph.Fee -> "Percent sign"
     }
 
     /** A mark in the chooser. The first one offered is the category's own, and choosing it puts the mark back to that. */
@@ -123,16 +126,19 @@ fun CategoryPicker(picked: Long?, onPick: (Long) -> Unit, allow: (Category) -> B
     val tops = remember(book, usage) {
         book.topLevel().filter(allow).sortedByDescending { t -> (usage[t.id] ?: 0) + book.children(t.id).sumOf { usage[it.id] ?: 0 } }
     }
+    // Each category with its own mark in its own colour, as on the Categories page and the rows it files: eighteen names in plain
+    // text were read one by one; a mark is found at a glance.
+    val mark: @Composable (Category) -> Unit = { cat -> LineIcon(CategoryColour.glyph(book, cat.id, cat.name), CategoryColour.named(c, book, cat.id, cat.name), 18.dp) }
     Column(modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         PickerRows.of(tops) { book.hasChildren(it) }.forEach { run ->
             val parent = run.first()
             if (book.hasChildren(parent.id)) {
-                ChoiceChip(parent.name, parent.id == picked, { onPick(parent.id) })
+                ChoiceChip(parent.name, parent.id == picked, { onPick(parent.id) }, leading = { mark(parent) })
                 FlowRow(Modifier.padding(start = PbSpace.s5), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     book.children(parent.id).forEach { s -> ChoiceChip(s.name, s.id == picked, { onPick(s.id) }, Modifier.semantics { contentDescription = "${parent.name}, ${s.name}" }) }
                 }
             } else FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                run.forEach { t -> ChoiceChip(t.name, t.id == picked, { onPick(t.id) }) }
+                run.forEach { t -> ChoiceChip(t.name, t.id == picked, { onPick(t.id) }, leading = { mark(t) }) }
             }
         }
         if (canAdd) PromptChip("New subcategory", onClick = { adding = true })
@@ -161,7 +167,7 @@ fun NewCategorySheet(parents: List<Category>, initialParent: Long?, onDone: (Lon
     var hue by remember { mutableStateOf<Int?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     val check = remember(book, name, parent, kind) { if (name.isBlank()) null else (book.add(name, parent, kind) as? CategoryBook.Edit.Refused)?.reason }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(null) }, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = { onDone(null) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading(if (topLevel) "New category" else "New subcategory")

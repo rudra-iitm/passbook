@@ -1,5 +1,10 @@
 package app.passbook.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.RowScope
 import app.passbook.data.MoneyTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -119,9 +125,11 @@ private var lastHomeRows: List<TxnRow> = emptyList()
 fun HomeScreen(
     dao: PassbookDao, homeDao: HomeDao, openBreakdown: (periodKey: String) -> Unit, openLedger: () -> Unit, openBills: () -> Unit,
     billsDao: app.passbook.bills.BillsDao? = null, openFlow: (periodKey: String) -> Unit = {}, openAccount: (Long) -> Unit = {}, openCards: () -> Unit = {}, openInvest: () -> Unit = {},
-    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, onAdd: () -> Unit = {}, openBudget: () -> Unit = {}, open: (String) -> Unit = {},
+    openNetWorth: () -> Unit = {}, openProfile: () -> Unit = {}, openSources: () -> Unit = {}, openCoverage: () -> Unit = openSources, onAdd: () -> Unit = {}, openBudget: () -> Unit = {}, open: (String) -> Unit = {},
+    onSync: () -> Unit = {},
 ) {
     val c = LocalPb.current
+    val safe = rememberSafeToSpend(dao, homeDao)
     val context0 = androidx.compose.ui.platform.LocalContext.current
     val guided by Profile.guided.collectAsStateWithLifecycle()
     val enteredValues by HeldValues.all.collectAsStateWithLifecycle()
@@ -150,6 +158,9 @@ fun HomeScreen(
     val accountsRead by androidx.compose.runtime.produceState(lastAccounts.isNotEmpty(), dao) { dao.accounts().first(); value = true }
     lastAccounts = accounts
     val attention by androidx.compose.runtime.remember(dao) { dao.attentionCount() }.collectAsStateWithLifecycle(0)
+    val drifts by DriftStore.found.collectAsStateWithLifecycle()
+    val doubles = androidx.compose.runtime.remember(allRows) { allRows?.let { LedgerHealth.possibleDuplicates(it).size } ?: 0 }
+    val toCheck = drifts.size + doubles
     val latest by androidx.compose.runtime.remember(dao) { dao.latestTxnAt() }.collectAsStateWithLifecycle(null)
     val counted by androidx.compose.runtime.remember(dao) { dao.countedAccounts() }.collectAsStateWithLifecycle(0)
     val emails by androidx.compose.runtime.remember(dao) { dao.emailCount() }.collectAsStateWithLifecycle(-1)   // -1: not read yet, so the demo banner does not flash for someone with real mail
@@ -190,7 +201,11 @@ fun HomeScreen(
         Proof.line(accounts, statementDocs, statementRows.groupBy { it.docId }.mapValues { (_, r) -> r.sumOf { it.amountMinor } }, Coverage.perAccount(accounts, allRows, statementDocs))
     }
     val ownerName by Profile.name.collectAsStateWithLifecycle()
-    Screen(c.toneHome, "Home", root = true, header = {
+    // One net worth for the page: the hero, the parts under it and the bar that keeps the figure in view once it has scrolled away.
+    val nw = rememberNetWorth(dao, accounts, allRows)
+    // Scrolled past the hero, the top simply fades into the page's light: no bar repeating the figure (the owner found the band
+    // that held it heavy), and the bar at the foot already says Home.
+    Screen(c.toneHome, "Home", root = true, compactAfter = "networth", compact = {}, header = {
         // You on the left, search on the right; the page's first words are a greeting, since the bar below already says "Home".
         Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).semantics(mergeDescendants = false) {}, verticalAlignment = Alignment.CenterVertically) {
             // The same avatar every tab has: a tap opens Profile, a long press Settings. Without the app's pages around it, a plain button.
@@ -198,9 +213,13 @@ fun HomeScreen(
             // out past the row's start and taken off the gap before the greeting, so the disc and the words sit exactly where they did.
             if (LocalProfileNav.current != null) ProfileButton(touch = PbSpace.s8, modifier = Modifier.offset(x = (-2).dp))
             else Avatar(onClick = openProfile, size = 44.dp, touch = PbSpace.s8, modifier = Modifier.offset(x = (-2).dp))
-            Column(Modifier.weight(1f).padding(start = PbSpace.s2, end = PbSpace.s3)) {
-                T(greeting(java.time.LocalTime.now().hour), PbType.caption, c.inkMuted, maxLines = 1)
-                T(ownerName.trim().substringBefore(' ').ifEmpty { "Passbook" }, PbType.heading, modifier = Modifier.semantics { contentDescription = "Home" }, maxLines = 1)
+            // One line: the greeting, and the owner's first name when they have given one. It used to fall back to "Passbook",
+            // which read as the app greeting itself.
+            val first = ownerName.trim().substringBefore(' ')
+            T(greeting(java.time.LocalTime.now().hour) + if (first.isEmpty()) "" else ", $first", PbType.heading, c.ink, Modifier.weight(1f).padding(start = PbSpace.s2, end = PbSpace.s3).semantics { contentDescription = "Home" }, maxLines = 1)
+            // Add sits with search as a floating circle, where Transactions keeps its own: the one action Home is opened to do.
+            Box(Modifier.size(PbSpace.s8).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Add a transaction", onClick = onAdd).semantics { contentDescription = "Add a transaction" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(c.ink.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
             }
             // Drawn 44dp across, as the avatar opposite it is; what takes the touch is 48dp. The 2dp it gains on each side is moved
             // out past the row's end, so the disc sits exactly where it did.
@@ -211,13 +230,16 @@ fun HomeScreen(
     }) {
         // A new install has nothing to show yet. It gets one page that says what the app does and offers the two ways in, rather
         // than a dashboard of empty cards.
+        // Until the mail count is read, a page with nothing remembered could be either: it waits a moment blank, rather than drawing
+        // the dashboard's skeleton and then swapping it for the welcome on a new install.
+        if (!host.demo && emails == -1 && accounts.isEmpty() && allRows.isEmpty()) return@Screen
         if (!host.demo && emails == 0 && accounts.isEmpty() && allRows.isEmpty()) {
             item(key = "welcome") { Welcome(onConnect = openSources, onSample = { host.restartWithDemo(true) }, onAdd = onAdd) }
             return@Screen
         }
         if (host.demo) item(key = "demo") { DemoBanner(onLeave = { host.restartWithDemo(false) }) }
         else if (daysQuiet != null && daysQuiet >= 3) item(key = "stale") {
-            Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Sync in Sources.")
+            Banner("No bank email read for $daysQuiet days.", "The newest one arrived on ${Dates.dayMonth(newestEmail!!)}. Tap the sync line at the foot of the page to check again.")
         }
         // Shown once, after the first mail has been read: what was found and the three things most worth doing next.
         if (accounts.isNotEmpty() && !guided && !host.demo) item(key = "guide") {
@@ -237,23 +259,45 @@ fun HomeScreen(
             }
         }
         if (accounts.isEmpty() && !accountsRead) item(key = "networth") { Box(Modifier.fillMaxWidth().height(340.dp)) }
-        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
-            val n = rememberNetWorth(dao, accounts, allRows)
-            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") }, openCoverage = openSources,
+        if (accounts.isNotEmpty()) item(key = "networth") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null).scrollAway("networth")) {
+            val n = nw
+            if (!n.ready) Box(Modifier.fillMaxWidth().height(150.dp)) else HomeHero(n, proofLine, openNetWorth, openProof = { open("proof/-1") }, openStatements = { open("statements") }, openCoverage = openCoverage,
                 enterBalance = { n.firstUnknownAccount?.let { BalanceAsk.ask(it); openAccount(it) } ?: openNetWorth() })
         } }
-        if (accounts.isNotEmpty()) item(key = "actions") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = PbSpace.s3), horizontalArrangement = Arrangement.SpaceEvenly) {
-                QuickAction(Glyph.Plus, "Add", onAdd)
-                // It opens the review queue, so it is named for that. Transactions already have their own tab in the bar below;
-                // what had no way in from here was the list of rows waiting for a category or a payee.
-                QuickAction(Glyph.Tag, "Review", openLedger)
-                QuickAction(Glyph.Receipt, "Bills", openBills)
-                // Sync has its own tab in the bar below; this place goes to the month's budget.
-                QuickAction(Glyph.Wallet, "Budget", openBudget)
+        if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { val n = nw; if (!n.ready) Box(Modifier.fillMaxWidth().height(84.dp)) else NetWorthParts(n, openNetWorth, openInvest, openCards) } }
+        // What is waiting for the owner, said only when something is: a toolbar of four equal buttons sat here before, the same
+        // whatever the state, each repeating a way in found elsewhere on the page.
+        // What is left for everyday spending this month, once regular payments, SIPs and goals are met. A tap opens Budget, where
+        // it is worked out in full and the pay is set.
+        safe?.let { st -> if (accounts.isNotEmpty() && !host.demo || st.month != null) item(key = "safe") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { SafeToSpendLine(st, openBudget) } } }
+        // Balances that do not add up, or payments that may be counted twice: said only when there are some ([LedgerHealth]).
+        if (toCheck > 0 && !host.demo) item(key = "check") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.lg)).background(c.glass).clickable(role = Role.Button, onClickLabel = "Check", onClick = { open("health") })
+                .padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s3, bottom = PbSpace.s3),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Column(Modifier.weight(1f).readAsOne()) {
+                    T(if (toCheck == 1) "1 thing to check" else "$toCheck things to check", PbType.bodyStrong)
+                    T("A balance that does not add up, or a payment that may be counted twice", PbType.caption, c.inkMuted)
+                }
+                Box(Modifier.clip(CircleShape).background(c.accentFill).heightIn(min = 36.dp).padding(horizontal = PbSpace.s4), contentAlignment = Alignment.Center) {
+                    T("Check", PbType.control, c.onAccentFill, Modifier.unspoken(), maxLines = 1)
+                }
             }
         } }
-        if (accounts.isNotEmpty()) item(key = "parts") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { val n = rememberNetWorth(dao, accounts, allRows); if (!n.ready) Box(Modifier.fillMaxWidth().height(84.dp)) else NetWorthParts(n, openNetWorth, openInvest, openCards) } }
+        if (attention > 0) item(key = "rows") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
+            // What is left to sort, and that each takes one tap: the work is small, so it is said to be.
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.lg)).background(c.glass).clickable(role = Role.Button, onClickLabel = "Sort it", onClick = openLedger)
+                .padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s3, bottom = PbSpace.s3),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Column(Modifier.weight(1f).readAsOne()) {
+                    T(if (attention == 1) "1 payment to sort" else "$attention payments to sort", PbType.bodyStrong)
+                    T("Give each a category or a payee, one tap each", PbType.caption, c.inkMuted)
+                }
+                Box(Modifier.clip(CircleShape).background(c.accentFill).heightIn(min = 36.dp).padding(horizontal = PbSpace.s4), contentAlignment = Alignment.Center) {
+                    T("Sort it", PbType.control, c.onAccentFill, Modifier.unspoken(), maxLines = 1)
+                }
+            }
+        } }
         // An empty month is said once, by the period below, not again by a summary of nothing.
         if (accounts.isNotEmpty() && !thisMonthEmpty) item(key = "brief") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) { BriefCard(briefFacts, "${Dates.monthName(now)} so far") } }
         item(key = "period") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
@@ -335,6 +379,8 @@ fun HomeScreen(
             Card(Modifier.animateContentSize(), onClick = { openBreakdown(period.key) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label("Spent in $name", Modifier.weight(1f))
+                    // The budget is about this figure, so its way in is here rather than in a toolbar above.
+                    QuietButton("Budget", openBudget)
                     LineIcon(Glyph.Chevron, c.inkMuted, 20.dp)
                 }
                 PendingAmount(spend, PbType.amountLg, Modifier.padding(top = PbSpace.s2), showPaise = false)
@@ -365,11 +411,6 @@ fun HomeScreen(
         pinnedTag?.let { tag -> if (accounts.isNotEmpty()) item(key = "pinned-tag") { Box(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = null)) {
             PinnedTag(tag, allRows, accounts, tagExtras) { open("tag/" + android.net.Uri.encode(tag)) }
         } } }
-        if (attention > 0) item(key = "rows") {
-            Card(padded = false) {
-                ListRow("To review", caption = "Transactions with no category or no payee", onClick = openLedger, trailing = { T(attention.toString(), PbType.bodyStrong, c.inkMuted) })
-            }
-        }
         // Home answers the standing questions in order: what do I have, what do I owe, what is due, what is invested.
         val banks = accounts.filter { it.kind == "bank" }   // cash entries sit under an account of their own, which has no balance to show
         val cards = accounts.filter { it.kind == "card" }
@@ -393,6 +434,8 @@ fun HomeScreen(
                     p.holdings.filter { it.counted && it.valueMinor != null }.sortedByDescending { it.valueMinor }.map { InvestLine(it.scheme, it.valueMinor!!, it.gainPct?.let { g -> (if ((it.gainMinor ?: 0) >= 0) "+" else "−") + g.abs().toPlainString() + "%" }, (it.gainMinor ?: 0) >= 0) }, openInvest)
             }
         } }
+        // The sync's state, at the foot of the page: when mail was last read and will be next. A tap opens the panel with "Sync now".
+        if (!host.demo || app.passbook.ui.PretendSources.sync != null) item(key = "sync") { SyncLine(dao, onSync) }
     }
 }
 
@@ -465,51 +508,82 @@ private fun DemoBanner(onLeave: () -> Unit) {
 }
 
 /**
- * The first page of a new install. It leads with what makes Passbook different, shown rather than claimed: one statement set out
- * as a sum, on sample numbers, that comes out to the closing balance. Then the way in, then the ways to look first.
- * Fits one screen at normal text size; with large text it scrolls with the page.
+ * The first page of a new install: the promise in four words, then the promise kept, once: a sample statement whose closing
+ * balance adds up while you watch and is ticked. Then the way in, with what it reads said in one line, and the two ways to look
+ * first side by side. Everything longer waits behind the (i). Fits one screen at normal text size; with large text it scrolls.
  */
 @Composable
 private fun Welcome(onConnect: () -> Unit, onSample: () -> Unit, onAdd: () -> Unit) {
     val c = LocalPb.current
     Column(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s1)) {
-        Gap(PbSpace.s3)
-        T("Every rupee, checked against your bank's own statement.", PbType.titleRoot)
-        Gap(PbSpace.s2)
-        T("Passbook reads the alerts and statements your banks already email you, and keeps one ledger of it all on this phone.", PbType.body, c.inkMuted)
-        Gap(PbSpace.s4)
-        // The worked sum: the same layout as a statement on the proof page, on figures that are plainly an example.
-        Card {
-            T("A sample bank statement, October", PbType.cardTitle, c.inkMuted, maxLines = 2)
-            Gap(PbSpace.s2)
-            SumLine("Opening balance", "", 1_20_500_00L, paise = false)
-            SumLine("Money in", "+", 86_000_00L, paise = false)
-            SumLine("Money out", "−", 64_182_00L, paise = false)
-            Rule(Modifier.padding(vertical = PbSpace.s1))
-            SumLine("Closing balance", "=", 1_42_318_00L, strong = true, paise = false)
-            Gap(PbSpace.s2)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                ProofMark(ProofTone.Ok, 18.dp)
-                T("Matches the statement, to the rupee", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.gain)
-            }
-        }
         Gap(PbSpace.s5)
+        T("Every rupee, checked.", PbType.titleRoot)
+        Gap(PbSpace.s3)
+        T("Passbook reads the alerts and statements your banks email you, and checks one against the other.", PbType.body, c.inkMuted)
+        Gap(PbSpace.s5)
+        WelcomeSum()
+        Gap(PbSpace.s6)
         PrimaryButton("Connect Gmail", onConnect)
         Gap(PbSpace.s2)
-        T("Read-only, and only mail from your banks. Nothing is sent, moved or deleted, and there is no server.", PbType.caption, c.inkMuted,
-            Modifier.fillMaxWidth().padding(horizontal = PbSpace.s2))
-        Gap(PbSpace.s3)
         // Which banks work is said before Gmail access is asked for, so nobody connects a bank Passbook cannot read and finds out after.
-        Row(Modifier.fillMaxWidth().padding(horizontal = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
             T(WelcomeBanks.line(), PbType.caption, c.inkMuted, Modifier.weight(1f))
-            InfoButton("Which banks work", WelcomeBanks.lines())
+            InfoButton("What Passbook reads", WelcomeBanks.lines())
         }
+        Gap(PbSpace.s3)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            QuietButton("Try sample data", onSample)
+            QuietButton("Add by hand", onAdd)
+        }
+    }
+}
+
+/**
+ * The sample statement as a sum that does itself: the closing balance runs up from the opening one as money in and out are
+ * counted, and the tick arrives when it lands. One movement, once; with reduced motion it is simply there. Read out as the
+ * finished sentence, never as figures ticking.
+ */
+@Composable
+private fun WelcomeSum() {
+    val c = LocalPb.current
+    val opening = 1_20_500_00L; val moneyIn = 86_000_00L; val moneyOut = 64_182_00L; val closing = opening + moneyIn - moneyOut
+    val still = reducedMotion()
+    val run = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!still) { kotlinx.coroutines.delay(350); run.animateTo(1f, androidx.compose.animation.core.tween(1100, easing = PbMotion.standard)) } }
+    val t = run.value
+    // In, then out: the figure climbs past the closing balance and settles back, as the statement's own lines run.
+    val shown = if (t < 0.5f) opening + (moneyIn * (t / 0.5f)).toLong() else opening + moneyIn - (moneyOut * ((t - 0.5f) / 0.5f)).toLong()
+    val landed = t >= 1f
+    val tick by androidx.compose.animation.core.animateFloatAsState(if (landed) 1f else 0f, if (still) androidx.compose.animation.core.snap() else PbMotion.spatial(), label = "tick")
+    Card(Modifier.clearAndSetSemantics { contentDescription = "Sample statement: opening ${Spoken.amount(opening, false, false)}, " +
+        "plus ${Spoken.amount(moneyIn, false, false)} in, less ${Spoken.amount(moneyOut, false, false)} out, comes to ${Spoken.amount(closing, false, false)}. Matches the statement." }) {
+        T("Sample statement, October", PbType.caption, c.inkMuted)
+        Gap(PbSpace.s1)
+        Amount(shown / 100 * 100, PbType.amountLg, showPaise = false)
         Gap(PbSpace.s2)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            QuietButton("Look around with sample data", onSample)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            WelcomeTerm("Opening", opening, null, true)
+            WelcomeTerm("In", moneyIn, "+", t > 0f)
+            WelcomeTerm("Out", moneyOut, "−", t >= 0.5f)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            QuietButton("Add a transaction by hand", onAdd)
+        Gap(PbSpace.s3)
+        Row(Modifier.graphicsLayer { alpha = tick; translationY = (1f - tick) * 8.dp.toPx() }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+            ProofMark(ProofTone.Ok, 18.dp)
+            T("Matches the statement, to the rupee", PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.gain)
+        }
+    }
+}
+
+/** One term of the sample sum: its name over its figure, lit once the count has reached it. */
+@Composable
+private fun RowScope.WelcomeTerm(label: String, minor: Long, op: String?, lit: Boolean) {
+    val c = LocalPb.current
+    val ink by androidx.compose.animation.animateColorAsState(if (lit) c.ink else c.inkFaint, PbMotion.effects(), label = "term")
+    Column(Modifier.weight(1f)) {
+        T(label, PbType.caption, c.inkMuted, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (op != null) T("$op ", PbType.body, ink)
+            Amount(minor, PbType.body.copy(fontFeatureSettings = "tnum"), showPaise = false, tint = ink)
         }
     }
 }
@@ -545,8 +619,8 @@ fun BreakdownScreen(dao: PassbookDao, homeDao: HomeDao, periodKey: String, onBac
         item(key = "figure") {
             PageHero("Spent in $name", below = {
                 DeltaPill(period.span(now), plural(counted, "account"), modifier = Modifier.padding(top = PbSpace.s3))
-                if (note != null) T(note, PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
-            }) { Amount(spend, PbType.amountDisplay, showPaise = false) }
+                if (note != null) T(note, PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2))
+            }) { Amount(spend, PbType.amountHero, showPaise = false) }
         }
         // Each category's colour: the one the owner chose, else its rank's, as on Home's bar.
         fun hue(i: Int, r: app.passbook.data.Categories.Line) = if (r.name == null) c.inkFaint else CategoryColour.of(c, book, r.categoryId, PbData.hues(c).let { it[i % it.size] })

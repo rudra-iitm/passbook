@@ -98,15 +98,11 @@ fun BillsWidget(ui: BillsUi?, onClick: () -> Unit) {
         WidgetHeader("Bills", ui?.takeIf { it.dueSoon.isNotEmpty() }?.dueSoonMinor, " in ${app.passbook.bills.BillsUi.HORIZON_DAYS} days")
         if (next.isEmpty()) {
             Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2, bottom = PbSpace.s4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-              val today = MoneyTime.today()
-              Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                  T(today.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH), PbType.bodyStrong)
-                  T(today.year.toString(), PbType.label, c.inkMuted)
-              }
-              androidx.compose.foundation.layout.Box(Modifier.width(1.dp).height(36.dp).background(c.hairline))
+              // A plain mark, not today's month and year: a date block over "nothing due" read as a date something was due on.
+              IconTile(Glyph.Receipt, c.inkMuted)
               T(when {
                 ui == null -> " "
-                ui.suggestions.isNotEmpty() -> "${ui.suggestions.size} recurring payment${if (ui.suggestions.size == 1) "" else "s"} found. Review them to start tracking bills."
+                ui.suggestions.isNotEmpty() -> "${ui.suggestions.size} regular payment${if (ui.suggestions.size == 1) " looks" else "s look"} like bills. Add the ones that are, and they are tracked here."
                 ui.paid.isNotEmpty() -> "Everything for this cycle is paid."
                 else -> "Nothing due. Bills appear here once a payment repeats."
               }, PbType.body, c.inkMuted, Modifier.weight(1f))

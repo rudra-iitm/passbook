@@ -151,11 +151,12 @@ fun InvestmentsScreen(dao: PassbookDao, prices: PriceDao, onRefreshPrices: () ->
 @Composable
 private fun RefreshControl(busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalPb.current
-    val active = enabled && !busy
-    // Material 3 text button; while a check runs it shows a small circular indicator in place and cannot be pressed again.
-    Row(Modifier.widthIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
-        if (busy) { Loader(22.dp, c.inkMuted); GapW(PbSpace.s2) }
-        QuietButton(if (busy) "Checking" else "Refresh", onClick, enabled = active, modifier = Modifier.semantics { contentDescription = if (busy) "Checking prices" else "Refresh prices" })
+    // A circle like every other header action (it was a lone text button). While a check runs the circle holds a small spinner
+    // and cannot be pressed again; it is said as "Checking prices" so the state is heard as well as seen.
+    if (busy) Box(Modifier.size(PbSpace.s8).semantics { contentDescription = "Checking prices" }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) { Loader(20.dp, c.ink) }
+    } else androidx.compose.runtime.CompositionLocalProvider(LocalHeaderChrome provides true) {
+        IconAction(Glyph.Refresh, "Refresh prices", onClick, enabled = enabled)
     }
 }
 
@@ -182,8 +183,8 @@ private fun Headline(p: Valuation.Portfolio, buys: List<FundBuy>, loaded: Boolea
         PortfolioFigures.olderNote(p, today)?.let { T("Includes $it", PbType.caption, c.stale, Modifier.padding(top = PbSpace.s2), maxLines = 2) }
     }) {
         val shown = PortfolioFigures.headlineMinor(p)
-        if (shown != null) Amount(shown, PbType.amountDisplay, showPaise = false)
-        else T("—", PbType.amountDisplay, c.inkFaint, Modifier.semantics { contentDescription = "No value yet" })
+        if (shown != null) Amount(shown, PbType.amountHero, showPaise = false)
+        else T("—", PbType.amountHero, c.inkFaint, Modifier.semantics { contentDescription = "No value yet" })
     }
     Card {
         Row(Modifier.readAsOne(), verticalAlignment = Alignment.CenterVertically) {
@@ -220,7 +221,8 @@ private fun StatusLine(p: Valuation.Portfolio, loaded: Boolean, busy: Boolean) {
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
         val dot = when { busy -> c.accent; failed -> c.stale; else -> c.inkFaint }
-        if (busy) {
+        // The dot pulses while prices are being fetched; with animations removed it holds full, and the words say "Checking".
+        if (busy && !reducedMotion()) {
             val pulse by rememberInfiniteTransition(label = "checking").animateFloat(0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse")
             Box(Modifier.size(8.dp).alpha(pulse).clip(CircleShape).background(dot))
         } else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))

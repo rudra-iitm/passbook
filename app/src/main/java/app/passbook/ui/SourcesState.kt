@@ -15,10 +15,12 @@ import java.util.Locale
  * one thing to do about it. Worked out here from the sync's reported state, plain Kotlin, so every state is tested.
  */
 object SourcesHero {
-    enum class Action(val label: String) {
-        Connect("Connect Gmail"), SyncNow("Sync now"), Approve("Approve Gmail access"), Retry("Try again"), Password("Enter statement password"),
+    /** [short]: the label on the sync card's compact button, where the card's title and line already say what it is about. */
+    enum class Action(val label: String, val short: String) {
+        Connect("Connect Gmail", "Connect"), SyncNow("Sync now", "Sync"), Approve("Approve Gmail access", "Approve"), Retry("Try again", "Try again"),
+        Password("Enter statement password", "Unlock"),
         /** On sample data, in place of Connect: connecting from there leaves sample data, so the button says that. */
-        Leave("Leave sample data"),
+        Leave("Leave sample data", "Leave"),
     }
     enum class Tone { Calm, Busy, Attention }
 
@@ -107,15 +109,6 @@ object SourcesHero {
         val left = lastSync + EVERY_MS - now
         return if (left <= 0) "next due now" else "next in ${(left + 59_999) / 60_000} min"
     }
-
-    /**
-     * What the Sources page says about where email goes, matching the "What leaves this phone" sheet and the reader settings:
-     * with no Gemini key nothing leaves; with one, alert text does, and statement text too when that is switched on.
-     */
-    fun privacy(hasKey: Boolean, sendStatements: Boolean): String =
-        if (!hasKey) "Read-only. Read on this phone; nothing is sent to a server."
-        else "Read-only. The text of your bank alert emails is sent to Google's Gemini service to be read, on every sync, including those that run in the background." +
-            if (sendStatements) " So is the whole text of each statement." else ""
 }
 
 /**
@@ -160,13 +153,9 @@ object SampleWords {
     const val TITLE = "Sample data"
     const val CAPTION = "These accounts and payments are made up, so there is no mail behind them. To connect your own Gmail, leave sample data first."
     /** Under "Emails read" on the tile. */
-    const val NO_MAIL = "none in sample data"
-    const val SENDERS = "Sample data has no mail behind it, so no senders are listed. With your own Gmail connected, each bank and Groww appears here with how much of its mail was read."
-    const val PRIVACY = "No mail is fetched or read while sample data is open."
-    /** In place of the reader's key and its switches. */
-    const val READER = "The Gemini key and what is sent to Gemini are settings of your own ledger. They are not changed while sample data is open. Leave sample data from the banner on Home to change them."
-    /** Under the Sources settings card, in place of the rows it leaves out. */
-    const val OWN_SETTINGS = "Start from and Gmail accounts are settings of your own ledger, so they are not shown while sample data is open."
+    const val NO_MAIL = "sample data"  // a third of the width: "none in sample data" was cut off
+    /** In place of the key field. */
+    const val READER = "Your Gemini key goes with your own data. Leave sample data from the banner on Home to add it."
 
     /** The Gmail row on Settings. */
     fun gmail(connected: Boolean, sample: Boolean): String = when { sample -> TITLE; connected -> "Connected"; else -> "Not connected" }

@@ -516,7 +516,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             for (email in others) try {
                 val other = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(Gmail.SCOPE))).setAccount(android.accounts.Account(email, "com.google")).build()
                 val t = Identity.getAuthorizationClient(applicationContext).authorize(other).await().takeUnless { it.hasResolution() }?.accessToken
-                if (t == null) { ErrorLog.note("A second Gmail account needs approving again", note = "Open Sources and add it once more."); continue }
+                if (t == null) { ErrorLog.note("A second Gmail account needs approving again", note = "Open Settings, then Gmail and statements, and add it once more."); continue }
                 if ((if (back == null) Gmail.sync(t, dao) else Gmail.sync(t, dao, days = back, max = SyncStart.maxEmails(back))).whole) othersWhole++
                 Statements.fetch(applicationContext, t, (applicationContext as PassbookApp).statements.dao(), days = back)
             } catch (e: CancellationException) { throw e } catch (e: Exception) { ErrorLog.note("A second Gmail account was not read", e) }

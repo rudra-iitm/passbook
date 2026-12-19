@@ -61,7 +61,9 @@ enum class Assurance(val fill: Float, val mark: Mark, val dashed: Boolean, val w
  * once. Read aloud as the state's words.
  */
 @Composable
-fun AssuranceGlyph(state: Assurance, modifier: Modifier = Modifier, size: Dp = 16.dp, still: Boolean = app.passbook.ui.reducedMotion()) {
+fun AssuranceGlyph(state: Assurance, modifier: Modifier = Modifier, size: Dp = 16.dp, still: Boolean = app.passbook.ui.reducedMotion(),
+    /** False where words beside the glyph already say its state, so a screen reader does not hear it twice. */
+    spoken: Boolean = true) {
     val c = LocalPb.current
     val color = state.color(c)
     val fill by animateFloatAsState(state.fill, if (still) tween(0) else spring(dampingRatio = 0.85f, stiffness = 380f), label = "fill")
@@ -70,7 +72,7 @@ fun AssuranceGlyph(state: Assurance, modifier: Modifier = Modifier, size: Dp = 1
     LaunchedEffect(state.mark, still) { if (!still && markDraw.value < 1f) markDraw.animateTo(1f, tween(PbMotion.medium, delayMillis = 90, easing = PbMotion.standard)) }
     val tint by androidx.compose.animation.animateColorAsState(color, PbMotion.effects(), label = "tint")
     val onFill = c.bg
-    Canvas(modifier.size(size).semantics { contentDescription = state.words }) {
+    Canvas(modifier.size(size).then(if (spoken) Modifier.semantics { contentDescription = state.words } else Modifier)) {
         val stroke = (size.toPx() / 10f).coerceAtLeast(1.25f)
         val r = this.size.minDimension / 2f - stroke / 2f
         val center = Offset(this.size.width / 2f, this.size.height / 2f)

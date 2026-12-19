@@ -31,9 +31,9 @@ class OrbPalette internal constructor(internal val stops: FloatArray, internal v
         const val ACCENT = 3
 
         /** The palette for a page whose ambient glow is [tone] (Home's when null), in the theme [c]. */
-        fun fromTheme(c: PbColors, tone: Color? = null): OrbPalette {
-            val g = screenGradient(c.bg.toArgb(), (tone ?: c.toneHome).toArgb(), c.accent.toArgb())
-            return fromScreen(g[0], g[1], c.accent.toArgb(), c.inkMuted.toArgb(), dark = OkLab.luminance(c.bg.toArgb()) < 0.5)
+        fun fromTheme(c: PbColors, tone: Color? = null, accent: Color = c.accentBase): OrbPalette {
+            val g = screenGradient(c.bg.toArgb(), (tone ?: c.toneHome).toArgb(), accent.toArgb())
+            return fromScreen(g[0], g[1], accent.toArgb(), c.inkMuted.toArgb(), dark = OkLab.luminance(c.bg.toArgb()) < 0.5)
         }
 
         /**
@@ -54,7 +54,7 @@ class OrbPalette internal constructor(internal val stops: FloatArray, internal v
 
         // Per stop (dominant, analogous +, light rim, accent, analogous −, rich): lightness and chroma on ink, then on paper. Chroma
         // is asked for generously and trimmed to sRGB per hue, so each colour is as rich as the screen shows at that lightness.
-        private val inkL = floatArrayOf(0.62f, 0.66f, 0.8f, 0.72f, 0.6f, 0.56f)
+        private val inkL = floatArrayOf(0.62f, 0.66f, 0.8f, 0.72f, 0.6f, 0.575f)
         private val inkC = floatArrayOf(0.25f, 0.23f, 0.13f, 0.16f, 0.22f, 0.26f)
         private val paperL = floatArrayOf(0.48f, 0.5f, 0.58f, 0.52f, 0.47f, 0.42f)
         private val paperC = floatArrayOf(0.21f, 0.2f, 0.13f, 0.16f, 0.2f, 0.21f)

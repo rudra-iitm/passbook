@@ -84,7 +84,7 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
     val today = remember { MoneyTime.today() }
     val months = remember { java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH) }
 
-    Screen(c.toneNeutral, "Ledger health", root = false, onBack = onBack) {
+    Screen(c.toneNeutral, "Things to check", root = false, onBack = onBack) {
         val all = rows
         if (all == null) { pageSkeleton(); return@Screen }
         val dupes = LedgerHealth.possibleDuplicates(all)
@@ -132,27 +132,6 @@ fun HealthScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit, 
                 }
             }
             item(key = "gaps-note") { T("In these months the ledger rests on alert emails alone. A payment the bank sent no alert for would be missing.", PbType.caption, c.inkMuted) }
-        }
-        section("How the figures are made")
-        item(key = "how") {
-            val banks = accounts.filter { it.kind == "bank" }; val cards = accounts.filter { it.kind == "card" }
-            val month = Dates.monthKey(Dates.currentMonth())
-            val spend = all.filter { it.cashflowMonth == month && it.amountMinor < 0 && !it.isOwnTransfer && it.categoryKind != "transfer" && it.categoryKind != "income" }
-            Card {
-                Column(Modifier.fillMaxWidth()) {
-                    T("Net worth", PbType.bodyStrong)
-                    T("The latest balance known for each of ${banks.size} bank account${if (banks.size == 1) "" else "s"}" + (if (banks.any { it.balanceMinor == null }) " (${banks.count { it.balanceMinor == null }} with no balance yet)" else "") +
-                        ", plus the value of your investments, less what is owed on ${cards.size} card${if (cards.size == 1) "" else "s"}. Each balance says on the account's page where it came from and when.", PbType.caption, c.inkMuted)
-                    Gap(PbSpace.s3)
-                    T("Spent this month", PbType.bodyStrong)
-                    T("The sum of ${spend.size} payment${if (spend.size == 1) "" else "s"} out this month, less refunds of them: ${Money.plain(app.passbook.data.Spending.ofRows(all.filter { it.cashflowMonth == month }))}. Transfers between your own accounts, card bill payments, investments and cash withdrawals are not spending and are left out.", PbType.caption, c.inkMuted)
-                    Gap(PbSpace.s3)
-                    T("Confirmed by a statement", PbType.bodyStrong)
-                    val read = docs.count { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != app.passbook.statements.Statements.HOLDINGS }
-                    T(if (read == 0) "No statement has been read yet, so every transaction comes from an alert email alone."
-                        else "${all.count { it.inStatement }} of ${all.size} transactions also appear in one of the $read statements read. The rest come from an alert email only.", PbType.caption, c.inkMuted)
-                }
-            }
         }
     }
 }

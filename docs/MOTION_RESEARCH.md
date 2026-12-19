@@ -33,7 +33,13 @@ and observed behaviour.
 | Opening detail in place | **Content-size spring** (the card grows, text fades in) — keeps the row under the finger | `expandVertically`: clips text while it opens |
 | Press | **0.975** scale on a quick spring | 0.95 reads as a toy; 0.99 is not felt |
 | Saying "working" in a card | **Quiet bar** for a figure not read yet | *Edge light* around the card: two working signals on one page compete, and it draws the eye to a card with nothing to read |
-| Rows arriving | `animateItem` with stable keys (already on Home, Bills, Ask) | Lateral slide-ins: read as navigation |
+| Rows arriving | `animateItem` with stable keys (Home, Bills, Ask, and since the second pass the Transactions list's days) | Lateral slide-ins: read as navigation |
+| Going between tabs | Fade through: the new tab fades in over 240 ms while growing from 98.5%, the old one fades out in 90 ms | Sliding sideways: tabs are peers, not a sequence, so a direction would be invented |
+| Going deeper and back | The new page fades in and comes in from an eighth of the width; the page under it moves a sixteenth the other way. Back reverses it. The app targets Android 16, where predictive back is on by default, so the back gesture should scrub it (not yet tried by hand) | A full-width slide: heavy for a list → detail step that happens dozens of times a session |
+| A page's figure as it scrolls | It shrinks to 94% towards its baseline and fades as it passes under the top edge; the slim bar shows the figure at the moment it is gone. It moves with the page, never against it | Parallax (slower than the page): tried, and it slid the fading figure into the shortcuts below |
+| A figure that changes with a choice (Cash flow periods) | The per-digit roll, with the figure's own tracking kept (each place was set looser than the still figure) | Cut: the change is unseen |
+| Under the finger | A tick as the finger crosses each day on a chart; the switch's own on and off ticks; chips tick when chosen | A tick on every tap, scroll or tab: noise that teaches the hand to ignore it |
+| Idle orb | About 30 frames a second while idle, full rate when pressed or working | Still: it is the one living thing in the bar, and its slow drift is what says it can be asked |
 
 ## Rules that came out of it
 
@@ -42,7 +48,11 @@ and observed behaviour.
 3. Expressive overshoot is kept for one moment: a payment becoming confirmed.
 4. Every motion has a still form for "Remove animations" that says the same thing; the setting is observed live.
 5. Nothing animates behind a figure brighter than the figure.
-6. Draw-phase only where possible: the ambient light reads its clock in `drawBehind`, so it never recomposes the page.
+6. Draw-phase only where possible: the ambient light reads its clock in `drawBehind`, and a hero's scroll fade reads the list in
+   `graphicsLayer`, so neither recomposes the page.
+7. Haptics only where a hand would expect a feel: crossing a mark, flipping a switch, choosing. Never on scroll, tabs or navigation.
+
+Sources for the second pass are summarised in `docs/research/2026-12-18/motion-craft-2.md`.
 
 ## Where to try them
 

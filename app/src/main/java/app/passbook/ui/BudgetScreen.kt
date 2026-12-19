@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,7 +43,8 @@ object BudgetStore {
     fun load(context: Context) {
         val all = app.passbook.data.OwnerPrefs.of(context, PREFS).all
         TagStore.load(all)   // a tag's limit and Home's pinned tag are kept in the same file; never a category's limit
-        limits.value = all.filterKeys { !TagStore.ours(it) }.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
+        TakeHomePay.load(all)   // and the take-home pay, under its own key
+        limits.value = all.filterKeys { !TagStore.ours(it) && it != TakeHomePay.KEY }.mapNotNull { (k, v) -> ((v as? Long) ?: (v as? String)?.toLongOrNull())?.takeIf { it > 0 }?.let { k.removePrefix("limit.") to it } }.toMap()
     }
     /** A category's limit follows it to its new name ([app.passbook.data.CategoryActions.rename]); one already set on the new name stands. */
     fun rename(context: Context, old: String, new: String) {
@@ -148,6 +150,18 @@ object Budgets {
 
     const val UNSORTED = "Not categorised"
 
+    /**
+     * A limit for each category from the last three whole months: its average, rounded up to the next ₹500 (₹100 under ₹1,000), so
+     * a usual month sits inside it. Categories with nothing in those months, and uncategorised spending, get none. Largest first.
+     */
+    fun usualMonth(months: List<List<Spend>>): List<Pair<String, Long>> {
+        if (months.isEmpty()) return emptyList()
+        val sums = HashMap<String, Long>()
+        months.forEach { rows -> app.passbook.data.Spending.byCategory(rows).forEach { (k, v) -> if (k != null && v > 0) sums[k] = (sums[k] ?: 0) + v } }
+        fun up(minor: Long): Long { val step = if (minor < 100_000) 10_000L else 50_000L; return (minor + step - 1) / step * step }
+        return sums.map { (k, v) -> k to up(v / months.size) }.filter { it.second > 0 }.sortedByDescending { it.second }
+    }
+
     /** This month's spending, refunds taken off the payments they return. */
     fun spent(rows: List<Spend>): Long = app.passbook.data.Spending.total(rows)
 
@@ -196,9 +210,41 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
         }.sortedBy { it.first.lowercase() }
     }
 
+    // Safe to spend needs the ledger's own rows; a Budget opened without the ledger (a preview) leaves it out.
+    val safe = if (dao != null) rememberSafeToSpend(dao, homeDao) else null
+    var pay by remember { mutableStateOf(false) }
+    // The three whole months before this one, for "Plan ahead".
+    val planKeys = remember { (1..3).map { YearMonth.from(today).minusMonths(it.toLong()).toString() } }
+    val planRows by remember(homeDao) { homeDao.spendRows(planKeys) }.collectAsStateWithLifecycle(null as List<Spend>?)
+    val usual = remember(planRows) {
+        val rows = planRows ?: return@remember emptyList()
+        val zone = app.passbook.data.MoneyTime.zone
+        val byMonth = planKeys.map { k -> rows.filter { (it.month ?: YearMonth.from(Instant.ofEpochMilli(it.postedAt).atZone(zone)).toString()) == k } }
+        // Only months with spending read count: a month before the first email would pull every average down.
+        Budgets.usualMonth(byMonth.filter { it.isNotEmpty() })
+    }
+
     Screen(c.toneHome, "Budget", root = false, onBack = onBack) {
         val now = nowRows; val last = lastRows
         if (now == null || last == null) { pageSkeleton(); return@Screen }
+        safe?.let { s -> item(key = "safe") { SafeToSpendCard(s, onChangePay = { pay = true }) } }
+        // With no limit set yet, a start: last three months' usual spending as limits, each one changeable afterwards.
+        if (limits.isEmpty() && usual.isNotEmpty()) item(key = "plan") {
+            Card {
+                T("Start from your last three months", PbType.heading)
+                Gap(PbSpace.s1)
+                val shown = usual.take(4)
+                T("A usual month, rounded up: ${Money.plain(usual.sumOf { it.second })} in all.", PbType.body, c.inkMuted)
+                Gap(PbSpace.s2)
+                Column(Modifier.fillMaxWidth().readAsOne(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    shown.forEach { (name, minor) -> androidx.compose.foundation.layout.Row { T(name, PbType.body, modifier = Modifier.weight(1f), maxLines = 1); T(Money.plain(minor), PbType.bodyStrong) } }
+                    if (usual.size > shown.size) T("and ${usual.size - shown.size} more", PbType.caption, c.inkMuted)
+                }
+                Gap(PbSpace.s3)
+                PrimaryButton("Use these limits", { usual.forEach { (k, v) -> BudgetStore.set(context, k, v) }; BudgetStore.set(context, BudgetStore.TOTAL, usual.sumOf { it.second }) })
+                T("Each one can be changed or removed afterwards. Nothing is ever blocked.", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2))
+            }
+        }
         val spent = Budgets.spent(now)
         val total = limits[BudgetStore.TOTAL]
         val lines = Budgets.lines(now, last, today, limits)
@@ -222,18 +268,19 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
                     Gap(PbSpace.s3)
                     Meter(spent, total)
                     Gap(PbSpace.s3)
-                    // Everything under the figure is centred with it, on however many lines the text size gives it.
-                    T("${Money.plain(spent)} of ${Money.plain(total)} spent", PbType.body.copy(textAlign = TextAlign.Center), c.inkMuted)
-                    T(if (p.left >= 0) "${Money.plain(p.perDay)} a day for the ${if (p.daysLeft == 1) "last day" else "${p.daysLeft} days left"}" else "Over the limit by ${Money.plain(-p.left)}", PbType.bodyStrong.copy(textAlign = TextAlign.Center), if (p.left < 0) c.stale else c.ink)
+                    // Everything under the figure starts on its edge, on however many lines the text size gives it.
+                    T("${Money.plain(spent)} of ${Money.plain(total)} spent", PbType.body, c.inkMuted)
+                    T(if (p.left >= 0) "${Money.plain(p.perDay)} a day for the ${if (p.daysLeft == 1) "last day" else "${p.daysLeft} days left"}" else "Over the limit by ${Money.plain(-p.left)}", PbType.bodyStrong, if (p.left < 0) c.stale else c.ink)
                     // Early in the month a pace is noise. And it waits for the regular payments to be known: without them it would
                     // stretch rent paid on the 1st across every day to come.
                     if (today.dayOfMonth >= 5 && regular != null) Budgets.projectionWords(Budgets.projection(now, regular, today)).forEach {
-                        T(it, PbType.caption.copy(textAlign = TextAlign.Center), c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
+                        T(it, PbType.caption, c.inkMuted, Modifier.fillMaxWidth().padding(top = PbSpace.s1))
                     }
                 }
-                Gap(PbSpace.s3)
-                QuietButton(if (total == null) "Set a monthly limit" else "Change the limit", { editing = BudgetStore.TOTAL })
-            }) { Amount(if (total == null) spent else maxOf(total - spent, 0), PbType.amountDisplay, showPaise = false) }
+                Gap(PbSpace.s2)
+                // Pulled out by the button's own inner padding, so its words start on the figure's edge.
+                QuietButton(if (total == null) "Set a monthly limit" else "Change the limit", { editing = BudgetStore.TOTAL }, Modifier.offset(x = -PbSpace.s3))
+            }) { Amount(if (total == null) spent else maxOf(total - spent, 0), PbType.amountHero, showPaise = false) }
         }
         if (lines.isEmpty()) { item(key = "none") { EmptyState(Glyph.Chart, "Nothing spent yet", "Spending read this month and last appears here, category by category.", PbData.hues(c)[0]) }; return@Screen }
         section("This month against last")
@@ -264,9 +311,11 @@ fun BudgetScreen(homeDao: HomeDao, onBack: () -> Unit, dao: app.passbook.data.Pa
             " A tag's limit counts only the payments you tagged; set one on the tag's page.", PbType.caption, c.inkMuted) }
     }
 
+    if (pay && safe != null) TakeHomePaySheet(safe) { pay = false }
+
     editing?.let { key ->
         var draft by remember(key) { mutableStateOf(limits[key]?.let { (it / 100).toString() }.orEmpty()) }
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
+        PbSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
             SheetForm(actions = {
                 PrimaryButton("Save", { BudgetStore.set(context, key, draft.toLongOrNull()?.times(100)); editing = null }, enabled = draft.isNotEmpty())
                 if (limits[key] != null) QuietButton("Remove this limit", { BudgetStore.set(context, key, null); editing = null }, danger = true)

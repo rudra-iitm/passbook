@@ -35,7 +35,8 @@ class TabNavTest {
             nav = rememberNavController()
             tabs = remember(nav) { TabNav(nav) }
             NavHost(nav, startDestination = Tab.of(at)?.page ?: at) {
-                for (t in Tab.entries) composable(t.page, arguments = if (t == Tab.Sources) listOf(navArgument(Tab.SHOW) { defaultValue = "" }) else emptyList()) { BasicText(t.label) }
+                for (t in Tab.entries) composable(t.page) { BasicText(t.label) }
+                composable(SourcesRoute.PAGE, arguments = listOf(navArgument(Tab.SHOW) { defaultValue = "" })) { BasicText("Gmail and statements") }
                 for (p in listOf("profile", "settings", "review")) composable(p) { BasicText(p) }
             }
         }
@@ -46,7 +47,7 @@ class TabNavTest {
     private fun tap(action: TabNav.() -> Unit) { page.runOnIdle { tabs.action() }; page.waitForIdle() }
     private fun back() { page.runOnIdle { nav.popBackStack() }; page.waitForIdle() }
     /** The stack, oldest first, each tab by its plain route. */
-    private fun stack(): List<String> = page.runOnIdle { nav.currentBackStack.value.mapNotNull { it.destination.route }.map { Tab.of(it)?.route ?: it } }
+    private fun stack(): List<String> = page.runOnIdle { nav.currentBackStack.value.mapNotNull { it.destination.route }.map { if (it == SourcesRoute.PAGE) SourcesRoute.ROUTE else Tab.of(it)?.route ?: it } }
     private fun show(): String? = page.runOnIdle { nav.currentBackStackEntry?.arguments?.getString(Tab.SHOW) }
 
     @Test fun `Profile's Investments link opens the tab over Profile, and Back returns to Profile`() {
@@ -57,41 +58,40 @@ class TabNavTest {
         assertEquals(listOf("home", "profile"), stack())
     }
 
-    @Test fun `Settings' Gmail link opens Sources over Settings, and Back returns to Settings`() {
+    @Test fun `Settings' Gmail link opens Gmail and statements over Settings, and Back returns to Settings`() {
         open()
-        tap { select(Tab.Ledger) }; tap { go("profile") }; tap { go("settings") }; tap { jump(Tab.Sources) }
+        tap { select(Tab.Ledger) }; tap { go("profile") }; tap { go("settings") }; tap { go(SourcesRoute.ROUTE) }
         assertEquals(listOf("home", "ledger", "profile", "settings", "sources"), stack())
         assertEquals("nothing asked for: the page opens at its top", "", show())
         back()
         assertEquals(listOf("home", "ledger", "profile", "settings"), stack())
     }
 
-    @Test fun `Settings' Email reader link asks Sources for the reader's part, and Back returns to Settings`() {
+    @Test fun `Settings' Email reader link asks Gmail and statements for the reader's part, and Back returns to Settings`() {
         open()
-        tap { go("settings") }; tap { jump(Tab.Sources, show = "reader") }
+        tap { go("settings") }; tap { go(SourcesRoute.at("reader")) }
         assertEquals(listOf("home", "settings", "sources"), stack())
         assertEquals("reader", show())
         back()
         assertEquals(listOf("home", "settings"), stack())
     }
 
-    // Settings opened from the Sources tab itself: the link still opens a page that reads the request, and Back still returns.
-    @Test fun `the link works when Sources is the tab underneath`() {
+    // Settings opened over the Bills tab: the link still opens a page that reads the request, and Back still returns.
+    @Test fun `the link works when Bills is the tab underneath`() {
         open()
-        tap { select(Tab.Sources) }; tap { go("settings") }; tap { jump(Tab.Sources, show = "reader") }
-        assertEquals(listOf("home", "sources", "settings", "sources"), stack())
+        tap { select(Tab.Bills) }; tap { go("settings") }; tap { go(SourcesRoute.at("reader")) }
+        assertEquals(listOf("home", "bills", "settings", "sources"), stack())
         assertEquals("reader", show())
         back(); back()
-        assertEquals(listOf("home", "sources"), stack())
-        assertEquals("the tab itself was not asked for a part", "", show())
+        assertEquals(listOf("home", "bills"), stack())
     }
 
     @Test fun `on a tab chosen by the bar, a link to a tab is the bar's own move`() {
         open()
         tap { jump(Tab.Invest) }
         assertEquals(listOf("home", "invest"), stack())
-        tap { jump(Tab.Sources) }
-        assertEquals("tabs swap over Home; they do not pile up", listOf("home", "sources"), stack())
+        tap { jump(Tab.Bills) }
+        assertEquals("tabs swap over Home; they do not pile up", listOf("home", "bills"), stack())
         back()
         assertEquals(listOf("home"), stack())
     }
@@ -120,32 +120,29 @@ class TabNavTest {
         assertEquals(listOf("home", "profile", "invest"), stack())
     }
 
-    // `--es open sources` starts the app on that tab; its page is registered under a route with an argument.
+    // `--es open bills` starts the app on that tab.
     // Regression: the bar swapped tabs over Home by name. Started anywhere else, Home is not on the stack, so nothing was swapped:
     // each tab chosen was put on top of the last, and Back walked through them all before leaving.
-    @Test fun `the app can start on Sources`() {
-        open("sources")
-        assertEquals(listOf("sources"), stack())
-        assertEquals("", show())
+    @Test fun `the app can start on Bills`() {
+        open("bills")
+        assertEquals(listOf("bills"), stack())
         tap { select(Tab.Ledger) }
-        assertEquals(listOf("sources", "ledger"), stack())
+        assertEquals(listOf("bills", "ledger"), stack())
         tap { select(Tab.Invest) }
-        assertEquals("tabs swap over the tab the app started on; they do not pile up", listOf("sources", "invest"), stack())
+        assertEquals("tabs swap over the tab the app started on; they do not pile up", listOf("bills", "invest"), stack())
         tap { select(Tab.Home) }
-        assertEquals(listOf("sources", "home"), stack())
+        assertEquals(listOf("bills", "home"), stack())
         back()
-        assertEquals("Back from a tab goes to the tab the app started on, and from there it leaves", listOf("sources"), stack())
-        tap { select(Tab.Ledger) }; tap { select(Tab.Sources) }
-        assertEquals("the tab the app started on, chosen again, is the start itself", listOf("sources"), stack())
+        assertEquals("Back from a tab goes to the tab the app started on, and from there it leaves", listOf("bills"), stack())
+        tap { select(Tab.Ledger) }; tap { select(Tab.Bills) }
+        assertEquals("the tab the app started on, chosen again, is the start itself", listOf("bills"), stack())
     }
 
-    @Test fun `started on another tab, a link to a part of Sources swaps like the bar`() {
+    @Test fun `started on another tab, Gmail and statements opens over it and the bar closes it`() {
         open("ledger")
-        tap { jump(Tab.Sources, show = "reader") }
+        tap { go(SourcesRoute.at("reader")) }
         assertEquals(listOf("ledger", "sources"), stack())
         assertEquals("reader", show())
-        tap { jump(Tab.Sources, show = "reader") }
-        assertEquals("asked for again, it is opened afresh in place", listOf("ledger", "sources"), stack())
         tap { select(Tab.Invest) }
         assertEquals(listOf("ledger", "invest"), stack())
         back()
@@ -162,10 +159,10 @@ class TabNavTest {
     }
 
     @Test fun `a tab is known by either form of its route`() {
-        assertEquals(Tab.Sources, Tab.of("sources")); assertEquals(Tab.Sources, Tab.of(Tab.Sources.page))
+        assertEquals(Tab.Bills, Tab.of("bills")); assertEquals(Tab.Bills, Tab.of(Tab.Bills.page)); assertNull("Gmail and statements is a page, not a tab", Tab.of(SourcesRoute.PAGE))
         assertEquals(Tab.Home, Tab.of("home")); assertEquals("home", Tab.Home.page)
         assertNull(Tab.of("settings")); assertNull(Tab.of(null))
-        assertEquals("a page opened over a link's tab is over that tab", Tab.Sources, tabUnder(listOf(null, "home", "settings", Tab.Sources.page, "reader")))
+        assertEquals("a page opened over a link's tab is over that tab", Tab.Bills, tabUnder(listOf(null, "home", "settings", Tab.Bills.page, "reader")))
     }
 
     @Test fun `what is open over the bar's tab is counted from the routes`() {
@@ -173,7 +170,7 @@ class TabNavTest {
         assertEquals(0, TabStack.over(listOf(null, "home", "ledger")))
         assertEquals(1, TabStack.over(listOf(null, "home", "profile")))
         assertEquals("a link's tab is a page over the bar's tab", 2, TabStack.over(listOf(null, "home", "profile", "invest")))
-        assertEquals(3, TabStack.over(listOf(null, "home", "ledger", "profile", "settings", Tab.Sources.page)))
+        assertEquals(3, TabStack.over(listOf(null, "home", "ledger", "profile", "settings", SourcesRoute.PAGE)))
         assertEquals("started on a page that is not a tab", 0, TabStack.over(listOf(null, "review")))
         assertEquals(1, TabStack.over(listOf(null, "review", "txn/{id}")))
         assertEquals(0, TabStack.over(emptyList()))

@@ -96,22 +96,22 @@ private class Built(val detail: HoldingDetail?)
  */
 internal fun LazyListScope.holdingPage(d: HoldingDetail, c: PbColors, openTxn: (Long) -> Unit) {
     item(key = "hero") {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(start = PbSpace.s1), horizontalAlignment = Alignment.Start) {
             Logo(Brands.fund(d.name) ?: Brands.merchant(d.name), d.name, size = 44.dp)
             Gap(PbSpace.s3)
-            Heading(d.name, PbType.heading.copy(textAlign = TextAlign.Center), Modifier.padding(horizontal = PbSpace.s4), maxLines = 3)
+            Heading(d.name, PbType.heading, maxLines = 3)
             PageHero(d.valueLabel, below = {
                 // The price it was valued at and that price's date, in the caution colour when the price is not a current one, as on its row.
-                T(d.priceLine, PbType.caption.copy(textAlign = TextAlign.Center), if (d.priceCaution) c.stale else c.inkMuted, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4), maxLines = 3)
+                T(d.priceLine, PbType.caption, if (d.priceCaution) c.stale else c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 3)
                 val g = d.gain
                 // Said whole: the gain or loss, its percentage in words, and what it is measured on.
                 if (g != null) DeltaPill(g.text, g.rest, up = g.up, modifier = Modifier.padding(top = PbSpace.s3).semantics { contentDescription = g.sentence })
-                else d.gainNote?.let { T(it, PbType.caption.copy(textAlign = TextAlign.Center), c.inkFaint, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4)) }
+                else d.gainNote?.let { T(it, PbType.caption, c.inkFaint, Modifier.padding(top = PbSpace.s2)) }
             }) {
                 // Never a ₹0 or a guess where there is no dated price: the list draws a dash for such a fund, and so does its page.
                 // The dash is only a picture: the label over it already says "Not valued", and is read once.
-                if (d.valueMinor != null) Amount(d.valueMinor, PbType.amountDisplay, showPaise = false)
-                else T("—", PbType.amountDisplay, c.inkFaint, Modifier.unspoken())
+                if (d.valueMinor != null) Amount(d.valueMinor, PbType.amountHero, showPaise = false)
+                else T("—", PbType.amountHero, c.inkFaint, Modifier.unspoken())
             }
         }
     }

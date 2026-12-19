@@ -26,10 +26,14 @@ object AskSettings {
     val cloud = MutableStateFlow(false)
     @Volatile private var loaded = false
 
-    fun load(context: Context) {
-        if (loaded) return
-        cloud.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(CLOUD, false)
-        loaded = true
+    /**
+     * One rule, with no switches: with a Gemini key saved, questions go to Gemini with the records needed to answer them (full
+     * context); without one they are read on this phone by on-device Gemini. Read from the key whenever a page asks.
+     */
+    fun load(context: Context) = refresh(context)
+    fun refresh(context: Context) {
+        val key = runCatching { app.passbook.ai.Secrets(context).geminiKey != null }.getOrDefault(false)
+        cloud.value = key; fullContext.value = key; loaded = true
     }
 
     fun set(context: Context, on: Boolean) {
@@ -59,11 +63,7 @@ object AskSettings {
     /** Where full context's consent is kept, for the sample ledger or the real one. */
     fun fullPrefsName(sample: Boolean): String = if (sample) SAMPLE_PREFS else PREFS
 
-    fun loadFull(context: Context, sample: Boolean = onSample(context)) {
-        val p = context.getSharedPreferences(fullPrefsName(sample), Context.MODE_PRIVATE)
-        fullContext.value = p.getBoolean(FULL, false)
-        fullContextAt.value = p.getLong(FULL_AT, 0L).takeIf { it > 0 }
-    }
+    fun loadFull(context: Context) = refresh(context)
 
     /** Only the consent screen turns it on, with [now] recorded as the moment of consent. Off clears the time. */
     fun setFullContext(context: Context, on: Boolean, now: Long = System.currentTimeMillis(), sample: Boolean = onSample(context)) {
@@ -89,7 +89,7 @@ class CloudAgentModel(private val key: () -> String?, private val model: () -> S
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun generate(system: String, contents: org.json.JSONArray, tools: org.json.JSONArray): org.json.JSONObject {
-        val k = key() ?: throw AgentFailed("Full context needs your Gemini key, saved under Email reader.")
+        val k = key() ?: throw AgentFailed("Gemini needs your API key, saved under Settings, Gemini.")
         var last: GeminiCloud.Failed? = null
         for (m in (listOf(model()) + GeminiCloud.FALLBACK_MODELS).distinct()) {
             val call = scope.async { GeminiCloud.generate(k, m, system, contents, tools) }
@@ -146,12 +146,12 @@ class CloudQueryModel(private val key: () -> String?, private val model: () -> S
 
     override suspend fun unavailable(): String? = when {
         !enabled() -> "Gemini cloud for questions is off."
-        key() == null -> "Gemini cloud needs your API key, saved under Email reader."
+        key() == null -> "Gemini needs your API key, saved under Settings, Gemini."
         else -> null
     }
 
     override suspend fun complete(prompt: String): String {
-        val k = key() ?: throw ModelFailed("Gemini cloud needs your API key, saved under Email reader.")
+        val k = key() ?: throw ModelFailed("Gemini needs your API key, saved under Settings, Gemini.")
         // The request blocks on the network, so it runs apart: a cancel or a time-out returns at once and its late answer is dropped.
         val call = scope.async { GeminiCloud.ask(k, model(), prompt) }
         return try { call.await() } catch (e: GeminiCloud.Failed) {

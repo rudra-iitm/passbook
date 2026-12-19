@@ -228,9 +228,9 @@ internal fun RowAvatar(row: TxnRow) {
 private fun SelectMark(on: Boolean) {
     val c = LocalPb.current
     Box(Modifier.size(46.dp), contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(if (on) c.accent else Color.Transparent)
+        Box(Modifier.size(28.dp).clip(CircleShape).background(if (on) c.accentFill else Color.Transparent)
             .then(if (on) Modifier else Modifier.border(2.dp, c.borderControl, CircleShape)), contentAlignment = Alignment.Center) {
-            if (on) LineIcon(Glyph.Check, c.onAccent, 18.dp)
+            if (on) LineIcon(Glyph.Check, c.onAccentFill, 18.dp)
         }
     }
 }

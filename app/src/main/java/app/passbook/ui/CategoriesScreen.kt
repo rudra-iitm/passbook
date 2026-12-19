@@ -45,10 +45,12 @@ object CategoriesSummary {
 
     /**
      * A category row's second line: whose it is, then how many payments the amount beside it is made of. The count says "this
-     * month" because the amount is this month's, and both come from the one [Categories.Figure].
+     * month" because the amount is this month's, and both come from the one [Categories.Figure]. Built-in is what most rows are,
+     * so it goes unsaid (it was "Built in" twenty times down the page); only the owner's own are marked. Empty when a built-in
+     * category has nothing this month: the row is then its name alone.
      */
     fun row(builtIn: Boolean, sub: Boolean, figure: Categories.Figure?): String = listOfNotNull(
-        if (builtIn) "Built in" else if (sub) "Subcategory" else "Yours",
+        if (builtIn) null else if (sub) "Subcategory" else "Yours",
         figure?.takeIf { it.count > 0 }?.let { "${it.count} payment${if (it.count == 1) "" else "s"} this month" },
     ).joinToString(" · ")
 
@@ -129,7 +131,7 @@ private fun CategoryLine(id: Long, name: String, figure: Categories.Figure?, ind
         CategoryMark(id, name, if (indent) 28.dp else 36.dp)
         Column(Modifier.weight(1f)) {
             T(name, if (indent) PbType.body else PbType.bodyStrong, maxLines = 2)
-            T(CategoriesSummary.row(builtIn, indent, figure), PbType.caption, c.inkMuted, maxLines = 2)
+            CategoriesSummary.row(builtIn, indent, figure).takeIf { it.isNotEmpty() }?.let { T(it, PbType.caption, c.inkMuted, maxLines = 2) }
         }
         if (figure != null && figure.totalMinor > 0) Amount(figure.totalMinor, PbType.rowAmount, showPaise = false)
     }
@@ -154,7 +156,7 @@ private fun EditCategorySheet(id: Long, book: CategoryBook, used: Map<Long?, Int
     val check = remember(book, name) { if (!renamed) null else (book.rename(id, name) as? CategoryBook.Edit.Refused)?.reason }
     // The default mark: a subcategory's parent's, else the one the built-in name has.
     val fallback = CategoryLook.glyph(book.rootName(id, book.name(id)))
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading(book.label(id).orEmpty())

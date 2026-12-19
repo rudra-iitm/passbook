@@ -79,8 +79,9 @@ object BriefWriter {
 }
 
 /**
- * The month in two sentences. While the phone's model is choosing words a band of light crosses the text, the one place the app
- * uses a moving gradient, and only for as long as something is actually being written.
+ * The month in two sentences, set as a paragraph on the page rather than in a card: it is the one thing on Home meant to be read
+ * rather than scanned, and the boxes around it are for figures. While the phone's model is choosing words a band of light crosses
+ * the text, and only for as long as something is actually being written.
  */
 @Composable
 fun BriefCard(facts: BriefFacts?, title: String) {
@@ -90,7 +91,7 @@ fun BriefCard(facts: BriefFacts?, title: String) {
     LaunchedEffect(facts) { if (facts != null) BriefWriter.show(context, facts) }
     val s = shown ?: return
     val calm = reducedMotion()
-    Card {
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(start = PbSpace.s1, top = PbSpace.s3, bottom = PbSpace.s2)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(title, Modifier.weight(1f))
             InfoButton("About this summary", listOf(

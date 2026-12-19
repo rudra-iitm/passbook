@@ -46,7 +46,7 @@ data class RollSpec(val millis: Int = 420, val staggerMillis: Int = 28, val easi
 data class FigureParts(val sign: String, val whole: String, val paise: String?) {
     companion object {
         fun of(minor: Long, showPaise: Boolean, showSign: Boolean): FigureParts = FigureParts(
-            sign = if (minor < 0) "− " else if (showSign && minor > 0) "+ " else "",
+            sign = if (minor < 0) "−\u200A" else if (showSign && minor > 0) "+\u200A" else "",  // a hair space: a word space set the sign adrift at hero size
             whole = Money.groupIndian(if (showPaise) abs(minor) / 100 else Money.rupees(minor)),
             paise = if (showPaise) ".%02d".format(abs(minor) % 100) else null,
         )
@@ -85,6 +85,15 @@ fun RollingAmount(
     val up = last.up
     val ink = style.copy(color = tint ?: c.ink, fontFeatureSettings = "tnum")
     val muted = ink.copy(color = tint ?: c.inkMuted, fontWeight = FontWeight.Medium)
+    // Each place is its own run of text, so the style's tracking (tight, on the large figures) falls at a run's ends, where it is
+    // trimmed, never between two digits. Each place is pulled in by it here instead, so a rolling figure is set as tightly as a still one.
+    val track = with(androidx.compose.ui.platform.LocalDensity.current) {
+        if (style.letterSpacing.isEm) (style.fontSize.toPx() * style.letterSpacing.value).roundToInt() else if (style.letterSpacing.isSp) style.letterSpacing.toPx().roundToInt() else 0
+    }
+    val tracked = if (track == 0) Modifier else Modifier.layout { m, cons ->
+        val p = m.measure(cons)
+        layout((p.width + track).coerceAtLeast(0), p.height) { p.place(0, 0) }
+    }
     Row(
         modifier.shrinkToFit().clearAndSetSemantics { contentDescription = Spoken.amount(minor, showPaise, showSign) },
     ) {
@@ -98,7 +107,7 @@ fun RollingAmount(
             androidx.compose.runtime.key(fromRight) {
                 AnimatedContent(
                     targetState = ch,
-                    modifier = Modifier.alignByBaseline(),
+                    modifier = Modifier.alignByBaseline().then(tracked),
                     transitionSpec = {
                         val delay = fromRight * spec.staggerMillis
                         val inT = tween<androidx.compose.ui.unit.IntOffset>(spec.millis, delay, spec.easing)

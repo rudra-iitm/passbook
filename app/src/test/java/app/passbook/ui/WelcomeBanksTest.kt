@@ -29,7 +29,7 @@ class WelcomeBanksTest {
         Statements.onPhoneBanks.forEach { assertTrue(it, text.contains(it)) }
         assertTrue(text.contains("Gemini key"))
         assertTrue(text.contains("SMS"))
-        assertTrue(WelcomeBanks.line().startsWith("Works best with HDFC Bank, Axis Bank, Canara Bank and Groww."))
+        assertEquals("Read-only. Works best with HDFC Bank, Axis Bank, Canara Bank and Groww.", WelcomeBanks.line())
     }
 
     @Test fun listsReadAsASentence() {

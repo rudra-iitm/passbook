@@ -9,13 +9,14 @@ import app.passbook.statements.Statements
  */
 object WelcomeBanks {
     /** The short line under the button. */
-    fun line(): String = "Works best with ${listing(Institutions.exactly)}. ${Institutions.generally.size} more banks and card issuers are read with care."
+    fun line(): String = "Read-only. Works best with ${listing(Institutions.exactly)}."
 
     /** The sheet behind "Which banks work?". */
     fun lines(): List<String> = listOf(
+        "Read-only, and only mail from your banks. Nothing in your mailbox is moved or deleted.",
         "Read word for word: ${listing(Institutions.exactly)}. Their alerts are read by rules written for each one's own wording.",
         "Read with care: ${listing(Institutions.generally)}. A general reader takes the amount and direction; anything it is unsure of waits in Review for you.",
-        "Checked against the statement on this phone: ${listing(Statements.onPhoneBanks)}. Other banks' statements are checked only if you add your own Gemini key and allow statements to be sent to it; until then their alerts are counted, unchecked.",
+        "Checked against the statement on this phone: ${listing(Statements.onPhoneBanks)}. Other banks' statements are checked once you add your Gemini key; until then their alerts are counted, unchecked.",
         "Only what your bank emails can be seen. Payments a bank announces only by SMS or in its own app do not reach Passbook.",
     )
 

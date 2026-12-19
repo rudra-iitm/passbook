@@ -129,8 +129,8 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     val exportContext = androidx.compose.ui.platform.LocalContext.current
     val export = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) runCatching { exportContext.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(TxnCsv.of(found, extras).toByteArray()) } }
-            .onFailure { android.widget.Toast.makeText(exportContext, "The file could not be written.", android.widget.Toast.LENGTH_LONG).show() }
-            .onSuccess { android.widget.Toast.makeText(exportContext, "Saved ${found.size} transactions.", android.widget.Toast.LENGTH_SHORT).show() }
+            .onFailure { app.passbook.ui.PbToast.show("The file could not be written.") }
+            .onSuccess { app.passbook.ui.PbToast.show("Saved ${found.size} transactions.") }
     }
     // Month, then day within it. Grouped once per result, not on every recomposition.
     val zone = remember { MoneyTime.zone }
@@ -151,7 +151,7 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
     // Each set of filters is its own list with its own scroll position; typing in the search box does not reset it.
     Box(Modifier.fillMaxSize()) {
     key(filter, direction, span, accountSel, categorySel, band, tagSel) {
-        Screen(c.toneTxn, "Transactions", root = true, trailing = {
+        Screen(c.toneTxn, "Transactions", root = true, collapsing = false, trailing = {
             androidx.compose.material3.FilledTonalIconButton(onClick = onAdd, modifier = Modifier.size(PbSpace.s8).semantics { contentDescription = "Add a transaction" },
                 colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = c.surfaceRaised)) { LineIcon(Glyph.Plus, c.ink, 22.dp) }
         }) {
@@ -209,13 +209,15 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
                         // The day's name and what it came to, as cash flow counts it: counted rows on accounts that count towards spending,
                         // no transfers between your own accounts.
                         val net = remember(rows, accounts) { dayNet(rows, accounts) }
-                        Row(Modifier.fillMaxWidth().readAsOne().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
+                        // A filter or a search that changes the list moves the days that stay into their new places and fades the rest,
+                        // rather than cutting to a different list: what stayed is seen to stay.
+                        Row(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = PbMotion.effectsFast()).fillMaxWidth().readAsOne().padding(start = PbSpace.s1, end = PbSpace.s1, top = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
                             T(DayHeader.label(day, java.time.LocalDate.now(zone)), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 1)
                             if (rows.any { !it.excluded }) Amount(net, PbType.caption.copy(fontFeatureSettings = "tnum"), showSign = true, showPaise = false, tint = c.inkMuted)
                         }
                     }
                     item(key = "dc-$month-$day") {
-                        Card(padded = false) {
+                        Card(Modifier.animateItem(fadeInSpec = PbMotion.effects(), placementSpec = PbMotion.spatial(), fadeOutSpec = PbMotion.effectsFast()), padded = false) {
                             rows.forEachIndexed { i, r ->
                                 if (i > 0) Rule()
                                 TxnRowItem(r, onClick = { if (selecting) chosen = if (r.id in chosen) chosen - r.id else chosen + r.id else openTxn(r.id) }, counterpart = pairs[r.id],
@@ -240,14 +242,14 @@ fun LedgerScreen(dao: PassbookDao, openTxn: (Long) -> Unit, onAdd: () -> Unit = 
 private fun MonthHeader(month: String, list: List<TxnRow>, tone: Color, selectAll: (() -> Unit)? = null, allChosen: Boolean = false) {
     val c = LocalPb.current
     var top by remember { mutableFloatStateOf(0f) }
+    var left by remember { mutableFloatStateOf(0f) }
+    val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val still = reducedMotion()
     Column(
         // A block with the medium radius, its words set in from its edge as the cards' are, so it lines up with the cards below.
-        Modifier.fillMaxWidth().onGloballyPositioned { top = it.positionInRoot().y }
+        Modifier.fillMaxWidth().onGloballyPositioned { val at = it.positionInRoot(); top = at.y; left = at.x }
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md))
-            .drawBehind {
-                val end = 600.dp.toPx()
-                drawRect(Brush.verticalGradient(0f to tone, (200f / 600f) to lerp(c.bg, tone, 0.55f), 1f to c.bg, startY = -top, endY = end - top))
-            }
+            .drawBehind { drawLightSlice(c, left, top, androidx.compose.ui.geometry.Size(screen.width.toFloat(), screen.height.toFloat()), still) }
             // The month and its count are one heading and one stop; a heading set on a bare container is never landed on.
             .readAsHeading(),
     ) {
@@ -322,7 +324,7 @@ private fun FilterSheet(
     val draft = LedgerQuery(text, dShow, dDir, dAcc, dCat, months, dBand, dTags)
     val hits = remember(rows, draft, extras) { rows.filter { r -> val x = extras[r.id]; draft.matches(r, x?.let { it.note + " " + it.tags.joinToString(" ") }.orEmpty(), x?.tags.orEmpty()) } }
 
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
+    PbSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s5).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading("Filters")
 
@@ -439,12 +441,12 @@ private fun TagManySheet(adding: Boolean, chosen: Set<Long>, extras: Map<Long, T
     var draft by remember { mutableStateOf("") }
     fun apply(tag: String) {
         val n = TxnExtras.tagAll(context, chosen, tag, add = adding)
-        android.widget.Toast.makeText(context, (if (adding) "Tagged " else "Took $tag off ") + "$n transaction${if (n == 1) "" else "s"}" + (if (adding) " $tag" else "") + ".", android.widget.Toast.LENGTH_SHORT).show()
+        app.passbook.ui.PbToast.show((if (adding) "Tagged " else "Took $tag off ") + "$n transaction${if (n == 1) "" else "s"}" + (if (adding) " $tag" else "") + ".")
         onDone(true)
     }
     // To take off: the tags the chosen rows carry, each with how many of them carry it.
     val carried = remember(chosen, extras) { chosen.flatMap { id -> extras[id]?.tags.orEmpty().filter { it != TxnExtras.BOOKMARK } }.groupBy { it.lowercase() }.map { (_, v) -> v.first() to v.size }.sortedByDescending { it.second } }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading(if (adding) "Tag ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}" else "Take a tag off")
@@ -489,10 +491,10 @@ private fun TitleManySheet(chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>
     val offered = remember(extras, draft, shared) { TxnExtras.titleSuggestions(extras, shared, payees::get, draft).take(12) }
     fun apply(t: String) {
         val n = TxnExtras.setTitle(context, chosen, t)
-        android.widget.Toast.makeText(context, "Titled $n transaction${if (n == 1) "" else "s"} ${TxnExtras.title(t)}.", android.widget.Toast.LENGTH_SHORT).show()
+        app.passbook.ui.PbToast.show("Titled $n transaction${if (n == 1) "" else "s"} ${TxnExtras.title(t)}.")
         onDone(true)
     }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading("Title ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}")
@@ -504,7 +506,7 @@ private fun TitleManySheet(chosen: Set<Long>, extras: Map<Long, TxnExtras.Extra>
             if (offered.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
                 offered.forEach { t -> Chip(t, onClick = { apply(t) }) }
             }
-            if (chosen.any { extras[it]?.title?.isNotEmpty() == true }) QuietButton("Clear their titles", { val n = TxnExtras.setTitle(context, chosen, ""); android.widget.Toast.makeText(context, "Cleared $n title${if (n == 1) "" else "s"}.", android.widget.Toast.LENGTH_SHORT).show(); onDone(true) }, danger = true)
+            if (chosen.any { extras[it]?.title?.isNotEmpty() == true }) QuietButton("Clear their titles", { val n = TxnExtras.setTitle(context, chosen, ""); app.passbook.ui.PbToast.show("Cleared $n title${if (n == 1) "" else "s"}."); onDone(true) }, danger = true)
         }
     }
 }
@@ -533,7 +535,7 @@ private fun CategoryManySheet(picked: List<TxnRow>, onDone: (Boolean) -> Unit) {
     var forAll by remember { mutableStateOf(false) }
     val n = picked.size
     val current = remember(picked) { picked.map { it.categoryId }.distinct().singleOrNull() }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = { onDone(false) }, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading("Category for $n transaction${if (n == 1) "" else "s"}")
@@ -553,7 +555,7 @@ private fun CategoryManySheet(picked: List<TxnRow>, onDone: (Boolean) -> Unit) {
                     db.withTransaction { if (all) db.dao().decide(shared!!, id, applyToSimilar = true) else picked.forEach { db.dao().decide(it, id, applyToSimilar = false) } }
                 }
                 val label = app.passbook.data.Categories.current.label(id) ?: "it"
-                android.widget.Toast.makeText(context, (if (all) "Every payment ${if (out) "to" else "from"} ${TxnScope.short(shared!!.payee ?: shared.payeeRaw ?: "")}" else "$n transaction${if (n == 1) "" else "s"}") + " filed under $label.", android.widget.Toast.LENGTH_SHORT).show()
+                app.passbook.ui.PbToast.show((if (all) "Every payment ${if (out) "to" else "from"} ${TxnScope.short(shared!!.payee ?: shared.payeeRaw ?: "")}" else "$n transaction${if (n == 1) "" else "s"}") + " filed under $label.")
                 onDone(true)
             }, allow = { if (out) it.kind != "income" else it.kind != "expense" })
         }

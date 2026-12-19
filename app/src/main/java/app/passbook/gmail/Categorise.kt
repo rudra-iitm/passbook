@@ -158,6 +158,33 @@ object Categoriser {
         return (mixed.ifEmpty { names }).groupingBy { it }.eachCount().maxWithOrNull(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key.length })?.key?.let(Readers::tidy)
     }
 
+    /** First words too common to say two payees are related: honorifics, place words, banks and payment apps. */
+    private val commonFirst = setOf("paytm", "phonepe", "the", "new", "sri", "shri", "shree", "om", "jai", "maa", "sai", "my", "india", "indian", "bharat",
+        "national", "state", "city", "royal", "super", "star", "global", "best", "first", "bank", "sbi", "hdfc", "icici", "axis", "kotak", "canara", "gpay", "bharatpe")
+
+    /** Two keys are one payee written two ways when one is the other with more letters run on ("swiggy", "swiggyinstamart"). */
+    internal fun samePayee(a: String, b: String): Boolean {
+        val (short, long) = if (a.length <= b.length) a to b else b to a
+        return short == long || (long.startsWith(short) && long[short.length] != ' ')
+    }
+
+    /**
+     * The category the owner's own choices point to for [key]: at least two other payees they filed whose names begin with the same
+     * telling first word (four letters or more, no digits, not a common word), every one of them under the same category. Never a
+     * category the money decides ([moneyDecides]). Null when they disagree or there are not two.
+     */
+    internal fun learned(key: String, outgoing: Boolean, owner: Map<String, String>): String? {
+        val first = key.substringBefore(' ')
+        if (first.length < 4 || first.any(Char::isDigit) || first in commonFirst) return null
+        val dir = if (outgoing) "out|" else "in|"
+        val near = owner.filterKeys { k -> k.startsWith(dir) && k.removePrefix(dir).let { it.substringBefore(' ') == first && !samePayee(it, key) } }
+        // A payee filed under two spellings counts once: the shorter is dropped when a longer one runs on from it.
+        val names = near.keys.map { it.removePrefix(dir) }
+        val distinct = names.filter { n -> names.none { o -> o != n && o.length > n.length && samePayee(o, n) } }
+        if (distinct.size < 2) return null
+        return near.values.toSet().singleOrNull()?.takeIf { it !in moneyDecides && it !in judgeBarred }
+    }
+
     /**
      * [guesses]: stored answers from the payee judge, by `out|key` or `in|key`; a null value means the judge was asked and could
      * not say. [allowedOut] and [allowedIn] are the category names a reader may give for each direction. [owner]: the owner's
@@ -187,6 +214,9 @@ object Categoriser {
             // What the owner said about this payee, under any spelling of it, comes before everything.
             val yours = owner[group]
             val word = fromWords(key, outgoing)?.takeIf { it in allowed }
+            // Other payees the owner filed that share this one's first word, all under one category ("Sharma Dairy" and "Sharma
+            // Sweets" both under Groceries) say where a new "Sharma Stores" goes. Only for a payee the owner has not filed.
+            val learned = if (yours != null) null else learned(key, outgoing, owner)?.takeIf { it in allowed }
             // The judge works from a name alone, so it is trusted only where being wrong is cheap: payees usually paid under
             // ₹10,000, and never for categories the money itself decides (a card bill, an investment) or that a name cannot show (a fee).
             val usual = members.map { kotlin.math.abs(it.amountMinor) }.sorted().let { it[it.size / 2] }
@@ -195,6 +225,7 @@ object Categoriser {
                 yours != null -> Triple(yours, "you", false)
                 merchant != null -> Triple(merchant, "merchant", false)
                 agreed && !(top.key == PEOPLE && word != null) -> Triple(top.key, null, false)
+                learned != null -> Triple(learned, "learned", false)
                 // A telling word settles a payee no reader placed, one read only as "a person", or one the readers split on.
                 word != null && (top == null || top.key == PEOPLE || votes.size > 1) -> Triple(word, "name", false)
                 guess != null -> Triple(guess, "judge", false)

@@ -32,7 +32,8 @@ object TagStore {
                 runCatching { Style(Glyph.valueOf(p[0]), p[1].toIntOrNull(), p.getOrNull(2)?.takeIf { it.isNotBlank() }) }.getOrNull()
             }
             /** The marks offered for a tag: the app's own glyphs that read as a purpose. */
-            val glyphs = listOf(Glyph.Tag, Glyph.Clock, Glyph.Home, Glyph.Store, Glyph.Receipt, Glyph.Wallet, Glyph.CardIcon, Glyph.Bank, Glyph.Person, Glyph.Calendar, Glyph.Target, Glyph.Doc, Glyph.Image, Glyph.Chart, Glyph.Bell, Glyph.Archive)
+            val glyphs = listOf(Glyph.Tag, Glyph.Clock, Glyph.Home, Glyph.Store, Glyph.Receipt, Glyph.Wallet, Glyph.CardIcon, Glyph.Bank, Glyph.Person, Glyph.Calendar, Glyph.Target, Glyph.Doc, Glyph.Image, Glyph.Chart, Glyph.Bell, Glyph.Archive,
+                Glyph.Cart, Glyph.Bag, Glyph.Food, Glyph.Car, Glyph.Plane, Glyph.Heart, Glyph.Film, Glyph.Bolt, Glyph.Gift, Glyph.Book, Glyph.Cash, Glyph.Fee, Glyph.Refund, Glyph.Grid)
         }
     }
     /** A key in the budget's settings that is a tag's, not a category's. */

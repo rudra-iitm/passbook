@@ -170,6 +170,15 @@ class BeforeRestoreTest {
         assertTrue(older, older.contains("Your settings, budgets, goals and tags were not kept with it. They stay as they are now."))
     }
 
+    @Test fun restoredStatementsAreNotSentBackToBeRead() {
+        phoneHolds(mine)
+        val sync = context.getSharedPreferences("passbook-sync", Context.MODE_PRIVATE)
+        sync.edit().clear().commit()
+        restore(theirs, at = t0)
+        // What the first sync after a restore compares with: below the current reader, every statement would be read again.
+        assertEquals(app.passbook.statements.Statements.READER, sync.getInt("statementReader", 0))
+    }
+
     @Test fun aRestoreKeepsEverythingItReplaces() {
         phoneHolds(mine)
         restore(theirs, at = t0)

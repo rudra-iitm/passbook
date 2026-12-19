@@ -107,29 +107,32 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
         val list = docs; val demo = app.demo
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { StatementFacts.of(list, demo) }
     }
-    // A statement this build cannot check on the phone carries one more row: a way to send the developer its layout and nothing else.
-    // Not while sample data is open: its statements are invented, and would show a layout no bank prints.
-    val layoutWanted = facts?.layoutWanted.orEmpty()
-    var layoutOf by remember { mutableStateOf<StatementDoc?>(null) }
-    layoutOf?.let { StatementLayoutSheet(it, onDismiss = { layoutOf = null }) }
     // The Statements page with nothing found yet says so as a page, not as a nearly empty card.
     if (full && real.isEmpty()) { EmptyState(Glyph.Doc, "No statements yet", "Statement emails with a PDF attached are picked up at the next sync, opened on this phone and checked against their own totals.", PbData.hues(c)[1]); return }
 
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Heading("Statements", PbType.heading)
                 val readCount = real.count { it.status == StatementDoc.READ }
-                T(when {
-                    real.isEmpty() -> "None yet"
-                    else -> "$readCount of ${real.size} read · ${real.count { it.balanced == true }} add up"
-                }, PbType.caption, c.inkMuted, maxLines = 1)
+                val adds = real.count { it.balanced == true }
+                // On its own page the page's title already says Statements: the card leads with what they come to instead.
+                if (full) {
+                    Heading(if (real.size == 1) "1 statement" else "${real.size} statements", PbType.heading)
+                    T(when { adds == real.size -> "Every one adds up"; readCount < real.size -> "$readCount read · $adds add up"; else -> "$adds of ${real.size} add up" },
+                        PbType.caption, if (adds == real.size) c.gain else c.inkMuted, maxLines = 1)
+                } else {
+                    Heading("Statements", PbType.heading)
+                    T(when {
+                        real.isEmpty() -> "None yet"
+                        else -> "$readCount of ${real.size} read · $adds add up"
+                    }, PbType.caption, c.inkMuted, maxLines = 1)
+                }
             }
             if (real.any { it.status == StatementDoc.LOCKED || it.status == StatementDoc.WRONG }) Pill("Needs password", PillTone.Stale)
             InfoButton("Statements", listOf(
                 "PDFs your banks and Groww email you are opened on this phone, read by Gemini and checked against their own text. Canara Bank pass sheets are read on this phone by Passbook's own rules, with no Gemini.",
                 "“Adds up” means the opening balance plus every row equals the closing balance printed on the statement.",
-                "A PDF and its password never leave the phone. The statement's text goes to Gemini cloud only while \"Send statements to Gemini cloud\" is on in the email reader's settings.",
+                "With a Gemini key saved, every statement is read by Gemini; without one, only those the phone can read itself.",
             ))
         }
         if (real.isEmpty()) {
@@ -162,6 +165,7 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
         }
 
         Gap(PbSpace.s4); Rule()
+        if (full) { StatementGroups(real, heldBack, facts, syncBusy, openProof); return@Card }
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             for (d in if (showAll) real else real.take(3)) {
                 // A statement that was read opens the proof page, where it is set out as a sum.
@@ -192,7 +196,6 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
                     }
                     if (opens) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
                 }
-                if (d.id in layoutWanted) ShareLayoutRow { layoutOf = d }
                 Rule()
             }
         }
@@ -207,57 +210,65 @@ fun StatementsCard(syncBusy: Boolean, full: Boolean = false, openProof: (() -> U
     }
 }
 
-/** Under a statement this build cannot check on the phone: opens what would be shared of it, where the owner reads it before sending. */
-@Composable
-private fun ShareLayoutRow(onClick: () -> Unit) {
-    val c = LocalPb.current
-    Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "See what would be shared", onClick = onClick).padding(bottom = PbSpace.s3),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-        Column(Modifier.weight(1f)) {
-            T("Share this statement's layout", PbType.bodyStrong)
-            T("So a reader for your bank can be written. Your figures and names are not in it.", PbType.caption, c.inkMuted)
-        }
-        LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
-    }
-}
-
 /**
- * What would be shared of [doc], shown in full before anything can be: how the statement is set out, with every figure and name taken
- * out ([LayoutExport]). It is made from the text already kept on this phone, so the PDF is not opened again and no password is asked
- * for. Nothing leaves the phone until the owner taps the button, and then through the app they pick.
+ * The Statements page's list: one group per account, newest first, each headed by the bank's logo and name once, with a line per
+ * statement saying its month and how many transactions it holds. A statement that was read opens the page where it is set out as a sum.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun StatementLayoutSheet(doc: StatementDoc, onDismiss: () -> Unit) {
+private fun StatementGroups(real: List<StatementDoc>, heldBack: String?, facts: StatementFacts?, syncBusy: Boolean, openProof: (() -> Unit)?) {
     val c = LocalPb.current
-    val context = LocalContext.current
-    val version = remember {
-        runCatching {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "${info.versionName.orEmpty()} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
-        }.getOrDefault("")
+    val month = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH) }
+    val groups = remember(real) {
+        real.groupBy { title(it) }.entries.sortedByDescending { (_, list) -> list.maxOf { it.periodTo ?: "" } }
+            .map { (t, list) -> t to list.sortedByDescending { it.periodTo ?: "" } }
     }
-    // Worked out once when the sheet opens, off the main thread.
-    val layout by androidx.compose.runtime.produceState<String?>(null, doc.id) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { LayoutExport.text(doc.text.orEmpty(), version, LayoutExport.bankOf(doc)) }
-    }
-    // Opens at full height: there is a page of text to read before the button.
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink,
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Heading("Statement layout")
-            T("How this statement is set out, and nothing it says: every digit is shown as 0 and every word is masked, except column headings and bank words. It lets the developer write a reader for your bank without seeing your money. Below is all of it; nothing is added when you share it.", PbType.body, c.inkMuted)
-            val text = layout
-            var unopened by remember { mutableStateOf(false) }
-            if (text == null) T("Preparing…", PbType.body, c.inkMuted)
-            else {
-                SourceBlock("What is shared", text)
-                PrimaryButton("Share layout", {
-                    val subject = "Passbook statement layout ($version)"
-                    unopened = !Feedback.open(context, Feedback.intent(Support.EMAIL, subject, text), subject, text)
-                })
-                if (unopened) T("No app on this phone could open the layout. Nothing was sent.", PbType.body, c.stale, Modifier.announced())
+    Column(Modifier.fillMaxWidth()) {
+        groups.forEachIndexed { gi, (name, list) ->
+            if (gi > 0) Rule()
+            Row(Modifier.fillMaxWidth().padding(top = PbSpace.s4, bottom = PbSpace.s1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                val bank = list.first().institution ?: name.substringBefore(" account").substringBefore(" card")
+                Logo(Brands.bank(bank), bank, 36.dp, Modifier.unspoken())
+                Column(Modifier.weight(1f)) {
+                    T(name, PbType.bodyStrong, maxLines = 1)
+                    T(if (list.size == 1) "1 statement" else "${list.size} statements", PbType.caption, c.inkMuted, maxLines = 1)
+                }
             }
+            list.forEach { d ->
+                val opens = openProof != null && d.status == StatementDoc.READ && d.accountKind != Statements.HOLDINGS
+                val to = d.periodTo?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    .then(if (opens) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "See how it adds up") { openProof!!() } else Modifier)
+                    .padding(start = 48.dp, top = PbSpace.s2, bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                    Column(Modifier.weight(1f)) {
+                        T(when {
+                            d.status == StatementDoc.READ && d.accountKind == Statements.HOLDINGS -> to?.let { "As on " + it.format(dayMonthYear) } ?: "Holdings"
+                            d.status == StatementDoc.READ && to != null -> to.format(month)
+                            else -> "Received ${Dates.dayMonth(d.receivedAt)}"
+                        }, PbType.body, maxLines = 1)
+                        T(when (d.status) {
+                            StatementDoc.READ -> if (d.accountKind == Statements.HOLDINGS) "${d.rows} holdings" else {
+                                // A whole calendar month is said by the month above; any other span is spelled out.
+                                val from = d.periodFrom?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                                val whole = from != null && to != null && from.dayOfMonth == 1 && to == from.withDayOfMonth(from.lengthOfMonth())
+                                listOfNotNull(if (d.rows == 1) "1 transaction" else "${d.rows} transactions", period(d).takeIf { !whole }).joinToString(" · ")
+                            }
+                            StatementDoc.TEXT -> StatementFacts.waitingLine(d.pages, heldBack, facts?.onPhone(d.id), syncBusy)
+                            StatementDoc.LOCKED -> "Locked: needs its password"
+                            StatementDoc.WRONG -> "The password did not work"
+                            else -> d.note ?: "Could not be read"
+                        }, PbType.caption, if (d.balanced == false || d.status == StatementDoc.FAILED) c.stale else c.inkMuted, maxLines = 2)
+                    }
+                    when {
+                        d.status == StatementDoc.READ && d.balanced == false -> Pill("Check", PillTone.Stale)
+                        d.status == StatementDoc.FAILED -> Pill("Failed", PillTone.Error)
+                        d.status == StatementDoc.LOCKED || d.status == StatementDoc.WRONG -> Pill("Locked", PillTone.Stale)
+                        d.status == StatementDoc.READ && d.balanced == true && d.accountKind != Statements.HOLDINGS -> ProofMark(ProofTone.Ok, 18.dp)
+                        else -> {}
+                    }
+                    if (opens) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp)
+                }
+            }
+            Gap(PbSpace.s2)
         }
     }
 }

@@ -97,7 +97,8 @@ object DocGuess {
 object DocumentFiles {
     /** Larger than any payslip or statement; a file above this is refused rather than quietly filling the phone and every backup. */
     const val MAX_BYTES = 25L * 1024 * 1024
-    const val AUTHORITY = "app.passbook.files"
+    /** The file provider's name, from the app's own id ("app.passbook.files" in the release build), as the manifest names it. */
+    fun authority(context: android.content.Context): String = context.packageName + ".files"
 
     class TooLarge : IOException("That file is larger than 25 MB.")
     class NotAllowed : IOException("Only PDFs and pictures can be added.")
@@ -164,7 +165,7 @@ object DocumentFiles {
     fun open(context: Context, doc: Document): Boolean {
         val f = file(context, doc)
         if (!f.isFile) return false
-        val uri = FileProvider.getUriForFile(context, AUTHORITY, f)
+        val uri = FileProvider.getUriForFile(context, authority(context), f)
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, doc.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         return try { context.startActivity(view); true } catch (e: ActivityNotFoundException) { false }
     }

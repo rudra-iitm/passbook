@@ -89,18 +89,13 @@ class ProfileSampleTest {
         assertTrue(real().all.isEmpty())
     }
 
-    @Test fun logosSwitchedOnOverSampleMerchantsStayOffForTheRealLedger() {
+    @Test fun logosAreAlwaysOnWhicheverDataIsOpen() {
         val app = app()
-        Profile.load(app)
-        assertFalse(Profile.webLogos.value)
-        app.useDemo(); Profile.load(app)
-        // A yes given over invented merchants is not a yes to asking Google about real ones.
-        Profile.setWebLogos(app, true)
-        assertTrue(Profile.webLogos.value)
-        assertFalse(real().getBoolean("webLogos", false))
-        app.useDemo(false); Profile.load(app)
-        assertFalse(Profile.webLogos.value)
+        Profile.load(app); assertTrue(Profile.webLogos.value)
+        app.useDemo(); Profile.load(app); assertTrue(Profile.webLogos.value)
+        app.useDemo(false); Profile.load(app); assertTrue(Profile.webLogos.value)
     }
+
 
     @Test fun theLookAndTheLockAreThePhonesAndStayAsSetEitherWay() {
         val app = app()

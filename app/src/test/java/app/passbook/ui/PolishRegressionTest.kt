@@ -32,7 +32,8 @@ class PolishRegressionTest {
         val min = 60_000L
         val now = 1_794_000_000_000L
         assertEquals("Syncing", syncPill(SyncStep.Reading, now - 10 * min, false, false, now))
-        assertEquals("Synced", syncPill(SyncStep.Idle, now - 20_000L, false, false, now))          // just finished
+        assertEquals("Synced", syncPill(SyncStep.Idle, now - 5_000L, false, false, now))           // just finished
+        assertNull(syncPill(SyncStep.Idle, now - 20_000L, false, false, now))                        // said, then out of the way
         assertNull(syncPill(SyncStep.Idle, now - 1 * min, false, false, now))                        // "in ~29 min" is not drawn over the page
         assertNull(syncPill(SyncStep.Idle, now - 10 * min, false, false, now))
         assertEquals("Needs approval", syncPill(SyncStep.Idle, now - 10 * min, true, false, now))

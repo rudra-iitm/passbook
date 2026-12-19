@@ -208,7 +208,7 @@ fun LazyListScope.holdingsSection(holdings: List<Holding>, doc: StatementDoc?, h
                 var draft by androidx.compose.runtime.remember(v.h.isin) { androidx.compose.runtime.mutableStateOf("") }
                 val c = LocalPb.current
                 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-                androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
+                PbSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink) {
                     SheetForm(actions = {
                         PrimaryButton("Save", { Money.parse(draft)?.let { HeldValues.set(context, v.h.isin, it) }; editing = null }, enabled = Money.parse(draft) != null)
                         if (v.yours) QuietButton("Go back to the statement's value", { HeldValues.set(context, v.h.isin, null); editing = null }, danger = true)

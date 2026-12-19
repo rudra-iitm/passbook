@@ -41,12 +41,6 @@ class CloudConsentTest {
 
     @Test fun aHeldBackStatementSaysWhyInPlainWords() {
         assertTrue(Statements.notReadWhy(hasKey = false, sendStatements = false)!!.contains("Gemini key"))
-        assertTrue(Statements.notReadWhy(hasKey = true, sendStatements = false)!!.contains("Send statements to Gemini cloud"))
         assertNull(Statements.notReadWhy(hasKey = true, sendStatements = true))
-    }
-
-    @Test fun anInstallThatAlreadyHadAKeyKeepsReadingStatementsANewOneStartsOff() {
-        assertTrue(GeminiConsent.firstStatements(keySaved = true))
-        assertFalse(GeminiConsent.firstStatements(keySaved = false))
     }
 }

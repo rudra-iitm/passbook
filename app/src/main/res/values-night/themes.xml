@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The ink ground (InkColors.bg), with light bar icons. See values/themes.xml. -->
+    <color name="launch_ground">#FF0D0D10</color>
+    <bool name="launch_light">false</bool>
+</resources>

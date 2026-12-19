@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.passbook.data.PassbookDao
@@ -135,7 +136,7 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                 if (t.categorySource != "transfer") {
                     Rule()
                     // The category is one row. Changing it opens a sheet, so fifteen choices are not always on screen.
-                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> if (t.categoryName == "Card payment") "Matched to a card statement's total" else "Matched to a fund purchase"; "rule" -> if (t.categoryName == "Cash withdrawal") "Cash taken from a machine" else "Recognised as an investment payment"; "merchant" -> "Known merchant"; "payee" -> "Same as your other payments here"; "name" -> "From the payee's name"; "judge" -> "Chosen by Gemini on this phone"; "refund" -> "Matched to the payment it refunds"; "check" -> "Kept as read; please check it"; "routine" -> routineSource(t.id); else -> null }, onClick = { choosing = true },
+                    ValueRow("Category", when (t.categorySource) { "cloud", "ai", "device" -> "Chosen by Gemini"; "you" -> "Chosen by you"; "match" -> if (t.categoryName == "Card payment") "Matched to a card statement's total" else "Matched to a fund purchase"; "rule" -> if (t.categoryName == "Cash withdrawal") "Cash taken from a machine" else "Recognised as an investment payment"; "merchant" -> "Known merchant"; "payee" -> "Same as your other payments here"; "learned" -> "Like other payees you filed"; "name" -> "From the payee's name"; "judge" -> "Chosen by Gemini on this phone"; "refund" -> "Matched to the payment it refunds"; "check" -> "Kept as read; please check it"; "routine" -> routineSource(t.id); else -> null }, onClick = { choosing = true },
                         trailing = { if (t.categoryName != null) Chip(app.passbook.data.Categories.current.label(t.categoryId) ?: t.categoryName, Modifier.widthIn(max = 220.dp)) else PromptChip("Category"); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                     // A payment to a person the app knows nothing about: one tap says which kind of person it was.
                     if (t.categoryName == "People" && t.categorySource != "you" && t.amountMinor < 0) {
@@ -185,11 +186,12 @@ fun TransactionScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, onPickCate
                             Row(Modifier.fillMaxWidth().then(if (f?.signals.isNullOrEmpty()) Modifier.readAsOne() else Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
                                 onClickLabel = if (why) "Hide why" else "Show why") { why = !why })
                                 .padding(start = PbSpace.s4, end = PbSpace.s4).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                                app.passbook.ui.motion.AssuranceGlyph(state, size = 22.dp)
+                                app.passbook.ui.motion.AssuranceGlyph(state, size = 22.dp, spoken = false)   // the headline beside it says the same
                                 Column(Modifier.weight(1f)) {
                                     T(f?.headline ?: if (t.inStatement) "In the ${Dates.monthName(t.cashflowMonth)} statement" else "From an alert email; no statement yet",
                                         PbType.bodyStrong, if (state == app.passbook.ui.motion.Assurance.Confirmed) c.ink else c.inkMuted, maxLines = 2)
-                                    f?.grade?.let { T(it.words + if (why) "" else " · Why", PbType.caption, c.inkMuted) }
+                                    // "· Why" is for the eye; a screen reader already hears "Show why" as the row's action.
+                                    f?.grade?.let { g -> T(g.words + if (why) "" else " · Why", PbType.caption, c.inkMuted, Modifier.clearAndSetSemantics { contentDescription = g.words }) }
                                 }
                                 if (!f?.signals.isNullOrEmpty()) LineIcon(Glyph.Chevron, c.inkFaint, 18.dp, Modifier.rotate(if (why) 90f else 0f))
                             }
@@ -400,7 +402,7 @@ internal object TxnScope {
 private fun CategorySheet(t: app.passbook.data.TxnRow, picked: Long?, forAll: Boolean, onForAll: (Boolean) -> Unit, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
     val c = LocalPb.current
     val out = t.amountMinor < 0
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
+    PbSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6)) {
             Heading("Category")
             Gap(PbSpace.s1)
@@ -492,9 +494,9 @@ private fun TitleField(t: TxnRow, x: TxnExtras.Extra, every: List<TxnRow>, last:
 @Composable
 private fun StepField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, number: Boolean = false, last: Boolean = false) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    androidx.compose.material3.OutlinedTextField(
+    androidx.compose.material3.TextField(
         value = value, onValueChange = onChange, singleLine = true, modifier = modifier.fillMaxWidth().keepInViewWhileTyping(),
-        label = { androidx.compose.material3.Text(label) }, textStyle = PbType.body, shape = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md),
+        label = { androidx.compose.material3.Text(label) }, textStyle = PbType.body, shape = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md), colors = pbFieldColors(),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false,
             keyboardType = if (number) androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text,
             imeAction = if (last) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Next),

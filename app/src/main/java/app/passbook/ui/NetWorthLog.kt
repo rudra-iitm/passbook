@@ -18,6 +18,12 @@ object NetWorthLog {
     /** What the page's line can show. */
     enum class Line(val label: String, val title: String) { Net("Net worth", "Net worth over time"), Assets("Assets", "What you have, over time"), Owed("Owed", "What you owe, over time") }
 
+    /**
+     * Under the figure on the first day of the record. Not "the first day on record": the chart may already show earlier days,
+     * filled in from bank balances and statements, and those leave out card debt, so no change is counted from them.
+     */
+    const val FIRST_DAY = "Daily records start today, so the change from one day to the next shows from tomorrow."
+
     /** A change in net worth since the end of [since]. */
     data class Change(val since: LocalDate, val minor: Long)
 
@@ -85,7 +91,8 @@ object NetWorthLog {
         val past = days.filter { d -> dayOf(d)?.isBefore(today) == true }
         val first = past.mapNotNull { dayOf(it) }.minOrNull()
         val before = if (line == Line.Owed) emptyList() else earlier(first ?: today, bankDaily, statements, zone)
-        return Series(before + points(past, line, zone) + TrendPoint(nowAt, nowMinor), first.takeIf { before.isNotEmpty() })
+        // With no day recorded before today, the filled-in days run up to today, and the page says so: they are not days it showed.
+        return Series(before + points(past, line, zone) + TrendPoint(nowAt, nowMinor), (first ?: today).takeIf { before.isNotEmpty() })
     }
 
     /** Each card and what is owed on it ([CardBalance.owedMinor]); null where the card's balance is not known. */

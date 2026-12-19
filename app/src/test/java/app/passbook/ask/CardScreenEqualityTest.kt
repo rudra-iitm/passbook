@@ -74,7 +74,7 @@ class CardScreenEqualityTest {
         // The screens agree with each other: the Cards page, Home's tile and Home's widget draw one figure.
         val shown = CardView.outstandingMinor(cards)
         assertEquals(54_181_00L, shown)
-        assertEquals("the pager's first figure", shown, CardView.summary(cards).first().second)
+        assertEquals("the page's figure", shown, CardView.summary(cards).first().second)
         assertEquals(shown, n.tiles().single { it.first == "On cards" }.second)
         assertEquals(shown, cardsOwedMinor(b.accounts().filter { it.kind == "card" }))
 

@@ -109,6 +109,8 @@ object Detector {
         return out
     }
 
+    private const val INVESTMENT = "Investment"
+
     private val EVERYDAY = setOf("Groceries", "Eating out", "Transport", "Shopping", "Health", "Travel", "Entertainment")
 
     private fun fromGroup(key: String, group: List<BillTxn>, today: LocalDate, zone: ZoneId): Suggestion? {
@@ -121,6 +123,9 @@ object Detector {
         // Shops you simply visit often are not bills. Day-to-day categories qualify only when the amount is identical every time.
         val everyday = byDate.any { it.categoryName in EVERYDAY }
         if (everyday && !same) return null
+        // Money put into investments on a rhythm is a SIP, not a bill: it is on Investments, and Regular money leaves it out of
+        // spending. Offered here it was a bill to "add" that would then count as due every month.
+        if (byDate.any { it.categoryName == INVESTMENT }) return null
 
         val cadence = listOf(Cadence.Monthly, Cadence.Weekly, Cadence.Quarterly).firstOrNull { c ->
             val need = when {

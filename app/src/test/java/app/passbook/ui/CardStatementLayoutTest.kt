@@ -45,6 +45,7 @@ class CardStatementLayoutTest {
     private fun doc(id: String) = StatementDoc(id, "e-$id", "cards@malabar.example", "Statement", "", 0L, null, StatementDoc.READ)
     private val november = doc("nov") to CardFacts("Malabar Card", 23_110_00, 1_200_00, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), LocalDate.of(2026, 12, 20), LocalDate.of(2026, 11, 30), 150_000_00, null)
     private val october = doc("oct") to CardFacts("Malabar Card", 21_480_00, 1_100_00, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), LocalDate.of(2026, 11, 20), LocalDate.of(2026, 10, 31), 150_000_00, null)
+    private val september = doc("sep") to CardFacts("Malabar Card", 19_000_00, 1_000_00, LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30), LocalDate.of(2026, 10, 20), LocalDate.of(2026, 9, 30), 150_000_00, null)
     private fun card(vararg statements: Pair<StatementDoc, CardFacts>) =
         CardView(Account(3, "Malabar Card", "card", "7716", -23_641_00, null, "statement plus alerts since", null), emptyList(), statements.toList(), today, zone)
 
@@ -77,15 +78,25 @@ class CardStatementLayoutTest {
     }
 
     @Test fun `the bars are said as the statements' totals and each fact is one stop`() {
-        show(card(november, october))
+        show(card(november, october, september))
         val heard = Heard.all(root())
-        assertEquals(heard.toString(), "Totals of the last 2 statements, oldest first: 21,480 rupees, 23,110 rupees.", heard.first())
+        assertEquals(heard.toString(), "Totals of the last 3 statements, oldest first: 19,000 rupees, 21,480 rupees, 23,110 rupees.", heard.first())
         assertTrue(heard.toString(), heard.containsAll(listOf(
             "23,110 rupees due by 20 Dec", "Total due, 23,110 rupees", "Minimum due, 1,200 rupees", "Due date, 20 Dec",
             "Next statement, about, 30 Dec", "Bought today, due about, 20 Jan, in 41 days",
         )))
         // The caption over the bars is for the eye: the bars' own sentence already says what they are, so it is not said twice.
-        assertFalse(heard.toString(), heard.any { it.contains(statementBarsCaption(2)) })
+        assertFalse(heard.toString(), heard.any { it.contains(statementBarsCaption(3)) })
+    }
+
+    // Regression: two bars, the newest dark and the other pale, read as a pause sign even under their caption.
+    @Test fun `two statements are compared in words and draw no bars`() {
+        show(card(november, october))
+        val heard = Heard.all(root())
+        assertFalse(heard.toString(), heard.any { it.contains("Totals of") })
+        assertEquals("The statement before asked for ₹21,480, ₹1,630 less than this one", previousStatementLine(21_480_00, 23_110_00))
+        assertEquals("The statement before asked for ₹25,000, ₹1,890 more than this one", previousStatementLine(25_000_00, 23_110_00))
+        assertEquals("The statement before asked for ₹23,110, the same as this one", previousStatementLine(23_110_00, 23_110_50))
     }
 
     @Test fun `one statement draws no bars, since one bar compares nothing`() {

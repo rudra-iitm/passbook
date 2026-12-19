@@ -175,7 +175,7 @@ fun BackupScreen(onBack: () -> Unit) {
 
     driveList?.let { files ->
         @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { driveList = null }, containerColor = c.surface, contentColor = c.ink) {
+        PbSheet(onDismissRequest = { driveList = null }, containerColor = c.surface, contentColor = c.ink) {
             androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
                 Heading("Backups in Google Drive")
                 Gap(PbSpace.s1)
@@ -269,7 +269,7 @@ fun BackupScreen(onBack: () -> Unit) {
                         } catch (e: CancellationException) { throw e }
                         catch (e: BackupRunner.RolledBack) {
                             // The data from before the restore is back in place, but the app's databases were closed on the way: restart on them.
-                            android.widget.Toast.makeText(context, "Restore failed. Your earlier data was put back.", android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(context, "Restore didn't finish. Your earlier data is back as it was.", android.widget.Toast.LENGTH_LONG).show()
                             restart()
                         }
                         catch (e: Exception) { restoreError = reason(e) + " Nothing on the phone was changed."; chosen = null; restoring = false }

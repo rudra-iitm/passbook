@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+      The window behind the app before its first frame, and the system's launch screen, in the phone's own light or dark setting:
+      the paper ground here, the ink ground in values-night. It was black in both, so a phone set to light opened on a black flash.
+      An owner who chose the other theme in Settings sees the phone's for that first moment.
+    -->
     <style name="Theme.Passbook" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowBackground">@color/launch_ground</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/launch_light</item>
+        <item name="android:windowLightNavigationBar">@bool/launch_light</item>
     </style>
+    <color name="launch_ground">#FFF9FAFD</color>
+    <bool name="launch_light">true</bool>
 </resources>

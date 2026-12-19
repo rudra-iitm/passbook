@@ -33,10 +33,10 @@ class AskWordingTest {
     /** The key is saved on the Settings row called "Email reader"; there is no page called "Reader". */
     @Test fun aMissingKeyPointsAtTheRowAsItIsNamed() = runBlocking {
         val cloud = CloudQueryModel({ null }, { "any-model" }, { true })
-        assertEquals("Gemini cloud needs your API key, saved under Email reader.", cloud.unavailable())
-        assertEquals("Gemini cloud needs your API key, saved under Email reader.", runCatching { cloud.complete("a question") }.exceptionOrNull()?.message)
+        assertEquals("Gemini needs your API key, saved under Settings, Gemini.", cloud.unavailable())
+        assertEquals("Gemini needs your API key, saved under Settings, Gemini.", runCatching { cloud.complete("a question") }.exceptionOrNull()?.message)
         val agent = CloudAgentModel({ null }, { "any-model" })
-        assertEquals("Full context needs your Gemini key, saved under Email reader.", runCatching { agent.generate("", JSONArray(), JSONArray()) }.exceptionOrNull()?.message)
+        assertEquals("Gemini needs your API key, saved under Settings, Gemini.", runCatching { agent.generate("", JSONArray(), JSONArray()) }.exceptionOrNull()?.message)
     }
 
     @Test fun theConsentWordsNameEverythingSentAndHaveNoDash() {

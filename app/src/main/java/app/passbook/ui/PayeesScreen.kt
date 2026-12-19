@@ -122,7 +122,7 @@ fun PayeesScreen(dao: PassbookDao, onBack: () -> Unit, onDecide: (TxnRow, Long, 
         // A payee with money both ways has a category for each: the sheet says which one is being chosen and lets the other be picked.
         var outgoing by remember(g) { mutableStateOf(g.main.outgoing) }
         val side = g.sides.firstOrNull { it.outgoing == outgoing } ?: g.main
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { open = null }, containerColor = c.surface, contentColor = c.ink) {
+        PbSheet(onDismissRequest = { open = null }, containerColor = c.surface, contentColor = c.ink) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6)) {
                 Heading(brandAlias(g.name) ?: g.name, PbType.section)
                 if (g.sides.size > 1) {

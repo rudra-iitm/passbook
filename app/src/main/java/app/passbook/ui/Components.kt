@@ -9,6 +9,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.verticalScroll
@@ -142,7 +146,8 @@ fun Amount(minor: Long, style: TextStyle, modifier: Modifier = Modifier, showSig
     val muted = SpanStyle(color = tint ?: c.inkMuted, fontWeight = FontWeight.Medium)
     val text = buildAnnotatedString {
         if (minor < 0) withStyle(muted) { append("− ") } else if (showSign && minor > 0) withStyle(muted) { append("+ ") }
-        withStyle(muted.copy(fontSize = 0.55.em, baselineShift = BaselineShift(0.55f))) { append("₹") }
+        // Raised and smaller than the digits, but large enough to read as a rupee sign at caption sizes (at 0.55em it was a speck).
+        withStyle(muted.copy(fontSize = 0.7.em, baselineShift = BaselineShift(0.3f))) { append("₹") }
         append(Money.groupIndian(if (showPaise) abs(minor) / 100 else Money.rupees(minor)))   // with no paise shown, rounded, not cut
         if (showPaise) withStyle(muted.copy(fontSize = 0.6.em)) { append(".%02d".format(abs(minor) % 100)) }
         // Words after the figure ("owed", "a month") in the muted colour and the style's own weight, so the digits stay the subject.
@@ -175,7 +180,9 @@ fun Card(modifier: Modifier = Modifier, padded: Boolean = true, onClick: (() -> 
     val c = LocalPb.current
     // Material 3 card: tonal fill, no outline, no shadow. A tappable card also gives a little under the finger, which says
     // "this whole surface is the button" better than a ripple alone.
-    val colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = c.glass, contentColor = c.ink)
+    // On a sheet the page's card fill would be the sheet's own colour, and the card would vanish into it: there it takes the
+    // raised tone every other block on a sheet has.
+    val colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = if (LocalOnSheet.current) c.surfaceRaised else c.glass, contentColor = c.ink)
     val shape = RoundedCornerShape(PbRadius.lg)
     val border = if (c.edge.alpha > 0f) androidx.compose.foundation.BorderStroke(1.dp, c.edge) else null
     val inner: @Composable ColumnScope.() -> Unit = { Column(if (padded) Modifier.padding(PbSpace.s4) else Modifier, content = content) }
@@ -281,11 +288,11 @@ val ChipRowGap = 12.dp
 fun Chip(text: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null) {
     val c = LocalPb.current
     Box(
-        modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (selected) c.ink else c.surfaceRaised)
+        modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (selected) c.accentSoft else c.surfaceRaised)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick).semantics { if (selected) this.selected = true } else Modifier)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
-    ) { T(text, PbType.control, if (selected) c.bg else c.ink, maxLines = 1) }
+    ) { T(text, PbType.control, if (selected) c.accent else c.ink, maxLines = 1) }
 }
 
 /** Stands exactly where a missing value will go, so gaps read as a to-do. The plus sign is drawn; what is said is "Add" and the words. */
@@ -379,7 +386,10 @@ fun Banner(strong: String, rest: String, tone: PillTone = PillTone.Stale, modifi
 // ---- Icons: simple outline glyphs drawn on a 24-unit grid ----
 
 enum class Glyph { Plus, Home, List, Chart, Mail, Chevron, Back, Info, Search, Filter, Hourglass, Close, Copy, Clock, Person, Gear, Bank, CardIcon, Doc, Bell, Scan, Check, Alert,
-    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image, Store, Contrast, Share, Ask }
+    Lock, Target, Receipt, Calendar, History, Tag, Wallet, Archive, Trash, Image, Store, Contrast, Share, Ask,
+    // Category marks, named as the build on the owner's phone names them, since a chosen mark is saved by its name.
+    Grid, Cart, Bag, Food, Car, Plane, Heart, Film, Bolt, Gift, Book, Refund, Cash, Fee,
+    Refresh }
 
 @Composable
 fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -426,6 +436,8 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             Glyph.Calendar -> { m(4f, 6f); l(20f, 6f); l(20f, 20f); l(4f, 20f); p.close(); m(4f, 10f); l(20f, 10f); m(8f, 3.5f); l(8f, 7.5f); m(16f, 3.5f); l(16f, 7.5f) }
             // A clock face drawn as a returning arrow: what comes round again.
             Glyph.History -> { p.arcTo(androidx.compose.ui.geometry.Rect(4f * u, 4f * u, 20f * u, 20f * u), 180f, 290f, true); m(1.8f, 9.6f); l(4f, 12f); l(6.4f, 9.8f); m(12f, 8f); l(12f, 12f); l(14.8f, 13.8f) }
+            // A circle drawn clockwise most of the way round, its arrowhead at the top: check again.
+            Glyph.Refresh -> { p.arcTo(androidx.compose.ui.geometry.Rect(5f * u, 5f * u, 19f * u, 19f * u), -30f, 300f, true); m(9.6f, 2.6f); l(12f, 5f); l(9.6f, 7.4f) }
             Glyph.Tag -> { m(4f, 4f); l(12f, 4f); l(20f, 12f); l(12f, 20f); l(4f, 12f); p.close(); p.addOval(androidx.compose.ui.geometry.Rect(7.2f * u, 7.2f * u, 9.8f * u, 9.8f * u)) }
             Glyph.Wallet -> { m(3.5f, 7f); l(20.5f, 7f); l(20.5f, 19.5f); l(3.5f, 19.5f); p.close(); m(4.5f, 7f); l(15f, 4f); l(16f, 7f); m(15f, 11f); l(20.5f, 11f); l(20.5f, 15.5f); l(15f, 15.5f); p.close() }
             // A storage box with its lid: something kept safe.
@@ -443,6 +455,24 @@ fun LineIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = 
             // A speech bubble with its tail at the lower left: a question asked.
             // A rounded speech bubble holding a row of three dots: the envelope's soft footprint and the list's bullets, so it reads as one of the tabs.
             Glyph.Ask -> { m(4f, 5f); l(20f, 5f); l(20f, 16.5f); l(12f, 16.5f); l(7.5f, 20f); l(8f, 16.5f); l(4f, 16.5f); p.close(); m(8.4f, 10.75f); l(8.6f, 10.75f); m(11.9f, 10.75f); l(12.1f, 10.75f); m(15.4f, 10.75f); l(15.6f, 10.75f) }
+            Glyph.Grid -> { m(4.5f, 4.5f); l(10.5f, 4.5f); l(10.5f, 10.5f); l(4.5f, 10.5f); p.close(); m(13.5f, 4.5f); l(19.5f, 4.5f); l(19.5f, 10.5f); l(13.5f, 10.5f); p.close(); m(4.5f, 13.5f); l(10.5f, 13.5f); l(10.5f, 19.5f); l(4.5f, 19.5f); p.close(); m(13.5f, 13.5f); l(19.5f, 13.5f); l(19.5f, 19.5f); l(13.5f, 19.5f); p.close() }
+            // A trolley: handle, basket, two wheels.
+            Glyph.Cart -> { m(3f, 4.5f); l(5.5f, 4.5f); l(7.6f, 15f); l(18f, 15f); l(20f, 7.5f); l(6.2f, 7.5f); p.addOval(androidx.compose.ui.geometry.Rect(7.6f * u, 17.2f * u, 10f * u, 19.6f * u)); p.addOval(androidx.compose.ui.geometry.Rect(15.4f * u, 17.2f * u, 17.8f * u, 19.6f * u)) }
+            Glyph.Bag -> { m(5f, 8f); l(19f, 8f); l(18f, 20f); l(6f, 20f); p.close(); m(9f, 11f); l(9f, 7f); p.cubicTo(9f * u, 3.4f * u, 15f * u, 3.4f * u, 15f * u, 7f * u); l(15f, 11f) }
+            // A fork and a knife side by side.
+            Glyph.Food -> { m(7f, 3.5f); l(7f, 20.5f); m(4.5f, 3.5f); l(4.5f, 8f); p.cubicTo(4.5f * u, 10f * u, 9.5f * u, 10f * u, 9.5f * u, 8f * u); l(9.5f, 3.5f); m(17f, 20.5f); l(17f, 3.5f); p.cubicTo(14f * u, 5.5f * u, 14f * u, 11.5f * u, 17f * u, 12.5f * u) }
+            Glyph.Car -> { m(3.5f, 16.5f); l(3.5f, 12f); l(5.8f, 7f); l(18.2f, 7f); l(20.5f, 12f); l(20.5f, 16.5f); p.close(); m(3.5f, 12f); l(20.5f, 12f); m(6f, 16.5f); l(6f, 19f); m(18f, 16.5f); l(18f, 19f) }
+            Glyph.Plane -> { m(12f, 3.5f); p.cubicTo(13.2f * u, 3.5f * u, 13.2f * u, 5f * u, 13.2f * u, 6f * u); l(13.2f, 10f); l(20.5f, 14f); l(20.5f, 15.8f); l(13.2f, 13.6f); l(13.2f, 18f); l(15.6f, 19.8f); l(15.6f, 20.8f); l(12f, 19.8f); l(8.4f, 20.8f); l(8.4f, 19.8f); l(10.8f, 18f); l(10.8f, 13.6f); l(3.5f, 15.8f); l(3.5f, 14f); l(10.8f, 10f); l(10.8f, 6f); p.cubicTo(10.8f * u, 5f * u, 10.8f * u, 3.5f * u, 12f * u, 3.5f * u) }
+            Glyph.Heart -> { m(12f, 19.5f); p.cubicTo(5f * u, 14.5f * u, 3.5f * u, 11.5f * u, 3.5f * u, 8.8f * u); p.cubicTo(3.5f * u, 6.2f * u, 5.5f * u, 4.5f * u, 7.8f * u, 4.5f * u); p.cubicTo(9.6f * u, 4.5f * u, 11.1f * u, 5.6f * u, 12f * u, 7.2f * u); p.cubicTo(12.9f * u, 5.6f * u, 14.4f * u, 4.5f * u, 16.2f * u, 4.5f * u); p.cubicTo(18.5f * u, 4.5f * u, 20.5f * u, 6.2f * u, 20.5f * u, 8.8f * u); p.cubicTo(20.5f * u, 11.5f * u, 19f * u, 14.5f * u, 12f * u, 19.5f * u) }
+            // A clapperboard: the board and its striped hinged top.
+            Glyph.Film -> { m(4f, 10f); l(20f, 10f); l(20f, 20f); l(4f, 20f); p.close(); m(4f, 10f); l(3.4f, 6.6f); l(18.8f, 3.8f); l(19.4f, 7.2f); m(8.4f, 5.7f); l(10.2f, 9f); m(13.4f, 4.8f); l(15.2f, 8.1f) }
+            Glyph.Bolt -> { m(13.5f, 3f); l(5.5f, 13.5f); l(11.5f, 13.5f); l(10.5f, 21f); l(18.5f, 10.5f); l(12.5f, 10.5f); p.close() }
+            Glyph.Gift -> { m(4f, 8.5f); l(20f, 8.5f); l(20f, 12f); l(4f, 12f); p.close(); m(5.5f, 12f); l(5.5f, 20f); l(18.5f, 20f); l(18.5f, 12f); m(12f, 8.5f); l(12f, 20f); m(12f, 8.5f); p.cubicTo(10f * u, 4f * u, 6.5f * u, 4.5f * u, 8f * u, 7.5f * u); m(12f, 8.5f); p.cubicTo(14f * u, 4f * u, 17.5f * u, 4.5f * u, 16f * u, 7.5f * u) }
+            Glyph.Book -> { m(12f, 6.5f); p.cubicTo(9.5f * u, 4.8f * u, 6.5f * u, 4.6f * u, 3.5f * u, 5f * u); l(3.5f, 18.5f); p.cubicTo(6.5f * u, 18.1f * u, 9.5f * u, 18.3f * u, 12f * u, 20f * u); p.cubicTo(14.5f * u, 18.3f * u, 17.5f * u, 18.1f * u, 20.5f * u, 18.5f * u); l(20.5f, 5f); p.cubicTo(17.5f * u, 4.6f * u, 14.5f * u, 4.8f * u, 12f * u, 6.5f * u); l(12f, 20f) }
+            // An arrow that goes out and comes back: money returned.
+            Glyph.Refund -> { m(8.5f, 5f); l(4.5f, 9f); l(8.5f, 13f); m(4.5f, 9f); l(14.5f, 9f); p.cubicTo(17.5f * u, 9f * u, 19.5f * u, 11f * u, 19.5f * u, 14f * u); p.cubicTo(19.5f * u, 17f * u, 17.5f * u, 19f * u, 14.5f * u, 19f * u); l(9f, 19f) }
+            Glyph.Cash -> { m(3f, 7f); l(21f, 7f); l(21f, 17f); l(3f, 17f); p.close(); p.addOval(androidx.compose.ui.geometry.Rect(9.5f * u, 9.5f * u, 14.5f * u, 14.5f * u)); m(5.8f, 12f); l(6.2f, 12f); m(17.8f, 12f); l(18.2f, 12f) }
+            Glyph.Fee -> { m(18f, 6f); l(6f, 18f); p.addOval(androidx.compose.ui.geometry.Rect(5f * u, 5f * u, 9.5f * u, 9.5f * u)); p.addOval(androidx.compose.ui.geometry.Rect(14.5f * u, 14.5f * u, 19f * u, 19f * u)) }
             Glyph.Share -> { m(4.5f, 13f); l(4.5f, 20f); l(19.5f, 20f); l(19.5f, 13f); m(12f, 15f); l(12f, 4f); m(7.5f, 8.5f); l(12f, 4f); l(16.5f, 8.5f) }
             Glyph.Info -> { p.addOval(androidx.compose.ui.geometry.Rect(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)); m(12f, 11f); l(12f, 16.5f); m(12f, 7.6f); l(12f, 7.8f) }
         }
@@ -491,8 +521,9 @@ fun InfoButton(title: String, lines: List<String>, modifier: Modifier = Modifier
     val c = LocalPb.current
     val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val open = state.value
-    IconAction(Glyph.Info, "About: $title", { state.value = true }, modifier, c.inkFaint)
-    if (open) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { state.value = false }, containerColor = c.surface, contentColor = c.ink) {
+    // Muted, not faint: the faint grey disappeared on the tinted pages, and an explanation nobody can find explains nothing.
+    IconAction(Glyph.Info, "About: $title", { state.value = true }, modifier, c.inkMuted, 22.dp)
+    if (open) PbSheet(onDismissRequest = { state.value = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading(title)
             lines.forEach { T(it, PbType.body, c.inkMuted) }
@@ -541,8 +572,49 @@ fun ValueRow(
  */
 @Composable
 fun IconAction(glyph: Glyph, says: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = LocalPb.current.inkMuted, size: Dp = 20.dp, enabled: Boolean = true) {
+    val c = LocalPb.current
+    if (LocalHeaderChrome.current) {
+        // In a page's header the action floats on the light as a translucent circle, after Gemini's header buttons: it reads as a
+        // control on the page rather than an icon in a toolbar. 48dp to the finger, 40dp drawn.
+        val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Box(modifier.size(PbSpace.s8).clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = says }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).pressScale(source, 0.9f).clip(CircleShape).background(c.surfaceRaised), contentAlignment = Alignment.Center) {
+                LineIcon(glyph, if (tint == c.inkMuted || tint == c.accent) c.ink else tint, minOf(size, 22.dp))
+            }
+        }
+        return
+    }
     androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(PbSpace.s8).semantics { contentDescription = says }) { LineIcon(glyph, tint, size) }
 }
+
+/** True inside a page's header row: [IconAction]s there are drawn as floating circles. */
+val LocalHeaderChrome = androidx.compose.runtime.compositionLocalOf { false }
+
+/**
+ * Every bottom sheet in the app, after Gemini's: a 28dp top, a short grabber, the surface tone, and Material's own spring as it rises
+ * and follows the finger down. One place owns the look, so the 31 sheets cannot drift apart.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PbSheet(
+    onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
+    sheetState: androidx.compose.material3.SheetState = androidx.compose.material3.rememberModalBottomSheetState(),
+    containerColor: Color = LocalPb.current.surface, contentColor: Color = LocalPb.current.ink,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = LocalPb.current
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = PbRadius.xl, topEnd = PbRadius.xl), containerColor = containerColor, contentColor = contentColor,
+        scrimColor = c.scrim, tonalElevation = 0.dp,
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = PbSpace.s3).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(c.inkFaint.copy(alpha = 0.5f)).unspoken()) },
+        // What sits on the sheet knows it: a [Card] there is raised one step above the sheet, as the sheet's other blocks are.
+        content = { androidx.compose.runtime.CompositionLocalProvider(LocalOnSheet provides true) { content() } },
+    )
+}
+
+/** True inside a [PbSheet]. */
+val LocalOnSheet = androidx.compose.runtime.compositionLocalOf { false }
 
 /**
  * A setting that is on or off, as one control: the whole row is the switch, a tap anywhere on it flips it, and it is read in one
@@ -552,7 +624,11 @@ fun IconAction(glyph: Glyph, says: String, onClick: () -> Unit, modifier: Modifi
 @Composable
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, caption: String? = null, enabled: Boolean = true) {
     val c = LocalPb.current
-    Row(modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
+    // The switch's own feel: a firmer tick turning on than off, as Android's own switches give.
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Row(modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = {
+        haptic.performHapticFeedback(if (it) androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn else androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOff); onChange(it)
+    }), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
             T(title, PbType.body)
             if (caption != null) T(caption, PbType.caption, c.inkMuted)
@@ -621,21 +697,25 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         // With a mark in front, the chip is laid out here rather than by Material's chip, whose icon slot is sized for an 18dp glyph
         // and sets a larger mark off-centre. The mark sits a little in from the rounded end and the name is centred on it.
         // 48dp tall at the least, as every tappable thing is to the finger, and taller when the text size asks for it.
-        val fill = androidx.compose.animation.animateColorAsState(if (selected) c.ink else c.surfaceRaised, PbMotion.effects(), label = "chip-fill").value
+        val fill = androidx.compose.animation.animateColorAsState(if (selected) c.accentSoft else Color.Transparent, PbMotion.effects(), label = "chip-fill").value
+        val line = androidx.compose.animation.animateColorAsState(if (selected) Color.Transparent else c.borderControl.copy(alpha = 0.45f), PbMotion.effects(), label = "chip-line").value
         Row(
-            modifier.heightIn(min = PbSpace.s8).clip(CircleShape).background(fill).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
+            modifier.heightIn(min = PbSpace.s8).clip(CircleShape).background(fill).border(1.dp, line, CircleShape).selectable(selected = selected, role = Role.RadioButton, onClick = tap).padding(start = 8.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.unspoken()) { leading() }
-            T(text, PbType.control, if (selected) c.bg else c.ink, if (says == null) Modifier else Modifier.says(says), maxLines = 1)
+            T(text, PbType.control, if (selected) c.accent else c.ink, if (says == null) Modifier else Modifier.says(says), maxLines = 1)
         }
         return
     }
+    // As Gemini draws its choices: an outline when not chosen, a tonal fill in the accent when chosen. Solid white was the bar's own
+    // mark for "you are here"; a chip that looked the same competed with it.
     androidx.compose.material3.FilterChip(
-        selected = selected, onClick = tap, modifier = modifier.heightIn(min = 36.dp).then(if (said == text) Modifier else Modifier.semantics { contentDescription = said }), shape = CircleShape, border = null,
+        selected = selected, onClick = tap, modifier = modifier.heightIn(min = 36.dp).then(if (said == text) Modifier else Modifier.semantics { contentDescription = said }), shape = CircleShape,
+        border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(enabled = true, selected = selected, borderColor = c.borderControl.copy(alpha = 0.45f), selectedBorderColor = Color.Transparent, borderWidth = 1.dp, selectedBorderWidth = 0.dp),
         label = { androidx.compose.material3.Text(text, style = PbType.control, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp)) },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-            containerColor = c.surfaceRaised, labelColor = c.ink, selectedContainerColor = c.ink, selectedLabelColor = c.bg,
+            containerColor = Color.Transparent, labelColor = c.ink, selectedContainerColor = c.accentSoft, selectedLabelColor = c.accent,
         ),
     )
 }
@@ -673,12 +753,26 @@ fun SheetForm(actions: @Composable ColumnScope.() -> Unit, content: @Composable 
     }
 }
 
-/** A text field for secrets and short entries: Material 3 outlined field themed from the tokens. */
+/**
+ * The colours of every text field: a tonal fill with no outline and no underline, as Gemini draws its fields. An outline inside a
+ * card drew a frame within a frame; the fill says "type here" without one. The label takes the accent while the field has focus.
+ */
+@Composable
+fun pbFieldColors(): androidx.compose.material3.TextFieldColors {
+    val c = LocalPb.current
+    return androidx.compose.material3.TextFieldDefaults.colors(
+        focusedContainerColor = c.surfaceRaised, unfocusedContainerColor = c.surfaceRaised, disabledContainerColor = c.surfaceRaised.copy(alpha = 0.5f),
+        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+        focusedLabelColor = c.accent, unfocusedLabelColor = c.inkMuted, cursorColor = c.accent, focusedTextColor = c.ink, unfocusedTextColor = c.ink,
+    )
+}
+
+/** A text field for secrets and short entries: Material 3's filled field, in [pbFieldColors]. */
 @Composable
 fun EntryField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, secret: Boolean = false, number: Boolean = false) {
-    androidx.compose.material3.OutlinedTextField(
+    androidx.compose.material3.TextField(
         value = value, onValueChange = onChange, singleLine = true, modifier = modifier.fillMaxWidth().keepInViewWhileTyping(),
-        label = { androidx.compose.material3.Text(label) }, textStyle = PbType.body, shape = RoundedCornerShape(PbRadius.md),
+        label = { androidx.compose.material3.Text(label) }, textStyle = PbType.body, shape = RoundedCornerShape(PbRadius.md), colors = pbFieldColors(),
         visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false,
             keyboardType = if (secret) androidx.compose.ui.text.input.KeyboardType.Password else if (number) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Text),
@@ -738,21 +832,21 @@ fun Loader(size: Dp = 24.dp, color: Color = LocalPb.current.accent, modifier: Mo
 // ---- Page furniture shared by the detail pages ----
 
 /**
- * The one figure a page is about, set alone on the page and centred, as on Home: a quiet label, the figure, and whatever
- * qualifies it beneath. Cards below it carry the detail.
+ * The one figure a secondary page is about: a quiet label, the figure, and whatever qualifies it beneath, all on the page's left
+ * edge, the same edge as the title above and the cards below. Only Home centres its figure and sets it at display size; every
+ * other page states its figure the way a statement heads a column, so Home's stays the one the app is about.
  */
 @Composable
 fun PageHero(label: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null, below: @Composable ColumnScope.() -> Unit = {}, figure: @Composable () -> Unit) {
     val c = LocalPb.current
-    Column(modifier.fillMaxWidth().padding(top = PbSpace.s3, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
-        // The label and its figure are one statement ("Portfolio value, 4,29,809 rupees") and one stop. The pair takes the full
-        // width, so each of the two sits exactly where it did when it was centred on the page by itself.
-        Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.fillMaxWidth().padding(start = PbSpace.s1, top = PbSpace.s2, bottom = PbSpace.s4), horizontalAlignment = Alignment.Start) {
+        // The label and its figure are one statement ("Portfolio value, 4,29,809 rupees") and one stop.
+        Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.Start) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 T(label, PbType.control, c.inkMuted, maxLines = 1)
                 if (trailing != null) trailing()
             }
-            Box(Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2)) { figure() }
+            Box(Modifier.padding(top = PbSpace.s1)) { figure() }
         }
         below()
     }
@@ -889,4 +983,31 @@ fun Modifier.shared(key: String): Modifier {
     val page = LocalPageScope.current ?: return this
     if (reducedMotion()) return this
     return with(host) { this@shared.sharedElement(rememberSharedContentState(key), page, boundsTransform = { _, _ -> androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f) }) }
+}
+
+/**
+ * A few short choices that set how one thing is shown (a chart's span): one pill, the chosen part lifted inside it and sliding to
+ * the next on the spatial spring. Smaller and quieter than a row of chips, since it adjusts a view rather than choosing content.
+ */
+@Composable
+fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val index = options.indexOf(selected).coerceAtLeast(0)
+    val calm = reducedMotion()
+    val at by androidx.compose.animation.core.animateFloatAsState(index.toFloat(), if (calm) androidx.compose.animation.core.snap() else PbMotion.spatial(), label = "segment")
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().heightIn(min = 40.dp).clip(CircleShape).background(c.surfaceRaised).padding(3.dp).selectableGroup()) {
+        val w = maxWidth / options.size
+        Box(Modifier.offset(x = w * at).size(w, 34.dp).shadow(2.dp, CircleShape).clip(CircleShape).background(c.bar))
+        Row(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { i, o ->
+                val on = i == index
+                Box(Modifier.weight(1f).heightIn(min = 34.dp).clip(CircleShape)
+                    .selectable(on, role = Role.RadioButton, onClick = { if (!on) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onSelect(o) } }),
+                    contentAlignment = Alignment.Center) {
+                    T(label(o), PbType.control, if (on) c.ink else c.inkMuted, maxLines = 1)
+                }
+            }
+        }
+    }
 }

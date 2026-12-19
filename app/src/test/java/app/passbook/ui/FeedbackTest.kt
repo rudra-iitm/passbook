@@ -80,8 +80,8 @@ class FeedbackTest {
 
     @Test fun thePolicyRowWaitsForAWebAddress() {
         fun about(policy: Boolean) = Places.settings(debuggable = false, demo = false, policy = policy).single { it.title == "About" }.places
-        assertEquals(listOf(Place.Version, Place.Coverage, Place.Feedback), about(false))
-        assertEquals(listOf(Place.Version, Place.Coverage, Place.Feedback, Place.Policy), about(true))
+        assertEquals(listOf(Place.Version), about(false))
+        assertEquals(listOf(Place.Version, Place.Policy), about(true))
         assertEquals(Support.POLICY_URL.isNotEmpty(), Place.Policy in Places.settings(debuggable = false, demo = false).flatMap { it.places })
         // No page shows the same icon twice, with every row listed.
         val glyphs = Places.settings(debuggable = true, demo = false, policy = true).flatMap { it.places }.map { it.glyph } + Glyph.Back

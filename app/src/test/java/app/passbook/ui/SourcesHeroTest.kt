@@ -126,13 +126,6 @@ class SourcesHeroTest {
         assertEquals("next due now", SourcesHero.next(now - 31 * min, now))
     }
 
-    @Test fun thePrivacyLineSaysWhatLeavesOnlyWhenSomethingDoes() {
-        val none = SourcesHero.privacy(hasKey = false, sendStatements = true)
-        assertTrue(none.contains("nothing is sent")); assertFalse(none.contains("Gemini"))
-        val alerts = SourcesHero.privacy(hasKey = true, sendStatements = false)
-        assertTrue(alerts.contains("Gemini")); assertFalse(alerts.contains("nothing is sent")); assertFalse(alerts.contains("statement"))
-        assertTrue(SourcesHero.privacy(hasKey = true, sendStatements = true).contains("whole text of each statement"))
-    }
 
     @Test fun aShortRunsEndFlipsTheStateAtOnceWhileOnlyTheRowsPictureCatchesUp() {
         // Reading 1 of 12 emails: the row is barely started when the run ends.

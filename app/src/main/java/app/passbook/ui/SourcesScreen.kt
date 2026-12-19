@@ -145,6 +145,8 @@ fun SourcesScreen(
     dao: PassbookDao, status: GmailStatus, onSync: () -> Unit, reader: Pipeline.Status, hasKey: Boolean,
     openStatements: () -> Unit = {}, openReader: () -> Unit = {}, openSenders: () -> Unit = {},
     openLedger: () -> Unit = {}, openProof: (Long) -> Unit = {},
+    /** Gmail and statements is a page opened from Settings; null draws it as a page of its own with no way back (previews). */
+    onBack: (() -> Unit)? = null,
 ) {
     val c = LocalPb.current
     val sources = rememberSourcesDao()
@@ -203,10 +205,9 @@ fun SourcesScreen(
         }
     }
 
-    // ---- The row of coins: what it shows ----
+    // ---- The run: what the card shows ----
     val still = reducedMotion()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val mem = SyncRunMemory
     // True from a run's end until its finish has played: the coins stay lit to fall.
     var finishLit by remember { mutableStateOf(false) }
@@ -217,9 +218,6 @@ fun SourcesScreen(
     // A stop belongs to the run this page watched only if that run's outcome is the one now shown.
     val watchedStop = mem.endedWith != null && mem.endedWith == outcome?.at
     val stoppedAt = SyncCoins.stopStage(if (watchedStop) mem.lastStage else null)
-    val finishing = finishLit || mem.running
-    // Idle, the row is closed up; pulled open it shows dark coins waiting for the run. Only a run's end shows them all lit.
-    val coins = SyncCoins.of(mode, hero.stage, hero.fraction, if (sameRun) mem.floor else 0, stoppedAt, if (watchedStop) mem.lit else 0, finishing)
     // The banks on the coins: the senders this page already lists under "Where it comes from". Sample data stores no email, so there
     // the sample accounts' banks stand in.
     val found = if (senders.isNotEmpty()) senders.map { it.senderName to it.total }
@@ -232,9 +230,6 @@ fun SourcesScreen(
         else -> null
     }
     val spoken = SyncCoins.spoken(mode, if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage, banks, counted?.first, counted?.second, upToDate = hero.title == SourcesHero.UP_TO_DATE)
-    // While a finished run's full row is held, the middle coin carries the tick.
-    val mark = if (finishLit && mode == SyncCoins.Mode.Idle) app.passbook.ui.workflow.Mark.Tick else SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing)
-    val badge = SyncCoins.badge(mode, hero)
 
     // The tiles' figures. While a run goes they hold what they showed when it began, so its end can count up to the new ones.
     val readDocs = docs.filter { it.status == StatementDoc.READ && it.filename.isNotEmpty() && it.accountKind != Statements.HOLDINGS }
@@ -245,67 +240,43 @@ fun SourcesScreen(
     androidx.compose.runtime.SideEffect {
         if (busy) {
             if (!sameRun) { mem.running = true; mem.runOf = outcome?.at; mem.frozen = live; mem.lastStage = null; mem.endedWith = null }
-            mem.floor = coins.lit; mem.lit = coins.lit
             if (hero.stage != null) mem.lastStage = hero.stage
         } else if (mem.running) { mem.running = false; mem.endedWith = outcome?.at }
         mem.banks = banks
     }
 
-    // ---- The row of coins: how it moves ----
+    // ---- The run: how its end plays ----
     // seenBusy: this page watched a run going; its end is played here. A run that ended while the page was away is simply over.
     var seenBusy by remember { mutableStateOf(busy) }
     var finish by remember { mutableStateOf<FinishRun?>(null) }
-    var holdOpen by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
-    val targets = remember { FallTargets() }
-    // What the row has on screen: it catches up with the run rather than jumping, so a run of a second still shows its coins lighting.
-    val arcShown = remember { ArcShown() }
-    val openTarget = if (busy || seenBusy || holdOpen || mode == SyncCoins.Mode.Stopped || mode == SyncCoins.Mode.Off) 1f else 0f
-    val openAnim = remember { Animatable(openTarget) }
-    LaunchedEffect(openTarget, still) { if (still) openAnim.snapTo(openTarget) else openAnim.animateTo(openTarget, arcSpring()) }
-    val zoom by androidx.compose.animation.core.animateFloatAsState(if (mode == SyncCoins.Mode.Off) 0.62f else 1f, if (still) androidx.compose.animation.core.snap() else arcSpring(), label = "arc-zoom")
     LaunchedEffect(busy) {
         if (busy) { seenBusy = true; note = null; return@LaunchedEffect }
         if (!seenBusy) return@LaunchedEffect
-        holdOpen = true; seenBusy = false; finishLit = true
+        seenBusy = false; finishLit = true
         val frozen = mem.frozen; mem.frozen = null
         try {
             if (outcome?.ok == false || needsApproval || status is GmailStatus.Failed) return@LaunchedEffect
-            // The row finishes filling (it may be behind a short run), then the full, lit row holds with its tick before it settles.
-            // Only the picture waits: the page's words and buttons already say the run is over.
-            withTimeoutOrNull(1_500) { snapshotFlow { arcShown.shown >= 0.999f }.first { it } }
-            kotlinx.coroutines.delay(SyncCoins.HOLD_MS)
             val o = outcome
             val from = Figures(
                 live.emails?.let { SyncCoins.countFrom(frozen?.emails, it, o?.emailsRead ?: 0) }, live.txns?.let { SyncCoins.countFrom(frozen?.txns, it, o?.txnsAdded ?: 0) },
                 live.adds?.let { SyncCoins.countFrom(frozen?.adds, it, 0) }, live.docs?.let { SyncCoins.countFrom(frozen?.docs, it, 0) },
             )
             val changed = listOf(from.emails != live.emails, from.txns != live.txns, from.adds != live.adds || from.docs != live.docs)
-            val run = FinishRun(from, live, changed, Animatable(0f), Animatable(if (still) 1f else 0f))
+            val run = FinishRun(from, live, changed, Animatable(if (still) 1f else 0f))
             finish = run
-            if (still) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); if (!run.anyNew) note = "Nothing new"; return@LaunchedEffect }
-            if (run.anyNew) {
-                // The coins drop into the tiles, landing together with one tick; the figures then count up and the row closes.
-                run.fall.animateTo(1f, tween(860, easing = androidx.compose.animation.core.CubicBezierEasing(0.5f, 0f, 0.9f, 0.6f)))
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
-                holdOpen = false
-                run.count.animateTo(1f, tween(600, easing = PbMotion.standard))
-            } else {
-                // Nothing new: the row simply closes onto the tick.
-                note = "Nothing new"
-                holdOpen = false
-                withTimeoutOrNull(1_500) { snapshotFlow { openAnim.value < 0.15f }.first { it } }
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
-            }
-            withTimeoutOrNull(1_500) { snapshotFlow { openAnim.value < 0.04f }.first { it } }
-        } finally { holdOpen = false; finish = null; finishLit = false }
+            // The card says what the run brought ("5 new transactions") with its divider full, and one tick is felt; meanwhile the
+            // figures that changed roll up to their new values where they stand. Then the card goes back to rest.
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+            if (!still && run.anyNew) run.count.animateTo(1f, tween(700, easing = PbMotion.standard))
+            kotlinx.coroutines.delay(if (still) SYNC_DONE_MS else (SYNC_DONE_MS - 700).coerceAtLeast(0))
+        } finally { finish = null; finishLit = false }
     }
     LaunchedEffect(note) { if (note != null) { kotlinx.coroutines.delay(4_000); note = null } }
 
     // ---- Pull to sync ----
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     val canPull = connected && !busy
-    val pullOpen = { val d = pull.distanceFraction; if (!canPull || d <= 0f) 0f else (d.coerceAtMost(1f) * 0.86f + (d - 1f).coerceIn(0f, 0.5f) * 0.28f) }
     LaunchedEffect(pull, canPull) {
         if (canPull) snapshotFlow { pull.distanceFraction >= 1f }.collect { past -> if (past) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate) }
     }
@@ -319,58 +290,56 @@ fun SourcesScreen(
 
     Box(Modifier.fillMaxSize().pullToRefresh(isRefreshing = false, state = pull, enabled = !busy, onRefresh = {
         // The same as "Sync now", with its guards: not while a run goes (pulling is off then), and nothing at all when not connected.
-        if (canPull) { val at = pullOpen(); scope.launch { if (openAnim.value < at) openAnim.snapTo(at) }; sync() }
+        if (canPull) sync()
     })) {
-    Screen(c.toneSources, "Sources", root = true, trailing = { InfoButton("Gmail", info(connected, count, latest, lastSync, outcome)) }) {
+    Screen(c.toneSources, PlaceWords.GMAIL, root = onBack == null, onBack = onBack, trailing = { InfoButton("Gmail", info(connected, count, latest, lastSync, outcome)) }) {
         item(key = "hero") {
-            Column(Modifier.zIndex(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                ProgressArc(
-                    coins, mark, spoken, mode = mode, badge = badge, banks = if (mode == SyncCoins.Mode.Off) emptyList() else banks,
-                    open = { maxOf(openAnim.value, pullOpen()) },
-                    zoom = { zoom + if (mode == SyncCoins.Mode.Off) (pull.distanceFraction.coerceIn(0f, 1.5f) * 0.05f) else 0f },
-                    finish = finish?.let { f -> Finish(f.tileOf, f.fall) }, targets = targets, display = arcShown,
-                    modifier = Modifier.padding(top = PbSpace.s2),
-                )
-                SourcesHeroBlock(hero, heroCaption, onAction, attention = hero.tone == SourcesHero.Tone.Attention && note == null)
-            }
-        }
-        item(key = "tiles") {
-            Tiles {
-                Tile(openSenders) {
-                    CountStat("Emails read", { figure { it.emails }?.toString() }, c.accent,
-                        when { count < 0 -> " "; sampleOnly -> SampleWords.NO_MAIL; !connected -> "not connected"; else -> "from ${plural(senders.size, "sender")}" }, targets, 0, finish)
-                }
-                Tile(openLedger) { CountStat("Transactions", { figure { it.txns }?.toString() }, PbData.hues(c)[3], "in the ledger", targets, 1, finish) }
-                Tile(openStatements) {
-                    CountStat("Statements", { val adds = figure { it.adds }; val total = figure { it.docs }; if (adds == null || total == null) null else "$adds of $total" }, if (statementDocs != null && (live.adds ?: 0) < readDocs.size) c.stale else c.gain,
-                        if (statementDocs != null && readDocs.isEmpty()) "none read yet" else "add up", targets, 2, finish)
-                }
+            // The sync as one card that keeps its size (SyncCard): its divider is the run's progress, and the figures under it move as
+            // the run moves them.
+            val stage = hero.stage.takeIf { busy }
+            val card = syncCardOf(hero, heroCaption, hero.tone == SourcesHero.Tone.Attention && note == null, hero.action?.short, counted,
+                finished = finishLit && mode == SyncCoins.Mode.Idle, added = outcome?.txnsAdded,
+                stoppedAt = if (mode == SyncCoins.Mode.Stopped) stoppedAt else null, parsing = phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing)
+            val addedNow = outcome?.txnsAdded?.takeIf { finishLit && it > 0 }
+            SyncCardView(card, spoken, onAction, Modifier.padding(top = PbSpace.s3, bottom = PbSpace.s2)) {
+                SyncFigure("Emails read", { figure { it.emails }?.toString() },
+                    when {
+                        stage == 0 && counted != null -> "+${counted.first} new"
+                        stage == 1 && counted != null -> "+${counted.first} read"
+                        count < 0 -> " "; sampleOnly -> SampleWords.NO_MAIL; !connected -> "not connected"
+                        else -> "from ${plural(senders.size, "sender")}"
+                    }, live = (stage == 0 && counted != null) || stage == 1, onClick = openSenders)
+                SyncFigure("Transactions", { figure { it.txns }?.toString() },
+                    when { addedNow != null -> "+$addedNow new"; stage == 3 -> "updating"; else -> "in the ledger" },
+                    live = stage == 3 || addedNow != null, onClick = openLedger)
+                SyncFigure("Statements", { val adds = figure { it.adds }; val total = figure { it.docs }; if (adds == null || total == null) null else "$adds of $total" },
+                    when {
+                        stage == 2 && counted != null -> "${counted.first} of ${counted.second} opened"
+                        stage == 2 -> "reading"
+                        statementDocs != null && readDocs.isEmpty() -> "none read yet"
+                        statementDocs != null && (live.adds ?: 0) < readDocs.size -> "${readDocs.size - (live.adds ?: 0)} don't add up"
+                        else -> "add up"
+                    }, live = stage == 2, onClick = openStatements)
             }
         }
         coverage(coverage, openProof, openStatements)
-        item(key = "from") { WhereFrom(senders, connected, if (sampleOnly) SampleWords.PRIVACY else SourcesHero.privacy(hasKey, sendStatements), openSenders, sample = sampleOnly) }
-        item(key = "settings") {
+        // Sample data has no mail behind it, so there are no senders to list and none of the owner's own Gmail settings.
+        if (!sampleOnly) item(key = "from") { WhereFrom(senders, connected, openSenders) }
+        if (!host.demo) item(key = "settings") {
             Column {
                 T("Settings", PbType.caption.copy(fontWeight = FontWeight.Medium), c.inkMuted, Modifier.padding(start = PbSpace.s4, top = PbSpace.s3, bottom = PbSpace.s2).semantics { heading() })
                 Card(padded = false) {
-                    SettingLine(Glyph.Scan, "Email reader", if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", openReader)
-                    // The start day and the list of Gmail accounts are the owner's own ledger's, kept in its settings with no copy for
-                    // sample data, so on sample data they are left out and a line under the card says so.
-                    if (!host.demo) {
-                        Rule(Modifier.padding(start = 52.dp))
-                        SettingLine(Glyph.Clock, "Start from", StartFrom.value(startDay?.let { startFormat.format(it) }, connecting = firstConnect), { askingStart = true })
-                    }
-                    if (connected && !host.demo) {
+                    SettingLine(Glyph.Clock, "Start from", StartFrom.value(startDay?.let { startFormat.format(it) }, connecting = firstConnect), { askingStart = true })
+                    if (connected) {
                         Rule(Modifier.padding(start = 52.dp))
                         SettingLine(Glyph.Person, "Gmail accounts", if (extraAccounts.isEmpty()) "One. Add another if your banks write to a second address." else "${extraAccounts.size + 1} accounts", { accountsSheet = true })
                     }
                 }
-                if (host.demo) T(SampleWords.OWN_SETTINGS, PbType.caption, c.inkMuted, Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s2))
             }
         }
     }
     }
-    if (accountsSheet) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { accountsSheet = false }, containerColor = c.surface, contentColor = c.ink) {
+    if (accountsSheet) PbSheet(onDismissRequest = { accountsSheet = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
             Heading("Gmail accounts")
             Gap(PbSpace.s1)
@@ -404,13 +373,9 @@ private fun info(connected: Boolean, count: Int, latest: Long?, lastSync: Long?,
 /** The tiles' three figures: emails read, transactions, and statements that add up of those read. Null: not known yet. */
 internal data class Figures(val emails: Int?, val txns: Int?, val adds: Int?, val docs: Int?)
 
-/** A run's end as it plays: each tile's figure counting [from] to [to], and the coins falling into the tiles that changed. */
-internal class FinishRun(val from: Figures, val to: Figures, changed: List<Boolean>, val fall: Animatable<Float, *>, val count: Animatable<Float, *>) {
+/** A run's end as it plays: each figure counting [from] to [to]. */
+internal class FinishRun(val from: Figures, val to: Figures, changed: List<Boolean>, val count: Animatable<Float, *>) {
     val anyNew = changed.any { it }
-    /** Each coin's tile: the row split left to right among the tiles whose figures changed. */
-    val tileOf: IntArray = changed.withIndex().filter { it.value }.map { it.index }.let { into ->
-        IntArray(SyncCoins.COINS) { i -> if (into.isEmpty()) -1 else into[i * into.size / SyncCoins.COINS] }
-    }
 }
 
 /**
@@ -421,123 +386,9 @@ internal object SyncRunMemory {
     var running = false
     var runOf: Long? = null          // the outcome the run will replace
     var endedWith: Long? = null      // the outcome it left
-    var floor = 0
-    var lit = 0
     var lastStage: Int? = null
     var frozen: Figures? = null
     var banks: List<String> = emptyList()
-}
-
-/**
- * The state, set alone and centred like Home's net worth: a few words in display type, one line under them, and the one thing to
- * do. The row of coins above it is the picture. While a run is going, a four-part line shows which part it is in and how far
- * through; when the run ends the line fills, fades, and the words settle on the new state. With the phone's animations off,
- * everything changes in place.
- */
-@Composable
-internal fun SourcesHeroBlock(h: SourcesHero.State, caption: String, onAction: () -> Unit, attention: Boolean = h.tone == SourcesHero.Tone.Attention) {
-    val c = LocalPb.current
-    val calm = reducedMotion()
-    Column(Modifier.fillMaxWidth().animateContentSize(PbMotion.spatial()).padding(top = PbSpace.s2, bottom = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.padding(horizontal = PbSpace.s2)) {
-            val title: @Composable (String) -> Unit = { title ->
-                androidx.compose.foundation.text.BasicText(
-                    title, Modifier.semantics { heading() },
-                    style = PbType.amountDisplay.copy(color = c.ink, textAlign = TextAlign.Center),
-                    maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 30.sp, maxFontSize = PbType.amountDisplay.fontSize, stepSize = 2.sp),
-                )
-            }
-            // With animations off the words change in place; otherwise the new state rises in as the old fades.
-            if (calm) title(h.title)
-            else AnimatedContent(h.title, label = "hero-title", transitionSpec = {
-                (fadeIn(tween(PbMotion.medium, delayMillis = PbMotion.short)) + slideInVertically(PbMotion.spatial()) { it / 6 }) togetherWith fadeOut(tween(PbMotion.short))
-            }) { title(it) }
-        }
-        // What needs you is marked as Home marks a statement that is off: the amber ring, and the line in amber. The ring is set in
-        // the line itself, so when the line wraps it stays beside the first word rather than at the edge.
-        val line: @Composable (Pair<String, Boolean>) -> Unit = { (line, amber) ->
-            val text = androidx.compose.ui.text.buildAnnotatedString {
-                if (amber) { appendInlineContent("mark", "!"); append(" ") }
-                append(line)
-            }
-            val mark = mapOf("mark" to androidx.compose.foundation.text.InlineTextContent(
-                androidx.compose.ui.text.Placeholder(20.sp, 20.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.CenterStart) { ProofMark(ProofTone.Off, 18.dp * LocalDensity.current.fontScale) }
-            })
-            androidx.compose.foundation.text.BasicText(text, Modifier.fillMaxWidth().padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4),
-                style = PbType.body.copy(color = if (amber) c.stale else c.inkMuted, textAlign = TextAlign.Center), maxLines = 3, inlineContent = mark)
-        }
-        if (calm) line(caption to attention)
-        else AnimatedContent(caption to attention, label = "hero-caption", transitionSpec = { fadeIn(tween(PbMotion.medium)) togetherWith fadeOut(tween(PbMotion.short)) }) { line(it) }
-        AnimatedVisibility(h.stage != null,
-            enter = if (calm) EnterTransition.None else fadeIn(tween(PbMotion.medium)) + expandVertically(PbMotion.spatial()),
-            exit = if (calm) ExitTransition.None else fadeOut(tween(PbMotion.medium, delayMillis = PbMotion.medium)) + shrinkVertically(tween(PbMotion.medium, delayMillis = PbMotion.medium))) {
-            // While leaving, the run is over: every part is drawn done.
-            StageLine(h.stage ?: SourcesHero.stages.size, h.fraction)
-        }
-        if (h.action != null) {
-            androidx.compose.material3.Button(
-                onClick = onAction, modifier = Modifier.padding(top = PbSpace.s4).heightIn(min = PbSpace.s8), shape = CircleShape,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 28.dp, vertical = 10.dp),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.bg),
-            ) { androidx.compose.material3.Text(h.action.label, style = PbType.control, textAlign = TextAlign.Center) }
-        }
-    }
-}
-
-/** The four parts of a run, as a slim line: done parts filled, the current one filled as far as it has got, and its name beneath. */
-@Composable
-private fun StageLine(stage: Int, fraction: Float?) {
-    val c = LocalPb.current
-    val calm = reducedMotion()
-    val n = SourcesHero.stages.size
-    val shown by animateFloatAsState(fraction ?: 0f, if (calm) androidx.compose.animation.core.snap() else PbMotion.spatial(), label = "stage-fill")
-    // Work going on whose amount is not known breathes rather than pretending to a fraction.
-    val breath = if (fraction == null && !calm && stage < n) androidx.compose.animation.core.rememberInfiniteTransition(label = "stage")
-        .animateFloat(0.25f, 0.6f, androidx.compose.animation.core.infiniteRepeatable(tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "stage-breath").value else 0.4f
-    val name = SourcesHero.stages.getOrNull(stage)
-    Column(Modifier.padding(top = PbSpace.s4).clearAndSetSemantics { contentDescription = if (name != null) "Step ${stage + 1} of $n: $name" else "Finished" }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 260.dp).fillMaxWidth(0.72f).height(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(n) { i ->
-                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(c.surfaceRaised)) {
-                    when {
-                        i < stage -> Box(Modifier.fillMaxWidth().fillMaxHeight().background(c.ink))
-                        i == stage && fraction != null -> Box(Modifier.fillMaxWidth(shown.coerceIn(0.04f, 1f)).fillMaxHeight().clip(CircleShape).background(c.ink))
-                        i == stage -> Box(Modifier.fillMaxWidth().fillMaxHeight().background(c.ink.copy(alpha = breath)))
-                    }
-                }
-            }
-        }
-        T(if (name != null) "${stage + 1} of $n · $name" else "Done", PbType.caption, c.inkFaint, Modifier.padding(top = PbSpace.s2), maxLines = 1)
-    }
-}
-
-/**
- * A count in a tile, set like Home's figures: a dot and a label, the figure in tabular digits, and a short word under it. [value] is
- * read here, so a figure counting up redraws alone. The figure's place is where the finishing coins fall ([targets], slot [index]),
- * and it gives a small spring when they land.
- */
-@Composable
-private fun CountStat(label: String, value: () -> String?, tint: androidx.compose.ui.graphics.Color, caption: String, targets: FallTargets, index: Int, finish: FinishRun?) {
-    val c = LocalPb.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(tint))
-        T(label, PbType.caption, c.inkMuted, maxLines = 1)
-    }
-    val calm = reducedMotion()
-    val bump = remember { Animatable(1f) }
-    val landing = finish?.takeIf { f -> f.tileOf.any { it == index } }
-    LaunchedEffect(landing) {
-        if (landing == null || calm) return@LaunchedEffect
-        androidx.compose.runtime.snapshotFlow { landing.fall.value >= 0.97f }.first { it }
-        bump.snapTo(1.08f); bump.animateTo(1f, PbMotion.spatial())
-    }
-    val place = Modifier.padding(top = 2.dp).onGloballyPositioned { val b = it.boundsInRoot(); targets.x[index] = b.center.x; targets.y[index] = b.center.y }
-        .graphicsLayer { scaleX = bump.value; scaleY = bump.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
-    val v = value()
-    if (v == null) T("—", PbType.heading.copy(fontWeight = FontWeight.SemiBold), c.inkMuted, place.semantics { contentDescription = "Not known" })
-    else T(v, PbType.heading.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), c.ink, place, maxLines = 1)
-    T(caption, PbType.caption, c.inkMuted, maxLines = 1)
 }
 
 // ---- Coverage ----
@@ -667,14 +518,14 @@ private fun CoverageLine(r: Coverage.Result, description: String) {
 // ---- Where the mail comes from ----
 
 @Composable
-private fun WhereFrom(senders: List<SenderSummary>, connected: Boolean, privacy: String, openSenders: () -> Unit, sample: Boolean = false) {
+private fun WhereFrom(senders: List<SenderSummary>, connected: Boolean, openSenders: () -> Unit) {
     val c = LocalPb.current
     Card(padded = false, onClick = openSenders) {
         Row(Modifier.padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s4, bottom = PbSpace.s1), verticalAlignment = Alignment.CenterVertically) {
             Label("Where it comes from", Modifier.weight(1f))
             LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
         }
-        if (senders.isEmpty()) T(if (sample) SampleWords.SENDERS else if (connected) "No bank or Groww mail stored yet." else "Once Gmail is connected, each bank and Groww appears here with how much of its mail was read.",
+        if (senders.isEmpty()) T(if (connected) "No bank or Groww mail stored yet." else "Once Gmail is connected, each bank and Groww appears here with how much of its mail was read.",
             PbType.body, c.inkMuted, Modifier.padding(horizontal = PbSpace.s4, vertical = PbSpace.s2))
         senders.take(4).forEach { s ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
@@ -686,11 +537,7 @@ private fun WhereFrom(senders: List<SenderSummary>, connected: Boolean, privacy:
             }
         }
         if (senders.size > 4) T("and ${plural(senders.size - 4, "more sender")}", PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s4, vertical = PbSpace.s1))
-        Rule(Modifier.padding(top = PbSpace.s2))
-        Row(Modifier.padding(PbSpace.s4), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            LineIcon(Glyph.Lock, c.inkMuted, 18.dp, Modifier.padding(top = 1.dp))
-            T(privacy, PbType.caption, c.inkMuted, Modifier.weight(1f))
-        }
+        Gap(PbSpace.s2)
     }
 }
 
@@ -732,7 +579,7 @@ private fun StartFromSheet(current: java.time.LocalDate?, connecting: Boolean, o
     var picking by remember { mutableStateOf(false) }
     val choices = startChoices(today)
     // Opened at its full height: half-open, the button that carries on to Gmail sat below the edge of the screen.
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    PbSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
             Heading("Start from")
             Gap(PbSpace.s1)
@@ -790,7 +637,7 @@ fun StatementsScreen(onBack: () -> Unit, openProof: () -> Unit = {}) {
     }
 }
 
-/** How emails are read, the Gemini key, and reading everything again. */
+/** Gemini: its key, and reading everything again. With a key Gemini reads mail and statements and answers questions; without one the phone does. */
 @Composable
 fun ReaderScreen(dao: PassbookDao, reader: Pipeline.Status, hasKey: Boolean, onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit, onBack: () -> Unit) {
     val c = LocalPb.current
@@ -799,9 +646,10 @@ fun ReaderScreen(dao: PassbookDao, reader: Pipeline.Status, hasKey: Boolean, onS
     val queued by SyncState.queued.collectAsStateWithLifecycle()
     // A request to read stored emails that the system is holding until the phone is online. The card says so, where the unread count is.
     val waitingForNetwork = step == SyncStep.Idle && queued?.let { !it.running && !it.fetch } == true
-    Screen(c.toneSources, "Email reader", root = false, onBack = onBack) {
-        item(key = "reader") { ReaderCard(dao, reader, outcome?.note, hasKey, step != SyncStep.Idle, waitingForNetwork, onSaveKey, onForgetKey, onReadAgain) }
-        item(key = "device") { OnDeviceCard() }
+    Screen(c.toneSources, "Gemini", root = false, onBack = onBack) {
+        item(key = "reader") { ReaderCard(dao, reader, hasKey, step != SyncStep.Idle, waitingForNetwork, onSaveKey, onForgetKey, onReadAgain) }
+        // Without a key everything is read by the phone's own model, so whether it is ready (or can be fetched) is shown.
+        if (!hasKey) item(key = "device") { OnDeviceCard() }
     }
 }
 
@@ -924,160 +772,59 @@ private fun EmailCard(row: EmailWithReading) {
     }
 }
 
-// ---- Reader ----
+// ---- Gemini ----
 
 @Composable
 private fun ReaderCard(
-    dao: PassbookDao, status: Pipeline.Status, lastNote: String?, hasKey: Boolean, syncBusy: Boolean, waitingForNetwork: Boolean,
+    dao: PassbookDao, status: Pipeline.Status, hasKey: Boolean, syncBusy: Boolean, waitingForNetwork: Boolean,
     onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit,
 ) {
     val c = LocalPb.current
-    val counts by androidx.compose.runtime.remember(dao) { dao.readerCounts() }.collectAsStateWithLifecycle(emptyList())
     val unread by androidx.compose.runtime.remember(dao) { dao.unreadCount() }.collectAsStateWithLifecycle(0)
-    val disputes by androidx.compose.runtime.remember(dao) { dao.disagreements() }.collectAsStateWithLifecycle(0)
-    fun by(reader: String) = counts.filter { it.readBy == reader && it.kind != "none" }.sumOf { it.n }
-    fun kind(k: String) = counts.filter { it.kind == k }.sumOf { it.n }
-    var settings by rememberSaveable { mutableStateOf(false) }
-    val working = status is Pipeline.Status.Working
-    // The note from a run that just finished, or the one saved with the last result.
-    val note = (status as? Pipeline.Status.Finished)?.note ?: if (status is Pipeline.Status.Idle) lastNote else null
-
-    Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                T("Email reader", PbType.heading)
-                T(if (working) "Reading" else if (hasKey) "Gemini cloud, with the phone as fallback" else "On this phone", PbType.caption, c.inkMuted)
-            }
-            InfoButton("Email reader", listOf(
-                "Readings kept: ${by("cloud")} by Gemini cloud, ${by("device")} by on-device Gemini, ${by("rules")} by the exact rules.",
-                "${plural(kind("txn"), "transaction")}, ${plural(kind("balance"), "balance")} and ${plural(kind("fund"), "fund purchase")}. ${plural(kind("none"), "email was", "emails were")} not transactions" + if (unread > 0) "; $unread waiting to be read." else ".",
-                "A reading becomes a transaction only when its amount, account digits and reference are found in the email itself.",
-            ))
-        }
-        if (waitingForNetwork && unread > 0) { Gap(PbSpace.s3); Banner("Waiting for a network connection.", "The $unread unread emails are read as soon as the phone is online.") }
-        if (disputes > 0) { Gap(PbSpace.s3); Banner("${plural(disputes, "reading differs", "readings differ")} from the exact rules.", "Gemini's reading is used. Check those transactions against their source text.") }
-        if (note != null) { Gap(PbSpace.s3); Banner("Fallback used.", note) }
-
-        Gap(PbSpace.s3); Rule()
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { settings = !settings }.semantics { contentDescription = if (settings) "Hide reader settings" else "Show reader settings" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                T("Reader settings", PbType.control, c.accent)
-                T(if (hasKey) "Gemini key saved · read again · remove key" else "Add a Gemini API key", PbType.caption, c.inkMuted)
-            }
-            T(if (settings) "Hide" else "Show", PbType.control, c.accent)
-        }
-        // The key, what is sent to Gemini and "Read all again" act on the owner's own key and settings, which have no copy for sample
-        // data, so on sample data they are not offered and the page says why.
-        val sample = (LocalContext.current.applicationContext as? PassbookApp)?.demo == true
-        AnimatedVisibility(settings) {
-            if (sample) T(SampleWords.READER, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2))
-            else ReaderSettings(hasKey, syncBusy, onSaveKey, onForgetKey, onReadAgain)
-        }
-    }
-}
-
-@Composable
-private fun ReaderSettings(hasKey: Boolean, syncBusy: Boolean, onSaveKey: (String) -> Unit, onForgetKey: () -> Unit, onReadAgain: () -> Unit) {
-    val c = LocalPb.current
+    // The key and "Read all again" act on the owner's own key, which has no copy for sample data, so on sample data they are not offered.
+    val sample = (LocalContext.current.applicationContext as? PassbookApp)?.demo == true
     var draft by remember { mutableStateOf("") }
     var confirmRemove by remember(hasKey) { mutableStateOf(false) }
-    val context = LocalContext.current
-    val sendStatements by app.passbook.ai.GeminiConsent.statements.collectAsStateWithLifecycle()
-    var asking by remember { mutableStateOf(false) }             // the "what will be sent" question before a key is saved
-    var askingStatements by remember { mutableStateOf(false) }   // the same question for statements alone, when switched on later
-    if (asking) GeminiQuestion(withStatements = true, onUse = { statementsToo ->
-        asking = false
-        app.passbook.ai.GeminiConsent.setStatements(context, statementsToo)
-        onSaveKey(draft); draft = ""
-    }, onKeep = { asking = false; draft = "" })
-    if (askingStatements) GeminiQuestion(withStatements = false, onUse = { askingStatements = false; app.passbook.ai.GeminiConsent.setStatements(context, true); app.passbook.sync.SyncWork.now(context, fetch = false) },
-        onKeep = { askingStatements = false })
-    Column(Modifier.fillMaxWidth().padding(top = PbSpace.s2)) {
-        if (hasKey) {
-            T("A Gemini API key is saved on this phone, encrypted. The text of your bank alert emails is sent to Google's Gemini service to be read, on every sync, including those that run in the background." +
-                if (sendStatements) " So is the whole text of each statement." else "", PbType.caption, c.inkMuted)
-            Gap(PbSpace.s2)
-            Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(sendStatements, role = Role.Switch, onValueChange = { on ->
-                if (on) askingStatements = true else app.passbook.ai.GeminiConsent.setStatements(context, false)
-            }), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
-                    T("Send statements to Gemini cloud", PbType.body)
-                    T(if (sendStatements) "Statement text, every row, is read by Gemini cloud. Account, card, PAN and phone numbers are taken out first." else "Off. Statements are opened on this phone but not read, except Canara Bank pass sheets, which the phone reads itself.", PbType.caption, c.inkMuted)
-                }
-                androidx.compose.material3.Switch(checked = sendStatements, onCheckedChange = null,
-                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+    Card {
+        T(if (hasKey) "Gemini is on" else "Running on this phone", PbType.heading)
+        Gap(PbSpace.s1)
+        T(if (hasKey) "Gemini reads your bank emails and statements, and answers your questions using your records."
+            else "Emails are read and questions answered on this phone. Add your Gemini API key to have Gemini do all of it, with your records.", PbType.body, c.inkMuted)
+        if (status is Pipeline.Status.Working) { Gap(PbSpace.s2); T("Reading emails now", PbType.caption, c.accent) }
+        if (waitingForNetwork && unread > 0) { Gap(PbSpace.s3); Banner("Waiting for a network connection.", "The $unread unread emails are read as soon as the phone is online.") }
+        Gap(PbSpace.s4)
+        when {
+            sample -> T(SampleWords.READER, PbType.caption, c.inkMuted)
+            hasKey -> {
+                PrimaryButton(if (syncBusy) "Sync in progress" else "Read all emails again", onReadAgain, enabled = !syncBusy)
+                Gap(PbSpace.s2)
+                QuietButton("Remove key", { confirmRemove = true }, Modifier.fillMaxWidth(), danger = true)
             }
-            Gap(PbSpace.s3)
-            PrimaryButton(if (syncBusy) "Sync in progress" else "Read all again", onReadAgain, enabled = !syncBusy)
-            Gap(PbSpace.s2)
-            T("Reading again throws away every stored reading and reads all stored emails afresh. Your category choices are kept.", PbType.caption, c.inkMuted)
-            Gap(PbSpace.s2)
-            QuietButton("Remove key", { confirmRemove = true }, Modifier.fillMaxWidth(), danger = true)
-            if (confirmRemove) androidx.compose.material3.AlertDialog(
-                onDismissRequest = { confirmRemove = false },
-                title = { androidx.compose.material3.Text("Remove the Gemini key?") },
-                text = { androidx.compose.material3.Text("Emails and statements will no longer be read by Gemini cloud. Stored readings and your category choices are kept.") },
-                confirmButton = { QuietButton("Remove", { confirmRemove = false; onForgetKey() }, danger = true) },
-                dismissButton = { QuietButton("Keep", { confirmRemove = false }) },
-            )
-        } else {
-            T("Paste a Gemini API key to use Gemini cloud as the main reader. Without one, emails are read on the phone and nothing is sent to Gemini.", PbType.caption, c.inkMuted)
-            Gap(PbSpace.s3)
-            EntryField(draft, { draft = it }, "Gemini API key", secret = true)
-            Gap(PbSpace.s3)
-            // The key is saved only after the owner has been told exactly what will leave the phone and has said yes.
-            // Saving then stops any reading in progress and starts again with Gemini cloud.
-            PrimaryButton("Save key and read emails", { asking = true }, enabled = draft.trim().length >= 20)
-            if (draft.isNotEmpty() && draft.trim().length < 20) { Gap(PbSpace.s2); T("That looks too short to be an API key.", PbType.caption, c.stale) }
+            else -> {
+                EntryField(draft, { draft = it }, "Gemini API key", secret = true)
+                Gap(PbSpace.s3)
+                // Saving stops any reading in progress and reads everything again with Gemini.
+                PrimaryButton("Save key", { onSaveKey(draft); draft = "" }, enabled = draft.trim().length >= 20)
+                if (draft.isNotEmpty() && draft.trim().length < 20) { Gap(PbSpace.s2); T("That looks too short to be an API key.", PbType.caption, c.stale) }
+                Gap(PbSpace.s2)
+                T(GEMINI_TERMS, PbType.caption, c.inkMuted)
+            }
         }
     }
-}
-
-/**
- * What Google's terms let it do with what is sent, as of December 2026 (aistudio.google.com/docs/terms and the pricing page's
- * "Used to improve our products" row): on the free tier the text is used to improve Google's products and people may read it, and
- * Google asks that personal information not be sent there; on a paid key it is not used that way.
- */
-internal const val GEMINI_TERMS = "With a free-tier key, Google may use that text to improve its products, and people at Google may read it. Google's own terms ask that personal information not be sent on the free tier, so use a key from a Google Cloud project with billing switched on. With a paid key, the text is not used that way."
-
-/**
- * Asked before anything goes to Gemini cloud: what is sent, to whom, how often, and what Google may do with it. Nothing is saved
- * until the owner picks "Use Gemini cloud". [withStatements] asks about alert emails, with statements as a separate choice
- * (off until switched on); without it, the question is about statements alone.
- */
-@Composable
-private fun GeminiQuestion(withStatements: Boolean, onUse: (statementsToo: Boolean) -> Unit, onKeep: () -> Unit) {
-    val c = LocalPb.current
-    var statementsToo by remember { mutableStateOf(false) }
-    androidx.compose.material3.AlertDialog(onDismissRequest = onKeep, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
-        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
-        title = { androidx.compose.material3.Text(if (withStatements) "Send your bank emails to Google?" else "Send your statements to Google?", style = PbType.heading) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            androidx.compose.material3.Text(
-                if (withStatements) "With a key saved, Passbook sends the text of your bank alert emails to Google's Gemini service to be read. This happens on every sync, including the ones that run in the background while the app is closed."
-                else "Passbook will send the text of each statement to Google's Gemini service to be read: every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out before it is sent, leaving their last four digits, and put back on this phone. This happens on every sync that finds a new statement, including in the background.",
-                style = PbType.body)
-            Gap(PbSpace.s3)
-            androidx.compose.material3.Text(GEMINI_TERMS, style = PbType.body)
-            if (withStatements) {
-                Gap(PbSpace.s3)
-                Row(Modifier.fillMaxWidth().heightIn(min = PbSpace.s8).toggleable(statementsToo, role = Role.Switch, onValueChange = { statementsToo = it }), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = PbSpace.s3)) {
-                        T("Also send statements", PbType.body)
-                        T("The text of each statement with every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out first.", PbType.caption, c.inkMuted)
-                    }
-                    androidx.compose.material3.Switch(checked = statementsToo, onCheckedChange = null,
-                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
-                }
-            }
-        } },
-        confirmButton = { QuietButton("Use Gemini cloud", { onUse(statementsToo) }) },
-        dismissButton = { QuietButton("Keep it on this phone", onKeep) },
+    if (confirmRemove) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmRemove = false }, containerColor = c.surface,
+        title = { androidx.compose.material3.Text("Remove the Gemini key?") },
+        text = { androidx.compose.material3.Text("Emails, statements and questions will be read on this phone instead. What was already read is kept.") },
+        confirmButton = { QuietButton("Remove", { confirmRemove = false; onForgetKey() }, danger = true) },
+        dismissButton = { QuietButton("Keep", { confirmRemove = false }) },
     )
 }
+
+/**
+ * What Google's terms let it do with what is sent, as of December 2026 (aistudio.google.com/docs/terms): on the free tier the text
+ * may be used to improve Google's products, on a paid key it is not. Said once, under the key field.
+ */
+internal const val GEMINI_TERMS = "Use a key from a Google Cloud project with billing on: with a free-tier key, Google may use what is sent to improve its products."
 
 /**
  * For a bank that emails a link to its statement and attaches nothing (HDFC's SmartStatement): the owner downloads the PDF from
@@ -1110,11 +857,18 @@ private fun AddStatement() {
             if (refusal == null) app.passbook.sync.SyncWork.now(host, fetch = false)
         }
     }
-    Card {
-        T("Add a statement yourself", PbType.heading)
-        Gap(PbSpace.s1)
-        T("Some banks email a link to the statement and attach nothing. Open that link, download the PDF, then add it here. A consolidated account statement (CAS) from NSDL or CDSL, and an EPF passbook downloaded from EPFO, are added the same way.", PbType.caption, c.inkMuted)
-        Gap(PbSpace.s3)
+    // Folded to one line until wanted: most statements arrive by email on their own.
+    var open by rememberSaveable { mutableStateOf(false) }
+    Card(padded = false) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClickLabel = if (open) "Hide" else "Add a statement") { open = !open }
+            .padding(horizontal = PbSpace.s4, vertical = PbSpace.s3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+            IconTile(Glyph.Plus, c.accent)
+            Column(Modifier.weight(1f)) {
+                T("Add a statement PDF", PbType.bodyStrong)
+                T("When your bank sends a link instead of a file, or for a CAS or EPF passbook", PbType.caption, c.inkMuted)
+            }
+        }
+        AnimatedVisibility(open) { Column(Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, bottom = PbSpace.s4)) {
         T("What is it?", PbType.body)
         Gap(PbSpace.s2)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(ChipRowGap)) {
@@ -1123,5 +877,6 @@ private fun AddStatement() {
         Gap(PbSpace.s3)
         PrimaryButton("Choose the PDF", { said = null; pick.launch(arrayOf("application/pdf")) }, enabled = bank != null)
         said?.let { Gap(PbSpace.s2); T(it, PbType.caption, if (failed) c.stale else c.inkMuted) }
+        } }
     }
 }

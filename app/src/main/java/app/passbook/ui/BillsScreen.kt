@@ -71,7 +71,9 @@ fun BillsScreen(dao: BillsDao, onBack: (() -> Unit)?, openBill: (Long) -> Unit, 
             return@Screen
         }
 
-        if (ui.active.isEmpty()) item(key = "empty") { EmptyBills(ui, Modifier.animateItem()) }
+        // Not when the card above already asks for the suggestions to be added (some fall due within the month): the same words
+        // twice, one card under the other.
+        if (ui.active.isEmpty() && ui.suggestions.none { !it.nextDue.isAfter(ui.today.plusDays(BillsUi.HORIZON_DAYS)) }) item(key = "empty") { EmptyBills(ui, Modifier.animateItem()) }
 
 
         // Which section a bill sits in is the model's to say ([BillsUi.sections]), from the same rule as the totals above.
@@ -358,7 +360,7 @@ private fun SuggestionCard(s: Suggestion, today: LocalDate, onAdd: () -> Unit, o
         Row(Modifier.fillMaxWidth().padding(start = PbSpace.s4, end = PbSpace.s2, bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
             T(BillWords.suggestionNext(s, today), PbType.caption, c.inkMuted, Modifier.weight(1f), maxLines = 2)
             QuietButton("Ignore", onIgnore, Modifier.named("Ignore ${s.name}"))
-            androidx.compose.material3.FilledTonalButton(onClick = onAdd, modifier = Modifier.named("Add ${s.name} as a bill"), colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.accentSoft, contentColor = c.accent)) {
+            androidx.compose.material3.FilledTonalButton(onClick = onAdd, modifier = Modifier.named("Add ${s.name} as a bill"), colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = c.accentFill, contentColor = c.onAccentFill)) {
                 androidx.compose.material3.Text("Add", style = PbType.control)
             }
         }

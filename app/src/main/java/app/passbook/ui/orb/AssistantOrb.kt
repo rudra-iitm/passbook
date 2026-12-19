@@ -53,11 +53,19 @@ fun AssistantOrb(
     contentDescription: String? = null,
 ) = OrbCanvas(state, modifier, size, palette, intensity, speed, level, paused, contentDescription)
 
-/** The orb's palette for the current theme, leaning toward [tone] (a tab's tone) when one is given. */
+/**
+ * The orb's palette for the current theme. While the page light turns ([app.passbook.ui.motion.LiveAccent]) the orb takes the
+ * light's colour, with the colour coming after it as its accent, and eases to each new step; with the light still it leans toward
+ * [tone] (a tab's tone) when one is given.
+ */
 @Composable
 fun rememberOrbPalette(tone: Color? = null): OrbPalette {
     val c = LocalPb.current
-    return remember(c, tone) { OrbPalette.fromTheme(c, tone) }
+    val s = app.passbook.ui.motion.LiveAccent.step.intValue
+    return remember(c, tone, s) {
+        if (s < 0) OrbPalette.fromTheme(c, tone)
+        else app.passbook.ui.motion.LiveAccent.run { OrbPalette.fromTheme(c, wash(c, s), wash(c, s + 2 * STEPS_PER_HUE)) }
+    }
 }
 
 @Composable
@@ -79,10 +87,16 @@ private fun OrbCanvas(
         onDispose { votes.stop()?.let { host.requestedFrameRate = it } }
     }
     val frame = remember { mutableLongStateOf(0L) }
+    // At rest the orb's motion is slow enough that half the frames show nothing new, so it draws about 30 times a second and the
+    // main thread sleeps between; pressed or in any other mood it runs at the display's rate.
+    val idle = rememberUpdatedState(state == OrbMood.Idle)
     LaunchedEffect(running, engine) {
         if (!running) return@LaunchedEffect
         engine.resetClock()
-        while (true) withFrameNanos { frame.longValue = it }
+        while (true) {
+            withFrameNanos { frame.longValue = it }
+            if (idle.value) kotlinx.coroutines.delay(IDLE_FRAME_MS)
+        }
     }
     // Read in the draw phase only: a change redraws the orb, it never recomposes it or its parent.
     val mood = rememberUpdatedState(state)
@@ -100,6 +114,9 @@ private fun OrbCanvas(
         },
     )
 }
+
+/** The pause between an idle orb's frames: with a frame's own time, about 30 frames a second. */
+private const val IDLE_FRAME_MS = 25L
 
 /** Each host View's frame-rate requests from the orbs on it (main thread only; weak, so a destroyed View is not kept). */
 private val hostVotes = java.util.WeakHashMap<android.view.View, FrameRateVotes>()

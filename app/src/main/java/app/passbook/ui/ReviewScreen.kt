@@ -191,7 +191,8 @@ fun ReviewScreen(
     val waiting = remember(rows, skippedIds) { ReviewQueue.waiting(rows.orEmpty(), skippedIds.toSet()) }
     val t = waiting.firstOrNull()
 
-    Screen(c.toneTxn, "Review", root = false, onBack = onBack) {
+    // Named as Home names it ("13 payments to sort"), so the page opened is plainly the one asked for.
+    Screen(c.toneTxn, "Sort payments", root = false, onBack = onBack) {
         if (rows == null) { item(key = "loading") { TxnCardSkeleton() }; return@Screen }
         item(key = "progress") {
             Row(Modifier.fillMaxWidth().readAsOne(), verticalAlignment = Alignment.CenterVertically) {

@@ -254,8 +254,7 @@ $part
      * Statements are read only by Gemini cloud, so without a key, or with sending them switched off, they wait.
      */
     fun notReadWhy(hasKey: Boolean, sendStatements: Boolean): String? = when {
-        !hasKey -> "Not read: statements are read by Gemini cloud, and no Gemini key is saved."
-        !sendStatements -> "Not read: \"Send statements to Gemini cloud\" is off in the email reader's settings."
+        !hasKey || !sendStatements -> "Not read yet: add your Gemini key in Settings to read this statement."
         else -> null
     }
 

@@ -177,10 +177,12 @@ fun TrendChart(
     var selected by remember(points) { mutableStateOf<Int?>(null) }
     val plot = remember(points, steps) { TrendPlot.of(points, steps) }
     val report by rememberUpdatedState(onSelect)
+    // A light tick each time the finger crosses onto another day, as a ruler's marks would be felt: it says the figure above changed.
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     fun pick(x: Float, width: Float) {
         if (width <= 0f) return
         val i = TrendPlot.pick(points, x / width, steps) ?: return
-        if (i != selected) { selected = i; report(points[i]) }
+        if (i != selected) { selected = i; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentFrequentTick); report(points[i]) }
     }
     fun clear() { if (selected != null) { selected = null; report(null) } }
 

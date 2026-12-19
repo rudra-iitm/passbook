@@ -96,6 +96,11 @@ internal object Swap {
                 e.commit()
             }
         }
+        // The statements that arrived were read when the backup was made. The mark that says which reader read them lives with the
+        // sync's own settings, which a backup does not carry, so a fresh install read it as "never read": the first sync after a
+        // restore sent every statement back to be read again, and without a Gemini key on the new phone they then stayed out of
+        // the ledger (a real move: 672 transactions became 647, none matched to a statement).
+        runCatching { site.context.getSharedPreferences("passbook-sync", Context.MODE_PRIVATE).edit().putInt("statementReader", app.passbook.statements.Statements.READER).commit() }
         // The copy is whole only now. Its mark is written last, and it then takes the place of the one kept before.
         runCatching {
             File(next, BeforeRestore.MARK).writeText("madeAt=$now\n")

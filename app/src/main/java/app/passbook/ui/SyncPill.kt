@@ -66,14 +66,16 @@ internal fun syncPillText(step: SyncStep, lastSyncAt: Long?, needsApproval: Bool
 /**
  * What the floating pill says, or null when it is not drawn. It floats over the page above the bar, so it is there only while
  * there is something to say: a sync running or just finished, an approval waiting, a failure. The time to the next sync is in
- * the sync panel and on Sources, not drawn over Home's content.
+ * the sync panel and on the sync line at the foot of Home ([SyncLine]), not drawn over Home's content.
  */
 internal fun syncPill(step: SyncStep, lastSyncAt: Long?, needsApproval: Boolean, failed: Boolean, now: Long): String? = when {
     step != SyncStep.Idle || needsApproval || failed -> syncPillText(step, lastSyncAt, needsApproval, failed, now)
     lastSyncAt != null && now - lastSyncAt in 0L until JUST_SYNCED_MS -> "Synced"
     else -> null
 }
-private const val JUST_SYNCED_MS = 60_000L
+// Long enough to be seen, short enough not to sit over the page: a minute of "Synced" covered the words under it on Home and
+// Transactions long after anyone needed telling. The pill's clock ticks every 5 s, so it leaves 10 to 15 s after the sync.
+private const val JUST_SYNCED_MS = 10_000L
 
 private fun ago(ms: Long, now: Long): String {
     val m = (now - ms) / 60_000L
@@ -112,13 +114,50 @@ fun SyncPill(visible: Boolean, dao: PassbookDao, onSync: () -> Unit, modifier: M
                 .padding(horizontal = PbSpace.s4).clearAndSetSemantics { syncPillSaid(text)?.let { contentDescription = it; liveRegion = LiveRegionMode.Polite } },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3),
         ) {
-            if (step != SyncStep.Idle) Loader(22.dp, c.gain) else LineIcon(Glyph.Hourglass, if (approval || failed) c.stale else c.gain, 20.dp)
+            // The state as a mark: going, done, or needing the owner. (An hourglass stood for all three, and read as "waiting".)
+            when { step != SyncStep.Idle -> Loader(22.dp, c.gain); approval || failed -> ProofMark(ProofTone.Off, 20.dp); else -> SolidTick(c.gain, c.bar, 20.dp) }
             Box(Modifier.width(1.dp).height(18.dp).background(c.borderControl.copy(alpha = 0.5f)))
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 banks.forEach { name -> Logo(Brands.bank(name), name, size = 22.dp) }
             }
             T(text.orEmpty(), PbType.caption.copy(fontWeight = FontWeight.Medium), if (approval || failed) c.stale else c.inkMuted, maxLines = 1)
         }
+    }
+    if (panel) SyncPanel(dao, now, onSync = { onSync() }, onDismiss = { panel = false })
+}
+
+/**
+ * What the sync line says: when mail was last checked and when it will be next, or the one thing that is wrong. Null before
+ * the line has a state to say.
+ */
+internal fun syncLineText(step: SyncStep, lastSyncAt: Long?, needsApproval: Boolean, stopped: Boolean, now: Long): String = when {
+    step != SyncStep.Idle -> "Syncing now"
+    needsApproval -> "Waiting for your approval"
+    stopped -> "Sync stopped"
+    lastSyncAt == null -> "Connect Gmail in Settings"
+    else -> "Last sync ${ago(lastSyncAt, now)} · Next sync " + (syncPillText(step, lastSyncAt, false, false, now) ?: "soon").replace("~", "about ")
+}
+
+/**
+ * The sync's state as one quiet line at the foot of Home, where the Sources tab used to say it: Gmail and statements are set up
+ * once in Settings, and from then on this line is all that needs to be seen. A tap opens the sync panel, with "Sync now".
+ */
+@Composable
+fun SyncLine(dao: PassbookDao, onSync: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalPb.current
+    val step by SyncState.step.collectAsStateWithLifecycle()
+    val last by SyncState.lastSyncAt.collectAsStateWithLifecycle()
+    val approval by SyncState.needsApproval.collectAsStateWithLifecycle()
+    val outcome by SyncState.outcome.collectAsStateWithLifecycle()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    var panel by remember { mutableStateOf(false) }
+    val wrong = approval || outcome?.ok == false
+    val text = syncLineText(step, last, approval, outcome?.ok == false, now)
+    Row(modifier.fillMaxWidth().clip(CircleShape).clickable(role = Role.Button, onClickLabel = "open the sync panel") { panel = true }.heightIn(min = PbSpace.s8).padding(horizontal = PbSpace.s3),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2, Alignment.CenterHorizontally)) {
+        if (step != SyncStep.Idle) Loader(16.dp, c.gain) else LineIcon(if (wrong) Glyph.Alert else Glyph.Clock, if (wrong) c.stale else c.inkMuted, 16.dp, Modifier.unspoken())
+        T(text, PbType.caption, if (wrong) c.stale else c.inkMuted, maxLines = 2)
     }
     if (panel) SyncPanel(dao, now, onSync = { onSync() }, onDismiss = { panel = false })
 }
@@ -157,18 +196,15 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
     val reason = if (busy) null else SyncCoins.stopReason(approval, (gmail as? GmailStatus.Failed)?.what, outcome?.takeIf { !it.ok }?.let { it.failure.orEmpty() })
     val mode = SyncCoins.mode(busy, reason != null, connected)
     val mem = SyncRunMemory
-    // This sheet only reads what Sources remembers of the run it watched; its own floor keeps the row from going back meanwhile.
-    val sameRun = mem.running && mem.runOf == outcome?.at
+    // This sheet only reads what Sources remembers of the run it watched, and the last part it saw itself.
     val watchedStop = mem.endedWith != null && mem.endedWith == outcome?.at
-    val seen = remember { intArrayOf(0, -1) }   // the most lit this sheet showed in this run, the last part it saw
-    val stoppedAt = SyncCoins.stopStage(if (watchedStop) mem.lastStage else seen[1].takeIf { it >= 0 })
+    val seen = remember { intArrayOf(-1) }   // the last part of this run the sheet saw
+    val stoppedAt = SyncCoins.stopStage(if (watchedStop) mem.lastStage else seen[0].takeIf { it >= 0 })
     val still = reducedMotion()
     var finishing by remember { mutableStateOf(false) }
-    val coins = SyncCoins.of(mode, hero.stage, hero.fraction, maxOf(seen[0], if (sameRun) mem.floor else 0), stoppedAt,
-        if (watchedStop) mem.lit else seen[0], finishing)
     androidx.compose.runtime.SideEffect {
-        if (busy) { seen[0] = coins.lit; hero.stage?.let { seen[1] = it } }
-        else if (mode == SyncCoins.Mode.Idle && !finishing) { seen[0] = 0; seen[1] = -1 }
+        if (busy) hero.stage?.let { seen[0] = it }
+        else if (mode == SyncCoins.Mode.Idle && !finishing) seen[0] = -1
     }
     val found = if (senders.isNotEmpty()) senders.map { it.senderName to it.total }
         else if (host.demo) accounts.filter { it.kind == "bank" || it.kind == "card" }.map { SyncCoins.bankOfAccount(it.name) to 1 } else emptyList()
@@ -182,13 +218,7 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
     val shownStage = if (mode == SyncCoins.Mode.Stopped) stoppedAt else hero.stage
     val spoken = SyncCoins.spoken(mode, shownStage, banks, counted?.first, counted?.second, upToDate = hero.title == SourcesHero.UP_TO_DATE)
 
-    // Open while a run goes, when it stopped, and while a finished run's end plays; otherwise the compact Gmail coin beside the words.
-    val open = mode == SyncCoins.Mode.Running || mode == SyncCoins.Mode.Stopped || finishing
-    val openAnim = remember { androidx.compose.animation.core.Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open, still) { if (still) openAnim.snapTo(if (open) 1f else 0f) else openAnim.animateTo(if (open) 1f else 0f, arcSpring()) }
-    // A run that ends while the sheet is open: the row finishes filling, holds every coin lit with the tick, then folds onto the tick.
-    // Only the picture waits; the words and the button follow the run at once.
-    val arcShown = remember { ArcShown() }
+    // A run that ends while the sheet is open shows "Synced" for a moment before the sheet goes back to its resting card.
     var watched by remember { mutableStateOf(busy) }
     LaunchedEffect(busy) {
         if (busy) { watched = true; return@LaunchedEffect }
@@ -197,40 +227,26 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
         if (outcome?.ok == false || approval || gmail is GmailStatus.Failed || still) return@LaunchedEffect
         finishing = true
         try {
-            kotlinx.coroutines.withTimeoutOrNull(1_500) { androidx.compose.runtime.snapshotFlow { arcShown.shown >= 0.999f }.first { it } }
-            delay(SyncCoins.HOLD_MS)
+            delay(SYNC_DONE_MS)
         } finally { finishing = false }
     }
 
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
+    PbSheet(onDismissRequest = onDismiss, containerColor = c.surface, contentColor = c.ink) {
         // Scrolls: one block per account soon outgrows the sheet.
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            val align = if (open) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start
-            ArcAndWords(open = { openAnim.value }, centred = open,
-                arc = {
-                    ProgressArc(coins, if (finishing) app.passbook.ui.workflow.Mark.Tick else SyncCoins.mark(hero.stage.takeIf { busy }, phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing), spoken,
-                        mode = mode, badge = SyncCoins.badge(mode, hero), banks = if (mode == SyncCoins.Mode.Off) emptyList() else banks,
-                        open = { openAnim.value }, display = arcShown)
-                },
-                words = {
-                    T(when {
-                        mode == SyncCoins.Mode.Running -> SyncCoins.stageLine(hero.stage ?: 0)
-                        mode == SyncCoins.Mode.Stopped -> SyncCoins.stoppedCaption(stoppedAt, reason)
-                        else -> last?.let { "Last sync ${ago(it, now)}" } ?: "Not synced yet"
-                    }, PbType.body.copy(textAlign = align), if (mode == SyncCoins.Mode.Stopped) c.stale else c.inkMuted,
-                        // The stage of a run, and why it stopped, are spoken as they change. "Last sync 4 min ago" is not: it ticks every minute.
-                        if (mode == SyncCoins.Mode.Running || mode == SyncCoins.Mode.Stopped) Modifier.announced() else Modifier)
-                    T(when { mode == SyncCoins.Mode.Running -> hero.caption; busy -> "Syncing now"; approval -> "Waiting for your approval"; mode == SyncCoins.Mode.Stopped -> "Sync stopped"; last == null -> "Connect Gmail in Sources"; else -> "Next sync " + (syncPillText(step, last, false, false, now) ?: "soon").replace("~", "about ") },
-                        PbType.heading.copy(textAlign = align), modifier = Modifier.padding(top = 2.dp))
-                })
-            if (!busy) PrimaryButton(if (approval) "Approve Gmail access" else "Sync now", { tapped = true; if (approval) onSync() else (PretendSources.sync ?: onSync)() })
+            // The same card as the top of the Gmail page (SyncCard), worked out by the same rules.
+            val attention = mode == SyncCoins.Mode.Stopped || approval
+            val card = syncCardOf(hero, if (mode == SyncCoins.Mode.Stopped) SyncCoins.stoppedCaption(stoppedAt, reason) else last?.let { "Last sync ${ago(it, now)}" } ?: "Not synced yet",
+                attention, if (approval) "Approve" else "Sync", counted, finished = finishing, added = outcome?.txnsAdded,
+                stoppedAt = if (mode == SyncCoins.Mode.Stopped) stoppedAt else null, parsing = phase?.kind == app.passbook.sync.SyncPhase.Kind.Parsing)
+            SyncCardView(card, spoken, { tapped = true; if (approval) onSync() else (PretendSources.sync ?: onSync)() })
             accounts.filter { it.kind != app.passbook.data.Manual.KIND_CASH }.forEach { a ->
                 val newest = rows.firstOrNull { it.accountName == a.name && it.masked == a.masked }?.postedAt
                 // One account, one stop: its name, then how old its balance and its newest transaction are.
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PbRadius.lg)).background(c.surfaceRaised).readAsOne().padding(PbSpace.s4)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                         Logo(Brands.bank(a.name), a.name, size = 28.dp, modifier = Modifier.unspoken())
-                        T(bankOf(a).uppercase() + "  ··" + a.masked, PbType.bodyStrong.copy(letterSpacing = PbType.label.letterSpacing),
+                        T(bankOf(a) + " ··" + a.masked, PbType.bodyStrong,
                             modifier = Modifier.says((bankOf(a) + " " + Masked.spoken(a.masked)).trim()), maxLines = 1)
                     }
                     Gap(PbSpace.s2); Rule(); Gap(PbSpace.s2)
@@ -244,30 +260,4 @@ private fun SyncPanel(dao: PassbookDao, now: Long, onSync: () -> Unit, onDismiss
     }
 }
 
-/**
- * The sheet's head: the row of coins and the two lines of words. Closed up ([open] 0) the compact coin sits beside the words, the
- * pair centred; open (1) the arc is centred above them. [open] is read during layout, so the move follows the row's own spring.
- */
-@Composable
-private fun ArcAndWords(open: () -> Float, centred: Boolean, arc: @Composable () -> Unit, words: @Composable () -> Unit) {
-    Layout(content = {
-        Box { arc() }
-        Column(horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start) { words() }
-    }, modifier = Modifier.fillMaxWidth()) { ms, cons ->
-        val o = open().coerceIn(0f, 1f)
-        val gap = PbSpace.s3.toPx()
-        val a = ms[0].measure(androidx.compose.ui.unit.Constraints())
-        val sideW = (cons.maxWidth - a.width - gap).toInt().coerceAtLeast(0)
-        val t = ms[1].measure(androidx.compose.ui.unit.Constraints(maxWidth = if (o < 0.5f) sideW else cons.maxWidth))
-        val w = cons.maxWidth
-        val rowH = maxOf(a.height, t.height).toFloat()
-        val colH = a.height + gap + t.height
-        val h = (rowH + (colH - rowH) * o).toInt()
-        layout(w, h) {
-            val rowX = (w - (a.width + gap + t.width)) / 2f
-            fun mix(x: Float, y: Float) = (x + (y - x) * o).toInt()
-            a.place(mix(rowX, (w - a.width) / 2f), mix((rowH - a.height) / 2f, 0f))
-            t.place(mix(rowX + a.width + gap, (w - t.width) / 2f), mix((rowH - t.height) / 2f, a.height + gap))
-        }
-    }
-}
+

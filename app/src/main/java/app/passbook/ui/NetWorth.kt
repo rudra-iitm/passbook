@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -336,14 +338,59 @@ fun NetWorthCard(n: NetWorth, onClick: () -> Unit) {
     }
 }
 
-/** What net worth is made of, as three tiles in a row. Each opens the page that explains its figure. */
+/**
+ * What net worth is made of: in the bank, invested, owed on cards. One strip on the page under the figure, ruled into three, each part opening the page that
+ * explains its figure. Along its top a thin bar draws the three to scale (what is owed beside what is held), in the colours of
+ * the dots by each name, so the dots are its legend rather than decoration. The bar is left out when a part is not known or is
+ * below zero, since it could not be drawn true. With large text the three wrap as tiles instead ([Tiles]), since three columns
+ * would cut their names.
+ */
 @Composable
 fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, openCards: () -> Unit) {
     val c = LocalPb.current
-    Tiles {
-        n.tiles().zip(listOf(openBank, openInvest, openCards)) { (label, value), open -> Triple(label, value, open) }.forEachIndexed { i, (label, value, open) ->
-            // No figure is a dash, except for investments whose first prices are still on their way: that tile waits, as a figure being read.
-            Tile(open) { Stat(value, label, tint = listOf(c.gain, c.accent, c.loss)[i], unknown = value == null && !(label == NetWorthShown.INVESTED && n.investedPending)) }
+    val parts = n.tiles().zip(listOf(openBank, openInvest, openCards))
+    val tints = listOf(c.gain, c.accentBase, c.loss)
+    fun unknown(i: Int, label: String, value: Long?) = value == null && !(label == NetWorthShown.INVESTED && n.investedPending)
+    if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) {
+        Tiles { parts.forEachIndexed { i, (lv, open) -> Tile(open) { Stat(lv.second, lv.first, tint = tints[i], unknown = unknown(i, lv.first, lv.second)) } } }
+        return
+    }
+    // No box of its own: the parts are the anatomy of the figure above them, so they sit on the page as part of it.
+    Column(Modifier.fillMaxWidth()) {
+        val values = parts.map { it.first.second }
+        if (values.all { it != null && it >= 0 } && values.sumOf { it!! } > 0) PartsBar(values.map { it!! }, tints, Modifier.padding(start = PbSpace.s4, end = PbSpace.s4, top = PbSpace.s4))
+        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            parts.forEachIndexed { i, (lv, open) ->
+                if (i > 0) Box(Modifier.padding(vertical = PbSpace.s3).width(1.dp).fillMaxHeight().background(c.hairline))
+                Stat(lv.second, lv.first, Modifier.weight(1f).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open)
+                    .padding(start = if (i == 0) PbSpace.s4 else PbSpace.s3, end = PbSpace.s2, top = PbSpace.s3, bottom = PbSpace.s3), tint = tints[i], unknown = unknown(i, lv.first, lv.second))
+            }
+        }
+    }
+}
+
+/**
+ * Parts of a whole as one thin bar, each in its own colour, with a hairline of the card between them. A part too small to see is
+ * still given a sliver, so nothing that is there is drawn as absent. Silent: the figures beside it say the same in words.
+ */
+@Composable
+private fun PartsBar(values: List<Long>, tints: List<androidx.compose.ui.graphics.Color>, modifier: Modifier = Modifier) {
+    val total = values.sum().toFloat()
+    // Drawn out from the left once, when Home first shows the figures; with animations removed it is simply there.
+    val calm = reducedMotion()
+    val grown = remember { androidx.compose.animation.core.Animatable(if (calm) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (!calm) grown.animateTo(1f, androidx.compose.animation.core.tween(PbMotion.long, easing = PbMotion.standard)) }
+    androidx.compose.foundation.Canvas(modifier.fillMaxWidth().height(6.dp).unspoken()) {
+        val gap = 2.dp.toPx(); val min = 3.dp.toPx()
+        val shown = values.filter { it > 0 }.size
+        val room = size.width - gap * (shown - 1).coerceAtLeast(0)
+        var x = 0f
+        values.forEachIndexed { i, v ->
+            if (v <= 0L) return@forEachIndexed
+            val w = maxOf(room * (v / total), min)
+            val end = minOf(x + w, size.width * grown.value)
+            if (end > x) drawRoundRect(tints[i], androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(end - x, size.height), androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+            x += w + gap
         }
     }
 }
@@ -355,37 +402,27 @@ fun NetWorthParts(n: NetWorth, openBank: () -> Unit, openInvest: () -> Unit, ope
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun Tiles(content: @Composable androidx.compose.foundation.layout.FlowRowScope.() -> Unit) {
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2), maxItemsInEachRow = 3, content = content)
+    // One container holding the figures, as Gemini groups related rows, rather than a box per figure: three boxes of label, number
+    // and caption side by side was the most template-like thing on these pages.
+    val c = LocalPb.current
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().clip(shape).background(c.glass).padding(vertical = PbSpace.s1),
+        maxItemsInEachRow = 3, content = content)
 }
 
-/** One tile of [Tiles]: a card-coloured block that opens [onClick]. */
+/** One figure of [Tiles]: a place in the shared container that opens [onClick]. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun androidx.compose.foundation.layout.FlowRowScope.Tile(onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val c = LocalPb.current
     val tileMin = 104.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
     Column(
-        Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.glass)
-            .border(1.dp, c.edge, androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg))
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = PbSpace.s3),
+        Modifier.weight(1f).widthIn(min = tileMin).clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = PbSpace.s4, vertical = PbSpace.s3),
         content = content,
     )
 }
 
-/** One of the round shortcuts under the hero: an icon in a circle with its name beneath. */
-@Composable
-fun QuickAction(glyph: Glyph, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalPb.current
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Column(
-        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.md)).pressScale(source, 0.94f)
-            .clickable(interactionSource = source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = label, onClick = onClick).padding(vertical = PbSpace.s1),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.width(56.dp).height(56.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.ink.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) { LineIcon(glyph, c.ink, 24.dp) }
-        T(label, PbType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.ink, Modifier.padding(top = PbSpace.s2), maxLines = 1)
-    }
-}
 
 private val netWorthDay: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
 
@@ -445,17 +482,17 @@ internal fun NetWorthPage(
                 // Not while a finger is on the chart: the figure is then that day's, and today's notes are not about it.
                 if (held == null) {
                     // Which holdings the figure leaves out or holds at an older price, in Home's words under the same figure.
-                    n.headlineNote()?.let { T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4), maxLines = 2) }
+                    n.headlineNote()?.let { T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1), maxLines = 2) }
                     val since = NetWorthLog.sinceLast(days, today, n.totalShownMinor)
                     val month = NetWorthLog.thisMonth(days, today, n.totalShownMinor)
                     // Coloured as a bank balance's change is ([BankChange]): a rise is a gain, a fall is in the plain ink colour, no change is neither.
                     if (since != null) NetWorthLog.words(since).let { (strong, rest) -> DeltaPill(strong, rest, up = BankChange.up(since.minor), modifier = Modifier.padding(top = PbSpace.s3)) }
-                    else T("Today is the first day on record. The change since the day before shows from tomorrow.", PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s3, start = PbSpace.s4, end = PbSpace.s4))
+                    else T(NetWorthLog.FIRST_DAY, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s3))
                     if (month != null && month.since != since?.since) NetWorthLog.words(month).let { (strong, rest) -> T("$strong this month, $rest", PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2)) }
                     // The day the prices in the figure are for. End-of-day prices, so never "live".
-                    if (priced.checkedAt != null && n.investedShownMinor != 0L) T(app.passbook.prices.DailyPrices.line(priced), PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), if (priced.error != null) c.stale else c.inkFaint, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
+                    if (priced.checkedAt != null && n.investedShownMinor != 0L) T(app.passbook.prices.DailyPrices.line(priced), PbType.caption, if (priced.error != null) c.stale else c.inkFaint, Modifier.padding(top = PbSpace.s2))
                 }
-            }) { Amount(held?.value ?: n.totalShownMinor, PbType.amountDisplay, showPaise = false) }
+            }) { Amount(held?.value ?: n.totalShownMinor, PbType.amountHero, showPaise = false) }
         }
         item(key = "chart") {
             Card {
@@ -463,21 +500,19 @@ internal fun NetWorthPage(
                 // What the earlier part of the line is made of is said above it, so it is never read as more than it is.
                 T(when {
                     shown.size < 2 -> "The line starts today: one point is added each day from here on."
+                    series.filledBefore == today -> "Up to today: bank balances and holdings statements only, without card debt. Daily records, card debt included, start today."
                     series.filledBefore != null -> "Before ${series.filledBefore.format(netWorthDay)}: bank balances and holdings statements only. Card debt is in the line from that day, when daily records began."
                     line == NetWorthLog.Line.Owed -> "What cards said was owed, one point a day since daily records began."
                     else -> "One point a day, as this page showed it."
                 }, PbType.caption, c.inkFaint, Modifier.padding(bottom = PbSpace.s3))
                 if (shown.size > 1) TrendChart(shown, remember(shown, line) { Spoken.trend(line.label, shown) }, height = 220.dp, color = if (line == NetWorthLog.Line.Owed) c.loss else c.gain, onSelect = { held = it })
+                // The span is the chart's own setting, so it sits in the chart (it was a second row of chips under the page).
+                Segmented(Range.entries, range, { it.label }, { range = it; held = null }, Modifier.padding(top = PbSpace.s3))
             }
         }
         item(key = "line") {
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 NetWorthLog.Line.entries.forEach { l -> ChoiceChip(l.label, l == line, { line = l; held = null }) }
-            }
-        }
-        item(key = "range") {
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Range.entries.forEach { r -> ChoiceChip(r.label, r == range, { range = r; held = null }) }
             }
         }
         section("What you have")
@@ -491,7 +526,7 @@ internal fun NetWorthPage(
                         NetWorth.BANK_ACCOUNTS -> ValueRow(a.label, (if (banks.size == 1) "1 account" else "${banks.size} accounts") + " · $share" + (if (n.unknown > 0) " · ${n.unknown} not known" else ""),
                             onClick = banks.singleOrNull()?.let { one -> { openAccount(one.id) } }, leading = { IconTile(Glyph.Bank, c.gain) },
                             trailing = { if (banks.isNotEmpty() && n.bankParts.isEmpty()) T("Not known", PbType.caption, c.inkMuted) else Amount(a.minor, PbType.rowAmount, showPaise = false) })
-                        NetWorth.MUTUAL_FUNDS -> ValueRow(a.label, share + (priced.fundsDay?.let { " · NAV of ${it.format(netWorthDay)}" } ?: ""), onClick = openInvest, leading = { IconTile(Glyph.Chart, c.accent) },
+                        NetWorth.MUTUAL_FUNDS -> ValueRow(a.label, share + (priced.fundsDay?.let { " · NAV of ${it.format(netWorthDay)}" } ?: ""), onClick = openInvest, leading = { IconTile(Glyph.Chart, c.accentBase) },
                             trailing = { Amount(a.minor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
                         NetWorth.SHARES -> ValueRow(a.label, share + (priced.sharesDay?.let { " · close of ${it.format(netWorthDay)}" } ?: ""), onClick = openInvest, leading = { IconTile(Glyph.Chart, c.stale) },
                             trailing = { Amount(a.minor, PbType.rowAmount, showPaise = false); LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
@@ -504,7 +539,7 @@ internal fun NetWorthPage(
                 // Funds held with no figure yet: said here, where the figure would be, never as ₹0.
                 if (n.investedFigureMinor == null) {
                     Rule(Modifier.padding(start = 68.dp))
-                    ValueRow("Investments", "From the ${n.investedFrom}" + n.priceNote(), onClick = openInvest, leading = { IconTile(Glyph.Chart, c.accent) }, trailing = {
+                    ValueRow("Investments", "From the ${n.investedFrom}" + n.priceNote(), onClick = openInvest, leading = { IconTile(Glyph.Chart, c.accentBase) }, trailing = {
                         if (!n.investedPending) T("—", PbType.rowAmount, c.inkMuted, Modifier.semantics { contentDescription = "Not known" }) else PendingAmount(null, PbType.rowAmount, showPaise = false)
                         LineIcon(Glyph.Chevron, c.inkFaint, 20.dp)
                     })
@@ -547,7 +582,7 @@ internal fun NetWorthPage(
                 (if (n.unknown > 0) " ${n.unknown} account${if (n.unknown == 1) " has" else "s have"} no known balance and ${if (n.unknown == 1) "is" else "are"} left out." else "") +
                 (if (n.cardCreditMinor > 0) " Money a card holds for you after a refund counts with what you have." else "") +
                 (if (n.providentMinor > 0) " A provident fund balance is as its passbook stated it and moves only when a newer passbook is added." else "") +
-                " Loans, deposits and property are not read yet, so none is counted." + (if (n.providentMinor == 0L) " A provident fund is counted once its EPF passbook is added under Sources." else ""), PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s1))
+                " Loans, deposits and property are not read yet, so none is counted." + (if (n.providentMinor == 0L) " A provident fund is counted once its EPF passbook is added in Settings, under Gmail and statements." else ""), PbType.caption, c.inkMuted, Modifier.padding(horizontal = PbSpace.s1))
         }
     }
 }

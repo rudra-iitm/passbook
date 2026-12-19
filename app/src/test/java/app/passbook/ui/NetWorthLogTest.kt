@@ -158,6 +158,13 @@ class NetWorthLogTest {
         assertEquals("the page says from which day card debt is in the line", first, s.filledBefore)
     }
 
+    // Regression: with nothing recorded before today the chart drew the filled-in days and called them "as this page showed it".
+    @Test fun withNoRecordYetTheFilledInDaysAreSaidToRunUpToToday() {
+        val s = NetWorthLog.series(emptyList(), NetWorthLog.Line.Net, today, nowMinor = 81_000_00, nowAt = at(today, 20), bankDaily = listOf(TrendPoint(at(today.minusDays(3)), 58_000_00)), statements = emptyList(), zone = zone)
+        assertEquals(2, s.points.size); assertEquals(today, s.filledBefore)
+        assertNull("nothing to fill: no note", NetWorthLog.series(emptyList(), NetWorthLog.Line.Net, today, 1, at(today, 20), emptyList(), emptyList(), zone).filledBefore)
+    }
+
     @Test fun whatIsOwedHasNoEarlierDaysBecauseNoneAreKnown() {
         val days = listOf(day(today.minusDays(1), 61_000, owed = 5_000))
         val s = NetWorthLog.series(days, NetWorthLog.Line.Owed, today, nowMinor = 4_000_00, nowAt = at(today, 20), bankDaily = listOf(TrendPoint(at(LocalDate.of(2026, 12, 2)), 58_000_00)), statements = emptyList(), zone = zone)

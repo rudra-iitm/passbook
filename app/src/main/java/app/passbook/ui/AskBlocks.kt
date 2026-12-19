@@ -320,7 +320,7 @@ private fun SplitTiles(ch: AskChart.Split, act: AskActions) {
     Tiles {
         ch.parts.forEachIndexed { i, p ->
             Tile({ act.open(p.route) }) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(when (tones[i]) { SplitTone.Have -> c.gain; SplitTone.Invested -> c.accent; SplitTone.Owed -> c.loss }))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(when (tones[i]) { SplitTone.Have -> c.gain; SplitTone.Invested -> c.accentBase; SplitTone.Owed -> c.loss }))
                 T(p.label, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2), maxLines = 1)
                 Amount(p.minor, PbType.figure, showPaise = false)
             }

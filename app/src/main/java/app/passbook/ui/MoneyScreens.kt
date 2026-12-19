@@ -5,6 +5,11 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
@@ -159,17 +164,39 @@ object GoalStore {
      * [accountId] 0 means every bank account together. [savedMinor] is what the owner says is already put by for this goal;
      * null leaves it to be worked out from the balance (see [allocate]).
      */
-    data class Goal(val id: Long, val name: String, val targetMinor: Long, val by: LocalDate, val accountId: Long, val savedMinor: Long? = null)
+    data class Goal(
+        val id: Long, val name: String, val targetMinor: Long, val by: LocalDate, val accountId: Long, val savedMinor: Long? = null,
+        /** Funds and shares set aside for it, by [HoldingKey]; and the SIPs, by scheme, that pay into it ([GoalMoney]). */
+        val holdings: Set<String> = emptySet(), val sips: Set<String> = emptySet(),
+    ) {
+        /** Draws on a bank balance: [accountId] 0 for every bank account together, or one account's id. [NO_BANK] draws on none. */
+        val usesBank: Boolean get() = accountId != NO_BANK
+    }
+    /** A goal paid for by funds, SIPs or money kept elsewhere only, with no bank balance shared into it. */
+    const val NO_BANK = -1L
     data class Progress(val haveMinor: Long, val leftMinor: Long, val share: Float, val monthsLeft: Int, val perMonthMinor: Long, val reached: Boolean)
     val goals = MutableStateFlow<List<Goal>>(emptyList())
 
     fun load(context: Context) {
         goals.value = app.passbook.data.OwnerPrefs.of(context, PREFS).all.mapNotNull { (k, v) ->
             val p = (v as? String)?.split("\t") ?: return@mapNotNull null
-            runCatching { Goal(k.toLong(), p[0], p[1].toLong(), LocalDate.ofEpochDay(p[2].toLong()), p[3].toLong(), p.getOrNull(4)?.toLongOrNull()) }.getOrNull()
+            runCatching { Goal(k.toLong(), p[0], p[1].toLong(), LocalDate.ofEpochDay(p[2].toLong()), p[3].toLong(), p.getOrNull(4)?.toLongOrNull(), keys(p, 5), keys(p, 6)) }.getOrNull()
         }.sortedBy { it.by }
     }
-    fun save(context: Context, g: Goal) { app.passbook.data.OwnerPrefs.of(context, PREFS).edit().putString(g.id.toString(), listOf(g.name.replace("\t", " "), g.targetMinor, g.by.toEpochDay(), g.accountId, g.savedMinor ?: "").joinToString("\t")).apply(); load(context) }
+    fun save(context: Context, g: Goal) { app.passbook.data.OwnerPrefs.of(context, PREFS).edit().putString(g.id.toString(), encode(g)).apply(); load(context) }
+
+    /**
+     * One goal as it is kept: name, target, date, account and the amount kept elsewhere, by tabs; then, only when there are any, the
+     * funds and the SIPs set aside for it, each a comma list of URL-encoded keys. A goal with neither reads as it always did.
+     */
+    internal fun encode(g: Goal): String {
+        val head = listOf(g.name.replace("\t", " "), g.targetMinor, g.by.toEpochDay(), g.accountId, g.savedMinor ?: "").joinToString("\t")
+        if (g.holdings.isEmpty() && g.sips.isEmpty()) return head
+        fun list(s: Set<String>) = s.sorted().joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8") }
+        return head + "\t" + list(g.holdings) + "\t" + list(g.sips)
+    }
+    private fun keys(p: List<String>, i: Int): Set<String> =
+        p.getOrNull(i).orEmpty().split(",").filter { it.isNotBlank() }.map { java.net.URLDecoder.decode(it, "UTF-8") }.toSet()
     fun remove(context: Context, id: Long) { app.passbook.data.OwnerPrefs.of(context, PREFS).edit().remove(id.toString()).apply(); load(context) }
 
     /**
@@ -313,7 +340,10 @@ private fun SeriesRow(s: Recurring.Series, income: Boolean) {
         trailing = { Column(horizontalAlignment = androidx.compose.ui.Alignment.End) { Amount(yearly, PbType.rowAmount, showPaise = false); T("a year", PbType.caption, c.inkMuted) } })
 }
 
-/** Savings targets against the money actually in the accounts. */
+/**
+ * Savings targets, each paid for by what the owner sets aside for it: funds and shares at their latest price, the SIPs that pay
+ * into it, a bank balance shared with goals due earlier, and money kept where Passbook cannot see it ([GoalMoney]).
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
@@ -324,59 +354,103 @@ fun GoalsScreen(dao: PassbookDao, onBack: () -> Unit) {
     val today = remember { MoneyTime.today() }
     var editing by remember { mutableStateOf<GoalStore.Goal?>(null) }
     val banks = accounts.filter { it.kind == "bank" }
-    // Each goal's share of the bank balance, earliest goal first, so no rupee is counted towards two goals.
-    val shares = remember(goals, banks) { GoalStore.allocate(goals) { id -> (if (id == 0L) banks else banks.filter { it.id == id }).mapNotNull { it.balanceMinor }.sum() } }
-    fun have(g: GoalStore.Goal) = shares[g.id] ?: 0L
+    val money = rememberGoalMoney(dao, goals)
+    fun bankWords(g: GoalStore.Goal) = if (g.accountId == 0L) "your bank balance" else banks.firstOrNull { it.id == g.accountId }?.let { GoalStore.accountWords(bankOf(it), it.masked) } ?: "an account no longer listed"
 
-    Screen(c.toneHome, "Goals", root = false, onBack = onBack, trailing = { QuietButton("Add", { editing = GoalStore.Goal(System.currentTimeMillis(), "", 0, today.plusMonths(12), 0) }, Modifier.named("Add a goal")) }) {
-        if (goals.isEmpty()) item(key = "none") { EmptyState(Glyph.Target, "No goals yet", "Name an amount and a date. Passbook shares what is in your bank accounts across your goals, earliest first, so there is nothing to keep up to date.", PbData.hues(c)[0]) }
+    Screen(c.toneHome, "Goals", root = false, onBack = onBack, trailing = {
+        IconAction(Glyph.Plus, "Add a goal", { editing = GoalStore.Goal(System.currentTimeMillis(), "", 0, today.plusMonths(12), 0) })
+    }) {
+        if (goals.isEmpty()) { item(key = "none") { EmptyState(Glyph.Target, "No goals yet", GoalMoney.EMPTY, PbData.hues(c)[0]) }; return@Screen }
+        if (money == null) { pageSkeleton(); return@Screen }
+        val good = goals.count { money.courses[it.id]?.state.let { s -> s == GoalMoney.State.Reached || s == GoalMoney.State.OnCourse } }
+        item(key = "sum") { T(if (goals.size == 1) (if (good == 1) "On course or reached" else "1 goal") else "$good of ${goals.size} on course or reached", PbType.body, c.inkMuted, Modifier.padding(start = PbSpace.s1, bottom = PbSpace.s1)) }
         goals.forEach { g ->
             item(key = "goal-${g.id}") {
-                val p = GoalStore.progress(g, have(g), today)
-                val w = GoalStore.words(g, p, today)
+                val f = money.funding.getValue(g.id); val course = money.courses.getValue(g.id)
+                val look = course.state == GoalMoney.State.Late || course.state == GoalMoney.State.Look
                 Card(onClick = { editing = g }) {
                     Row { T(g.name, PbType.heading, modifier = Modifier.weight(1f)); T("by " + g.by.format(dayMonthYear), PbType.caption, c.inkMuted) }
                     Gap(PbSpace.s2)
-                    Bar(p.share)
+                    Bar(if (g.targetMinor <= 0) 0f else (f.totalMinor.toFloat() / g.targetMinor).coerceIn(0f, 1f))
                     Gap(PbSpace.s2)
                     Row {
-                        T("${Money.plain(p.haveMinor)} of ${Money.plain(g.targetMinor)}", PbType.body, modifier = Modifier.weight(1f))
-                        T(w.figure, PbType.bodyStrong, if (w.done) c.gain else c.ink)
+                        T("${Money.plain(f.totalMinor)} of ${Money.plain(g.targetMinor)}", PbType.body, modifier = Modifier.weight(1f))
+                        T(GoalMoney.figure(g, f, course), PbType.bodyStrong, if (course.state == GoalMoney.State.Reached && f.fromBankMinor == 0L) c.gain else c.ink)
                     }
-                    T(w.line, PbType.caption, if (w.late) c.stale else c.inkMuted)
-                    T(if (g.savedMinor != null) "Saved so far as you entered it." else "From " + (if (g.accountId == 0L) "your bank balance" else banks.firstOrNull { it.id == g.accountId }?.let { GoalStore.accountWords(bankOf(it), it.masked) } ?: "an account no longer listed") + ", after goals due earlier.", PbType.caption, c.inkFaint)
+                    T(GoalMoney.line(g, f, course, today), PbType.caption, if (look) c.stale else c.inkMuted)
+                    GoalMoney.from(g, course.sipMonthlyMinor, bankWords(g))?.let { T(it, PbType.caption, c.inkFaint) }
                 }
             }
         }
-        if (goals.isNotEmpty()) item(key = "note") { T("Your bank balance is shared out across the goals in the order they fall due, so nothing is counted twice. If you keep a goal's money somewhere Passbook cannot see, open the goal and type what you have saved.", PbType.caption, c.inkMuted) }
+        item(key = "note") { T(GoalMoney.ABOUT, PbType.caption, c.inkMuted) }
     }
 
     editing?.let { g ->
         var name by remember(g.id) { mutableStateOf(g.name) }
         var amount by remember(g.id) { mutableStateOf(if (g.targetMinor > 0) (g.targetMinor / 100).toString() else "") }
         var months by remember(g.id) { mutableStateOf(java.time.temporal.ChronoUnit.MONTHS.between(today, g.by).toInt().coerceIn(1, 120).toString()) }
-        var account by remember(g.id) { mutableStateOf(g.accountId) }
+        var account by remember(g.id) { mutableStateOf(if (g.usesBank) g.accountId else 0L) }
+        var bank by remember(g.id) { mutableStateOf(g.usesBank) }
         var saved by remember(g.id) { mutableStateOf(g.savedMinor?.let { (it / 100).toString() }.orEmpty()) }
+        var holdings by remember(g.id) { mutableStateOf(g.holdings) }
+        var sips by remember(g.id) { mutableStateOf(g.sips) }
         // Opens all the way, so Save is on screen from the start rather than below a half-open sheet.
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink,
+        PbSheet(onDismissRequest = { editing = null }, containerColor = c.surface, contentColor = c.ink,
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             val ok = name.isNotBlank() && (amount.toLongOrNull() ?: 0) > 0 && (months.toIntOrNull() ?: 0) > 0
             // Save stays above the keyboard while the fields are typed in.
             SheetForm(actions = {
-                PrimaryButton("Save", { GoalStore.save(context, g.copy(name = name.trim(), targetMinor = amount.toLong() * 100, by = today.plusMonths(months.toLong()), accountId = account, savedMinor = saved.toLongOrNull()?.times(100))); editing = null }, enabled = ok)
+                PrimaryButton("Save", {
+                    GoalStore.save(context, g.copy(name = name.trim(), targetMinor = amount.toLong() * 100, by = today.plusMonths(months.toLong()),
+                        accountId = if (bank) account else GoalStore.NO_BANK, savedMinor = saved.toLongOrNull()?.times(100), holdings = holdings, sips = sips))
+                    editing = null
+                }, enabled = ok)
                 if (goals.any { it.id == g.id }) QuietButton("Remove this goal", { GoalStore.remove(context, g.id); editing = null }, danger = true)
             }) {
                 Heading("Goal")
                 EntryField(name, { name = it.take(40) }, "What it is for")
                 EntryField(amount, { amount = it.filter(Char::isDigit).take(10) }, "Amount in rupees", number = true)
                 EntryField(months, { months = it.filter(Char::isDigit).take(3) }, "Months from now", number = true)
-                EntryField(saved, { saved = it.filter(Char::isDigit).take(10) }, "Saved so far (optional)", number = true)
-                T("Leave it empty and Passbook shares your bank balance across your goals, earliest first.", PbType.caption, c.inkMuted)
+                Gap(PbSpace.s2)
+                T("Money for this goal", PbType.section)
+                // Funds and SIPs already named but no longer found are kept in the list, so they can be taken off.
+                val held = money?.held.orEmpty()
+                val heldShown = held.map { it.key to (it.name to Money.plain(it.valueMinor)) } + (holdings - held.map { it.key }.toSet()).map { it to ((HoldingKey.scheme(it) ?: "A holding no longer listed") to "Not in your latest statement") }
+                if (heldShown.isNotEmpty()) { T("Funds and shares", PbType.bodyStrong); PickList(heldShown, holdings) { k, on -> holdings = if (on) holdings + k else holdings - k } }
+                val found = money?.sips.orEmpty()
+                val sipShown = found.map { it.scheme to (it.scheme to (Money.plain(it.monthlyMinor) + " a month" + if (it.stopped) " · looks stopped" else "")) } + (sips - found.map { it.scheme }.toSet()).map { it to (it to "No longer found in your purchases") }
+                if (sipShown.isNotEmpty()) { T("SIPs that pay into it", PbType.bodyStrong); PickList(sipShown, sips) { k, on -> sips = if (on) sips + k else sips - k } }
+                ToggleRow("Bank balance, shared with goals due earlier", bank, { bank = it })
                 // Wraps rather than running off the sheet's edge with no sign there is more.
                 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                if (banks.size > 1) androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
+                if (bank && banks.size > 1) androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                     ChoiceChip("All accounts", account == 0L, { account = 0 })
                     banks.take(3).forEach { a -> ChoiceChip(GoalStore.accountWords(bankOf(a), a.masked), account == a.id, { account = a.id }) }
+                }
+                EntryField(saved, { saved = it.filter(Char::isDigit).take(10) }, "Kept elsewhere, in rupees (optional)", number = true)
+                T("For money Passbook cannot see, like cash or an FD. It is added to the rest.", PbType.caption, c.inkMuted)
+            }
+        }
+    }
+}
+
+/**
+ * Things to tick, one row each: a name that may be long (a fund's full name) over a short caption (its value). Each row is a
+ * checkbox to a screen reader. [items] is key to (name, caption).
+ */
+@Composable
+private fun PickList(items: List<Pair<String, Pair<String, String>>>, picked: Set<String>, onToggle: (String, Boolean) -> Unit) {
+    val c = LocalPb.current
+    Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.lg)).background(c.surfaceRaised)) {
+        items.forEachIndexed { i, (key, words) ->
+            val on = key in picked
+            if (i > 0) Rule()
+            Row(Modifier.fillMaxWidth().toggleable(on, role = androidx.compose.ui.semantics.Role.Checkbox) { onToggle(key, it) }.heightIn(min = 56.dp).padding(horizontal = PbSpace.s4, vertical = PbSpace.s2),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+                Column(Modifier.weight(1f)) { T(words.first, PbType.body, maxLines = 2); T(words.second, PbType.caption, c.inkMuted, maxLines = 1) }
+                Box(Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) c.accent else Color.Transparent)
+                    .border(1.5.dp, if (on) Color.Transparent else c.borderControl, androidx.compose.foundation.shape.CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    if (on) LineIcon(Glyph.Check, c.bg, 16.dp, Modifier.unspoken())
                 }
             }
         }
@@ -460,7 +534,7 @@ fun OwedScreen(dao: PassbookDao, onBack: () -> Unit, openTxn: (Long) -> Unit) {
         if (all == null) { pageSkeleton(); return@Screen }
         val open = all.filter { extras[it.id]?.owing == true }
         if (open.isEmpty()) { item(key = "none") { EmptyState(Glyph.Person, "Nobody owes you anything", "On a payment you made partly for someone else, add their share under Notes. It is listed here until you mark it paid back.", PbData.hues(c)[0]) }; return@Screen }
-        item(key = "hero") { PageHero("Owed to you in all") { Amount(open.sumOf { extras.getValue(it.id).owedMinor }, PbType.amountDisplay, showPaise = false) } }
+        item(key = "hero") { PageHero("Owed to you in all") { Amount(open.sumOf { extras.getValue(it.id).owedMinor }, PbType.amountHero, showPaise = false) } }
         open.groupBy { extras.getValue(it.id).owedBy.trim().ifEmpty { "Someone" } }.forEach { (who, list) ->
             section("$who · ${Money.plain(list.sumOf { extras.getValue(it.id).owedMinor })}")
             item(key = "who-$who") {

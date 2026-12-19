@@ -10,11 +10,11 @@ import org.junit.Test
 /** The words on the Categories page and in the mark and colour chooser, as they are read and as they are said, and the picker's rows. */
 class CategoryWordsTest {
     @Test fun `a row's count names the period its amount is for`() {
-        assertEquals("Built in · 4 payments this month", CategoriesSummary.row(builtIn = true, sub = false, figure = Categories.Figure(4, 1_250_00)))
+        assertEquals("4 payments this month", CategoriesSummary.row(builtIn = true, sub = false, figure = Categories.Figure(4, 1_250_00)))
         assertEquals("Subcategory · 1 payment this month", CategoriesSummary.row(builtIn = false, sub = true, figure = Categories.Figure(1, 300_00)))
         // Nothing this month, or not a spending category: whose it is, and no count from some other period.
         assertEquals("Yours", CategoriesSummary.row(builtIn = false, sub = false, figure = null))
-        assertEquals("Built in", CategoriesSummary.row(builtIn = true, sub = false, figure = Categories.Figure(0, 0)))
+        assertEquals("a built-in row with nothing this month is its name alone", "", CategoriesSummary.row(builtIn = true, sub = false, figure = Categories.Figure(0, 0)))
         assertTrue(CategoriesSummary.NOTE.startsWith("Amounts and payment counts are this month's spending."))
     }
 

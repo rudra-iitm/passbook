@@ -197,7 +197,7 @@ private fun BillAdjust(s: BillState, vm: BillsViewModel) {
     }
     if (typing) {
         // Opens all the way, so Save is on screen from the start rather than below a half-open sheet.
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { typing = false }, containerColor = c.surface, contentColor = c.ink,
+        PbSheet(onDismissRequest = { typing = false }, containerColor = c.surface, contentColor = c.ink,
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             ExpectedAmountForm(s.bill.name) { vm.setExpectedAmount(s.bill.id, it); typing = false }
         }

@@ -7,8 +7,8 @@ import org.junit.Test
 class FigurePartsTest {
     @Test fun partsAreWrittenAsTheStillFigureWritesThem() {
         assertEquals(FigureParts("", "4,29,850", null), FigureParts.of(4_29_850_00, showPaise = false, showSign = false))
-        assertEquals(FigureParts("− ", "1,240", ".50"), FigureParts.of(-1_240_50, showPaise = true, showSign = false))
-        assertEquals(FigureParts("+ ", "85,000", null), FigureParts.of(85_000_00, showPaise = false, showSign = true))
+        assertEquals(FigureParts("−\u200A", "1,240", ".50"), FigureParts.of(-1_240_50, showPaise = true, showSign = false))
+        assertEquals(FigureParts("+\u200A", "85,000", null), FigureParts.of(85_000_00, showPaise = false, showSign = true))
     }
 
     @Test fun onlyChangedPlacesRollCountedFromTheUnits() {

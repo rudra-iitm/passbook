@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,7 +30,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -121,7 +118,7 @@ class CardView(
         fun outstandingShownMinor(cards: List<CardView>): Long? = if (cards.isNotEmpty() && cards.all { it.owedMinor == null }) null else outstandingMinor(cards)
 
         /**
-         * The three figures the Cards page swipes between, each null while it is not known. What is due and what is unbilled are
+         * The three figures at the top of the Cards page, each null while it is not known. What is due and what is unbilled are
          * known only from a statement: until one is read they are unknown, not zero.
          */
         fun summary(cards: List<CardView>): List<Pair<String, Long?>> {
@@ -169,28 +166,30 @@ internal fun statementBarsSpoken(totals: List<Long>): String = when (totals.size
     else -> "Totals of the last ${totals.size} statements, oldest first: " + totals.joinToString(", ") { Spoken.amount(it) } + "."
 }
 
-/** Three figures to swipe between, with dots: what is owed in all, what is due now, and what is not yet billed. */
+/**
+ * What is owed in all, as the page's figure, and under it what is due now and what is not yet billed, side by side. The three were
+ * pages to swipe between, with dots, which hid two of them behind a gesture nothing asked for; they fit on one screen together.
+ */
 @Composable
 private fun CardsSummary(cards: List<CardView>) {
     val c = LocalPb.current
     val pages = CardView.summary(cards)
-    val state = rememberPagerState { pages.size }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        HorizontalPager(state, Modifier.fillMaxWidth()) { i ->
-            Column(Modifier.fillMaxWidth().readAsOne().padding(vertical = PbSpace.s3), horizontalAlignment = Alignment.CenterHorizontally) {
-                T(pages[i].first, PbType.body, c.inkMuted)
-                val v = pages[i].second
-                if (v != null) Amount(v, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showPaise = false)
-                else Box(Modifier.height(52.dp).padding(top = PbSpace.s1), contentAlignment = Alignment.Center) { T("Not known yet", PbType.section, c.inkMuted) }
+    val (label, total) = pages.first()
+    PageHero(label, below = {
+        Row(Modifier.padding(top = PbSpace.s3), horizontalArrangement = Arrangement.spacedBy(PbSpace.s6)) {
+            pages.drop(1).forEach { (name, v) ->
+                Column(Modifier.readAsOne()) {
+                    T(name, PbType.caption, c.inkMuted)
+                    if (v != null) Amount(v, PbType.heading.copy(fontFeatureSettings = "tnum"), showPaise = false) else T("Not known yet", PbType.body, c.inkMuted)
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.clearAndSetSemantics { }) {
-            repeat(pages.size) { i -> Box(Modifier.size(6.dp).clip(CircleShape).background(if (i == state.currentPage) c.ink else c.borderControl.copy(alpha = 0.5f))) }
-        }
+    }) {
+        if (total != null) Amount(total, PbType.amountHero, showPaise = false) else T("Not known yet", PbType.section, c.inkMuted)
     }
 }
 
-/** The Cards page: the summary to swipe through, then each card as a row with where its statement stands beneath. */
+/** The Cards page: what is owed, due and unbilled, then each card as a row with where its statement stands beneath. */
 @Composable
 fun CardsScreen(dao: PassbookDao, onBack: () -> Unit, openCard: (Long) -> Unit) {
     val c = LocalPb.current
@@ -239,6 +238,17 @@ private fun StatementBars(totals: List<Long>, modifier: Modifier = Modifier) {
     }
 }
 
+/** With only two statements: the one before, and whether this one asks for more or less. */
+internal fun previousStatementLine(beforeMinor: Long, latestMinor: Long): String {
+    val d = latestMinor - beforeMinor
+    val change = when {
+        kotlin.math.abs(d) < 100 -> "the same as this one"
+        d > 0 -> "${Money.plain(d)} less than this one"
+        else -> "${Money.plain(-d)} more than this one"
+    }
+    return "The statement before asked for ${Money.plain(beforeMinor)}, $change"
+}
+
 /** Over the statement bars, for the eye: what the bars are. A screen reader hears [statementBarsSpoken] in its place. */
 internal fun statementBarsCaption(count: Int): String = "Last $count statements"
 
@@ -277,9 +287,13 @@ internal fun CardStatement(v: CardView, today: LocalDate) {
     Card {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             val totals = v.statements.take(6).mapNotNull { it.second.totalDueMinor }.asReversed()
-            // One bar compares nothing, and bare bars with no words read as a sign (two of them, as "pause"). So bars are drawn from
-            // two statements up, under words that say what they are; a screen reader hears the totals themselves, once.
-            if (totals.size >= 2) {
+            // One bar compares nothing, and two read as a sign ("pause") even under a caption. So two statements are compared in
+            // words, and bars are drawn from three up, under words that say what they are; a screen reader hears the totals, once.
+            if (totals.size == 2) {
+                T(previousStatementLine(totals[0], totals[1]), PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, maxLines = 2)
+                Gap(PbSpace.s2)
+            }
+            if (totals.size >= 3) {
                 Column(Modifier.says(statementBarsSpoken(totals)), horizontalAlignment = Alignment.CenterHorizontally) {
                     T(statementBarsCaption(totals.size), PbType.caption, c.inkMuted, maxLines = 1)
                     Gap(PbSpace.s2)
@@ -377,7 +391,7 @@ fun CardDetailScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (L
         }
     }
 
-    if (history && v != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { history = false }, containerColor = c.surface, contentColor = c.ink) {
+    if (history && v != null) PbSheet(onDismissRequest = { history = false }, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6)) {
             Heading("Statements")
             Gap(PbSpace.s3)

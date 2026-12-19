@@ -12,6 +12,11 @@ class DetectorTest {
     private val today = day("2026-11-14")
     private fun detect(vararg t: BillTxn) = Detector.detect(t.toList(), today, zone)
 
+    // Regression: the sample's Groww SIP was offered on Bills as a bill to add, though Regular money leaves it out of spending.
+    @Test fun `a monthly investment is a SIP, not a bill`() {
+        assertTrue(detect(*(9..11).map { pay("Groww", "2026-%02d-07".format(it), 8_000, category = "Investment") }.toTypedArray()).isEmpty())
+    }
+
     @Test fun `two identical monthly payments are a subscription`() {
         val s = detect(pay("Streamly", "2026-10-05", 199), pay("Streamly", "2026-11-05", 199)).single()
         assertEquals(Cadence.Monthly, s.cadence)

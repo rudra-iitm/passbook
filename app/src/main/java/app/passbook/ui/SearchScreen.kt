@@ -69,10 +69,17 @@ fun SearchScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit) {
     Screen(c.toneTxn, "Ask or search", root = false, onBack = onBack) {
         item(key = "field") { SearchField(text, { text = it }, placeholder = "Ask a question or search", description = "Ask or search", focus = focus,
             onSearch = { if (app.passbook.ask.AskEntry.looksLikeQuestion(text, app.passbook.data.MoneyTime.today())) open(askRoute(text)) }) }
-        if (text.isBlank()) { item(key = "hint") { T("Ask about your money in your own words, or search payees, amounts, categories, your titles, notes and tags, bills and documents.", PbType.caption, c.inkMuted) }; return@Screen }
+        if (text.isBlank()) { item(key = "hint") { T("Ask about your money in your own words, or search payees, amounts, categories, your titles, notes and tags, bills, documents and pages like Backup or Tax.", PbType.caption, c.inkMuted) }; return@Screen }
         if (app.passbook.ask.AskEntry.offerAsk(text)) item(key = "ask") { AskThisRow(text) { open(askRoute(text)) } }
+        // Pages of the app by name, so "backup" finds Backup without knowing it sits under Settings.
+        val pages = Places.search(text)
+        if (pages.isNotEmpty()) {
+            section("Pages")
+            item(key = "pages") { Card(padded = false) { pages.forEachIndexed { i, (p, route) -> if (i > 0) Rule()
+                ValueRow(p.title, null, onClick = { open(route) }, leading = { LineIcon(p.glyph, c.ink, androidx.compose.ui.unit.Dp(22f), androidx.compose.ui.Modifier.unspoken()) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, androidx.compose.ui.unit.Dp(18f), androidx.compose.ui.Modifier.unspoken()) }) } } }
+        }
         if (found == null) return@Screen
-        if (found.empty) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }
+        if (found.empty && pages.isEmpty()) { item(key = "none") { EmptyState(Glyph.Search, "Nothing found", "No payee, transaction, bill or document matches every word.", PbData.hues(c)[0]) }; return@Screen }
         if (found.tags.isNotEmpty()) {
             section("Tags")
             item(key = "tags") { Card(padded = false) { found.tags.forEachIndexed { i, g -> if (i > 0) Rule()

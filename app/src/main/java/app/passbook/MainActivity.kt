@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -390,14 +391,14 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.foundation.layout.Box {
                 if (!shut) kept.SaveableStateProvider("app") {
                 AppRoot(dao, homeDao, billsDao, gmail, ::connectAndSync, reader, hasKey,
-                    onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; SyncWork.now(this@MainActivity, fetch = false, again = true) },
-                    onForgetKey = { secrets.geminiKey = null; hasKey = false },
+                    onSaveKey = { secrets.geminiKey = it; hasKey = secrets.geminiKey != null; app.passbook.ai.GeminiConsent.load(this@MainActivity); app.passbook.ask.AskSettings.refresh(this@MainActivity); SyncWork.now(this@MainActivity, fetch = false, again = true) },
+                    onForgetKey = { secrets.geminiKey = null; hasKey = false; app.passbook.ai.GeminiConsent.load(this@MainActivity); app.passbook.ask.AskSettings.refresh(this@MainActivity) },
                     onReadAgain = { SyncWork.now(this@MainActivity, fetch = false, again = true) }, onPickCategory = ::pickCategory,
                     onDecide = { t, id, similar, name -> lifecycleScope.launch { (application as PassbookApp).db.withTransaction { dao.decide(t, id, similar, name) } } },
                     priceDao = priceDao, onRefreshPrices = { lifecycleScope.launch { app.passbook.prices.DailyPrices.refresh(applicationContext, (application as PassbookApp).statements.dao()); app.passbook.prices.Prices.refresh(priceDao, force = true) } },
                     // `--es open workflow` (or sources / invest / ledger) opens straight on that screen; used for previews and checks.
                     // A debuggable build also accepts the deeper pages, so each can be checked on its own.
-                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("sources", "invest", "ledger", "ask") || (debuggable && (it in setOf("workflow", "profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "log", "tags", "flow/this", "breakdown/this", "add-bill", "accounts", "orbs", "motion") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
+                    start = intent?.getStringExtra("open")?.takeIf { it in setOf("sources", "invest", "ledger", "bills", "ask") || (debuggable && (it in setOf("workflow", "profile", "documents", "backup", "networth", "cards", "bills", "statements", "reader", "senders", "review", "payees", "budget", "health", "recurring", "goals", "tax", "owed", "search", "tags", "flow/this", "breakdown/this", "add-bill", "accounts", "orbs", "motion", "synclab", "settings", "profile/more", "categories", "routines") || Regex("(account|card|txn|bill|manual|proof)/-?\\d+").matches(it))) } ?: Tab.Home.route)
                 }
                 if (shut) app.passbook.ui.LockCover(unlock)
                 }
@@ -435,7 +436,7 @@ class MainActivity : ComponentActivity() {
     private fun failure(e: Exception): GmailStatus {
         val code = (e as? ApiException)?.statusCode
         return if (code == 10) GmailStatus.Failed("Google sign-in is not set up for this app yet (code 10).", "The app's package and signing fingerprint must be registered in Google Cloud.")
-        else GmailStatus.Failed("Google sign-in failed${code?.let { " (code $it)" } ?: ""}.", e.message ?: "")
+        else GmailStatus.Failed("Google sign-in didn't finish${code?.let { " (code $it)" } ?: ""}.", e.message ?: "")
     }
 }
 
@@ -474,106 +475,131 @@ fun AppRoot(
 
     // The bar, a page's link to a tab, and opening a page all go through TabNav, so Back agrees with how the page was reached.
     val tabs = remember(nav) { app.passbook.ui.TabNav(nav) }
-    fun go(to: String) = tabs.go(to)
+    // A route that is a tab (Search's "Investments", a link with "bills") opens as a link to a tab does, never as a page over one.
+    fun go(to: String) { Tab.of(to)?.let { tabs.jump(it) } ?: tabs.go(to) }
+    // Back from a page. A page the app was opened straight onto (a launcher shortcut, a notification, a debug start) has nothing
+    // under it, and Back did nothing there: it goes Home instead, in place of the page, so a second Back leaves the app.
+    fun back() { if (!nav.popBackStack()) nav.navigate(Tab.Home.page) { popUpTo(nav.graph.id) { inclusive = true } } }
+    // The phone's own Back on such a page did the same as before: it closed the app from a page reached straight from a
+    // notification or shortcut. On a page (not a tab) with nothing under it, it goes Home too. A tab the app started on keeps
+    // the usual rule: Back from there leaves.
+    androidx.activity.compose.BackHandler(enabled = entry != null && nav.previousBackStackEntry == null && Tab.of(route) == null && route != null) { back() }
     // The avatar at the top-left of every tab opens these; a page opened from a tab goes back to that tab.
     val profileNav = remember { app.passbook.ui.ProfileNav(profile = { go("profile") }, settings = { go("settings") }) }
 
     Box(Modifier.fillMaxSize().nestedScroll(watchScroll)) {
-        // Tabs are peers, so one fades through to the next. Everything else is a step deeper: it slides in a short way from the
-        // trailing edge while fading, and going back plays the same move in reverse. Short distances keep it quick and calm.
-        // A tab's page is known by its registered route, which for Sources carries an argument: Tab.of reads either form.
+        // Tabs are peers, so one fades through to the next with the faintest growth. Everything else is a step deeper along one axis:
+        // the new page comes in from the trailing edge a short way while the old one drifts a little the other way and fades, and
+        // going back plays the same move in reverse, scrubbed by the back gesture. Short distances keep it quick and calm; the slides
+        // are springs, so a page tapped away mid-move turns round without a jump.
         fun isTab(route: String?) = Tab.of(route) != null
-        val fade = androidx.compose.animation.core.tween<Float>(220, easing = app.passbook.ui.PbMotion.standard)
-        val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = app.passbook.ui.PbMotion.standard)
+        val fadeIn = androidx.compose.animation.core.tween<Float>(app.passbook.ui.PbMotion.pageIn, easing = app.passbook.ui.PbMotion.standard)
+        val fadeOut = androidx.compose.animation.core.tween<Float>(app.passbook.ui.PbMotion.pageOut, easing = androidx.compose.animation.core.LinearEasing)
+        val slide = app.passbook.ui.PbMotion.spatial<androidx.compose.ui.unit.IntOffset>()
         androidx.compose.animation.SharedTransitionLayout {
         androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalShared provides this, app.passbook.ui.LocalProfileNav provides profileNav) {
+        // Every page gets its own transition scope, so a payment's logo can travel from whichever list it was tapped in (Home, an
+        // account, Review, Search, a category) into its page, not only from Transactions.
+        fun androidx.navigation.NavGraphBuilder.page(
+            route: String, arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
+            content: @androidx.compose.runtime.Composable androidx.compose.animation.AnimatedContentScope.(androidx.navigation.NavBackStackEntry) -> Unit,
+        ) = composable(route, arguments) { e -> androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) { content(e) } }
         NavHost(nav, startDestination = if (start == "ask") Tab.Home.route else Tab.of(start)?.page ?: start,
             enterTransition = {
-                if (isTab(targetState.destination.route) && isTab(initialState.destination.route)) androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220, easing = app.passbook.ui.PbMotion.standard), initialScale = 0.985f)
-                else androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.slideInHorizontally(slide) { it / 8 }
+                if (isTab(targetState.destination.route) && isTab(initialState.destination.route)) androidx.compose.animation.fadeIn(fadeIn) + androidx.compose.animation.scaleIn(app.passbook.ui.PbMotion.spatial(), initialScale = 0.985f)
+                else androidx.compose.animation.fadeIn(fadeIn) + androidx.compose.animation.slideInHorizontally(slide) { it / 8 }
             },
-            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
-            popEnterTransition = { androidx.compose.animation.fadeIn(fade) },
+            exitTransition = {
+                if (isTab(targetState.destination.route) && isTab(initialState.destination.route)) androidx.compose.animation.fadeOut(fadeOut)
+                else androidx.compose.animation.fadeOut(fadeOut) + androidx.compose.animation.slideOutHorizontally(slide) { -it / 16 }
+            },
+            popEnterTransition = {
+                if (isTab(targetState.destination.route) && isTab(initialState.destination.route)) androidx.compose.animation.fadeIn(fadeIn)
+                else androidx.compose.animation.fadeIn(fadeIn) + androidx.compose.animation.slideInHorizontally(slide) { -it / 16 }
+            },
             popExitTransition = {
-                if (isTab(initialState.destination.route)) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-                else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutHorizontally(slide) { it / 8 }
+                if (isTab(initialState.destination.route)) androidx.compose.animation.fadeOut(fadeOut)
+                else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(app.passbook.ui.PbMotion.pageIn - 60, easing = app.passbook.ui.PbMotion.standard)) + androidx.compose.animation.slideOutHorizontally(slide) { it / 8 }
             },
         ) {
-            composable(Tab.Home.route) {
-                HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { go("bills") }, openBudget = { go("budget") }, open = { go(it) },
+            page(Tab.Home.route) {
+                HomeScreen(dao, homeDao, openBreakdown = { p -> go("breakdown/$p") }, openLedger = { go("review") }, openBills = { tabs.jump(Tab.Bills) }, openBudget = { go("budget") }, open = { go(it) },
                     billsDao = billsDao, openFlow = { p -> go("flow/$p") }, openAccount = { go("account/$it") }, openCards = { go("cards") }, openNetWorth = { go("networth") }, openProfile = { go("profile") },
-                    openInvest = { tabs.jump(Tab.Invest) }, openSources = { tabs.jump(Tab.Sources) }, onAdd = { go("manual/0") })
+                    openInvest = { tabs.jump(Tab.Invest) }, openSources = { go(app.passbook.ui.SourcesRoute.ROUTE) }, openCoverage = { go(app.passbook.ui.SourcesRoute.at("coverage")) }, onAdd = { go("manual/0") }, onSync = onSync)
             }
-            composable("profile") {
-                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { nav.popBackStack() }, openInvest = { tabs.jump(Tab.Invest) },
-                    openCards = { go("cards") }, openBills = { go("bills") }, openSettings = { go("settings") }, openDocuments = { go("documents") })
+            page("profile") {
+                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { back() }, openInvest = { tabs.jump(Tab.Invest) },
+                    openCards = { go("cards") }, openBills = { tabs.jump(Tab.Bills) }, openSettings = { go("settings") }, openDocuments = { go("documents") })
             }
-            composable("settings") {
-                app.passbook.ui.SettingsScreen(dao, onBack = { nav.popBackStack() }, openSources = { tabs.jump(Tab.Sources) }, openBackup = { go("backup") }, openPreview = { if (previewAllowed) go("workflow") },
-                    openReader = { tabs.jump(Tab.Sources, show = "reader") })
+            page("profile/more") {
+                app.passbook.ui.ProfileScreen(dao, billsDao, open = { go(it) }, onClose = { back() }, openInvest = { tabs.jump(Tab.Invest) },
+                    openCards = { go("cards") }, openBills = { tabs.jump(Tab.Bills) }, openSettings = { go("settings") }, openDocuments = { go("documents") }, more = true)
             }
-            composable("review") {
+            page("settings") {
+                app.passbook.ui.SettingsScreen(dao, onBack = { back() }, openSources = { go(app.passbook.ui.SourcesRoute.ROUTE) }, openBackup = { go("backup") }, openPreview = { if (previewAllowed) go("workflow") },
+                    openReader = { go("reader") })
+            }
+            page("review") {
                 // Filed and put back through Decisions, as on a transaction's own page: one at a time, each in one database
                 // transaction, on a scope that outlives the page, with an undo that waits for the change it undoes.
                 val db = (rootContext.applicationContext as PassbookApp).db
-                app.passbook.ui.ReviewScreen(dao, onBack = { nav.popBackStack() },
+                app.passbook.ui.ReviewScreen(dao, onBack = { back() },
                     file = { t, id, all, name -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.change(db, t, id, all, name) } },
                     undo = { change -> app.passbook.data.Decisions.scope.async { app.passbook.data.Decisions.undo(db, change) } },
                     openTxn = { go("txn/$it") }, openPayees = { go("payees") },
                     openList = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.Attention); tabs.jump(Tab.Ledger) })
             }
-            composable("health") { app.passbook.ui.HealthScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },
+            page("health") { app.passbook.ui.HealthScreen(dao, onBack = { back() }, openTxn = { go("txn/$it") }, openAccount = { go("account/$it") },
                 openNotCounted = { app.passbook.ui.LedgerRequest.open(app.passbook.ui.LedgerFilter.NotCounted); tabs.jump(Tab.Ledger) }) }
-            composable("log") { app.passbook.ui.LogScreen(onBack = { nav.popBackStack() }) }
-            composable("categories") { app.passbook.ui.CategoriesScreen(dao, homeDao, onBack = { nav.popBackStack() }, openCategory = { go("category/this/$it") }) }
-            composable("tags") { app.passbook.ui.TagsScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
-            composable("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, open = { go(it) }) }
-            composable("tagmore/{name}?from={from}", arguments = listOf(navArgument("from") { type = NavType.LongType; defaultValue = 0L })) { e ->
-                app.passbook.ui.TagSuggestScreen(dao, android.net.Uri.decode(e.arguments?.getString("name").orEmpty()), e.arguments?.getLong("from")?.takeIf { it != 0L }, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            page("categories") { app.passbook.ui.CategoriesScreen(dao, homeDao, onBack = { back() }, openCategory = { go("category/this/$it") }) }
+            page("tags") { app.passbook.ui.TagsScreen(dao, onBack = { back() }, open = { go(it) }) }
+            page("tag/{name}") { e -> app.passbook.ui.TagScreen(dao, e.arguments?.getString("name").orEmpty(), onBack = { back() }, openTxn = { go("txn/$it") }, open = { go(it) }) }
+            page("tagmore/{name}?from={from}", arguments = listOf(navArgument("from") { type = NavType.LongType; defaultValue = 0L })) { e ->
+                app.passbook.ui.TagSuggestScreen(dao, e.arguments?.getString("name").orEmpty(), e.arguments?.getLong("from")?.takeIf { it != 0L }, onBack = { back() }, openTxn = { go("txn/$it") })
             }
-            composable("search") { app.passbook.ui.SearchScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }) }
-            composable("ask?q={q}", arguments = listOf(navArgument("q") { defaultValue = "" })) { e -> app.passbook.ui.AskScreen(dao, onBack = { nav.popBackStack() }, open = { go(it) }, initial = e.arguments?.getString("q").orEmpty()) }
-            composable("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }) }
-            composable("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { nav.popBackStack() }) }
-            composable("tax") { app.passbook.ui.TaxScreen(dao, onBack = { nav.popBackStack() }) }
-            composable("owed") { app.passbook.ui.OwedScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
-            composable("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { nav.popBackStack() }, dao = dao, open = { go(it) }) }
-            composable("routines") { app.passbook.ui.RoutinesScreen(dao, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
-            composable("payees") { app.passbook.ui.PayeesScreen(dao, onBack = { nav.popBackStack() }, onDecide = onDecide) }
-            composable("documents") { app.passbook.ui.DocumentsScreen(onBack = { nav.popBackStack() }) }
-            composable("backup") { app.passbook.ui.BackupScreen(onBack = { nav.popBackStack() }) }
-            composable("networth") {
-                app.passbook.ui.NetWorthScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }, openCards = { go("cards") },
+            page("search") { app.passbook.ui.SearchScreen(dao, onBack = { back() }, open = { go(it) }) }
+            page("ask?q={q}", arguments = listOf(navArgument("q") { defaultValue = "" })) { e -> app.passbook.ui.AskScreen(dao, onBack = { back() }, open = { go(it) }, initial = e.arguments?.getString("q").orEmpty()) }
+            page("recurring") { app.passbook.ui.RecurringScreen(dao, onBack = { back() }, openBill = { go("bill/$it") }) }
+            page("goals") { app.passbook.ui.GoalsScreen(dao, onBack = { back() }) }
+            page("tax") { app.passbook.ui.TaxScreen(dao, onBack = { back() }) }
+            page("owed") { app.passbook.ui.OwedScreen(dao, onBack = { back() }, openTxn = { go("txn/$it") }) }
+            page("budget") { app.passbook.ui.BudgetScreen(homeDao, onBack = { back() }, dao = dao, open = { go(it) }) }
+            page("routines") { app.passbook.ui.RoutinesScreen(dao, onBack = { back() }, openTxn = { go("txn/$it") }) }
+            page("payees") { app.passbook.ui.PayeesScreen(dao, onBack = { back() }, onDecide = onDecide) }
+            page("documents") { app.passbook.ui.DocumentsScreen(onBack = { back() }) }
+            page("backup") { app.passbook.ui.BackupScreen(onBack = { back() }) }
+            page("networth") {
+                app.passbook.ui.NetWorthScreen(dao, onBack = { back() }, openAccount = { go("account/$it") }, openCards = { go("cards") },
                     openInvest = { tabs.jump(Tab.Invest) })
             }
-            composable("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }) }
-            composable("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.AccountScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") }, openProof = { go("proof/$it") })
+            page("flow/{period}") { e -> app.passbook.ui.FlowScreen(homeDao, e.arguments?.getString("period") ?: "this", onBack = { back() }, openTxn = { go("txn/$it") }) }
+            page("account/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.AccountScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { back() }, openTxn = { go("txn/$it") }, openProof = { go("proof/$it") })
             }
-            composable("accounts") { app.passbook.ui.AccountsScreen(dao, onBack = { nav.popBackStack() }, openAccount = { go("account/$it") }) }
-            composable("cards") {
-                app.passbook.ui.CardsScreen(dao, onBack = { nav.popBackStack() }, openCard = { go("card/$it") })
+            page("accounts") { app.passbook.ui.AccountsScreen(dao, onBack = { back() }, openAccount = { go("account/$it") }) }
+            page("cards") {
+                app.passbook.ui.CardsScreen(dao, onBack = { back() }, openCard = { go("card/$it") })
             }
-            composable("card/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.CardDetailScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            page("card/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.CardDetailScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { back() }, openTxn = { go("txn/$it") })
             }
-            composable("breakdown/{period}") { e ->
+            page("breakdown/{period}") { e ->
                 val period = e.arguments?.getString("period") ?: "this"
-                BreakdownScreen(dao, homeDao, period, onBack = { nav.popBackStack() }, openCategory = { id -> go("category/$period/${id ?: -1}") })
+                BreakdownScreen(dao, homeDao, period, onBack = { back() }, openCategory = { id -> go("category/$period/${id ?: -1}") })
             }
-            composable("category/{period}/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+            page("category/{period}/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 val id = e.arguments?.getLong("id") ?: -1L
-                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") },
+                CategoryScreen(dao, homeDao, e.arguments?.getString("period") ?: "this", if (id == -1L) null else id, onBack = { back() }, openTxn = { go("txn/$it") },
                     openCategory = { go("category/${e.arguments?.getString("period") ?: "this"}/$it") })
             }
-            composable("bills") { app.passbook.ui.BillsScreen(billsDao, onBack = { nav.popBackStack() }, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }, openCards = { go("cards") }) }
-            composable("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.BillDetailScreen(billsDao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            page(Tab.Bills.route) { app.passbook.ui.BillsScreen(billsDao, onBack = null, openBill = { go("bill/$it") }, onAdd = { go("add-bill") }, openCards = { go("cards") }) }
+            page("bill/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.BillDetailScreen(billsDao, e.arguments?.getLong("id") ?: 0L, onBack = { back() }, openTxn = { go("txn/$it") })
             }
-            composable(Tab.Ledger.route) { androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) } }
+            page(Tab.Ledger.route) { androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) { LedgerScreen(dao, openTxn = { go("txn/$it") }, onAdd = { go("manual/0") }) } }
             // 0 adds a new entry; any other id edits the entry typed in earlier.
-            composable("manual/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onBack = { nav.popBackStack() },
+            page("manual/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                app.passbook.ui.ManualTransactionScreen(dao, e.arguments?.getLong("id")?.takeIf { it > 0 }, onBack = { back() },
                     // Saved: the form gives way to the payment's own page, which says so. An edit goes back to the page it came from;
                     // a new entry opens its page in the form's place, so Back from there does not return to a filled-in form.
                     onSaved = { txnId ->
@@ -584,44 +610,45 @@ fun AppRoot(
                     // The entry is gone, so its own page has nothing to show: leave both the form and that page.
                     onDeleted = { nav.popBackStack(); if (nav.currentBackStackEntry?.destination?.route == "txn/{id}") nav.popBackStack() })
             }
-            composable("add-bill") { app.passbook.ui.ManualBillScreen(billsDao, onDone = { nav.popBackStack() }) }
-            composable("txn/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+            page("add-bill") { app.passbook.ui.ManualBillScreen(billsDao, onDone = { back() }) }
+            page("txn/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalPageScope provides this) {
-                    TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") }, open = { go(it) })
+                    TransactionScreen(dao, e.arguments?.getLong("id") ?: 0L, onBack = { back() }, onPickCategory = onPickCategory, onEdit = { go("manual/$it") }, open = { go(it) })
                 }
             }
-            composable(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices, openHolding = { go(app.passbook.ui.HoldingKey.route(it)) }) }
+            page(Tab.Invest.route) { InvestmentsScreen(dao, priceDao, onRefreshPrices, openHolding = { go(app.passbook.ui.HoldingKey.route(it)) }) }
             // The key arrives already decoded by the navigation library; a second decode would spoil a fund name that holds a percent sign.
-            composable(app.passbook.ui.HoldingKey.ROUTE) { e ->
-                app.passbook.ui.HoldingDetailScreen(dao, priceDao, e.arguments?.getString("key").orEmpty(), onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") })
+            page(app.passbook.ui.HoldingKey.ROUTE) { e ->
+                app.passbook.ui.HoldingDetailScreen(dao, priceDao, e.arguments?.getString("key").orEmpty(), onBack = { back() }, openTxn = { go("txn/$it") })
             }
             // Sources can be asked to open at one of its parts: "reader" is the Email reader's row, in the block at the foot of the
             // page (keyed "settings" there). The page's own list does the scrolling; see Screen and LocalOpenAt.
-            composable(Tab.Sources.page, arguments = listOf(navArgument(Tab.SHOW) { defaultValue = "" })) { e ->
-                val at = if (e.arguments?.getString(Tab.SHOW) == "reader") "settings" else null
+            page(app.passbook.ui.SourcesRoute.PAGE, arguments = listOf(navArgument(Tab.SHOW) { defaultValue = "" })) { e ->
+                val at = when (e.arguments?.getString(Tab.SHOW)) { "reader" -> "settings"; "coverage" -> "coverage-head"; else -> null }
                 androidx.compose.runtime.CompositionLocalProvider(app.passbook.ui.LocalOpenAt provides at) {
-                    SourcesScreen(dao, gmail, onSync, reader, hasKey,
+                    SourcesScreen(dao, gmail, onSync, reader, hasKey, onBack = { back() },
                         openStatements = { go("statements") }, openReader = { go("reader") }, openSenders = { go("senders") },
-                        // The Transactions tile moves to that tab exactly as the bar below would.
-                        openLedger = { tabs.select(Tab.Ledger) },
+                        // The Transactions tile opens that tab over this page, so Back returns here (and to Settings under it).
+                        openLedger = { tabs.jump(Tab.Ledger) },
                         openProof = { go("proof/$it") })
                 }
             }
-            composable("statements") { app.passbook.ui.StatementsScreen(onBack = { nav.popBackStack() }, openProof = { go("proof/-1") }) }
+            page("statements") { app.passbook.ui.StatementsScreen(onBack = { back() }, openProof = { go("proof/-1") }) }
             // The statement proof page: every account (-1), or one account's statements.
-            composable("proof/{account}", arguments = listOf(navArgument("account") { type = NavType.LongType })) { e ->
-                app.passbook.ui.ProofScreen(dao, e.arguments?.getLong("account") ?: -1L, onBack = { nav.popBackStack() }, openTxn = { go("txn/$it") },
+            page("proof/{account}", arguments = listOf(navArgument("account") { type = NavType.LongType })) { e ->
+                app.passbook.ui.ProofScreen(dao, e.arguments?.getLong("account") ?: -1L, onBack = { back() }, openTxn = { go("txn/$it") },
                     openStatements = { go("statements") }, openReader = { go("reader") })
             }
-            composable("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { nav.popBackStack() }) }
-            composable("senders") { app.passbook.ui.SendersScreen(onBack = { nav.popBackStack() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
+            page("reader") { app.passbook.ui.ReaderScreen(dao, reader, hasKey, onSaveKey, onForgetKey, onReadAgain, onBack = { back() }) }
+            page("senders") { app.passbook.ui.SendersScreen(onBack = { back() }, openSender = { go("emails/" + android.net.Uri.encode(it)) }) }
             // A developer's page, with made-up figures: a build that is not debuggable has no such route.
-            if (previewAllowed) composable("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { if (!nav.popBackStack()) nav.navigate(Tab.Sources.route) }) }
+            if (previewAllowed) page("workflow") { app.passbook.ui.workflow.WorkflowPreviewScreen(onBack = { back() }) }
             // The assistant orb's variants side by side: a debug build's page only (null, and so not registered, in perf and release).
-            app.passbook.ui.orb.orbGallery?.let { gallery -> composable("orbs") { gallery { if (!nav.popBackStack()) nav.navigate(Tab.Home.route) } } }
+            app.passbook.ui.orb.orbGallery?.let { gallery -> page("orbs") { gallery { back() } } }
             // Debug builds only (null elsewhere, so the route does not exist): motion is tried here before it reaches a money screen.
-            app.passbook.ui.motion.motionPlayground?.let { playground -> composable("motion") { playground { if (!nav.popBackStack()) nav.navigate(Tab.Home.route) } } }
-            composable("emails/{sender}") { e -> EmailsScreen(e.arguments?.getString("sender").orEmpty(), onBack = { nav.popBackStack() }) }
+            app.passbook.ui.motion.motionPlayground?.let { playground -> page("motion") { playground { back() } } }
+            app.passbook.ui.syncLab?.let { lab -> page("synclab") { lab { back() } } }
+            page("emails/{sender}") { e -> EmailsScreen(e.arguments?.getString("sender").orEmpty(), onBack = { back() }) }
         }
         }
         }
@@ -630,7 +657,7 @@ fun AppRoot(
         val onTab = Tab.of(route)
         if (onTab != null) {
             app.passbook.ui.BarScrim(Modifier.align(Alignment.BottomCenter))
-            app.passbook.ui.SyncPill(pillShown && onTab != Tab.Sources, dao, onSync,
+            app.passbook.ui.SyncPill(pillShown, dao, onSync,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
             BottomBar(
                 current = onTab.route,
@@ -639,5 +666,9 @@ fun AppRoot(
                 onAsk = { go("ask") },
             )
         }
+        // Confirmations float here, above the bar on a tab and near the bottom edge elsewhere.
+        app.passbook.ui.ToastHost(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = if (onTab != null) 96.dp else 24.dp))
+        // Once, after a crash: the app says it closed, and where the details are.
+        androidx.compose.runtime.LaunchedEffect(Unit) { if (app.passbook.ErrorLog.crashedLastTime()) app.passbook.ui.PbToast.show(app.passbook.ErrorLog.CRASH_NOTICE) }
     }
 }

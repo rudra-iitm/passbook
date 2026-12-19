@@ -26,10 +26,10 @@ Patterns studied for this pass (on Mobbin, December 2026, notes in `docs/researc
 | Token | Values | Use |
 |---|---|---|
 | Colour | `InkColors` (dark) and `PaperColors` (light), chosen by the owner (Light / Dark / System) | Never a literal colour in a screen; `PbData.hueFor(name)` gives a payee or category the same hue everywhere |
-| Type | `PbType`: display and amount styles, heading, body, bodyStrong, caption, label, control, source | Amount styles carry tabular figures |
+| Type | `PbType`: display and amount styles, heading, body, bodyStrong, caption, label, control, source. Each style above 18 sp is drawn from Google Sans Flex at its own optical size (`PbFont.at(size, width)`); figures are a touch narrower (96–98% width) | Amount styles carry tabular figures below 28 sp |
 | Space | `PbSpace` s1 4 · s2 8 · s3 12 · s4 16 · s5 24 · s6 32 · s8 48 dp | All padding and gaps |
 | Radius | `PbRadius` sm 8 · md 12 · lg 20 · xl 28 dp | sm badges, md controls and nested blocks, lg cards, xl sheets |
-| Motion | `PbMotion` short 150 · medium 300 · long 460 ms; `standard` easing (0.2, 0, 0, 1); springs `spatial` (0.9, 700), `spatialFast` (0.9, 1400), `effects` (1.0, 1600) | Things that move use springs; things that only fade use a short tween with no overshoot |
+| Motion | `PbMotion` short 150 · medium 300 · long 460 ms; page in 240 · page out 90 ms; `standard` easing (0.2, 0, 0, 1); springs `spatial` (0.9, 700), `spatialFast` (0.9, 1400), `effects` (1.0, 1600), `effectsFast` (1.0, 3800) | Things that move use springs; things that only fade use a short tween with no overshoot |
 
 ## Components added in this pass
 
@@ -58,12 +58,55 @@ that changes (cut / count-up / roll), how sure a payment is (all glyph states; t
 arriving and leaving, opening detail in place, under the finger (press scale), saying "working" without a spinner. Figures in it
 are invented.
 
+## Second pass: reading as designed rather than generated (18 Dec 2026)
+
+Every main screen was captured before the pass and critiqued for the patterns that make an app look assembled from a kit. What
+was found, and what each became:
+
+| Seen | Now | Where |
+|---|---|---|
+| A strong purple-blue wash behind every page, with an accent light on top | One quiet light in the page's tone, over the top 460 dp only; a pinned header draws the same slice (`drawBackdrop`) so it never shows as a band | `Scaffold.kt` |
+| Every secondary page opened on the same centred big number | **One left edge.** `PageHero` is left-aligned with its label above; only Home centres its figure, as the app's signature | `Components.kt`, every page with a hero |
+| Large figures drawn with the body-text cut, so they looked blown up | Each style uses Google Sans Flex at its own optical size; text at 18 sp and below keeps the default cut, since the smaller cuts set wider | `Theme.kt` |
+| Four tinted circles as shortcuts | A ruled toolbar: icon over name, hairlines between, nothing filled; Add in the accent as the main action; one per line at large text sizes | `QuickActions`, `NetWorth.kt` |
+| Three identical stat tiles for In bank / Investments / On cards | One ruled strip with a bar of the three parts above it, drawn out from the left once | `NetWorthParts`, `PartsBar` |
+| The month's summary in yet another card | A paragraph on the page: the one thing on Home meant to be read, not scanned | `BriefCard.kt` |
+| Ask opened on a grid of icon cards that scrolled sideways, half hidden | A short index of questions, one per line, all visible; the greeting is a quiet line over a single title | `AskScreen.kt` |
+| Cards hid two of its three figures behind a swipe, with dots | The total as the figure, what is due and unbilled side by side beneath it | `CardScreens.kt` |
+| Accounts had only a small "in all" line | The same hero as every other page: "In your banks" | `AccountScreens.kt` |
+| A page's title scrolled away and nothing said where you were | A slim bar fades in with the title (or, on Home, the net worth) once the page's top has gone under it | `CompactBar`, `Scaffold.kt` |
+| The launch window was black in the light theme | The window and the system launch screen use the phone's own light or dark ground | `res/values*/themes.xml` |
+
+Rules this pass adds:
+
+1. **Vary density.** Figures to compare go in cards or ruled strips; prose sits on the page; shortcuts are type, not buttons.
+2. **One left edge.** Everything on a secondary page starts at the same inset. Centring is reserved for Home's figure.
+3. **Nothing hidden behind a gesture nothing asked for.** No pagers for three numbers, no sideways rows that cut items off.
+4. **Fills mean something.** A filled shape is either chosen (a selected chip) or the main action; a shortcut is not filled.
+
+## Navigation after the phone build's features (18 Dec 2026, night)
+
+- **Bar**: Home · Transactions · Investments · Bills. Gmail and statements is a page (`SourcesRoute`), reached from Settings,
+  Connected accounts; it is not a tab, so it takes the neutral tone of the page it opens over.
+- **Profile** is short: your money (Accounts, Cards, Budget, Goals), then More and Settings. **More** groups the rest by the job a
+  person comes to do: Plan ahead, Sort it, Check it. Each group answers "why would I open this?", not "what kind of screen is it?".
+- **Sync** is a quiet line at the foot of Home (`SyncLine`), not a pill at the top: it is checked now and then, not watched.
+- **One figure per job**: Safe to spend is the large figure on Budget and a single line on Home; the plan card shows one total and
+  four lines, never the whole table.
+- **No bar at the top when scrolled.** The slim bar that appeared once a page's title scrolled away painted its own copy of the
+  page's light, which the moving glow behind the page never matched, so it read as a hard-edged band (on Home it also repeated
+  the net worth). Now the top of the list fades out into the page's own light (`Modifier.veil`: hidden for the 52dp of the
+  floating row, whole again by 104dp), and on a page with a way back the back circle and the page's name float on it. Home
+  shows nothing there.
+- **Lists that choose** (`PickList` in the goal sheet): whole-row toggles with a check circle, each row naming the thing and its
+  value, so a choice is never made without seeing what it is worth.
+
 ## Out of line (measured in the 18 Dec audit, not yet fixed)
 
 - About 650 literal `dp` values in `ui/` bypass `PbSpace`.
 - 31 bottom sheets are built by hand; one `PbSheet` wrapper should own shape, scrim and drag handle.
-- Navigation transitions (`MainActivity.kt`) use literal 220/320/160 ms instead of `PbMotion`.
-- The Ask orb animates at about 60 fps on every tab even when idle; it should idle still or at a low frame rate.
-- The shared logo transition from a row to the transaction page works only from the Transactions tab.
 - No elevation token.
-- The Transactions list does not use `animateItem` (Home, Bills and Ask do).
+
+Fixed in the second pass: navigation transitions now use `PbMotion` (`pageIn`, `pageOut`, `spatial`); the Ask orb draws at about
+30 fps while idle (not yet measured on a device); the shared logo transition works from every page, since every route has its own
+transition scope; the Transactions list uses `animateItem`.

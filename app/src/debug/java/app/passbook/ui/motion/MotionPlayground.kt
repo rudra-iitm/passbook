@@ -168,20 +168,18 @@ private fun LazyListScope.ambient(still: Boolean, pace: Float) = section("ambien
     var working by remember { mutableStateOf(true) }
     var variant by remember { mutableStateOf("Drift") }
     var intensity by remember { mutableStateOf(1f) }
-    var period by remember { mutableStateOf(18f) }
+    var period by remember { mutableStateOf(10f) }
     var lights by remember { mutableIntStateOf(3) }
-    var toneName by remember { mutableStateOf("Home") }
-    val tone = when (toneName) { "Ledger" -> c.toneTxn; "Invest" -> c.toneInvest; "Sources" -> c.toneSources; else -> c.toneHome }
     val spec = AmbientSpec(intensity = intensity, periodSeconds = period * pace, lights = lights)
     val breathe = if (variant == "Breathe" && working && !still) {
         rememberInfiniteTransition(label = "breathe").animateFloat(0.4f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "b").value
     } else 1f
     Box(
-        Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(PbRadius.md)).background(c.bg).backdrop(tone, c)
+        Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(PbRadius.md)).background(c.bg).backdrop(c)
             .then(
                 when (variant) {
-                    "Drift" -> Modifier.ambientLight(tone, c, working, spec, still)
-                    "Breathe" -> Modifier.drawWithContent { drawContent() }.ambientLight(tone, c, working, spec.copy(intensity = intensity * breathe), still = true)
+                    "Drift" -> Modifier.ambientLight(c, working, spec, still)
+                    "Breathe" -> Modifier.drawWithContent { drawContent() }.ambientLight(c, working, spec.copy(intensity = intensity * breathe), still = true)
                     else -> Modifier
                 },
             ),
@@ -198,7 +196,6 @@ private fun LazyListScope.ambient(still: Boolean, pace: Float) = section("ambien
     }
     Controls("Variant", listOf("Still", "Breathe", "Drift"), variant) { variant = it }
     Controls("Working", listOf("Resting", "Working"), if (working) "Working" else "Resting") { working = it == "Working" }
-    Controls("Page tone", listOf("Home", "Ledger", "Invest", "Sources"), toneName) { toneName = it }
     Controls("Intensity", listOf("0.6", "1.0", "1.4"), "%.1f".format(intensity)) { intensity = it.toFloat() }
     Controls("Slowest path (s)", listOf("10", "18", "26"), period.roundToInt().toString()) { period = it.toFloat() }
     Controls("Lights", listOf("2", "3", "4"), lights.toString()) { lights = it.toInt() }

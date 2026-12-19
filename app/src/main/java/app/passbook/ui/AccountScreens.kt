@@ -44,7 +44,7 @@ fun AccountsScreen(dao: PassbookDao, onBack: () -> Unit, openAccount: (Long) -> 
         if (banks.isEmpty()) { item(key = "none") { EmptyState(Glyph.Bank, "No accounts yet", "A bank account appears here once one of its alerts or statements has been read.", c.gain) }; return@Screen }
         // The total, as Home's accounts card gives it: only when every balance is known, so it is never a part passed off as the whole.
         banks.mapNotNull { it.balanceMinor }.takeIf { it.size == banks.size && it.size > 1 }?.let { all ->
-            item(key = "total") { Amount(Rounded.total(all), PbType.bodyStrong, showPaise = false, tint = c.inkMuted, suffix = " in all", modifier = Modifier.padding(horizontal = PbSpace.s1)) }
+            item(key = "total") { PageHero("In your banks") { Amount(Rounded.total(all), PbType.amountHero, showPaise = false) } }
         }
         item(key = "list") {
             Card(padded = false) {
@@ -122,7 +122,7 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         val key = "${a.name}|${a.masked}"
         val has = remember(correcting) { app.passbook.sync.StatedBalances.all(appContext).containsKey(key) }
         @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { correcting = false }, containerColor = c.surface, contentColor = c.ink) {
+        PbSheet(onDismissRequest = { correcting = false }, containerColor = c.surface, contentColor = c.ink) {
             SheetForm(actions = {
                 PrimaryButton("Save", {
                     Money.parse(draft)?.let { app.passbook.sync.StatedBalances.set(appContext, key, it); app.passbook.sync.SyncWork.now(appContext, fetch = false) }
@@ -142,20 +142,21 @@ fun AccountScreen(dao: PassbookDao, id: Long, onBack: () -> Unit, openTxn: (Long
         val shown = since(series, reach.days)
         val month = Dates.monthKey(Dates.currentMonth())
         val thisMonth = rows.filter { it.cashflowMonth == month }
-        // The figure first, centred, with the day it is for; then the range; then the chart with its scale on the right.
+        // The figure first, on the page's left edge as every secondary page states its figure, with the day it is for; then the
+        // range; then the chart with its scale on the right.
         item(key = "hero") {
             // "Balance on 4 Dec, 1,24,000 rupees", in one stop. The logo is the bank the page's title already names.
-            Column(Modifier.fillMaxWidth().readAsOne(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(start = PbSpace.s1).readAsOne(), horizontalAlignment = Alignment.Start) {
                 Logo(Brands.bank(a.name), a.name, size = 44.dp, modifier = Modifier.unspoken())
                 Gap(PbSpace.s3)
                 T((if (card && held == null && (a.balanceMinor ?: 0L) > 0) "Held for you on " else if (card) "Owed on " else if (a.balanceMinor == null) "Net change to " else "Balance on ") + accountFigureAt(held?.at, a.balanceAsOf, series.lastOrNull()?.at)?.let { Dates.longDate(it).substringAfter(", ") }.orEmpty(), PbType.caption, c.inkMuted, maxLines = 1)
                 val figure = held?.value ?: a.balanceMinor?.let { if (card) abs(it) else it } ?: series.lastOrNull()?.value
-                if (figure != null) Amount(figure, PbType.amountDisplay, Modifier.padding(top = PbSpace.s1, start = PbSpace.s2, end = PbSpace.s2), showSign = a.balanceMinor == null, showPaise = false)
-                else T("—", PbType.amountDisplay, c.inkFaint)
+                if (figure != null) Amount(figure, PbType.amountHero, Modifier.padding(top = PbSpace.s1), showSign = a.balanceMinor == null, showPaise = false)
+                else T("—", PbType.amountHero, c.inkFaint)
             }
         }
         item(key = "range") {
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2, Alignment.CenterHorizontally)) {
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
                 Reach.entries.forEach { r -> ChoiceChip(r.label, r == reach, { reach = r; held = null }, says = r.says) }
             }
         }

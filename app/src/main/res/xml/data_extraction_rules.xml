@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Nothing the app holds is copied off the phone by the system: not to cloud backup, and not in a device-to-device transfer.
-     The owner's own backups (Profile > Backup) are the only way data leaves. -->
+     The owner's own backups (Settings > Backup) are the only way data leaves. -->
 <data-extraction-rules>
     <cloud-backup><exclude domain="root" /><exclude domain="file" /><exclude domain="database" /><exclude domain="sharedpref" /><exclude domain="external" /></cloud-backup>
     <device-transfer><exclude domain="root" /><exclude domain="file" /><exclude domain="database" /><exclude domain="sharedpref" /><exclude domain="external" /></device-transfer>

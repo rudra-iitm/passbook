@@ -28,12 +28,29 @@ object ErrorLog {
         append('\n')
     }
 
-    /** Starts the log and records any crash before handing it on to the system as usual. */
+    /**
+     * Starts the log and records any crash before handing it on to the system as usual. A crash also leaves a mark, so the next
+     * start can say once that the app closed ([crashedLastTime]); the log itself is never shown unasked.
+     */
     fun install(context: Context) {
         file = File(context.filesDir, "activity-log.txt")
+        mark = File(context.filesDir, CRASH_MARK)
         val before = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, e -> runCatching { write(entry(System.currentTimeMillis(), "Crash", e)) }; before?.uncaughtException(thread, e) }
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching { write(entry(System.currentTimeMillis(), "Crash", e)) }
+            runCatching { mark?.writeText(System.currentTimeMillis().toString()) }
+            before?.uncaughtException(thread, e)
+        }
     }
+
+    /** The file a crash leaves, the name the phone build has always used. */
+    const val CRASH_MARK = "crashed.mark"
+    @Volatile private var mark: File? = null
+
+    /** True once after a crash: the mark is taken away as it is read, so the notice is given at one start only. */
+    fun crashedLastTime(): Boolean = runCatching { mark?.takeIf { it.exists() }?.delete() == true }.getOrDefault(false)
+
+    const val CRASH_NOTICE = "Passbook closed unexpectedly last time. If anything looks wrong, the Activity log under Profile, More, has the details."
 
     fun note(where: String, e: Throwable? = null, note: String? = null) { runCatching { write(entry(System.currentTimeMillis(), where, e, note)) } }
 

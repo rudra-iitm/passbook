@@ -107,10 +107,11 @@ object DayHeader {
 /** The mark a category gets when a row is shown by purpose: a glyph from the app's own set. Its colour is its name's hue, as everywhere. */
 object CategoryLook {
     fun glyph(category: String?): Glyph = when (category) {
-        "Rent" -> Glyph.Home; "Groceries" -> Glyph.Store; "Eating out" -> Glyph.Receipt; "Transport", "Travel" -> Glyph.Clock
-        "Shopping" -> Glyph.Store; "Health" -> Glyph.Plus; "Subscriptions" -> Glyph.Calendar; "Salary", "Other income" -> Glyph.Wallet
-        "Bills" -> Glyph.Doc; "Entertainment" -> Glyph.Image; "Investment" -> Glyph.Chart; "Family and friends", "People" -> Glyph.Person
-        "Fees and charges" -> Glyph.Receipt; "Card payment" -> Glyph.CardIcon; "Own transfer" -> Glyph.Bank; "Cash withdrawal" -> Glyph.Wallet
-        "Refund" -> Glyph.History; null -> Glyph.Info; else -> Glyph.Tag
+        // Each built-in category has a mark of its own, as on the owner's phone build: a trolley for groceries, a plane for travel.
+        "Rent" -> Glyph.Home; "Groceries" -> Glyph.Cart; "Eating out" -> Glyph.Food; "Transport" -> Glyph.Car; "Travel" -> Glyph.Plane
+        "Shopping" -> Glyph.Bag; "Health" -> Glyph.Heart; "Subscriptions" -> Glyph.Calendar; "Salary" -> Glyph.Wallet; "Other income" -> Glyph.Gift
+        "Bills" -> Glyph.Bolt; "Entertainment" -> Glyph.Film; "Investment" -> Glyph.Chart; "Family and friends", "People" -> Glyph.Person
+        "Fees and charges" -> Glyph.Fee; "Card payment" -> Glyph.CardIcon; "Own transfer" -> Glyph.Bank; "Cash withdrawal" -> Glyph.Cash
+        "Education" -> Glyph.Book; "Refund" -> Glyph.Refund; null -> Glyph.Info; else -> Glyph.Tag
     }
 }

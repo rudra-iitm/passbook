@@ -1,5 +1,9 @@
 package app.passbook.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,15 +91,19 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
                 PageHero(held?.let { "Running total · ${Dates.dayMonth(it.at)}" } ?: "Net · ${period.span(now)}", below = {
                     // Money put into investments is in neither side, so the net is before it: said under the figure, as on Home.
                     FlowWords.investedNote(investedMinor.takeIf { flowRows != null })?.let {
-                        T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s2, start = PbSpace.s4, end = PbSpace.s4))
+                        T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s2))
                     }
                     // Refunds that came to more than the period's payments: the rest is in the net and in no figure below, so it is said.
                     FlowWords.beyondNote(flow.refundedBeyondMinor)?.let {
-                        T(it, PbType.caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.inkMuted, Modifier.padding(top = PbSpace.s1, start = PbSpace.s4, end = PbSpace.s4))
+                        T(it, PbType.caption, c.inkMuted, Modifier.padding(top = PbSpace.s1))
                     }
                 }) {
                     // Every part of the net as it reads, added up ([FlowWords.shownNet]), so it agrees with the figures below to the rupee.
-                    Amount(held?.value ?: FlowWords.shownNet(flow), PbType.amountDisplay, showSign = true, showPaise = false)
+                    // A new period rolls the figure from the old net to the new, so the change is seen; a finger on the line reads each
+                    // day as it passes, so there it changes at once.
+                    val point = held
+                    if (point != null) Amount(point.value, PbType.amountHero, showSign = true, showPaise = false)
+                    else app.passbook.ui.motion.RollingAmount(FlowWords.shownNet(flow), PbType.amountHero, showSign = true)
                 }
                 // With one or two days of transactions a line would be a dot or a stroke over an axis from a day to itself; the figures stand alone.
                 // Told in one sentence from its own points: where the running total starts and ends, and its lowest and highest between.
@@ -103,16 +111,20 @@ fun FlowScreen(homeDao: HomeDao, periodKey: String, onBack: () -> Unit, openTxn:
             }
         }
         item(key = "sides") {
-            Row(horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-                Card(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(true, c.gain); T("Money in", PbType.caption, c.gain) }
-                    Amount(flow.inMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
-                    T("${flow.inCount} transaction${if (flow.inCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
-                }
-                Card(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(false, c.loss); T("Money out", PbType.caption, c.loss) }
-                    Amount(flow.outMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
-                    T("${flow.outCount} transaction${if (flow.outCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
+            // The two sides of the net, in one container ruled down the middle: they are halves of one figure, not two cards.
+            Card(padded = false) {
+                Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                    Column(Modifier.weight(1f).padding(PbSpace.s4)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(true, c.gain); T("Money in", PbType.caption, c.gain) }
+                        Amount(flow.inMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
+                        T("${flow.inCount} transaction${if (flow.inCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
+                    }
+                    androidx.compose.foundation.layout.Box(Modifier.padding(vertical = PbSpace.s4).width(androidx.compose.ui.unit.Dp(1f)).fillMaxHeight().background(c.hairline))
+                    Column(Modifier.weight(1f).padding(PbSpace.s4)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) { FlowArrow(false, c.loss); T("Money out", PbType.caption, c.loss) }
+                        Amount(flow.outMinor, PbType.amountLg, Modifier.padding(top = PbSpace.s1), showPaise = false)
+                        T("${flow.outCount} transaction${if (flow.outCount == 1) "" else "s"}", PbType.caption, c.inkMuted)
+                    }
                 }
             }
         }

@@ -75,8 +75,8 @@ object Profile {
     val theme = MutableStateFlow("system")
     /** Whether opening the app asks for the phone's fingerprint, face or screen lock ([AppLock]). */
     val lock = MutableStateFlow(false)
-    /** Whether merchant logos are fetched from the internet. Off: every merchant shows its initials and nothing is asked of any server. */
-    val webLogos = MutableStateFlow(false)
+    /** Merchant logos are fetched from the internet, always: there is no switch for it. */
+    val webLogos = MutableStateFlow(true)
     /** Whether the first-run guide on Home has been dismissed. */
     val guided = MutableStateFlow(true)
     /** Which data the values above were last read for: sample or the owner's own. Null until the first [load]. */
@@ -104,11 +104,9 @@ object Profile {
         val p = phone(context)
         // Decided once and written down. Called as the app starts, before the ledger is opened: a ledger file already there means an install from before.
         // It is a decision about the real ledger, so it is not made (and the real file not written) while sample data is open.
-        if (!sample && !p.contains("webLogos")) p.edit().putBoolean("webLogos", firstWebLogos(context.getDatabasePath("passbook.db").exists())).commit()
         val mine = own(context, sample)
         name.value = mine.getString("name", "").orEmpty()
-        // On sample data logos from the web start off, whatever the owner chose for their own.
-        webLogos.value = mine.getBoolean("webLogos", false)
+        webLogos.value = true
         theme.value = p.getString("theme", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system"
         lock.value = p.getBoolean("lock", false); guided.value = p.getBoolean("guided", false)
         loadedFor = sample
@@ -125,8 +123,6 @@ object Profile {
     /** Under the name field: where the name shows and where it is kept. On sample data it is the sample's, and goes with it. */
     fun nameNote(sample: Boolean): String = "Shown here and as your initials at the top of each tab. It stays on this phone." +
         if (sample) " Sample data is open, so this name is kept with the sample and is gone when you leave it." else ""
-    /** Logos from the web start off on a new install, since each one asks a Google server about a merchant; an install that already had them keeps them. */
-    fun firstWebLogos(existingInstall: Boolean): Boolean = existingInstall
     fun initials(name: String): String = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }
 }
 
@@ -170,13 +166,15 @@ fun ProfileButton(size: Dp = 44.dp, modifier: Modifier = Modifier, touch: Dp = s
 
 /**
  * The profile page, opened from the avatar at the top-left of any tab: who you are, then your money, organised. Where it is kept,
- * what it means and why it can be trusted, each row with what it holds now. How the app behaves is on Settings, behind the gear.
+ * what it means and why it can be trusted, each row with what it holds now. How the app behaves is on Settings, its last row.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     dao: PassbookDao, billsDao: BillsDao, open: (String) -> Unit = {}, onClose: () -> Unit, openInvest: () -> Unit,
     openCards: () -> Unit, openBills: () -> Unit, openSettings: () -> Unit, openDocuments: () -> Unit = {},
+    /** True for the More page, the second half of Profile: its groups and no name at the top. */
+    more: Boolean = false,
 ) {
     val c = LocalPb.current
     val context = LocalContext.current
@@ -200,21 +198,20 @@ fun ProfileScreen(
     val statements = docs.filter { it.filename.isNotEmpty() }
     val taxYear = remember { app.passbook.data.TaxYear.of(app.passbook.data.MoneyTime.today()) }
 
-    Screen(c.toneNeutral, "Profile", root = false, onBack = onClose, trailing = {
-        IconAction(Glyph.Gear, "Settings", openSettings, tint = c.ink, size = 22.dp)
-    }) {
+    // No gear in the header: Settings is the last row of this short page, one place for one thing.
+    Screen(c.toneNeutral, if (more) Place.More.title else "Profile", root = false, onBack = onClose) {
         // Modest: you, then your money. The name is a quiet line to tap, not a call to action.
-        item(key = "me") {
+        if (!more) item(key = "me") {
             Row(Modifier.fillMaxWidth().padding(start = PbSpace.s1, bottom = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(size = 56.dp, onClick = { sheet = "name" }, label = "Edit name")
                 Column(Modifier.weight(1f).padding(start = PbSpace.s3)) {
                     if (name.isBlank()) T("Add your name", PbType.body, c.inkMuted, Modifier.androidxMinTouch().clip(androidx.compose.foundation.shape.RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }, maxLines = 1)
                     else T(name, PbType.heading, c.ink, Modifier.clickable(role = Role.Button, onClickLabel = "Edit name") { sheet = "name" }, maxLines = 1)
-                    T(if (rows.isEmpty()) "Kept on this phone" else "${rows.size} transactions · kept on this phone", PbType.caption, c.inkMuted, maxLines = 2)
+                    T(if (rows.isEmpty()) "No transactions yet" else "${rows.size} transactions", PbType.caption, c.inkMuted, maxLines = 2)
                 }
             }
         }
-        Places.profile().forEach { g ->
+        (if (more) Places.more() else Places.profile()).forEach { g ->
             group(g.title) {
                 g.places.forEachIndexed { i, p ->
                     val last = i == g.places.lastIndex
@@ -236,10 +233,9 @@ fun ProfileScreen(
                         Place.Categories -> SettingRow(p, "", { open("categories") }, last, caption = CategoriesSummary.of(categoryBook))
                         // How many payments have a payee named, and how many have a category: what was "How complete the ledger is".
                         Place.Payees -> SettingRow(p, if (rows.isEmpty()) "" else "${pct(rows.count { it.payee != null || it.isOwnTransfer })}% named", { open("payees") }, last)
-                        Place.Health -> SettingRow(p, if (rows.isEmpty()) "" else "${pct(rows.count { it.categoryId != null })}% categorised", { open("health") }, last)
                         Place.Statements -> SettingRow(p, if (statements.isEmpty()) "None read" else "${statements.count { it.balanced == true }} of ${statements.size} add up", { open("statements") }, last)
-                        Place.Log -> SettingRow(p, "", { open("log") }, last)
                         Place.Documents -> SettingRow(p, if (documentCount == 0) "None" else documentCount.toString(), openDocuments, last)
+                        Place.More -> SettingRow(p, "", { open(Place.More.route!!) }, last, caption = PlaceWords.MORE)
                         Place.Settings -> SettingRow(p, "", openSettings, last)
                         else -> Unit
                     }
@@ -248,7 +244,7 @@ fun ProfileScreen(
         }
     }
 
-    if (sheet != null) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
+    if (sheet != null) PbSheet(onDismissRequest = { sheet = null }, containerColor = c.surface, contentColor = c.ink) {
         // Ends above the keyboard and scrolls, so the button under the typed word stays reachable.
         Column(Modifier.imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             var draft by remember { mutableStateOf(name) }
@@ -260,82 +256,6 @@ fun ProfileScreen(
     }
 }
 
-/**
- * Every place anything goes from this phone, as the "What leaves this phone" sheet lists it: what goes now, for the switches as they
- * are ([now]); what each switch still off would start sending ([wouldAdd]); and what is true whatever the switches say ([also]).
- * Each thing that can leave is in exactly one of the first two. Plain Kotlin, so the lists are tested.
- */
-object Privacy {
-    /**
-     * The switches as they are. [gmail]: Gmail has been connected. [gemini]: a Gemini key is saved; nothing goes to Gemini without one.
-     * [statements], [askCloud], [fullContext]: the owner's three choices about what Gemini is given, each of which sends nothing
-     * until a key is saved. [drive]: a backup has gone to Drive, or Drive backup is switched on. [logos]: Merchant logos is on.
-     * [funds]: a mutual fund is held, which is the only time fund prices are asked for.
-     * [sample]: sample data is open. It stores no mail, so [gmail] is always false there, and nothing is fetched from Gmail while it
-     * is open whatever the owner's own ledger is connected to. The Gmail line then says that, and what leaving sample data starts
-     * again, instead of pointing to a Connect button that Sources does not offer on sample data. With no mail fetched, none is
-     * read by Gemini there either: with a key saved, the alert emails and statements are listed as what leaving sample data starts
-     * again, not as going now. What Ask sends is the same on sample data, so those lines do not change.
-     */
-    data class Switches(val gmail: Boolean = false, val gemini: Boolean = false, val statements: Boolean = false, val askCloud: Boolean = false,
-        val fullContext: Boolean = false, val drive: Boolean = false, val logos: Boolean = false, val funds: Boolean = false,
-        val sample: Boolean = false)
-
-    private const val GMAIL = "Passbook asks Google for your bank emails and statement attachments, with read-only access you approve."
-    private const val BANK_SITE = "when a statement email has a link instead of a PDF, that link is opened there to download the statement."
-    private const val ALERTS = "the text of your bank alert emails, to be read, on every sync including those in the background."
-    private const val STATEMENTS = "the text of each statement with every row, and the names of what you hold. Account, card, PAN and phone numbers are taken out first; only their last four digits go."
-    private const val QUESTIONS = "the words of a question Ask cannot read on this phone, with today's date."
-    private const val RECORDS = "each question, and the parts of your records needed to answer it: payees, amounts, dates, categories, tags, titles, notes, account names with their last digits, balances and holdings."
-    private const val BACKUP = "your backup file, locked with your backup password"
-    private const val AMFI = "the day's mutual fund prices are downloaded. Nothing about you is sent."
-    private const val ICONS = "the web address of a merchant or bank, to fetch its logo."
-
-    /** What goes from this phone as it is set up now. Empty when nothing does. */
-    fun now(s: Switches): List<String> = buildList {
-        if (s.gmail) {
-            add("Gmail: $GMAIL")
-            add("Your bank's own website: $BANK_SITE")
-        }
-        if (s.gemini && !s.sample) add("Google's Gemini service: $ALERTS" + if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
-        if (s.gemini && s.askCloud) add("Google's Gemini service: $QUESTIONS Nothing from your records.")
-        if (s.gemini && s.fullContext) add("Google's Gemini service, with full context on in Ask: $RECORDS")
-        if (s.drive) add("Google Drive: $BACKUP, when you back up there.")
-        if (s.funds) add("AMFI (amfiindia.com): $AMFI")
-        if (s.logos) add("Google's icon service: $ICONS")
-    }
-
-    /** What each thing still off would start sending, named as the page that holds it names it. */
-    fun wouldAdd(s: Switches): List<String> = buildList {
-        if (!s.gmail) add((if (s.sample) "Leaving sample data: no mail is fetched while sample data is open. With your own ledger open and Gmail connected, $GMAIL"
-            else "Connect Gmail, on Sources: $GMAIL") + " A statement sent as a link is downloaded from the bank's own website.")
-        // A key is saved, and no mail is read while sample data is open: what Gemini is given to read starts again with the owner's own ledger.
-        if (s.sample && s.gemini) add("Leaving sample data, with your Gemini key saved: no mail is read while sample data is open. With your own ledger open and Gmail connected, Google's Gemini service is given $ALERTS" +
-            if (s.statements) " Also $STATEMENTS" else " Statements are not sent; that is switched off.")
-        // With no key, the three choices below it send nothing however they are set, so saving the key is what would start each one that is on.
-        val wait = if (s.gemini) "" else " Nothing is sent until a key is saved."
-        if (!s.gemini) add("A Gemini key, saved under ${Place.Reader.title}: $ALERTS" +
-            (if (s.statements) " Also $STATEMENTS" else "") +
-            (if (s.askCloud) " Also $QUESTIONS" else "") +
-            (if (s.fullContext) " Also, from Ask, $RECORDS" else ""))
-        if (!s.statements) add("Send statements to Gemini cloud, under ${Place.Reader.title}: $STATEMENTS$wait")
-        if (!s.askCloud) add("${app.passbook.ask.AskSettings.TITLE}: $QUESTIONS Nothing from your records.$wait")
-        if (!s.fullContext) add("${app.passbook.ask.AskSettings.FULL_TITLE}, in Ask: $RECORDS$wait")
-        if (!s.drive) add("Drive backup, on ${Place.Backup.title}: $BACKUP, goes to your own Google Drive.")
-        if (!s.funds) add("Holding a mutual fund: AMFI (amfiindia.com) is asked for prices, and $AMFI")
-        if (!s.logos) add("${Place.Logos.title}: Google's icon service is given $ICONS")
-    }
-
-    /** True whatever the switches say. */
-    fun also(): List<String> = listOf(
-        // The on-device Gemini library (ML Kit) carries Google's usage reporting: events kept in a database and a job that uploads them.
-        // The manifest takes out the three components it needs (see AndroidManifest.xml), so an event is dropped before it is stored.
-        "Passbook has no analytics or advertising code of its own. The Google library that runs on-device Gemini can store and send usage reports to Google; the parts that do that are taken out of this app, so none are stored or sent.",
-        "On-device Gemini belongs to Android, in its AICore app. Passbook hands it text on this phone and gets an answer back. Anything AICore reports about its own use, and the download of its model, is Android's and not part of this list.",
-        "What you send yourself goes only where you send it, when you tap Share: feedback, the coverage report, a statement's layout, a backup file.",
-        "If you delete all your data, Google is asked once to withdraw the Gmail and Drive access you gave.",
-    )
-}
 
 /** A small labelled group of rows in one card; the heading sits outside the card, as on Home. A blank [label] draws the card alone. */
 internal fun androidx.compose.foundation.lazy.LazyListScope.group(label: String, rows: @Composable () -> Unit) {

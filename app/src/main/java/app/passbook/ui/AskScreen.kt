@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.shadow
+import app.passbook.ui.motion.ambientLight
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -211,31 +213,21 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     }
     val known = remember(ledger) { ledger?.let { Rules.Known.of(it) } }
 
-    // How questions are read: the rules here, then on-device Gemini, then (only when switched on) Gemini cloud.
-    LaunchedEffect(Unit) { AskSettings.load(context); AskSettings.loadFull(context) }
-    val cloudOn by AskSettings.cloud.collectAsStateWithLifecycle()
-    val fullOn by AskSettings.fullContext.collectAsStateWithLifecycle()
-    val standIn by AskSettings.debugModel.collectAsStateWithLifecycle()
+    // One rule: with a Gemini key saved, questions go to Gemini with the records needed to answer them; without one, the rules here
+    // and then on-device Gemini read them.
     var hasKey by remember { mutableStateOf(false) }
-    var onDevice by remember { mutableStateOf(false) }
-    // The consent screen for full context, opened from the settings sheet or from a refusal's chip.
-    var consent by remember { mutableStateOf(false) }
-    var keyCheck by remember { mutableIntStateOf(0) }
-    // Read again whenever a sheet closes: the key may have just been saved under Email reader.
-    LaunchedEffect(consent, keyCheck) { hasKey = withContext(Dispatchers.IO) { runCatching { app.passbook.ai.Secrets(context).geminiKey != null }.getOrDefault(false) } }
-    val scripted = standIn && AskSettings.debugStandIn != null
-    val fullReady = AskSettings.fullContextReady(fullOn, hasKey || scripted)
+    LaunchedEffect(Unit) { hasKey = withContext(Dispatchers.IO) { runCatching { app.passbook.ai.Secrets(context).geminiKey != null }.getOrDefault(false) } }
+    val fullReady = hasKey
     val owner = ownerName()
-    LaunchedEffect(Unit) { onDevice = withContext(Dispatchers.IO) { runCatching { NanoQueryModel().unavailable() == null }.getOrDefault(false) } }
     val interpreter = remember {
-        Interpreter(listOf(NanoQueryModel(), CloudQueryModel({ runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull() }, { app.passbook.ai.Secrets(context).model }, { AskSettings.cloud.value })))
+        Interpreter(listOf(NanoQueryModel(), CloudQueryModel({ runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull() }, { app.passbook.ai.Secrets(context).model },
+            { runCatching { app.passbook.ai.Secrets(context).geminiKey != null }.getOrDefault(false) })))
     }
 
     val turns = AskMemory.turns
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
-    var settings by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
     var routineDraft by remember { mutableStateOf<app.passbook.data.Routines.Routine?>(null) }
     var sheetRows by remember { mutableStateOf<List<TxnRow>?>(null) }
@@ -244,10 +236,8 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     var viewportPx by rememberTallest()
 
     fun update(id: Int, f: (Turn) -> Turn) { val i = turns.indexOfFirst { it.id == id }; if (i >= 0) turns[i] = f(turns[i]) }
-    // Full context: Gemini with the owner's own key, or in a debug build the scripted stand-in. Asked only while the owner's consent stands.
-    val agentModel = remember(scripted) {
-        AskSettings.debugStandIn.takeIf { scripted } ?: app.passbook.ask.CloudAgentModel({ runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull() }, { app.passbook.ai.Secrets(context).model })
-    }
+    // Gemini with the owner's own key.
+    val agentModel = remember { app.passbook.ask.CloudAgentModel({ runCatching { app.passbook.ai.Secrets(context).geminiKey }.getOrNull() }, { app.passbook.ai.Secrets(context).model }) }
 
     /** Plays a question's stages onto its turn as they come, with the page's one short, capped pause between them. */
     fun play(turn: Turn, events: Flow<AskEvent>) {
@@ -273,17 +263,17 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
     fun ask(question: String) {
         val l = ledger ?: return; val k = known ?: return
         val q = question.trim(); if (q.isEmpty()) return
-        // The refusal's offer of full context opens its consent screen; it is not a question.
-        if (q == AskFlow.FULL_CONTEXT) { consent = true; return }
+        // The refusal's offer of Gemini opens where its key is saved; it is not a question.
+        if (q == AskFlow.FULL_CONTEXT) { open("reader"); return }
         val previous = AskFlow.lastQuery(turns.filter { !it.thinking })
         // A clarifying question still open owns the next reply.
         val pending = turns.lastOrNull { !it.thinking }?.outcome as? Outcome.Clarify
         fun onPhone() = AskPipeline.run(q, previous, today, l, interpreter, k, pending, { app.passbook.ask.PayeeAliases.add(context, it) },
-            offerFullContext = !fullOn && !AskMemory.offeredFull)
+            offerFullContext = false)
         if (fullReady && pending == null) {
             // Nothing the model picks is remembered; that several spellings are one person is kept only when the owner taps the chip.
             val memory = AskMemory.agent ?: app.passbook.ask.AgentMemory().also { AskMemory.agent = it }
-            val agent = app.passbook.ask.AskAgent(agentModel, enabled = { AskSettings.fullContext.value },
+            val agent = app.passbook.ask.AskAgent(agentModel, enabled = { true },
                 // The key, every statement password and the backup password are removed wherever they appear in what is sent.
                 secrets = { runCatching { app.passbook.ai.Secrets(context).all() }.getOrDefault(emptyList()) })
             play(Turn(AskMemory.next++, q, null), AskPipeline.agent(q, l, k, agent, memory, owner.ifEmpty { null }) { onPhone() })
@@ -300,9 +290,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         turns.indexOfFirst { it.thinking }.takeIf { it >= 0 }?.let { i -> turns[i] = turns[i].copy(outcome = Outcome.CantAnswer("Stopped.", emptyList(), "Nothing was worked out.")) }
     }
     val thinking = turns.any { it.thinking }
-    // Turning full context off stops a question still being answered with it; nothing more is sent.
-    LaunchedEffect(fullOn) { if (!fullOn && turns.lastOrNull()?.let { it.thinking && it.steps.any { s -> s.detail == AskPipeline.reader(app.passbook.ask.Source.Agent) } } == true) stop() }
-    val privacyNow by androidx.compose.runtime.rememberUpdatedState(AskPrivacy.line(cloudOn && hasKey, onDevice, fullReady))
+    val privacyNow by androidx.compose.runtime.rememberUpdatedState(if (hasKey) "Answered by Gemini from your records." else "Answered on this phone from your records.")
     val acts = remember(ledger) { AskActions(run = { l, q -> run(l, q) }, ask = { ask(it) }, open = open, rows = { sheetRows = it }, privacy = { privacyNow }) }
 
     // A question handed over from Search is asked once for this page, not again when the page is rebuilt (a theme change, a rotation) or after New chat.
@@ -329,30 +317,27 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         }
     }
 
-    Box(Modifier.fillMaxSize().background(c.bg).backdrop(c.toneAsk, c)) {
+    // Gemini's light: at rest a slow drift and a haze behind the composer; while an answer is being worked out it floods the page and
+    // turns through its hues, and settles when the answer lands.
+    Box(Modifier.fillMaxSize().background(c.bg).backdrop(c).ambientLight(c, working = thinking)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             // Where every other page puts its back button and title, so moving to and from Ask nothing jumps.
-            Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).padding(start = PbSpace.s4, end = PbSpace.s2, top = PbSpace.s4).heightIn(min = PbSpace.s8),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconAction(Glyph.Back, "Back", onBack, tint = c.accent, size = 24.dp)
-                Column(Modifier.weight(1f)) {
-                    T("Ask Passbook", PbType.title, modifier = Modifier.semantics { heading() }, maxLines = 1)
-                    // Said plainly whenever questions go to Gemini with the owner's records.
-                    if (fullReady) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1),
-                        modifier = Modifier.clip(RoundedCornerShape(PbRadius.sm)).clickable(role = Role.Button, onClickLabel = "Change") { settings = true }) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(c.accent))
-                        T(AskSettings.FULL_LABEL + if (scripted) " (scripted, debug)" else "", PbType.caption, c.accent, maxLines = 1)
-                    }
+            androidx.compose.runtime.CompositionLocalProvider(LocalHeaderChrome provides true) {
+            Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).padding(start = PbSpace.s4, end = PbSpace.s3, top = PbSpace.s4).heightIn(min = PbSpace.s8),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+                IconAction(Glyph.Back, "Back", onBack, tint = c.accent, size = 22.dp)
+                Column(Modifier.weight(1f).padding(start = PbSpace.s2)) {
+                    T("Ask Passbook", PbType.heading, modifier = Modifier.semantics { heading() }, maxLines = 1)
                 }
                 if (turns.isNotEmpty()) IconAction(Glyph.Plus, "New chat", {
                     if (turns.count { it.outcome is Outcome.Answered || it.outcome is Outcome.Composed } >= 3) confirmNew = true else { job?.cancel(); AskMemory.clear() }
                 }, tint = c.ink, size = 22.dp)
-                IconAction(Glyph.Gear, "How questions are read", { settings = true }, size = 22.dp)
+            }
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).onSizeChanged { viewportPx = maxOf(viewportPx, it.height) }, state = list,
                 contentPadding = PaddingValues(top = PbSpace.s2, bottom = PbSpace.s5), verticalArrangement = Arrangement.spacedBy(PbSpace.s4)) {
                 if (turns.isEmpty()) item(key = "opening") {
-                    Opening(ledger, ownerName(), AskPrivacy.line(cloudOn && hasKey, onDevice, fullReady), ::ask)
+                    Opening(ledger, ownerName(), ::ask, Modifier.fillParentMaxHeight())
                 }
                 // The newest answer is at least a screen tall less its question, so the question can sit at the top while it unfolds.
                 val viewport = with(density) { viewportPx.toDp() }
@@ -378,7 +363,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
 
     // The rows behind an answer, all of them, each opening its transaction.
     sheetRows?.let { all ->
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheetRows = null }, containerColor = c.surface, contentColor = c.ink) {
+        PbSheet(onDismissRequest = { sheetRows = null }, containerColor = c.surface, contentColor = c.ink) {
             Heading(if (all.size == 1) "1 transaction" else "${all.size} transactions", modifier = Modifier.padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s2))
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = PbSpace.s6)) {
                 items(all, key = { it.id }) { r -> TxnLine(r) { sheetRows = null; open("txn/${r.id}") } }
@@ -388,7 +373,7 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
 
     // "Save as a routine": the routine editor, filled in from the question; nothing is filed until Apply.
     routineDraft?.let { draft ->
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { routineDraft = null }, containerColor = c.surface, contentColor = c.ink,
+        PbSheet(onDismissRequest = { routineDraft = null }, containerColor = c.surface, contentColor = c.ink,
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PbSpace.s4).padding(bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
                 Heading("A routine from this question", modifier = Modifier.padding(start = PbSpace.s1))
@@ -398,118 +383,53 @@ fun AskScreen(dao: PassbookDao, onBack: () -> Unit, open: (String) -> Unit, init
         }
     }
 
-    if (settings) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = c.surface) {
-        // Scrolls, so every switch stays reachable with large text.
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = PbSpace.s5, end = PbSpace.s5, bottom = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            Heading("How questions are read")
-            // Said for the switches as they are now, so no line here can contradict the switch under it ([AskReading]).
-            AskReading.lines(onDevice, cloudOn, hasKey, fullOn, scripted).forEach { T(it, PbType.body, c.inkMuted) }
-            AskCloudRow(cloudOn, hasKey, openKey = { settings = false; open("reader") }, fullContext = { settings = false; consent = true }) { AskSettings.set(context, it) }
-            // Debug builds only: full context answered by a scripted stand-in on this phone, to look at it without a key.
-            if (AskSettings.debugStandIn != null) ToggleRow("Scripted model (debug build only)", standIn, { AskSettings.debugModel.value = it },
-                caption = "Full context without a key: a fixed script on this phone stands in for Gemini. None of your records are sent.")
-        }
-    }
-    LaunchedEffect(settings) { if (!settings) keyCheck++ }
-
-    if (consent) FullContextConsent(hasKey = hasKey || scripted, openKey = { consent = false; open("reader") },
-        onAgree = { AskSettings.setFullContext(context, true); consent = false }, onDismiss = { consent = false })
-}
-
-/**
- * The one way full context is turned on: says exactly what is sent, to whom and when; what Google may do with it on a free-tier key;
- * what is never sent; and how to stop. Needs a saved Gemini key, with a way to where it is set.
- */
-@Composable
-fun FullContextConsent(hasKey: Boolean, openKey: (() -> Unit)?, onAgree: () -> Unit, onDismiss: () -> Unit) {
-    val c = LocalPb.current
-    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss, containerColor = c.surface, titleContentColor = c.ink, textContentColor = c.inkMuted,
-        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
-        title = { Heading("Let Gemini see your records?", PbType.heading) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-            androidx.compose.material3.Text(AskSettings.FULL_SENT, style = PbType.body, color = c.ink)
-            androidx.compose.material3.Text(AskSettings.FULL_TIER, style = PbType.body)
-            androidx.compose.material3.Text(AskSettings.FULL_NEVER, style = PbType.body)
-            androidx.compose.material3.Text(AskSettings.FULL_OFF, style = PbType.body)
-            if (!hasKey) Column(verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-                T("Full context needs your own Gemini key first.", PbType.body, c.stale)
-                openKey?.let { QuietButton("Set your key under Email reader", it) }
-            }
-        } },
-        confirmButton = { if (hasKey) QuietButton("Turn on full context", onAgree) },
-        dismissButton = { QuietButton(if (hasKey) "Keep it private" else "Close", onDismiss) })
-}
-
-/** The full-context row: off and private by default; turning it on goes through [FullContextConsent], turning it off is at once. */
-@Composable
-private fun FullContextRow(hasKey: Boolean, openConsent: () -> Unit) {
-    val c = LocalPb.current
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { AskSettings.loadFull(context) }
-    val on by AskSettings.fullContext.collectAsStateWithLifecycle()
-    val since by AskSettings.fullContextAt.collectAsStateWithLifecycle()
-    // One control that says whether it is on; the switch drawn at its end only shows the state.
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(on, role = Role.Switch, onValueChange = { if (it) openConsent() else AskSettings.setFullContext(context, false) }).padding(vertical = PbSpace.s2),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-        Column(Modifier.weight(1f)) {
-            T(AskSettings.FULL_TITLE, PbType.body, maxLines = 2)
-            T(if (on) "On since ${since?.let { Dates.shortDateTime(it) } ?: "now"}. Questions and the records needed to answer them go to Google's Gemini with your key."
-                else "Off. Let Gemini answer with your records, so it knows your payees, tags and accounts. Asks first.", PbType.caption, c.inkMuted)
-            if (on && !hasKey) T("No Gemini key is saved, so nothing is sent until you save one.", PbType.caption, c.stale)
-        }
-        androidx.compose.material3.Switch(checked = on, onCheckedChange = null,
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised,
-                uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
-    }
 }
 
 @Composable
 private fun ownerName(): String = Profile.name.collectAsStateWithLifecycle().value.trim().substringBefore(' ')
 
-/** The opening page: a greeting, what this is for, cards of questions this ledger can answer, and where it all happens. */
+/**
+ * The opening page, after Gemini's: the orb and one question set large and centred in the middle of the page, the greeting quiet
+ * above it; the questions this ledger can answer as plain rows just above the composer, where the thumb is; and where it all
+ * happens. It fills the page, so the rows sit at the bottom however tall the phone is.
+ */
 @Composable
-private fun Opening(ledger: Ledger?, name: String, privacy: String, ask: (String) -> Unit) {
+private fun Opening(ledger: Ledger?, name: String, ask: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalPb.current
     val hello = greeting(java.time.LocalTime.now().hour)
-    Column(Modifier.fillMaxWidth().padding(top = PbSpace.s6), verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-        Column(Modifier.padding(horizontal = PbSpace.s5).semantics(mergeDescendants = true) { heading() }) {
-            T(if (name.isEmpty()) hello else "$hello, $name", PbType.titleRoot, c.ink)
-            T("Ask about your money", PbType.titleRoot, c.inkFaint)
+    Column(modifier.fillMaxWidth().padding(horizontal = PbSpace.s4), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.weight(1f).heightIn(min = PbSpace.s6))
+        app.passbook.ui.orb.AssistantOrb(app.passbook.ui.orb.OrbMood.Idle, size = 64.dp, palette = app.passbook.ui.orb.rememberOrbPalette(c.toneAsk))
+        Column(Modifier.padding(top = PbSpace.s4).semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
+            T(if (name.isEmpty()) hello else "$hello, $name", PbType.body, c.inkMuted)
+            T("What would you like to know?", PbType.titleRoot.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.ink, Modifier.padding(top = PbSpace.s1))
         }
-        Spacer(Modifier.height(PbSpace.s6))
-        if (ledger == null) Row(Modifier.padding(horizontal = PbSpace.s4), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) { repeat(2) { Bone(172.dp, 112.dp, Modifier.clip(RoundedCornerShape(PbRadius.lg))) } }
-        else {
-            val cards = remember(ledger) { Suggest.cards(ledger) }
-            // Two rows that scroll sideways together, so six questions take one glance and no more of the page.
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PbSpace.s4), horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                cards.chunked(2).forEachIndexed { col, pair ->
-                    Column(Modifier.width(176.dp), verticalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-                        pair.forEachIndexed { row, card -> SuggestionCard(card, cardHue(col * 2 + row, c)) { ask(card.question) } }
-                    }
-                }
+        Spacer(Modifier.weight(1f).heightIn(min = PbSpace.s6))
+        Column(Modifier.fillMaxWidth()) {
+            if (ledger == null) repeat(4) {
+                Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = PbSpace.s2), verticalAlignment = Alignment.CenterVertically) { Bone(200.dp, 12.dp, Modifier.clip(CircleShape)) }
+            } else {
+                val cards = remember(ledger) { Suggest.cards(ledger) }
+                cards.forEachIndexed { i, card -> SuggestionRow(card, cardHue(i, c)) { ask(card.question) } }
             }
-        }
-        Row(Modifier.padding(horizontal = PbSpace.s5).padding(top = PbSpace.s5), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(PbSpace.s2)) {
-            LineIcon(Glyph.Lock, c.inkFaint, 16.dp, Modifier.padding(top = 1.dp))
-            T(privacy, PbType.caption, c.inkMuted)
         }
     }
 }
 
+/** One question of the opening list: its kind's mark in its own colour and the question, as Gemini lists its suggestions. */
 @Composable
-private fun SuggestionCard(card: Suggest.Card, hue: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+private fun SuggestionRow(card: Suggest.Card, hue: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     val c = LocalPb.current
     val glyph = when (card.kind) {
         Suggest.Kind.Category -> Glyph.Target; Suggest.Kind.Tag -> Glyph.Tag; Suggest.Kind.Payment -> Glyph.Receipt; Suggest.Kind.NetWorth -> Glyph.Wallet; Suggest.Kind.Bill -> Glyph.Calendar
         Suggest.Kind.Routine -> Glyph.Clock; Suggest.Kind.Compare -> Glyph.Chart; Suggest.Kind.Trend -> Glyph.History; Suggest.Kind.Month -> Glyph.List
     }
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Column(Modifier.fillMaxWidth().heightIn(min = 112.dp).pressScale(source).clip(RoundedCornerShape(PbRadius.lg)).background(c.glass)
-        .then(if (c.edge.alpha > 0f) Modifier.drawBehind { drawRoundRect(c.edge, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(PbRadius.lg.toPx())) } else Modifier)
-        .clickable(interactionSource = source, indication = androidx.compose.material3.ripple(), role = Role.Button, onClickLabel = "Ask", onClick = onClick).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(hue.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { LineIcon(glyph, hue, 17.dp) }
-        T(card.question, PbType.body, c.ink, maxLines = 4)
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(PbRadius.md)).clickable(source, androidx.compose.material3.ripple(), role = Role.Button, onClickLabel = "Ask", onClick = onClick)
+        .padding(horizontal = PbSpace.s2, vertical = PbSpace.s2),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
+        LineIcon(glyph, hue, 20.dp, Modifier.unspoken())
+        T(card.question, PbType.body, c.ink, Modifier.weight(1f), maxLines = 2)
     }
 }
 
@@ -758,11 +678,12 @@ private fun ActionRow(t: Turn, copyText: String, again: () -> Unit, share: (Stri
 private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit, stop: () -> Unit, ready: Boolean, thinking: Boolean) {
     val c = LocalPb.current
     Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(start = PbSpace.s3, end = PbSpace.s3, top = PbSpace.s1, bottom = PbSpace.s3)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(28.dp)).background(c.bar)
-            .drawBehind { drawRoundRect(if (c.edge.alpha > 0f) c.edge else c.hairline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(28.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
-            .padding(start = PbSpace.s5, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+        // Gemini's composer: a pill lifted off the light by its own tone and a soft shadow, no outline.
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).shadow(12.dp, RoundedCornerShape(30.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f))
+            .clip(RoundedCornerShape(30.dp)).background(c.bar)
+            .padding(start = PbSpace.s5, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(vertical = 13.dp), contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) T("Ask about your money", PbType.body, c.inkFaint, maxLines = 1)
+                if (value.isEmpty()) T("Ask Passbook", PbType.body, c.inkFaint, maxLines = 1)
                 BasicTextField(value, onChange, textStyle = PbType.body.copy(color = c.ink), cursorBrush = SolidColor(c.accent), maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, capitalization = KeyboardCapitalization.Sentences),
                     keyboardActions = KeyboardActions(onSend = { send() }),
@@ -772,7 +693,7 @@ private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit
             }
             if (value.isNotEmpty()) IconAction(Glyph.Close, "Clear question", { onChange("") }, size = 18.dp)
             val canSend = ready && value.isNotBlank()
-            val (fill, ink) = when { thinking -> c.ink to c.bg; canSend -> c.accent to c.onAccent; else -> c.surfaceRaised to c.inkFaint }
+            val (fill, ink) = when { thinking -> c.ink to c.bg; canSend -> c.accentFill to c.onAccentFill; else -> c.surfaceRaised to c.inkFaint }
             Box(Modifier.size(PbSpace.s8).clip(CircleShape).background(fill)
                 .clickable(enabled = thinking || canSend, role = Role.Button, onClickLabel = if (thinking) "Stop" else "Ask") { if (thinking) stop() else send() }
                 .semantics { contentDescription = if (thinking) "Stop" else "Ask" }, contentAlignment = Alignment.Center) {
@@ -788,51 +709,6 @@ private fun AskInput(value: String, onChange: (String) -> Unit, send: () -> Unit
     }
 }
 
-/**
- * The switch for letting Gemini cloud read questions, with exactly what is sent. A Settings page may place this row as it is.
- * It cannot be turned on without a saved Gemini key.
- */
-@Composable
-fun AskCloudRow(on: Boolean, hasKey: Boolean,
-    /** Where the Gemini key is set, for the consent screen's link. */
-    openKey: (() -> Unit)? = null,
-    /** Opens the page's own consent screen; when null, this row shows it. */
-    fullContext: (() -> Unit)? = null,
-    onChange: (Boolean) -> Unit) {
-    val c = LocalPb.current
-    val context = LocalContext.current
-    var asking by remember { mutableStateOf(false) }
-    // The switch is kept in the owner's own settings, with no copy for sample data, so on sample data it shows how it is set and cannot be changed.
-    val sample = (context.applicationContext as? PassbookApp)?.demo == true
-    Column {
-        AskWordsRow(on, hasKey, sample, onChange)
-        Rule()
-        // Full context: the owner's records go to Gemini too, only after the consent screen.
-        FullContextRow(hasKey) { if (fullContext != null) fullContext() else asking = true }
-    }
-    if (asking) FullContextConsent(hasKey, openKey?.let { k -> { asking = false; k() } },
-        onAgree = { AskSettings.setFullContext(context, true); asking = false }, onDismiss = { asking = false })
-}
-
-@Composable
-private fun AskWordsRow(on: Boolean, hasKey: Boolean, sample: Boolean, onChange: (Boolean) -> Unit) {
-    val c = LocalPb.current
-    val can = AskReading.canSwitchWords(on, hasKey, sample)
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(on, enabled = can, role = Role.Switch, onValueChange = onChange).padding(vertical = PbSpace.s2),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
-        Column(Modifier.weight(1f)) {
-            // Drawn as Settings draws its other switches, so the row sits there as one of them.
-            T(AskSettings.TITLE, PbType.body, maxLines = 2)
-            T(AskSettings.CONSENT, PbType.caption, c.inkMuted)
-            if (sample) T(AskReading.SAMPLE_SWITCH, PbType.caption, c.stale)
-            else if (!hasKey && !on) T("Save your Gemini key under Email reader first.", PbType.caption, c.stale)
-        }
-        androidx.compose.material3.Switch(checked = on, onCheckedChange = null, enabled = can,
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.surfaceRaised,
-                uncheckedThumbColor = c.inkMuted, uncheckedBorderColor = c.borderControl))
-    }
-}
-
 /** The route that opens Ask Passbook, asking [question] at once when it is not blank. */
 fun askRoute(question: String = ""): String = if (question.isBlank()) "ask" else "ask?q=" + android.net.Uri.encode(question.trim())
 
@@ -841,7 +717,7 @@ fun askRoute(question: String = ""): String = if (question.isBlank()) "ask" else
 internal fun AskThisRow(text: String, onClick: () -> Unit) {
     val c = LocalPb.current
     Card(padded = false) {
-        ValueRow("Ask Passbook: ${text.trim()}", "Worked out on this phone from your records", onClick = onClick,
+        ValueRow("Ask Passbook: ${text.trim()}", "Answered from your records", onClick = onClick,
             leading = { IconTile(Glyph.Ask, c.accent) }, trailing = { LineIcon(Glyph.Chevron, c.inkFaint, 20.dp) })
     }
 }
@@ -856,52 +732,6 @@ internal fun rememberTallest(): androidx.compose.runtime.MutableIntState {
     return remember(screen.screenWidthDp, screen.screenHeightDp) { mutableIntStateOf(0) }
 }
 
-/**
- * What the "How questions are read" sheet says, for the switches as they are. With full context on and a key saved, every question
- * goes to Gemini with the parts of the owner's records needed to answer it ([app.passbook.ask.AskPipeline.agent]), so nothing here
- * may then say that no model sees them. With it off, a model is only ever given the words of the question
- * ([app.passbook.ask.Prompt]). Plain Kotlin, so every combination is tested.
- */
-object AskReading {
-    const val SAMPLE_SWITCH = "Not changed while sample data is open: this switch is for your own questions. Leave sample data to change it."
-
-    /** Whether the cloud switch for a question's words can be flipped: with a key (or to turn it off), and never on sample data. */
-    fun canSwitchWords(on: Boolean, hasKey: Boolean, sample: Boolean): Boolean = !sample && (hasKey || on)
-
-    /**
-     * [onDevice]: on-device Gemini can answer now. [cloudOn]: the cloud switch for a question's words. [hasKey]: a Gemini key is
-     * saved. [fullOn]: the owner agreed to full context. [scripted]: a debug build's stand-in is answering in place of Gemini.
-     */
-    fun lines(onDevice: Boolean, cloudOn: Boolean, hasKey: Boolean, fullOn: Boolean, scripted: Boolean = false): List<String> = when {
-        // A reply to a question Ask asked back, and a question the script fails on, are read as with full context off. With the cloud
-        // switch on and a key saved, the words of such a question can then go to Google, so "Nothing is sent" is said only otherwise.
-        fullOn && scripted -> listOfNotNull(
-            "Full context is on with the scripted model, a debug stand-in: a fixed script on this phone answers in place of Gemini. " +
-                if (cloudOn && hasKey) "None of your records are sent." else "Nothing is sent.",
-            if (cloudOn && hasKey) "Your reply to a question Ask asks you, and a question the script fails on, are read as they are with full context off: on this phone first, and last by Gemini cloud, which is given only the words of your question and today's date."
-            else null,
-            "Every figure is worked out on this phone from your records.")
-        fullOn && hasKey -> listOf(
-            "Full context is on. Each question goes to Google's Gemini with your own key, along with the parts of your records needed to answer it.",
-            "If Gemini cannot be reached, the question is read on this phone instead, and the answer says so.",
-            "Every figure is still worked out on this phone, and each figure in Gemini's answer is checked against your records before it is shown.")
-        fullOn -> listOf("Full context is switched on, but no Gemini key is saved, so nothing is sent. Until one is saved, questions are read on this phone.") +
-            phone(onDevice) + "Every figure is worked out on this phone from your records."
-        else -> phone(onDevice) + cloud(cloudOn, hasKey) +
-            "Whichever reads a question, the figures are worked out on this phone from your records. No model is given your transactions, balances or payees."
-    }
-
-    private fun phone(onDevice: Boolean) = listOf(
-        "First on this phone, by fixed rules. This works offline on every phone.",
-        if (onDevice) "Then by on-device Gemini, for what the rules cannot read. It runs on this phone and nothing leaves it."
-        else "On-device Gemini is not ready on this phone, so it is not used.")
-
-    private fun cloud(cloudOn: Boolean, hasKey: Boolean) = when {
-        cloudOn && hasKey -> "Last by Gemini cloud, for what neither can read: only the words of your question and today's date go to Google."
-        cloudOn -> "Gemini cloud is switched on, but no Gemini key is saved, so nothing is sent."
-        else -> "Gemini cloud is off, so nothing about a question leaves this phone."
-    }
-}
 
 /** The quiet line under an answer that says when it was worked out, once that is no longer plain from its being just asked. */
 object AskStamp {

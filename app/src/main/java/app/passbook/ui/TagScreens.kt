@@ -289,7 +289,7 @@ fun TagScreen(dao: PassbookDao, name: String, onBack: () -> Unit, openTxn: (Long
     val tone = lerp(c.toneTxn, hue, if (c === InkColors) 0.30f else 0.22f)
     val isBookmark = shown == TxnExtras.BOOKMARK
 
-    Screen(tone, shown, root = false, onBack = onBack, trailing = { QuietButton("Add", { sheet = "add" }) }) {
+    Screen(tone, shown, root = false, onBack = onBack, trailing = { IconAction(Glyph.Plus, "Add to this tag", { sheet = "add" }) }) {
         val i = input; val p = page
         if (i == null || p == null) { pageSkeleton(); return@Screen }
         if (i.rows.isEmpty()) {
@@ -414,10 +414,10 @@ private fun TagHero(p: TagPage, i: TagAnalysis.Input, month: YearMonth?, hue: Co
     val f = p.figures
     Column(Modifier.fillMaxWidth()) {
     PageHero("Spent " + p.range.words) {
-        Amount(f.spentMinor, PbType.amountDisplay, showPaise = false)
+        Amount(f.spentMinor, PbType.amountHero, showPaise = false)
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
-        p.comparison?.let { T(TagAnalysis.against(f.spentMinor, it), PbType.body.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center), c.ink, maxLines = 3) }
+    Column(Modifier.fillMaxWidth().padding(bottom = PbSpace.s2), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(PbSpace.s1)) {
+        p.comparison?.let { T(TagAnalysis.against(f.spentMinor, it), PbType.body, c.ink, maxLines = 3) }
         T(Tags.heroCaption(f), PbType.caption, c.inkMuted, maxLines = 3)
         if (Tags.showsNet(f)) {
             Gap(PbSpace.s2)
@@ -626,10 +626,10 @@ private suspend fun shareCsv(context: Context, tag: String, rows: List<TxnRow>) 
             dir.listFiles().orEmpty().forEach { it.delete() }    // only the latest is ever kept
             val f = java.io.File(dir, "passbook-" + tag.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "tag" } + ".csv")
             f.writeText(TagAnalysis.csv(rows))
-            androidx.core.content.FileProvider.getUriForFile(context, app.passbook.data.DocumentFiles.AUTHORITY, f)
+            androidx.core.content.FileProvider.getUriForFile(context, app.passbook.data.DocumentFiles.authority(context), f)
         }
     }.getOrNull()
-    if (uri == null) { android.widget.Toast.makeText(context, "The spreadsheet could not be made.", android.widget.Toast.LENGTH_LONG).show(); return }
+    if (uri == null) { app.passbook.ui.PbToast.show("The spreadsheet could not be made."); return }
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/csv").putExtra(android.content.Intent.EXTRA_STREAM, uri)
         .putExtra(android.content.Intent.EXTRA_SUBJECT, "$tag, from Passbook").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(android.content.Intent.createChooser(send, "Share $tag as a spreadsheet"))
@@ -644,7 +644,7 @@ private fun AddToTagSheet(all: List<TxnRow>, extras: Map<Long, TxnExtras.Extra>,
     val q = LedgerQuery(text)
     // Without a search the newest transactions are offered; near the tag's own dates is where the rest of a trip usually is.
     val offered = remember(text, all, extras) { all.filter { q.matches(it, extras[it.id]?.note.orEmpty()) }.take(60) }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink) {
+    PbSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink) {
         Column(Modifier.imePadding().padding(horizontal = PbSpace.s5).padding(bottom = PbSpace.s6).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(PbSpace.s3)) {
             Heading("Add to $tag")
             SearchField(text, { text = it }, Modifier.keepInViewWhileTyping())
@@ -671,7 +671,7 @@ private fun RenameSheet(tag: String, extras: Map<Long, TxnExtras.Extra>, onDone:
     val others = remember(extras) { extras.values.flatMap { it.tags }.distinctBy { it.lowercase() }.filter { !it.equals(tag, true) && it != TxnExtras.BOOKMARK }.sortedBy { it.lowercase() } }
     val to = TxnExtras.tag(draft)
     val existing = others.firstOrNull { it.equals(to, true) }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { onDone(null) }, containerColor = c.surface, contentColor = c.ink) {
+    PbSheet(onDismissRequest = { onDone(null) }, containerColor = c.surface, contentColor = c.ink) {
         SheetForm(actions = {
             PrimaryButton(if (existing != null) "Merge into $existing" else "Rename", { onDone(existing ?: to) }, enabled = to.isNotEmpty() && !to.equals(tag, true))
             T(if (existing != null) "Every transaction tagged $tag will be tagged $existing instead; one carrying both keeps one. The transactions themselves are not changed." else "The transactions themselves are not changed.", PbType.caption, c.inkMuted)
@@ -694,13 +694,13 @@ private fun LimitSheet(tag: String, limit: Long?, onDone: () -> Unit) {
     val c = LocalPb.current
     val context = LocalContext.current
     var draft by remember { mutableStateOf(limit?.let { (it / 100).toString() }.orEmpty()) }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink) {
+    PbSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink) {
         SheetForm(actions = {
             PrimaryButton("Save", { TagStore.setLimit(context, tag, draft.toLongOrNull()?.times(100)); onDone() }, enabled = (draft.toLongOrNull() ?: 0) > 0)
             if (limit != null) QuietButton("Remove this limit", { TagStore.setLimit(context, tag, null); onDone() }, danger = true)
         }) {
             Heading("Monthly limit for $tag")
-            T("In rupees, for each calendar month. It is only a line to measure against: the tag's page shows what is left and what that allows a day. Nothing is blocked and nothing is sent.", PbType.caption, c.inkMuted)
+            T("In rupees, for each calendar month. It is only a line to measure against: the tag's page shows what is left and what that allows a day. Nothing is blocked.", PbType.caption, c.inkMuted)
             EntryField(draft, { draft = it.filter(Char::isDigit).take(9) }, "Rupees a month", number = true)
         }
     }
@@ -753,7 +753,7 @@ fun TagSuggestScreen(dao: PassbookDao, name: String, fromId: Long?, onBack: () -
         item(key = "go") {
             PrimaryButton(if (ticked.isEmpty()) "Tick payments to tag them" else "Tag ${ticked.size} selected", {
                 val n = TxnExtras.tagAll(context, ticked, name, add = true)
-                android.widget.Toast.makeText(context, "Tagged ${plural(n, "payment")} $name.", android.widget.Toast.LENGTH_SHORT).show()
+                app.passbook.ui.PbToast.show("Tagged ${plural(n, "payment")} $name.")
                 onBack()
             }, enabled = ticked.isNotEmpty())
         }
@@ -859,7 +859,7 @@ private fun StyleSheet(tag: String, onDone: () -> Unit) {
     val chosen = when (val l = logo) { null -> auto; TagStore.Style.NO_LOGO -> null; else -> MerchantBrands.byName(l) }
     val hues = PbData.hues(c)
     val shown = hue?.let { hues[Math.floorMod(it, hues.size)] } ?: PbData.hueFor(tag, c)
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
+    PbSheet(onDismissRequest = onDone, containerColor = c.surface, contentColor = c.ink,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         SheetForm(actions = {
             PrimaryButton("Save", { TagStore.setStyle(context, tag, TagStore.saved(tag, glyph, hue, logo)); onDone() })
